@@ -18,10 +18,8 @@
 // VIA-side control bus decoder. The audio synthesis state (counters,
 // LFSR, envelope step) lives on the audio thread inside each card's
 // AudioSrc — NOT here. This struct is touched by both threads; the
-// owning card serialises access with a mutex.
-//
-// Extracted 2026-05-27 from MockingboardCard's private nested struct so
-// PhasorCard can drive four instances over the same bus contract.
+// owning card serialises access with a mutex. PhasorCard drives four
+// instances over the same bus contract as MockingboardCard.
 //
 // AY-3-8910 / 8912 / 8913: shared register map; the 8912 has one
 // I/O port, the 8913 none. The difference IS observable, on read-back —
@@ -42,11 +40,10 @@
 // $0E, R15 → $0F) but gives the 8912 R7 & $7F and R15 → $0F, which both
 // measured 8912s contradict: an 8912 reads back like an 8910. AMONT FAUX.
 // Every POM2 slot card carries 8913s (Mockingboard A/C, Sound II, Phasor,
-// Echo+); the Mockingboard 4c defaults to an 8912. `chip` says which. Until
-// 2026-11-01 POM2 returned the stored byte for every chip — AUDIO-010 was
-// "closed with no change, matching MAME": a grade-D alignment against a
-// grade-A measurement, and mb-audit flagged every AY as an 8910.
-// `docs/audits/parite-ay8910-2026-11-01.md`.
+// Echo+); the Mockingboard 4c defaults to an 8912. `chip` says which.
+// Do not return the stored byte for every chip to "match MAME" (D against
+// the A above): mb-audit then flags every AY as an 8910 (AUDIO-010,
+// `docs/archive/parite-ay8910-2026-11-01.md`).
 //
 // PB → AY control bus map (Mockingboard A/C + Phasor):
 //   PB0 → BC1
@@ -151,7 +148,7 @@ struct Ay3_8910
         // 354, 383-384, 409-410, 420): /RESET forces a register write, selects
         // every register at once and puts 0 on the internal bus.
         // [D] MAME `ay8910_reset_ym` (a2b6ba2d) clears only 0..AY_PORTA-1
-        // (R0-R13) — not followed since 2026-12-10. Observable only on a
+        // (R0-R13) — not followed. Observable only on a
         // chip with ports (the Mockingboard 4c's 8912): an 8913 reads R14/R15
         // as $0E/$0F after relatching. Reset clears R7 so both ports
         // read their pull-ups ($FF) until a program makes one an output, and
@@ -210,22 +207,21 @@ struct Ay3_8910
     /// (BDIR=0, BC1=1). The card latches it onto the VIA's port-A input,
     /// mirroring MAME's `m_porta` shadow.
     ///
-    /// Deliberately NOT in the snapshot above, though every other field is:
-    /// it is written and consumed inside one `applyControl` call (the card
-    /// does `setPortAInput(ay->busOut)` the instant the call returns `Read`)
-    /// and recomputed from `regs` on the next READ. What survives between
-    /// calls is the VIA's `portAIn`, which the VIA's own v2 snapshot carries.
-    /// Adding it here would grow `kSnapshotBytes` and shift every field of
-    /// every existing Mockingboard / Phasor blob for no observable gain.
+    /// Deliberately NOT in the snapshot above: the card consumes it the
+    /// instant `applyControl` returns `Read` (`setPortAInput(ay->busOut)`),
+    /// and the next READ recomputes it from `regs`. What survives between calls is the VIA's `portAIn`, in the VIA's own
+    /// v2 snapshot. Adding it would grow `kSnapshotBytes` and shift every
+    /// field of every existing Mockingboard / Phasor blob for no gain.
     uint8_t busOut = 0;
 
     /// React to a VIA Port B (and, on Latch/Write commands, also Port A)
     /// change. `pa` is the AY data bus (VIA Port A output bits driven by
     /// DDRA), `pb` is the VIA Port B output after DDRB masking.
     /// !RESET (PB2) is active-low: while held low the AY stays in reset
-    /// (all sixteen registers cleared, see reset()) and drives nothing: a READ strobe leaves port A pulled high ($FF). Reported as `ResetOnly` so the
-    /// diagnostic panel can separate "music driver clearing the chip"
-    /// from "music driver delivered a register-store strobe".
+    /// (all sixteen registers cleared, see reset()) and drives nothing: a
+    /// READ strobe leaves port A pulled high ($FF). Reported as `ResetOnly`
+    /// so the diagnostic panel can tell a driver clearing the chip from a
+    /// register store.
     ApplyResult applyControl(uint8_t pa, uint8_t pb)
     {
         if ((pb & kPbBitReset) == 0) {
@@ -261,9 +257,9 @@ struct Ay3_8910
             if (edge) ++latchCount;
             // A high nibble other than 0 deselects the chip and leaves the
             // register latch alone (MAME keeps m_register_latch; the 8913 die
-            // takes the new number too, unseen while deselected). A stray
-            // $1x latch used to select register x and the next data byte
-            // landed in it as a note (bug hunt 2026-09-17). [B] 8910 die
+            // takes the new number too, unseen while deselected): a stray
+            // $1x latch must not select register x, or the next data byte
+            // lands in it as a note. [B] 8910 die
             // netlist (lvd2 @ cf8d14db, rtl/ay_model.v:297, 315-339): chip select
             // needs DA7-4 = 0000, and the address latch loads only when
             // selected.
@@ -289,19 +285,17 @@ struct Ay3_8910
         case 0b01:    // READ
             // [D] MAME @ mame0289: `ay8910.cpp:1388-1452` drives the selected register onto the
             // data bus, and `a2mockingboard.cpp:398-400` (via_psg_ctrl) latches that
-            // onto VIA port A. POM2 counted the strobe and did nothing
-            // else, so a driver that probes the AY by writing then
-            // READING a register back (a common presence check, and how
-            // some Phasor mode detectors identify the board) always saw
-            // the VIA's own stale port-A output instead.
+            // onto VIA port A. Drivers depend on it: writing then READING a
+            // register back is a common presence check, and how some Phasor
+            // mode detectors identify the board.
             if (edge) ++readStrobeCount;
             // Unimplemented register bits read back as 0 — per-register
             // masks from [D] MAME `ay8910.cpp:1431-1443 @ mame0289`
             // (ay8910_read_ym, "Tested and confirmed on hardware: AY-3-
-            // 8910: inaccessible bits read back as 0"). Returning the raw
-            // stored byte defeated the classic write-$FF-read-back probe:
-            // a 4-bit register must answer $0F, or AY-vs-YM2149 detectors
-            // (and Phasor mode sniffers) mis-identify the chip.
+            // 8910: inaccessible bits read back as 0"). In the classic
+            // write-$FF-read-back probe a 4-bit register must answer $0F, or
+            // AY-vs-YM2149 detectors (and Phasor mode sniffers) mis-identify
+            // the chip.
             {
                 // [B] GI 1982 Microelectronics Data Catalog p. 5-21 (page image;
                 // the same page is p. 4 of the 8-page extract at map.grauw.nl):

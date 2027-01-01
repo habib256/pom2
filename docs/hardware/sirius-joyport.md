@@ -43,9 +43,9 @@ off, configured in the Joystick panel and saved as `joystick_joyport`.
 Bandits was the first named candidate, based on the contemporary
 [David H. Ahl review](https://www.atarimagazines.com/cva/v1n1/applegames.php).
 **Gameplay validated on 2026-11-06** with both the Asimov Sirius collection
-image and the image inside `bandits-fixed.zip`. The earlier title-only run
-had sent Space at a fixed time; waiting for the guest's actual keyboard poll
-and then sending NUL in play reaches the Joyport driver without a RAM patch.
+image and the image inside `bandits-fixed.zip`. Wait for the guest's actual
+keyboard poll before sending Space (at a fixed time it only reaches the title),
+then send NUL in play: that reaches the Joyport driver without a RAM patch.
 SHA-256 of the two images, respectively:
 
 ```

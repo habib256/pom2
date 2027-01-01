@@ -85,19 +85,16 @@ std::string productionResource(std::string_view resource)
     return findResource(std::string(resource));
 }
 
-// A card ROM is read BOUNDED: at most the size the card expects plus one
-// byte, so an oversized file is still seen as oversized (and refused by the
-// card's own size check) without its whole length being pulled in. The
-// factory runs under `stateMutex` on a slot rebuild, and four loaders used
-// to slurp the file to its end before looking at the size — a multi-gigabyte
-// file dropped in roms/ under a card's name froze the machine and the
-// window for the read (bug hunt 2026-11-18 round 2).
+// A card ROM is read BOUNDED: the size the card expects plus one byte, so an
+// oversized file is still refused by the card's own size check. The factory
+// runs under `stateMutex` on a slot rebuild: reading a multi-gigabyte file in
+// roms/ to its end would freeze the machine and the window.
 std::vector<uint8_t> readUpTo(const std::string& path, std::size_t max)
 {
     std::vector<uint8_t> b;
     if (path.empty()) return b;
     std::ifstream f(pom2::fsPath(path), std::ios::binary);
-    b.resize(max + 1);   // one byte over: an oversized file is refused
+    b.resize(max + 1);
     f.read(reinterpret_cast<char*>(b.data()),
            static_cast<std::streamsize>(b.size()));
     b.resize(static_cast<std::size_t>(f.gcount()));
@@ -180,7 +177,7 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
         if (!lss13.empty()) (void)card->loadLssRom13(lss13);
         // The IWM-only $C0nE/$C0nF hooks exist for the //c and //c+ (the
         // profiles with no physical slots); a real wozfdc on a II/II+/IIe has
-        // neither register. Bug hunt #3 M10.
+        // neither register.
         card->setIwmHost(profileConfig(request.profile).noPhysicalSlots);
         result.card = std::move(card);
         return result;
@@ -217,10 +214,8 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
             ? std::vector<std::string>{"roms/cffa20eec02.bin", "roms/cffa20ee02.bin"}
             : std::vector<std::string>{"roms/cffa20ee02.bin"};
         // The other CPU's dump is a fallback for a preferred one that does
-        // not LOAD, not only for one that is absent: a truncated
-        // cffa20eec02.bin used to leave the slot empty beside a valid
-        // cffa20ee02.bin (bug hunt 2026-11-18 round 2). loadRom checks the
-        // size before it touches the card, so a refused file leaves nothing.
+        // not LOAD (truncated), not only for one that is absent. loadRom checks
+        // the size before it touches the card, so a refused file leaves nothing.
         auto card = std::make_unique<CffaCard>(request.slot);
         std::string rom;
         bool anyFound = false;
@@ -275,8 +270,7 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
         // S1 printer-type DIP. Default = Apple Dot Matrix / ImageWriter: POM2's printer
         // IS an ImageWriter II, and the Epson default of [D] MAME grappler.cpp:500 @ mame0289
         // makes the firmware emit Epson escape codes that this printer
-        // renders as garbage (same as flipping the switches wrong on a
-        // real desk).
+        // renders as garbage.
         card->setPrinterType(static_cast<GrapplerCard::PrinterType>(
             settings.getInt("grappler_printer_type",
                 static_cast<int>(GrapplerCard::PrinterType::AppleDotMatrix))));
@@ -541,7 +535,7 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
         // Apple II Workstation Card. Hard ROM gate, unlike the Grappler: the
         // card is a coprocessor, so without its firmware there is nothing for
         // its 65C02 to run and a plugged card would be a dead $Cn00 page the
-        // guest could still find. Better to refuse.
+        // guest could still find.
         auto card = std::make_unique<WorkstationCard>(request.slot);
         for (const std::string_view candidate : {
                  "roms/341-0358-A.bin", "roms/341-0358-a.bin"}) {
@@ -556,7 +550,7 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
             result.warning = "Apple II Workstation Card requested in slot " +
                 std::to_string(request.slot) +
                 " but roms/341-0358-A.bin (64 KiB) is missing — slot left empty";
-            return result;   // no card: the gate is deliberate
+            return result;
         }
         result.card = std::move(card);
         return result;
@@ -670,9 +664,8 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
 SlotCardFactory::Result SlotCardFactory::createConfigured(
     const Request& request, const Settings& settings) const
 {
-    // The cards Slot Config used to construct by hand (MainWindow_SlotConfig
-    // .cpp, before 2026-11-30): built HERE, with the configuration their
-    // settings give them, so the session ratchet (`session_catalog`) builds
+    // Built HERE, with the configuration their settings give them, not in the
+    // Slot Config window: the session ratchet (`session_catalog`) then builds
     // the very card the application does and cannot drift from it.
     Result result;
     result.requestedKey = request.key;

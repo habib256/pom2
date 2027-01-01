@@ -33,8 +33,7 @@
 //    (Memory::auxPhysical — $0000-$BFFF the aux bank, $C000-$FFFF the aux
 //    language card's cells). Both CPUs run at once: the 6502 is the I/O
 //    processor ("A type-ahead buffer for keyboard entry while CP/M performs
-//    other operations", p. 72),
-//    the Z80 runs CP/M.
+//    other operations", p. 72), the Z80 runs CP/M.
 //  - [B] p. 72: a Z80B "three times as fast as those for the previous
 //    SoftCard circuit boards", "not synchronized or phase-locked to the Apple
 //    IIe internal clocks". [A] Board photo (mirrors.apple2.org.za, Interface
@@ -71,9 +70,8 @@
 //    there and the video see them, while the Z80's $0400-$07FF — CP/M's TPA,
 //    where GBASIC's code sits — is DRAM, which the 6502 reaches only through
 //    the A15 flip (6502 $8400-$87FF). That is why the 6502 BIOS flips for
-//    every Z80 page below $20 ($D6A5), and modelled as `dram0400_`: with the
-//    page shared, GBASIC's own strings scrolled onto the screen and its
-//    arithmetic went wrong (6 * 7 = 6).
+//    every Z80 page below $20 ($D6A5). Modelled as `dram0400_`: with the page
+//    shared, the screen overwrites GBASIC's code (6 * 7 = 6).
 //  - [B] p. 72: "Z80 interrupts to the 6502 are not allowed; there is no
 //    circuit path provided by the Apple IIe"; Programmer's Manual p. 31: no
 //    Z80 interrupts (no interrupt line on the AUX slot). [C] No Z80 I/O

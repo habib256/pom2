@@ -87,8 +87,7 @@ void Kiosk::rescan(Host& host)
     };
 
     // Accept every image the launcher can route — 5.25", 800K 3.5" and HDV —
-    // not just floppies. A 5.25" disk is hot-swapped in place (flip-disk); a
-    // 3.5"/HDV is mounted + booted through insertAndBootImage on activation.
+    // not just floppies (mountSelected: swap or boot).
     std::vector<fs::path> found;
     for (const auto& dir : dirs) {
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {

@@ -200,7 +200,7 @@ void testPurePreflight()
     rig.memory.setVideoClockRatio(0.25);   // an accelerated beam: its section is not empty
     const Blob valid = mex(rig.memory);
     Parts parts(valid);
-    // …and the Joyport trailer (2026-11-06), the eleventh and last.
+    // The Joyport trailer is the eleventh and last.
     assert(parts.devices.size() == 11);
     for (const Blob& b : parts.devices) assert(!b.empty());
     // Valid preflight is as inert as refusal, including the detached port
@@ -226,11 +226,11 @@ void testPurePreflight()
         else bad.devices[k][0] ^= 0xFF;
         rig.refuse(bad.bytes());
     }
-    // The beam's CPU anchor (2026-12-22). A capture anchors at the counter of
-    // the moment, so the anchor is never past the blob's own counter (bytes
-    // 17-24 of the core), and (counter - anchor) x ratio stays below 2^63.
-    // Past it, `cpuCycle - vAnchorCpu_` wrapped to ~2^64 and videoCycleAt cast
-    // an out-of-range double to uint64_t at the first instruction.
+    // The beam's CPU anchor. A capture anchors at the counter of the moment, so
+    // the anchor is never past the blob's own counter (bytes 17-24 of the
+    // core), and (counter - anchor) x ratio stays below 2^63. Past it,
+    // `cpuCycle - vAnchorCpu_` wraps to ~2^64 and videoCycleAt casts an
+    // out-of-range double to uint64_t at the first instruction.
     {
         const uint64_t cycle = u64(parts.core, 17);
         assert(u64(parts.devices[9], 0) <= cycle);
@@ -352,8 +352,8 @@ void testProfileRefusalIsAtomic()
 } // namespace
 
 // A blob taken with no accelerator seated says nothing about the one seated
-// now: it takes its reset state. The branch that does this was dead code —
-// the section reader skipped empty sections before calling it.
+// now: it takes its reset state. The section reader must therefore not skip
+// an empty accelerator section.
 void testEmptyAcceleratorSectionResets()
 {
     Memory source;

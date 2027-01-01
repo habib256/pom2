@@ -73,38 +73,27 @@ namespace pom2 {
 ///   data was written").
 /// - Windows: FlushFileBuffers; `full` changes nothing there.
 ///
-/// `rename` is atomic with respect to a READER — it never exposes a half
-/// written file — but it says nothing about DURABILITY. Until the data pages
-/// are flushed, a power cut (or a kernel panic, or a yanked USB stick) can
-/// land the directory entry while the blocks behind it are still in page
-/// cache: the classic outcome is a 0-byte file where the user's disk image
-/// used to be, because the metadata commit reached the journal and the data
-/// did not. Every write-back path in POM2 replaces the user's ONLY copy of
-/// their media — the rest of the disk lives in RAM and dies with the process
-/// — so this flush is not optional here.
+/// Not optional before a rename: `rename` is atomic for a READER but says
+/// nothing about DURABILITY. A power cut, kernel panic or yanked stick can land
+/// the directory entry without its blocks: a 0-byte file where the user's ONLY
+/// copy of a disk image was.
 ///
-/// Returns false only on a REAL I/O failure (EIO, ENOSPC): the caller should
-/// then treat the save as failed and keep its dirty state so the user can
-/// retry. A filesystem that simply cannot honour the request (EINVAL /
-/// EOPNOTSUPP — some network and virtual filesystems, Emscripten's MEMFS)
-/// reports success: failing the user's save over a missing guarantee would
-/// be strictly worse than saving without it.
+/// Returns false only on a REAL I/O failure (EIO, ENOSPC): the caller treats
+/// the save as failed and keeps its dirty state for a retry. A filesystem that
+/// cannot honour the request (EINVAL / EOPNOTSUPP — some network and virtual
+/// filesystems, Emscripten's MEMFS) reports success: failing the save over a
+/// missing guarantee would be worse than saving without it.
 inline bool syncFileContents(const std::filesystem::path& p,
                              std::error_code& ec, bool full = false)
 {
 #ifdef _WIN32
     // FlushFileBuffers is documented to need GENERIC_WRITE on the handle, so
-    // this cannot mirror the POSIX branch's O_RDONLY. That matters because
-    // the callers restore the ORIGINAL file's permissions onto the temp copy
-    // before committing: a write-protected disk image left the temp
-    // FILE_ATTRIBUTE_READONLY, CreateFileW then failed ERROR_ACCESS_DENIED,
-    // and the whole write-back failed — on Windows only, for an image that
-    // saves fine everywhere else. A handle we cannot open for write is the
-    // same class of answer as a volume that does not implement write-through:
-    // the flush cannot be PROMISED, and refusing the user's save over a
-    // missing guarantee would be strictly worse than saving without it. So
-    // an access/sharing refusal reports success, exactly like the
-    // ERROR_INVALID_FUNCTION branch below and like POSIX's EROFS/EBADF.
+    // this cannot mirror the POSIX branch's O_RDONLY. Callers restore the
+    // ORIGINAL file's permissions onto the temp before committing, so the temp
+    // of a write-protected image is FILE_ATTRIBUTE_READONLY and CreateFileW
+    // fails ERROR_ACCESS_DENIED. An access or sharing refusal means only that
+    // the flush cannot be PROMISED: it reports success, like
+    // ERROR_INVALID_FUNCTION below and POSIX's EROFS/EBADF.
     (void)full;
     const HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
@@ -205,26 +194,20 @@ inline constexpr const char* kTempSiblingSuffix = ".pom2tmp";
 /// Resolve a symlinked TARGET to the file it names.
 ///
 /// A rename does not follow links: renaming over `~/.config/POM2/state.cfg`
-/// when that is a symlink into a dotfiles repo REPLACES the link with a
-/// regular file. The user's setup is quietly dismantled, their repo stops
-/// tracking the file, and nothing says so. Nobody symlinks a path in order
-/// to have it replaced — the link IS the instruction "write to the thing I
-/// point at" — so POM2 follows it rather than refusing (refusing would make
-/// a symlinked settings file or disk image unsaveable, which is worse).
+/// when that is a symlink into a dotfiles repo silently REPLACES the link with
+/// a regular file. The link means "write to the thing I point at", so POM2
+/// follows it; refusing would make a symlinked settings file or disk image
+/// unsaveable.
 ///
-/// `tempSiblingPath` resolves through here too, so the temp file sits next
-/// to the REAL file and the rename stays on one filesystem. It used to sit
-/// next to the LINK: a disk image symlinked onto a USB stick then failed
-/// every commit with `cross_device_link`, forever — eject and swap refused,
-/// the destructor flush failed at quit, and the session's writes were lost
-/// (bug hunt 2026-09-16). The rename has to write in the target's directory
-/// anyway, so putting the temp there asks for nothing more.
+/// `tempSiblingPath` resolves through here too, so the temp sits next to the
+/// REAL file and the rename stays on one filesystem: next to the LINK, an image
+/// symlinked onto a USB stick fails every commit with `cross_device_link`. The
+/// rename has to write in the target's directory anyway, so this asks for nothing more.
 inline std::filesystem::path resolveReplaceTarget(const std::filesystem::path& to)
 {
     // Link by link, to the last name even when nothing is there: a stick taken
-    // out leaves the link dangling, weakly_canonical stopped at the link, and
-    // the save replaced IT with a file and said it had worked — the disk came
-    // back with the stick, old. Now the write fails there and stays owed.
+    // out leaves the link dangling, and the write must fail there and stay owed.
+    // weakly_canonical stops at the link, so the save would replace IT.
     std::error_code ec;
     std::filesystem::path real = to;
     for (int hop = 0; hop < 40; ++hop) {
@@ -238,15 +221,11 @@ inline std::filesystem::path resolveReplaceTarget(const std::filesystem::path& t
 
 /// A sibling temporary path that is UNIQUE to this process and this call.
 ///
-/// Every write-back used to derive the temp name from the target alone —
-/// `<target>.tmp` / `<target>.pom2tmp`. That name is not ours, it is the
-/// name every POM2 on the machine picks: two instances sharing one $HOME (a
-/// second window, a kiosk session, a headless run) both open `state.cfg.tmp`
-/// with `trunc`, interleave their writes, and whichever renames last
-/// publishes a file made of both. Same shape for a disk image opened twice.
-/// The pid + counter make the name collide only with ourselves, which we
-/// control; `prepareTempPath` below still runs on it, because a NAME being
-/// unlikely is not the same as a path being safe.
+/// A name derived from the target alone is the one every POM2 on the machine
+/// picks: two instances sharing one $HOME, or one disk image, would interleave
+/// their writes in it and publish a file made of both. The pid + counter make
+/// it collide only with ourselves; `prepareTempPath` below still runs on it,
+/// because an unlikely NAME is not a safe path.
 inline std::filesystem::path tempSiblingPath(const std::filesystem::path& target)
 {
     static std::atomic<unsigned long long> counter{0};
@@ -261,8 +240,8 @@ inline std::filesystem::path tempSiblingPath(const std::filesystem::path& target
     // Appended to the path itself, never through its narrow string: on
     // Windows that conversion throws for a name outside the ANSI code page.
     std::filesystem::path temporary = real;
-    // A name near the file system's 255 bytes has no room for the suffix, and
-    // every save of it failed; the temporary's own name is ours to choose.
+    // A name near the file system's 255 bytes has no room for the suffix; the
+    // temporary's own name is ours to choose.
     if (real.filename().native().size() > 200) temporary.replace_filename("pom2-save");
     temporary += "." + std::to_string(pid) + "-" + std::to_string(counter.fetch_add(1) + 1) + kTempSiblingSuffix;
     return temporary;
@@ -270,19 +249,13 @@ inline std::filesystem::path tempSiblingPath(const std::filesystem::path& target
 
 /// Make a sibling temporary path safe to create-and-truncate.
 ///
-/// Every write-back path here writes a sibling temporary (`tempSiblingPath`: `<target>.<pid>-<n>.pom2tmp`) and then renames it over
-/// the target. The CALLER validates the target — refuses a path outside the
-/// working directory, refuses a symlink, checks the extension — but the temp
-/// path is derived afterwards and gets none of that scrutiny, while
-/// `ofstream(..., trunc)` follows symlinks like any other open.
-///
-/// So a file planted at that temporary's path beforehand redirects the write: the
-/// bytes land on whatever it points at, and the rename then moves the symlink
-/// away, leaving the destroyed target behind with nothing to show what
-/// happened. The temp name is ours by construction, so anything already
-/// sitting there is either our own debris from a crashed run or somebody
-/// else's doing — remove it either way, and refuse to proceed if it will not
-/// go, rather than writing through it.
+/// The CALLER validates the target (path outside the working directory,
+/// symlink, extension), but the temp path (`<target>.<pid>-<n>.pom2tmp`) is
+/// derived afterwards and gets none of that scrutiny, while
+/// `ofstream(..., trunc)` follows symlinks: a link planted there beforehand
+/// would redirect the write onto whatever it points at, and the rename would
+/// then hide the evidence. The name is ours by construction, so such a link is
+/// removed, and the write refused if it will not go.
 ///
 /// Returns false only when the path is still unusable afterwards; a missing
 /// temp (the normal case) is success.
@@ -291,19 +264,16 @@ inline bool prepareTempPath(const std::filesystem::path& tmp,
 {
     ec.clear();
     std::error_code probe;
-    // symlink_status, NOT status: status() follows the link and would report
-    // on the victim, which is exactly the thing being hidden here.
+    // symlink_status, NOT status: status() follows the link to the victim.
     const auto st = std::filesystem::symlink_status(tmp, probe);
     if (probe || st.type() == std::filesystem::file_type::not_found)
         return true;                       // nothing in the way
 
     if (st.type() == std::filesystem::file_type::regular) {
-        // Our own leftover always has link count 1. A regular file HARD-
-        // LINKED to the target shares the target's inode, so the caller's
-        // ofstream(trunc) through it would destroy the target BEFORE
-        // anything is committed — the same redirection the symlink branch
-        // below removes, and a violation of the "target untouched on every
-        // failure path" contract. remove() only unlinks THIS name.
+        // Our own leftover always has link count 1. A file HARD-LINKED to the
+        // target shares its inode, so the caller's ofstream(trunc) would
+        // destroy the target BEFORE anything is committed. remove() only
+        // unlinks THIS name.
         std::error_code lc;
         const auto links = std::filesystem::hard_link_count(tmp, lc);
         if (!lc && links > 1) {
@@ -314,12 +284,9 @@ inline bool prepareTempPath(const std::filesystem::path& tmp,
         return true;                       // a plain leftover; trunc is fine
     }
 
-    // ONLY a symlink is removed. It is the one entry that redirects the write
-    // somewhere else, and the temp name is ours by construction, so nothing
-    // legitimate is being destroyed. Everything else non-regular — a
-    // directory, a fifo, a device node — is refused rather than deleted:
-    // removing it would be a bigger act than this function is entitled to,
-    // and the open would fail on its own anyway.
+    // ONLY a symlink is removed: it is the one entry that redirects the write.
+    // Anything else non-regular (directory, fifo, device node) is refused, not
+    // deleted: removing it is a bigger act than this function is entitled to.
     if (st.type() != std::filesystem::file_type::symlink) {
         ec = std::make_error_code(std::errc::file_exists);
         return false;
@@ -333,23 +300,17 @@ inline bool prepareTempPath(const std::filesystem::path& tmp,
 
 /// Delete `*.pom2tmp` files older than `maxAgeHours` directly inside `dir`.
 ///
-/// A temp sibling normally lives for milliseconds — it is created, written,
-/// and renamed over its target. It survives only when the process is killed
-/// between the two, and then nothing ever removes it: the name carries the
-/// dead process's pid, so the next run picks a different one and walks past.
-/// The debris accumulates next to the user's disk images and in the config
-/// directory, and inside a folder served as a ProDOS volume it is not inert —
-/// `buildVolumeFromFolder` scans the directory, so a crashed write-back turns
-/// into a file on the guest's volume.
+/// A temp survives only when the process is killed before its rename, and its
+/// name carries the dead pid, so no later run reuses it. In a folder served as
+/// a ProDOS volume the debris is not inert: `buildVolumeFromFolder` scans the
+/// directory and would put it on the guest's volume.
 ///
-/// Age-gated rather than unconditional: another POM2 (a second window, a
-/// headless run) may be part-way through a write in the same directory this
-/// instant, and its temp file is not ours to remove. Hours of slack make that
-/// impossible while still clearing yesterday's crash.
+/// Age-gated because another POM2 may be part-way through a write in the same
+/// directory, and its temp is not ours to remove. A temp normally lives for
+/// milliseconds: hours of slack rule that out and still clear yesterday's crash.
 ///
-/// Best effort throughout — a directory that cannot be listed, or a file that
-/// will not go, is not an error worth reporting to anybody. Returns how many
-/// were removed.
+/// Best effort: a directory that cannot be listed, or a file that will not go,
+/// is not reported. Returns how many were removed.
 inline std::size_t sweepStaleTempSiblings(const std::filesystem::path& dir,
                                           int maxAgeHours = 24)
 {
@@ -359,18 +320,15 @@ inline std::size_t sweepStaleTempSiblings(const std::filesystem::path& dir,
     const auto cutoff = fs::file_time_type::clock::now() -
                         std::chrono::hours(maxAgeHours < 0 ? 0 : maxAgeHours);
     std::size_t removed = 0;
-    // Non-recursive on purpose: the debris is always a SIBLING of a file POM2
-    // writes, so it is in this directory or in none.
+    // Non-recursive on purpose: the debris is always a SIBLING of its target.
     fs::directory_iterator it(dir, ec), end;
     if (ec) return 0;
     for (; it != end; it.increment(ec)) {
         if (ec) break;
         const fs::path p = it->path();
         if (p.extension() != pom2::fsPath(kTempSiblingSuffix)) continue;
-        // symlink_status: a planted symlink named `*.pom2tmp` is not a
-        // regular file, and unlinking the LINK (never its target) is exactly
-        // what remove() does — but a directory or a device node with that
-        // name is left alone, like prepareTempPath leaves it.
+        // symlink_status: only a regular file goes; a symlink, directory or
+        // device node with that name is left alone.
         std::error_code stEc;
         const auto st = fs::symlink_status(p, stEc);
         if (stEc || st.type() != fs::file_type::regular) continue;
@@ -392,10 +350,9 @@ inline bool replaceFileAtomic(const std::filesystem::path& from,
     if (!syncFileContents(from, ec)) return false;
     const std::filesystem::path dest = resolveReplaceTarget(to);
 #ifdef _WIN32
-    // Keep this process's threads out of the same Windows rename at the
-    // same time (another POM2 process is not covered). The attribute read, temporary change, rename and possible
-    // restore form one operation. The data flush above can still run in
-    // parallel for different temporary files.
+    // The attribute read, temporary change, rename and possible restore form
+    // one operation among this process's threads (another POM2 process is not
+    // covered). The data flush above can still run in parallel.
     static std::mutex publishMutex;
     const std::lock_guard<std::mutex> publishLock(publishMutex);
     // A notched image (MediaNotch.h: the host read-only bit, which on
@@ -403,11 +360,12 @@ inline bool replaceFileAtomic(const std::filesystem::path& from,
     // MOVEFILE_REPLACE_EXISTING with ERROR_ACCESS_DENIED ([B] MS-FSA,
     // FileRenameInformation: STATUS_ACCESS_DENIED when the target's
     // FILE_ATTRIBUTE_READONLY is set; [B] Microsoft Learn, "Security
-    // Management Return Values" (win32/secmgmt), LSA policy functions, pairs that status with
-    // ERROR_ACCESS_DENIED; that MoveFileExW does too is inferred), so
-    // "a notch flipped while dirty still commits" (media_contract,
-    // media_notch, block512_notch_flush) failed on Windows only. POSIX rename() never looks at the
-    // target's mode. Clear the bit for the swap and put it back on failure.
+    // Management Return Values" (win32/secmgmt), LSA policy functions, pairs
+    // that status with ERROR_ACCESS_DENIED; that MoveFileExW does too is
+    // inferred). A notch flipped while dirty must still commit (tests
+    // media_contract, media_notch, block512_notch_flush), as POSIX rename()
+    // never looks at the target's mode: clear the bit for the swap, put it
+    // back on failure.
     // On success the new file carries whatever the temp carries: the media
     // writers (replaceMediaFileAtomic) and the ProDOS host-folder writer copy
     // the original's attributes onto the temp first, so their file stays as
@@ -439,8 +397,8 @@ inline bool replaceFileAtomic(const std::filesystem::path& from,
 #ifndef _WIN32
 /// moveFileToNewPath on a file system with no exclusive rename and no hard
 /// links (exFAT on macOS): O_EXCL claims the name, then the rename replaces our
-/// own empty claim. Without it the copies made when a save fails could not be
-/// written to a stick at all, and the guest's writes were lost.
+/// own empty claim. The rescue copies made when a save fails need it to reach
+/// such a stick at all.
 inline bool claimThenRename(const std::filesystem::path& from, const std::filesystem::path& to,
                             std::error_code& ec)
 {
@@ -506,8 +464,7 @@ inline bool moveFileToNewPath(const std::filesystem::path& from,
     // Emscripten's file systems (MEMFS and IDBFS in a browser, NODERAWFS
     // under 3.1.46) have no hard links, so link() below fails. A page is one
     // process on one thread: nothing can create `to` between this check and
-    // the rename. Found by the static libretro core, whose disk saves are
-    // published here (2026-11-25).
+    // the rename. The static libretro core publishes its disk saves here.
     {
         std::error_code probe;
         if (std::filesystem::exists(std::filesystem::symlink_status(to, probe))) {
@@ -573,12 +530,10 @@ inline bool replaceMediaFileAtomic(const std::filesystem::path& from,
 /// the drive, not past its cache: syncFileContents), then an atomic rename
 /// that publishes them.
 ///
-/// Exists so a caller that has already SERIALISED something into memory can
-/// commit it without a second format-aware writer. That split is the point:
-/// the AI control server builds a snapshot blob under `stateMutex` (RAM only,
-/// microseconds) and then lands it here with the lock released, instead of
-/// holding the emulator and the window still across the write and its two
-/// fsyncs.
+/// For a caller that has already SERIALISED into memory: the AI control server
+/// builds a snapshot blob under `stateMutex` (RAM only, microseconds) and lands
+/// it here with the lock released, never holding the emulator and the window
+/// across the write and its two fsyncs.
 ///
 /// Returns false with `ec` set; the target is untouched on every failure path.
 inline bool writeFileAtomic(const std::filesystem::path& path,
@@ -631,8 +586,7 @@ inline bool writeFileAtomic(const std::filesystem::path& path,
 ///
 /// Shared by the takes a quit saves with nobody left to pick a name — the
 /// `.mid` (`MidiOutputCoordinator::saveRecordingInto`) and the Mockingboard
-/// VGM/YM (`MainWindow::saveAudioTakesAtQuit`; until 2026-12-17 it tried one
-/// name once and dropped the capture when that failed).
+/// VGM/YM (`MainWindow::saveAudioTakesAtQuit`).
 inline bool writeNewFileUnderFreeName(const std::filesystem::path& dir,
                                       const std::string& stem, const std::string& ext,
                                       const void* bytes, std::size_t length,

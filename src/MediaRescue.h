@@ -6,20 +6,17 @@
 //
 // While the program runs, a save that fails keeps the guest's writes in
 // memory and retries (MediaAutosave.h, Block512Backing_WriteBack.cpp): the
-// disk stays dirty, the status says so, nothing is lost. That stops being
-// true the moment the medium is DESTROYED — the quit, the libretro core's
-// unload, an SDK `Core` going away, a headless run ending. Each owner tries
-// one last save there; when that save failed too (a full volume, a
-// read-only folder or file, a hard-disk image that is gone — refused by
-// policy, Block512Backing.cpp; a floppy's is written again whole since
-// 2026-12-17 —, on Windows a file another program holds without delete
-// sharing), the process used to exit with one log line, and the guest's
-// work went with it.
+// disk stays dirty, nothing is lost. That ends when the medium is DESTROYED:
+// the quit, the libretro core's unload, an SDK `Core` going away, a headless
+// run ending. Each owner tries one last save there, which can fail too: a full
+// volume, a read-only folder or file, a hard-disk image that is gone (refused
+// by policy, Block512Backing.cpp; a floppy's is written again whole), on
+// Windows a file another program holds without delete sharing.
 //
-// So the last owner of a medium calls the medium's `rescueUnsaved()` after
-// its final save. Nothing owed → nothing done (zero cost on a clean quit).
-// Owed → the guest's WHOLE disk is written, in the format a diverted save
-// already writes for that medium (MediaAutosave.h, "External change"), to:
+// So the LAST owner of a medium calls the medium's `rescueUnsaved()` after
+// its final save. Nothing owed → nothing done. Owed → the guest's WHOLE disk
+// is written, in the format a diverted save writes for that medium
+// (MediaAutosave.h, "External change"), to:
 //
 //   1. a sibling of the image, `<name>.guest-<timestamp><ext>` — the
 //      diversion's own naming —, or, when that folder cannot take it (it is
@@ -36,25 +33,24 @@
 // does not touch. If another rescue claims a name, try the next suffix in
 // the same folder. If neither folder works, log both reasons.
 //
-// The user is told twice: a log line at ERROR level naming the copy, and —
-// because a log line at quit is exactly what nobody reads — a line appended
-// to the host's notice file (`setMediaRescueNoticeFile`), which the desktop
-// reads at its next launch, shows once and deletes
-// (UnsavedMediaNotice_ImGui.cpp). It is a file under user data, not a
-// setting, so a kiosk session (settings read-only) records it too. Headless
-// and libretro have no next launch to show it at: the log (stderr, the
-// frontend's log callback) is their notice.
+// The user is told twice: a log line at ERROR level naming the copy, and,
+// because nobody reads a log line at quit, a line appended to the host's
+// notice file (`setMediaRescueNoticeFile`), which the desktop shows once at
+// its next launch and deletes (UnsavedMediaNotice_ImGui.cpp). A file under
+// user data, not a setting, so a kiosk session (settings read-only) records
+// it too. Headless and libretro have no next launch: the log (stderr, the
+// frontend's callback) is theirs.
 //
 // File I/O: called only where a medium is being destroyed — after the CPU
 // worker is joined, or by a host thread that owns the machine outright — or
 // about to die with the process, the worker stopped: the end of a Windows
-// session (`EmulationController::rescueUnsavedMedia`). The
-// running program never rescues (its saves keep retrying instead).
+// session (`EmulationController::rescueUnsavedMedia`). The running program
+// never rescues (its saves keep retrying instead).
 //
-// Header-only, like MediaAutosave.h: DiskImage.cpp, Disk35Image.cpp and
-// Block512Backing.cpp are linked by well over a hundred test targets, and
-// none of them should need a new source. Media layer: no ResourcePaths here,
-// the host hands the folders in.
+// Header-only, like MediaAutosave.h: well over a hundred test targets link
+// its users, and none should need a new source. Media layer: no ResourcePaths
+// here, the host hands the folders in.
+// Who rescues what, and in which format: docs/dev/storage-rescue.md § The rescue copy: when a medium's last save fails
 
 #ifndef POM2_MEDIA_RESCUE_H
 #define POM2_MEDIA_RESCUE_H
@@ -197,10 +193,10 @@ inline std::string mediaRescueFallbackDir()
 /// A save found `folder` — the one that held an image — on ANOTHER file system
 /// than the image (`mediaFolderOnItsVolume`, MediaAutosave.h: a volume that
 /// dropped from an empty mount point), or found it back. While it is off, a
-/// rescue skips that folder: a copy put there sat on the wrong disk, and hid
-/// under the volume once it was mounted again. Keyed by the folder's
-/// canonical spelling. A rescue asks for the image once more: back since the
-/// last save, it proves the folder good (`mediaImageIsThere`).
+/// rescue skips that folder: a copy put there would sit on the wrong disk and
+/// be hidden once the volume is mounted again. Keyed by the folder's canonical
+/// spelling. A rescue asks for the image once more: back since the last save,
+/// it proves the folder good (`mediaImageIsThere`).
 namespace detail {
 inline std::string rescueFolderKey(const std::filesystem::path& folder)
 {
@@ -314,18 +310,14 @@ inline bool readMediaRescueNotices(const std::filesystem::path& p,
 /// Read the notice file's entries and delete it: what the next launch shows,
 /// once. Empty when there is none.
 ///
-/// Taken by RENAME first: a second POM2 on the same user data that appends a
-/// line between a read and a remove lost it (the copy stayed on disk,
-/// unannounced); after the rename its append makes a new notice file. The
-/// name taken to is this call's own, `<notice>.taking-<pid>-<n>`, and every
-/// `<notice>.taking…` already there is read too and deleted with it: one left
-/// by a POM2 that died between its rename and its remove, or that could not
-/// read it — so a notice is never renamed over, never put back over a newer
-/// one, and never left where no launch looks (bug hunt 2026-12-22: a single
-/// `.taking` name was overwritten by the next take, and the user was never
-/// told where a `.guest-` copy went). A file that cannot be read whole stays
-/// as it is for the next launch. The worst a race between two launches can do
-/// is show an entry twice, never lose one.
+/// Taken by RENAME first: a second POM2 on the same user data may append a
+/// line between a read and a remove; after the rename its append makes a new
+/// notice file. The name is this call's own, `<notice>.taking-<pid>-<n>` (a
+/// shared name would be overwritten by the next take), and every
+/// `<notice>.taking…` already there is read and deleted too: one left by a
+/// POM2 that died before its remove, or that could not read it. A file that
+/// cannot be read whole stays for the next launch. The worst a race between
+/// two launches can do is show an entry twice, never lose one.
 inline std::vector<MediaRescueEntry> takeMediaRescueNotices(const std::string& file)
 {
     namespace fs = std::filesystem;

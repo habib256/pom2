@@ -24,18 +24,13 @@
 // target. The card applies the delta on the CPU thread, when it next drains
 // its host shadow (`MouseCardAppleWin::pollHostInput`, once per generation).
 //
-// THE JUMP (2026-09-08, A2FILECMD). The UI computed every delta against the
-// `iX/iY` of the snapshot it had just taken — which is the position BEFORE
-// the previous push has been drained whenever host events arrive faster
-// than the CPU thread consumes them (two pointer events inside one
-// 4096-cycle chunk is routine on a 120 Hz panel). Event 1 pushed
-// `T1 - iX0`; event 2, seeing the same stale `iX0`, pushed `T2 - iX0` on top
-// of it: the card then moved by `T1 + T2 - 2·iX0`, overshooting by
-// `T1 - iX0`, and the next event pulled it back. On screen: a cursor that
-// follows the host pointer and keeps jumping past it. The rule here closes
-// that window — a correction is pushed only once the previous one has been
-// consumed; until then the event is skipped (the target is absolute, the
-// next event catches up).
+// A correction is pushed only once the previous one has been consumed; until
+// then the event is skipped (the target is absolute, the next event catches
+// up). The trap: host events can arrive faster than the CPU thread drains them
+// (two pointer events inside one 4096-cycle chunk is routine on a 120 Hz
+// panel), and a second delta computed against the same stale `iX0` adds to the
+// first: the card overshoots by `T1 - iX0` and the cursor keeps jumping past
+// the host pointer (seen in A2FILECMD).
 
 #ifndef POM2_MOUSE_SYNC_H
 #define POM2_MOUSE_SYNC_H

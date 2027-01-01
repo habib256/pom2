@@ -17,16 +17,11 @@
 #include "OpenGLShader.h"
 #include "Logger.h"
 
-// We need GL 2.0+ entry points (glCreateShader, glCompileShader, …) that
-// aren't in the stock <GL/gl.h> 1.1 header on Linux/Windows. Strategy:
-//   * macOS  — <OpenGL/gl3.h> declares them directly.
-//   * Emscripten / WebGL2 — <GLES3/gl3.h> declares them directly.
-//   * Linux / Windows — pull in PFN typedefs from <GL/glext.h> and
-//                       resolve the symbols lazily via glfwGetProcAddress
-//                       (GLFW is already linked everywhere POM2 runs).
-//
-// Keeping this self-contained avoids dragging in GLEW / GLAD just for a
-// handful of shader entry points.
+// GL 2.0+ entry points are declared directly by <OpenGL/gl3.h> (macOS) and
+// <GLES3/gl3.h> (Emscripten / WebGL2), but not by the stock <GL/gl.h> 1.1
+// header: on Linux / Windows take the PFN typedefs from <GL/glext.h> and
+// resolve the symbols lazily via glfwGetProcAddress (GLFW is already linked
+// everywhere POM2 runs). No GLEW / GLAD for a handful of entry points.
 
 #include <cstddef>
 #include <cstdio>
@@ -222,24 +217,18 @@ unsigned int compileShaderProgram(const char* vertexBody,
 #else
     // ── Desktop GL: negotiate the dialect instead of demanding 1.50 ───────
     //
-    // `#version 150` used to be hardcoded here, and on any driver that caps
-    // below it the whole effect stack died with "GLSL 1.50 is not supported.
-    // Supported versions are: 1.10, 1.20, 1.30, 1.40 …". Mesa's V3D — the
-    // Raspberry Pi — caps *desktop* GL at 3.1, i.e. GLSL 1.40; llvmpipe on an
-    // old Mesa and several VM drivers land in the same place.
+    // Mesa's V3D (the Raspberry Pi) caps *desktop* GL at 3.1, i.e. GLSL 1.40;
+    // llvmpipe on an old Mesa and several VM drivers do too. Keep the 2D
+    // passes (NTSC demod, CRT glass / bandwidth / bloom) to GLSL 1.30
+    // constructs (`in`/`out`, `texture()`, `textureSize()`, `fwidth()`).
+    // The 3D voxel view needs 1.40 (`gl_InstanceID`): on a driver
+    // that stops at 1.30 its compile fails and the view stays off.
     //
-    // Nothing had to be rewritten for the 2D passes: the NTSC demod and the
-    // CRT glass / bandwidth / bloom bodies only use GLSL 1.30 constructs
-    // (`in`/`out`, `texture()`, `textureSize()`, `fwidth()`). The 3D voxel
-    // view needs 1.40 (`gl_InstanceID`): on a driver that stops at 1.30 its
-    // compile fails and the view stays off. They were merely *asking* for 1.50.
-    //
-    // So: read what the driver advertises, start there, and walk down. The
-    // cascade is a safety net rather than an affectation — a driver can
+    // Start at what the driver advertises and walk down: a driver can
     // advertise a version and still refuse it in *this* context, and only a
-    // real compile settles the question. Intermediate failures stay silent,
-    // and errorOut is CLEARED on success: otherwise the panel would report
-    // "shader unavailable" while the stack is up and running.
+    // real compile settles it. Intermediate failures stay silent, and errorOut
+    // is CLEARED on success, or the panel would report "shader unavailable"
+    // while the stack is running.
     static const struct { int id; const char* line; } kDialects[] = {
         { 150, "#version 150\n" },
         { 140, "#version 140\n" },

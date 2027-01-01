@@ -106,12 +106,11 @@ void LeChatMauveCard::armPowerOnLatch()
     // Video-7 64K RGB Interface Manual (1984) § 7.6.1 p. 37:
     // 560×192 B&W «is the default double HIRES video mode upon power-up»,
     // and § 1.1.2 p. 2: at power-up «the video modes 1 through 8 are always
-    // chosen» (§ 1.1.1: mode 8 = 560×192 B&W, mode 9 = 140 colour). So
-    // AppleWin's / MAME's colour power-up below is wrong for THIS card.
-    // [B] Féline manual: programs that
-    // never switch «seront toujours en couleur» — the Féline, and the //c
-    // adapter (a Féline without its RAM). The Eve and the RVB Graph: no
-    // source, COL140 [F] (the Eve's own table IX-1 shows colour at HR 000).
+    // chosen» (§ 1.1.1: mode 8 = 560×192 B&W, mode 9 = 140 colour).
+    // [B] Féline manual: programs that never switch «seront toujours en
+    // couleur» — the Féline, and the //c adapter (a Féline without its RAM).
+    // The Eve and the RVB Graph: no source, COL140 [F] (the Eve's own table
+    // IX-1 shows colour at HR 000).
     // [D] AppleWin @ 7fd7fd7c and MAME `device_reset` @ e1479b7a
     // (m_rgbmode = 3) power every card up in colour (the Video-7 included —
     // the manual above outranks them; do not align).
@@ -131,10 +130,9 @@ void LeChatMauveCard::setLatch(uint8_t value)
 
 void LeChatMauveCard::recordLatchEdge(uint64_t cycle, uint8_t before)
 {
-    // latchBefore() reads the two low bits only: an edge that leaves them as
-    // they were tells it nothing, and keeping those let a guest clocking AN3
-    // all frame long under an accelerator (the //c Plus's 4 MHz) overflow
-    // even 8192 entries.
+    // latchBefore() reads the two low bits only, so an edge that leaves them
+    // unchanged is dropped: a guest clocking AN3 all frame long under an
+    // accelerator (the //c Plus's 4 MHz) would overflow even 8192 entries.
     if (((before ^ fifo) & 0b11) == 0 && latchRingSize_ > 0) return;
     latchRing_[latchRingHead_] = { cycle, before, fifo };
     latchRingHead_ = (latchRingHead_ + 1) % kLatchRing;
@@ -152,11 +150,10 @@ void LeChatMauveCard::onReset()
     // clears 80COL and AN3 alike ([B] Sather, Understanding the Apple IIe
     // p. 7-3 note 1 and Table 7.1 p. 7-5, page images: AN3 "OFF" after
     // RESET'), so the ROM's `$C05F` (Memory.cpp, the reset throws it) is
-    // always a rising edge. Until 2026-12-22 an3Prev was left as it was, and
-    // a reset taken with AN3 high clocked nothing. The Video-7 manual's AN3
-    // "set ... upon a system-reset" (§ 6.4 p. 34) is the state after that
-    // $C05F. [D] AppleWin re-arms colour here (RGB_ResetState @ 7fd7fd7c) —
-    // a convenience the hardware does not have.
+    // always a rising edge. The Video-7 manual's AN3 "set ... upon a
+    // system-reset" (§ 6.4 p. 34) is the state after that $C05F.
+    // [D] AppleWin re-arms colour here (RGB_ResetState @ 7fd7fd7c) — a
+    // convenience the hardware does not have.
     eightyColLatched = false;
     an3Prev          = false;
 
@@ -184,9 +181,9 @@ void LeChatMauveCard::onReset()
 
 void LeChatMauveCard::onPowerCycle()
 {
-    // LOCKRES / K = 8 survived a cold boot through onReset: the Eve kept
-    // depositing CPREG into aux text behind the next program, the RVB Graph
-    // kept its colour registers and its lock.
+    // Cleared here because onReset honours LOCKRES / K = 8: through it alone
+    // the Eve would keep depositing CPREG into aux text behind the next
+    // program, and the RVB Graph keep its colour registers and its lock.
     eveSwitches_ = 0;
     cpreg_       = 0;
     rvb_         = {};
@@ -199,10 +196,9 @@ void LeChatMauveCard::onPowerCycle()
     // @ e1479b7a, m_dhires = false. So a bare $C05F right after power-on is
     // NOT a rising edge.
     armPowerOnLatch();
-    // The beam-replay ring holds cycle-stamped edges; a cold boot rewinds
-    // cycleCounter to 0, so surviving edges would sit "in the future" and
-    // replay a mode this timeline never entered. Start the history fresh —
-    // Memory resets its own video event log for the same reason.
+    // A cold boot rewinds cycleCounter to 0: surviving edges would sit "in
+    // the future" and replay a mode this timeline never entered. Memory
+    // resets its own video event log for the same reason.
     latchRingHead_ = 0;
     latchRingSize_ = 0;
     onReset();
@@ -372,11 +368,9 @@ void LeChatMauveCard::clockFifo(bool dataBit)
     const uint8_t before = fifo;
     fifo = static_cast<uint8_t>(((fifo << 1) | (dataBit ? 1u : 0u)) & 0b11);
     mode = static_cast<RenderMode>(fifo);
-    // A program clocking the FÉLINE mixed mode on a card that does not have
-    // it ([B] Manuel Arlequin p. 224: "impossible sur carte ève")
-    // gets the fallback — and one loud line saying why
-    // the picture looks wrong and what to switch to. Extasie and Arlequin
-    // are the canonical cases.
+    // The FÉLINE mixed mode on a card that does not have it ([B] Manuel
+    // Arlequin p. 224: "impossible sur carte ève") gets the fallback, and one
+    // log line saying what to switch to. Canonical cases: Extasie, Arlequin.
     if (mode == RenderMode::Mixed && !mixedWarned_ &&
         (variant_ == Variant::Eve || variant_ == Variant::RvbGraph)) {
         mixedWarned_ = true;
@@ -386,22 +380,20 @@ void LeChatMauveCard::clockFifo(bool dataBit)
             " does not have it (falls back to COL140). Extasie/Arlequin need"
             " the Féline — Slot Config → model.");
     }
-    // Timestamped history for the beam-raced replay, on the SAME clock the
-    // video-event log uses (Memory::videoAccessCycle): latchBefore() is compared
-    // against a VideoEvent's emuCycle, and an instruction-START stamp is a
-    // few cycles too early — a frame whose first event IS this $C05F then
-    // got the POST-clock latch as its seed and forEachBeamSegment clocked
-    // it a second time. Without a Memory there is no clock to stamp with —
-    // the ring stays empty and latchBefore() degrades to the current value.
+    // Stamped on the SAME clock as the video-event log
+    // (Memory::videoAccessCycle): latchBefore() is compared against a
+    // VideoEvent's emuCycle. An instruction-START stamp is a few cycles too
+    // early: a frame whose first event IS this $C05F would get the POST-clock
+    // latch as its seed and forEachBeamSegment would clock it twice.
+    // Without a Memory the ring stays empty (latchBefore: current value).
     if (mem_) recordLatchEdge(mem_->videoAccessCycle(), before);
 }
 
 LeChatMauveCard::RenderMode LeChatMauveCard::latchBefore(uint64_t cycle) const
 {
-    // Newest-first scan for the last edge STRICTLY before `cycle`; the ring
-    // is small and this is called once per rendered frame. An edge stores
-    // the fifo on BOTH sides, so a cycle older than every recorded edge
-    // still gets the right answer (the oldest edge's pre-clock value).
+    // Newest-first scan for the last edge STRICTLY before `cycle`, once per
+    // rendered frame. An edge stores the fifo on BOTH sides, so a cycle older
+    // than every recorded edge gets the oldest edge's pre-clock value.
     for (int k = 0; k < latchRingSize_; ++k) {
         const int idx = (latchRingHead_ - 1 - k + 2 * kLatchRing) % kLatchRing;
         if (latchRing_[idx].cycle < cycle)
@@ -460,15 +452,15 @@ LeChatMauveCard::DhgrMode LeChatMauveCard::dhgrModeFor(RenderMode latch) const
 
     case Variant::Eve: {
         // [B] Table IX-1 (Eve manual p. 118), AN3 off rows (all but CP280
-        // and black need 80COL on — these have Note 2 only — and 80COL on is the DHGR
-        // condition that brought us here). HR = (HR1, HR2, HR3).
+        // and black need 80COL on — these have Note 2 only — and 80COL on is
+        // the DHGR condition that brought us here). HR = (HR1, HR2, HR3).
         // [C] Purplesoft's own `& GR 6..10` switch tables (PURPLESOFT* rev B,
         // $E06F-$E0A0: AN3, ENHRCPREG, HR1, HR2, HR3 per mode) are the
         // authority where the scanned table is ambiguous:
         //   6 COL140  = 000    7 COL280A = 100    8 COL280B = 010
         //   9 CP280   = 111   10 BW560   = 011  (HR2+HR3 — the same pair
-        //   that is HRBW with AN3 on; [B] the scan prints the same, p. 118 —
-        //   the "HR3 alone" was our misread of it)
+        //   that is HRBW with AN3 on; [B] the scan prints the same, p. 118:
+        //   do not read it as "HR3 alone")
         // The patent latch, at HR 000: [A] second-hand, fenarinarsa (AppleWin
         // #764, «tested on EVE with the Apple RGB demo disk»): `C00C+C00C` =
         // DHGR black and white «(AppleColor, EVE, Feline)», `C00D+C00D` =
@@ -476,14 +468,13 @@ LeChatMauveCard::DhgrMode LeChatMauveCard::dhgrModeFor(RenderMode latch) const
         // Mauve card boots Apple II DeskTop in BW560 through the latch (#631);
         // and fenarinarsa's *Modes vidéo chelous*: the Arlequin routine
         // programs the latch «y compris sur la EVE». So BW560 at latch 00,
-        // COL140 otherwise ([B] mixed is "impossible sur carte
-        // ève", Manuel Arlequin p. 224, page image:
-        // mixed → 140; no 160). Until 2026-11-28 POM2 ignored
-        // the latch on the Eve, from [C] Purplesoft's `& GR 6` expecting
-        // colour. Both stand if the Eve follows the latch only while its own
-        // switches are out of the way [F]: the AppleColor demo ran with every
-        // Eve switch off (power-on), while Purplesoft turns ENHRCPREG on for
-        // every AN3-off mode ([C] `$E06F-$E0A0`) — and its `& GR` itself
+        // COL140 otherwise ([B] mixed is "impossible sur carte ève", Manuel
+        // Arlequin p. 224, page image: mixed → 140; no 160).
+        // Against it, [C] Purplesoft's `& GR 6` expects colour. Both stand if
+        // the Eve follows the latch only while its own switches are out of the
+        // way [F]: the AppleColor demo ran with every Eve switch off
+        // (power-on), while Purplesoft turns ENHRCPREG on for every AN3-off
+        // mode ([C] `$E06F-$E0A0`) — and its `& GR` itself
         // clocks the latch with 80COL off ([C] `STA $C000,Y` at `$E053`: each
         // `& GR 1` that follows a `& GR 6` is one edge), so `& GR 6` would be
         // black and white if the latch ruled there. So: ENHRCPREG off → the
@@ -639,9 +630,8 @@ LeChatMauveCard::TextMode LeChatMauveCard::textMode(bool eightyCol, bool an3On) 
 uint32_t LeChatMauveCard::renderStateKey() const
 {
     // The Video-7's DIP-switch text colour (bits 6-7) is a setting the panel
-    // moves live, with no video event: a static TEXT frame on a paused
-    // machine kept its old colour until something else repainted it (bug
-    // hunt 2026-11-28).
+    // moves live, with no video event: only this key repaints a static TEXT
+    // frame on a paused machine.
     const uint32_t v7Text = video7TextColour_ == 12 ? 1u
                           : video7TextColour_ == 9  ? 2u
                           : video7TextColour_ == 6  ? 3u : 0u;
@@ -657,10 +647,9 @@ uint32_t LeChatMauveCard::renderStateKey() const
 
 void LeChatMauveCard::appendSnapshotState(std::vector<uint8_t>& out) const
 {
-    // v3: the Eve's switch byte + CPREG replace v2's two toggles (which
-    // were the $C0B8/$C0BA pair under their old, wrong labels). Both are
-    // written by the guest through $C0Bx, so a rewind past a `STA $C0B9`
-    // has to put them back.
+    // v3: the Eve's switch byte + CPREG replace v2's two toggles (the
+    // $C0B8/$C0BA pair under wrong labels). Both are guest-written ($C0Bx),
+    // so a rewind past a `STA $C0B9` has to put them back.
     // v5: the RVB Graph's register file replaces v4's mode strobe.
     out.push_back('C'); out.push_back('M'); out.push_back(5);
     out.push_back(fifo);
@@ -685,9 +674,8 @@ void LeChatMauveCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     an3Prev          = data[5] != 0;
     eightyColLatched = data[6] != 0;
     // Every field a version does not carry goes back to its power-on value
-    // (the SlotPeripheral.h contract): a v1 blob kept the live Eve switches,
-    // CPREG and RVB Graph registers, and v2 the live CPREG and registers, so
-    // an old session came back painted with the current one's colours.
+    // (the SlotPeripheral.h contract), or an old session comes back painted
+    // with the current one's colours.
     eveSwitches_ = 0;
     cpreg_       = 0;
     rvb_         = RvbGraphState{};
@@ -700,8 +688,8 @@ void LeChatMauveCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     } else if (data[2] >= 3 && len >= 9) {
         eveSwitches_ = data[7];
         cpreg_       = data[8];
-        // v4's byte 9 was the old four-strobe model, which the manual
-        // disproved; a v4 blob restores the power-on register file.
+        // v4's byte 9 is a four-strobe model the manual disproves: a v4 blob
+        // restores the power-on register file.
         if (data[2] >= 5 && len >= 19) {
             rvb_.s          = static_cast<uint8_t>(data[9] & 0x03);
             rvb_.useRegs    = (data[9] & 0x04) != 0;
@@ -714,11 +702,9 @@ void LeChatMauveCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         }
     }
     if (!isEve()) eveSwitches_ = 0;
-    // Snapshot-load and rewind move cycleCounter backwards; edges recorded
-    // on the abandoned timeline are stamped in the FUTURE and would win
-    // every latchBefore() scan, replaying a mode the restored machine never
-    // entered (MachineSnapshot resets Memory's video event log for exactly
-    // this clock-jump reason — this ring is the card's parallel log).
+    // A load or rewind moves cycleCounter backwards: old edges are stamped in
+    // the FUTURE and would win every latchBefore() scan (MachineSnapshot
+    // resets Memory's video event log for the same reason).
     latchRingHead_ = 0;
     latchRingSize_ = 0;
     ++rvbGeneration_;

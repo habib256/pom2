@@ -1,7 +1,7 @@
 # Bug hunt — 2026-12-30, second round
 
-Corrected after the [third round](bug-hunt-2026-12-30-round3.md), which found two of
-these fixes wrong and some of these cells claiming more than their test holds.
+The [third round](bug-hunt-2026-12-30-round3.md) redid two of these fixes: the session saved
+inside a block write, and the telnet key.
 
 Ten read-only passes on `6eeb8d7f`, after the [first round](bug-hunt-2026-12-30.md).
 Nine took what that round had listed as not covered; the tenth attacked the
@@ -33,33 +33,17 @@ What changed is in the [CHANGELOG](../../CHANGELOG.md) entry of the day.
 | SoftCard II, FASTChip | Undriven registers answered with invented values | [B] / [F], in the code | `softcard2_card`, `fast_chip` |
 | 65C02 | A taken `BBRn`/`BBSn` dropped no read; page-crossing `abs,X` loads neither | [B] Sather IIe Table 4.3 | `m6502_undoc_access_timing` |
 
-## What the tenth pass corrected in the first round
-
-- The first round said every 65C02 change was pinned by a test. Most were not:
-  undone one by one, the pulls, JSR, interrupt entry, crossing branches and zero
-  page left the suite green. `m6502_undoc_access_timing` now holds each.
-- `woz_write_cells` did not hold a write cut into slices, a session saved in the
-  middle, nor the edge of the erased zone. It does now.
-
-The clock and rename points below were corrected with the [third round](bug-hunt-2026-12-30-round3.md).
-
 ## Left open
 
 - **A CP/M disk whose name gives the wrong sector order**, and whose first file
   begins with 128 zeros, still opens writable in that wrong order. Refusing it would
   also make some rightly named disks read-only. Owner's choice.
-- **Clock cards**: a time the guest sets at or across the host's daylight-saving
-  change is moved by an hour. The fix changes what a session stores
-  ([TODO](../../TODO.md)). Register 0 of the No-Slot Clock, hundredths of a second, is always 0.
-- **CFFA**: settings saved with the card's own S)AVE menu do not outlive POM2.
-- **Disk Commander**: a renamed file keeps the old name's upper and lower case;
-  parent folders keep their modification date.
 - **CS8900A**: a write of one lone byte to a register takes its other half from the
   last register seen. The data sheet does not say what the chip does.
 
 ## Unknown, and what would settle it
 
-- When an ImageWriter I or a DMP returns on a full line: print 80 characters, CR
+- When a DMP returns on a full line (the ImageWriter I: [C] its ROM, [sixth round](bug-hunt-2026-12-30-round6.md)): print 80 characters, CR
   LF and a second line on one, and look for a blank line.
 - Whether a 6551 interrupts when the interrupt is armed on a waiting byte (the data
   sheets describe a level): a scope on /IRQ.

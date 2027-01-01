@@ -3,10 +3,20 @@
 POM2 exposes one optional C++17 facade: `include/pom2/core.hpp`, implemented by
 `src/Pom2Core.cpp` and its siblings `Pom2Core_Machine.cpp`,
 `Pom2Core_Snapshot.cpp` and `Pom2Core_Display.cpp` (one `Core::Impl`,
-`Pom2CoreImpl.h`). It is a PIMPL wrapper over `Memory` + `M6502` + the small
-set of devices an embedding host needs (display, speaker, cassette, Disk II,
-3.5" SmartPort, hard disk, Mockingboard, Apple Mouse, the //c's built-in mouse),
-so a consumer never sees an internal definition.
+`Pom2CoreImpl.h`). It is a PIMPL wrapper, so a consumer never sees an internal
+definition.
+
+| Looking for | Section |
+|---|---|
+| `run`/`step`, ROM loading, paddles, keyboard, audio, Disk II | [Scheduling, input and frontend boundaries](#scheduling-input-and-frontend-boundaries) |
+| `setCpuState`, `setBusWatch`, `readRam`, `keyboardState` | [CPU registers](#cpu-registers), [Observing the bus](#observing-the-bus), [Inspecting RAM and the keyboard](#inspecting-ram-and-the-keyboard) |
+| Which machine, what the //c and //c+ build in | [Machines and the //c](#machines-and-the-c) |
+| 3.5" disks, hard disks | [3.5" SmartPort](#35-smartport), [Hard disk](#hard-disk) |
+| Sound cards, cassette, drive sounds, MIDI | [Mockingboard and cassette](#mockingboard-and-cassette) |
+| Display modes, monitors, Le Chat Mauve, TMS9918A | [Rendering](#rendering), [Display state and the RGB card](#display-state-and-the-rgb-card), [E-Z Color](#e-z-color-tms9918a) |
+| Mouse, RamWorks, accelerators, clock | [Mouse](#mouse), [RamWorks](#ramworks), [Accelerators and the clock](#accelerators-and-the-clock) |
+| Saved states | [In-memory snapshots](#in-memory-snapshots) |
+| Capabilities, ROM files per machine, dependencies, packaging | [Delivery](#delivery), [What ships](#what-ships), [Building a consumer](#building-a-consumer) |
 
 Its contract is pinned by the `pom2_core_api` test, which drives the facade
 through a boot, a display frame, audio pulls, a disk mount, a slot-5 boot off an
@@ -15,6 +25,8 @@ a full cassette record/save/clear cycle, and asserts the header stays
 self-contained. The hard disk half has its own test, `pom2_core_hdd`.
 
 ## Scheduling, input and frontend boundaries
+
+### Running the machine
 
 `Core` is single-threaded and has no wall-clock pacing or host device loop.
 The embedding host schedules `run(minCycles)` or `step()`; `run` returns the
@@ -32,6 +44,13 @@ a halted CPU still advances device time in two-cycle idle steps. Check
 `cpuState().halted` when deciding whether guest execution can make progress;
 reset clears that halt state.
 
+Soft reset preserves A/X/Y, but reloads PC from the reset vector, updates P
+and decrements SP. Hard reset clears A/X/Y while preserving RAM; cold boot
+also resets RAM to POM2's power-on pattern. Reset calls do not reopen media
+or reload firmware files.
+
+### ROMs and the bus
+
 `loadRom` and `loadCharacterRom` load the paths supplied by the host; they do
 not run the desktop profile-selection workflow or start execution. Choose the
 construction settings, load firmware, attach devices and then call `coldBoot`
@@ -48,6 +67,8 @@ and retains its alternate bank. Other accepted sizes from 2–64 KiB use
 best-effort placement at the top of memory; acceptance alone does not make
 an arbitrary dump compatible with the chosen machine. Character ROM data
 is loaded separately through `loadCharacterRom`.
+
+### Paddles and keyboard
 
 `setPaddle(0..3, value)` and `setPaddleButton(0..2, pressed)` expose the full
 game port. $C063 floats high, and pressing button 2 pulls it to 0.
@@ -74,16 +95,19 @@ guest keyboard polling: after clearing the strobe, the next `$C000` read
 promotes a queued character. `pasteText` does not run the CPU or wait for
 the text to be consumed.
 
-`renderFrame()` returns a borrowed CPU-rendered framebuffer without OpenGL;
-the next render, move-assignment or destruction invalidates the view. What that
-picture is, and is not, is [§ Rendering](#rendering). For audio, configure the sample rate before running cassette code. Pull either
-the speaker-only stream or the complete stereo mix for a given span of guest
-time, because both consume the same speaker timeline.
+### Frames and audio
 
-Framebuffer pixels are packed as `0xAABBGGRR` in `uint32_t` values; use the
-returned width and height. `pullSpeakerAudio` takes one float per frame;
-`pullAudio` takes two interleaved floats per frame, left then right. Their
-default rate is 44100 Hz. Allocate the caller-owned buffers accordingly.
+`renderFrame()` returns a borrowed CPU-rendered framebuffer without OpenGL;
+the next render, move-assignment or destruction invalidates the view. Pixels are
+packed as `0xAABBGGRR` in `uint32_t` values; use the returned width and height.
+What that picture is, and is not, is [§ Rendering](#rendering).
+
+For audio, configure the sample rate before running cassette code. Pull either
+the speaker-only stream or the complete stereo mix for a given span of guest
+time, because both consume the same speaker timeline. `pullSpeakerAudio` takes
+one float per frame; `pullAudio` takes two interleaved floats per frame, left
+then right. Their default rate is 44100 Hz. Allocate the caller-owned buffers
+accordingly.
 
 Both audio pulls fill and return the requested frame count, including silent
 samples; the return value is not an available-audio count. A null buffer,
@@ -97,6 +121,8 @@ cassette and every attached card audio source. `pullSpeakerAudio` bypasses
 that final mixer clamp and returns the filtered speaker signal with its
 source gain applied; it does not promise the same amplitude bound. Apply
 any host output limit required by the destination format.
+
+### Disk II and slots
 
 Disk II drive indices, SmartPort unit indices and hard disk unit indices are
 **0 and 1**, while expansion slot numbers are **1 through 7**. The facade
@@ -152,10 +178,7 @@ read-only file, a write-protected WOZ/2IMG, or a run under
 `POM2_MEDIA_WRITE_DEFAULT=protected`. `diskWriteProtected(drive)` reports the
 protection the guest sees, whatever its cause.
 
-Soft reset preserves A/X/Y, but reloads PC from the reset vector, updates P
-and decrements SP. Hard reset clears A/X/Y while preserving RAM; cold boot
-also resets RAM to POM2's power-on pattern. Reset calls do not reopen media
-or reload firmware files.
+### What the facade leaves to the application
 
 The desktop/browser `.pom2session` workflow, automatic machine reconstruction,
 bank-aware debugger and source panel are not methods on this public facade.
@@ -245,7 +268,6 @@ published — and a bus reset resets it.
   (`$C3FA`). A handler shared by both vectors therefore opens `$03FB` with
   `STA $45` and jumps to the common code, which restores A from `$45`
   before its `RTI` (pom2games' note, 2026-11-16).
-
 - `ezColorState()` reads R0-R7, the status (F, 5S, C, fifth-sprite number),
   the VRAM pointer, `/INT`, the mode and the drop counter **without touching
   the chip**: F stays set until the guest reads `$C0n1`.
@@ -326,8 +348,7 @@ this release's or an earlier one's, takes a state that carries POM2's own
 page of any release for its slot (the page is built for its slot, and a
 state does not record where its Disk II sat), and the state's page comes
 back with it
-(`DiskIICard::sessionIdentityAccepts`; the page changed in 1.3.3, and
-libretro-v1.3.2 states were refused).
+(`DiskIICard::sessionIdentityAccepts`; the page changed in 1.3.3).
 `AppleIIe` takes the unenhanced //e ROM (`roms/apple2e_unenh.rom`, with
 `apple2e_char_us_unenh.rom`), the machine a "65C02 required" check runs on.
 `AppleIIc` selects the 65C02 and //e memory, loads a 32 KiB system ROM as a
@@ -341,8 +362,7 @@ until the guest writes into `$C400-$C4FF`, then answering that page — over
 the mouse firmware, entry table included — until a power cycle (a Ctrl-Reset
 leaves it awake, as MAME's `reset_w` does). Like the real board it has ONE
 6522, seen at `$C400` and `$C480`, with both AYs on its port A: program one
-AY completely (open, write, close) before the other (DEV.md § Mockingboard
-4c). Pinned with the 32 KiB rev-0
+AY completely (open, write, close) before the other (docs/dev/audio-mockingboard-4c.md § Mockingboard 4c and 4c+ (one 6522)). Pinned with the 32 KiB rev-0
 and 16 KiB rev-255 ROMs. The //c's serial ports are not part of the facade, and
 its external SmartPort chain is reached only through `attachHardDisk`.
 
@@ -551,7 +571,7 @@ complete audio pull mixes all attached cards; `setMockingboardVolume` applies
 to every attached card, not only the last one. The public models are A/C,
 Sound II and `MegaAudio` — one of the two Mockingboards a2heaven's MEGA Audio
 emulates, whose FPGA 6522 interrupts a cycle late and reads IER, T2 and the
-ports differently (DEV.md § MEGA Audio; attach it in two slots for both); the
+ports differently (docs/dev/audio-megaaudio.md § MEGA Audio (a2heaven) and the card French Touch timed on; attach it in two slots for both); the
 desktop card catalogue is not the facade's attachment API.
 
 `saveCassette` passes its path directly to the cassette device: `.wav` selects
@@ -737,8 +757,8 @@ or more is refused, by the call and by a restore.
 
 Its commit and capabilities come from running the installed archive, so they
 describe those bytes. It refuses a tree with uncommitted changes unless given
-`--allow-dirty`, and the manifest then says `-dirty`. Releases no longer attach SDK tarballs (the `core-sdk` job left `release.yml`
-in `2e12dccf`, 2026-11-08): run `tools/package_core_sdk.sh` to produce one.
+`--allow-dirty`, and the manifest then says `-dirty`. Releases attach no SDK
+tarball: run `tools/package_core_sdk.sh` to produce one.
 
 `Core::sdkInfo()` gives a running host the same three facts. `commit` is re-read on
 every build, with `-dirty` for uncommitted changes and `unknown` outside a Git
@@ -839,13 +859,9 @@ compatibility is `SameMinorVersion`, as for the core. It runs in CI as the
 
 ## What ships
 
-The installable half **landed** with the core-boundaries work (`77a57c9`) and is
-in this tree:
-
 - **`pom2_core`**, a static archive built from `POM2_CORE_SOURCES`, with
   **`POM2::core`** as its in-tree alias. `EXPORT_NAME core` makes the *installed*
-  package spell it `POM2::core` as well — without that a consumer would have to
-  write `POM2::pom2_core` and the two spellings would diverge silently.
+  package spell it `POM2::core` as well, not `POM2::pom2_core`.
 - **`install(EXPORT pom2_coreTargets ... NAMESPACE POM2::)`** plus a
   `configure_package_config_file` / `write_basic_package_version_file` pair, so
   `find_package(pom2_core)` works against an install tree. Version compatibility
@@ -858,11 +874,10 @@ in this tree:
 - **`examples/pom2_core_consumer/`** is a standalone project (its own
   `CMakeLists.txt` + `main.cpp`) that `find_package`es the installed package and
   links `POM2::core`. It runs in CI as the **`pom2_core_sdk_consumer`** ctest,
-  which is what makes the export contract a tested claim rather than a written
-  one. It is deliberately excluded from `tools/coverage.sh`: it links a separate
-  project against the installed archive with plain flags, which cannot work
-  against an instrumented build, and it measures the export contract rather than
-  POM2's code.
+  which tests the export contract. It is deliberately excluded from
+  `tools/coverage.sh`: it links a separate project against the installed archive
+  with plain flags, which cannot work against an instrumented build, and it measures the
+  export contract rather than POM2's code.
 - `pom2_core_test` is the same source list built for the test binaries. When
   libslirp is found it carries `POM2_HAVE_SLIRP` alongside `pom2_core`, so the
   tests and the SDK compile the network backend that actually ships rather than
@@ -881,11 +896,10 @@ For the installed-consumer recipe, see [Building a consumer](#building-a-consume
 - **No package-manager recipe.** There is no vcpkg port, Conan recipe or system
   package for `pom2_core`; `vcpkg.json` in the root describes POM2's own
   dependencies, not a published POM2 package.
-- **No registry of external consumers and no compatibility matrix.** That is not
-  proof no external user exists, but it is not evidence for maintaining several
-  public binary interfaces either. Until one appears, the policy stays: one
-  facade, one archive, source compatibility, and the consumer example as the
-  only contract that must keep passing.
+- **No registry of external consumers and no compatibility matrix.** That does
+  not prove no external user exists. Until one appears, the policy stays: one facade, one archive, source
+  compatibility, and the consumer example as the only contract that must keep
+  passing.
 
 ## Building a consumer
 

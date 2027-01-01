@@ -79,8 +79,8 @@ bool driveTakes(DrivePictureKind drive, DiskSlotClass kind)
 const DrivePicture* emptyDriveFor(const std::vector<DrivePicture>& drives, DiskSlotClass kind)
 {
     // `busy` is not a reason to skip: an empty Disk II spins while the boot
-    // PROM waits for a disk, and that is the drive to offer (bug hunt
-    // 2026-11-25). An empty drive has nothing to protect.
+    // PROM waits for a disk, and that is the drive to offer. An empty drive
+    // has nothing to protect.
     for (const auto& d : drives)
         if (!d.loaded && driveTakes(d.kind, kind)) return &d;
     return nullptr;

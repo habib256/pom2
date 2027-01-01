@@ -16,8 +16,7 @@
 
 // Pom2Build.h — compile-time build-tier facts, in one place.
 //
-// Right now that is exactly one question: which OpenGL tier are we compiling
-// against? POM2 targets two, and they differ in only three places — the GL
+// POM2 targets two OpenGL tiers, which differ in only three places — the GL
 // headers, the shader `#version` prologue, and how context creation is asked
 // for:
 //
@@ -29,19 +28,13 @@
 // common ground of both tiers, so one set of sources covers them; there is no
 // renderer fork.
 //
-// WHY THIS HEADER EXISTS: the GL translation units used to ask
-// `#if defined(__EMSCRIPTEN__)` when what they meant was "do we speak GLES?".
-// Those are not the same question, and conflating them is what made the
-// Raspberry Pi unreachable: the Pi needs the GLES tier while being an ordinary
-// native Linux build, so every one of those guards took the desktop branch and
-// the result requested a GL 3.2 core context — which Mesa's V3D cannot give
-// (it caps *desktop* GL at 3.1), so context creation fails outright and the
-// emulator never opens a window.
-//
-// `POM2_GL_ES` says "we speak GLES", nothing more. `__EMSCRIPTEN__` keeps its
-// real meaning ("we are in a browser") and is still the right guard for the
-// things that genuinely are browser-specific — sockets, threads, the file
-// system — which is why those TUs are deliberately left alone.
+// `POM2_GL_ES` says "we speak GLES", nothing more: never guard GL code with
+// `__EMSCRIPTEN__`. The Raspberry Pi needs the GLES tier while being an
+// ordinary native Linux build; on the desktop branch it would request a GL 3.2
+// core context, which Mesa's V3D cannot give (it caps *desktop* GL at 3.1),
+// and no window would open. `__EMSCRIPTEN__` means "we are in a browser" and
+// stays the right guard for what is browser-specific (threads, the file
+// system).
 
 #ifndef POM2_BUILD_H
 #define POM2_BUILD_H
@@ -58,31 +51,21 @@
 
 /// 1 when the platform gives us host sockets, 0 when it does not.
 ///
-/// POM2's three networking translation units — AiControlServer (the HTTP
-/// control API), SuperSerialCard (the telnet bridge) and W5100Device (the
-/// Uthernet II's hardware TCP/IP stack mapped onto host sockets) — were written
-/// against POSIX sockets. Exactly one target has no usable host sockets at all:
-///
-///   * Emscripten: the browser exposes no BSD-socket API, and nothing can be
-///     abstracted over that absence.
-///
-/// WINDOWS IS NOT ON THAT LIST ANY MORE (2026-08-01). It has sockets, via
-/// Winsock2 — the same stack behind a different API (SOCKET vs int,
-/// closesocket, ioctlsocket, WSAStartup, WSAGetLastError). That difference now
-/// lives in ONE header, `SocketCompat.h`, and the three TUs above are written
-/// against it, so the Uthernet II, the telnet bridge and the AI control API
-/// work on Windows like anywhere else.
-///
-/// Under Emscripten the affected features still degrade the documented way: the
+/// Only Emscripten has none: the browser exposes no BSD-socket API. There the
 /// cards plug, reset and answer their registers but see no traffic, and the SSC
 /// opens no listener. Everything else — CPU, video, audio, disks, printer — is
 /// unaffected.
 ///
+/// Windows has sockets, via Winsock2 (SOCKET vs int, closesocket, ioctlsocket,
+/// WSAStartup, WSAGetLastError). That difference lives in ONE header,
+/// `SocketCompat.h`; AiControlServer (the HTTP control API), SuperSerialCard
+/// (the telnet bridge) and W5100Device (the Uthernet II's hardware TCP/IP stack
+/// mapped onto host sockets) are written against it.
+///
 /// Guard host-socket code with `#if POM2_HAS_SOCKETS`, not with
-/// `#ifndef __EMSCRIPTEN__`: the latter silently assumed "not a browser
-/// therefore POSIX", which is what broke the Windows build in the first place.
-/// And inside such a block, reach for `SocketCompat.h` rather than a bare
-/// POSIX call — see the four silent Winsock traps documented there.
+/// `#ifndef __EMSCRIPTEN__`, which assumes "not a browser therefore POSIX" and
+/// breaks Windows. Inside such a block, reach for `SocketCompat.h` rather than
+/// a bare POSIX call — see the four silent Winsock traps documented there.
 #if defined(__EMSCRIPTEN__)
 #  define POM2_HAS_SOCKETS 0
 #else

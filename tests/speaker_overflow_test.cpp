@@ -17,33 +17,28 @@
 // SpeakerDevice event-overflow parity regression test.
 //
 // The Apple II speaker is a 1-bit flip-flop: each recorded toggle is a PARITY
-// flip, not an absolute level. When the event queue overflowed, the trim
-// dropped a single (oldest) toggle, which inverts the reconstructed level of
-// every later sample — an audible click/polarity glitch rather than just lost
-// time. The trim now drops toggles in PAIRS so parity is preserved.
+// flip, not an absolute level. An overflowing event queue must trim toggles in
+// PAIRS: dropping a single one inverts the reconstructed level of every later
+// sample (an audible click, not just lost time).
 //
-// Observable difference: push an ODD number of toggles, far more than the
-// queue cap. With the single-drop bug the steady-state retained count equals
-// the (even) cap; with the pair-drop fix it settles one below the cap (odd).
-// We assert the queue actually trimmed (count < pushed) AND the retained
-// count is odd — which fails on the old single-drop behaviour.
+// Observable: push an ODD number of toggles, far more than the queue cap. A
+// single-drop trim retains the (even) cap; a pair-drop trim settles one below
+// it (odd).
 
-// Second regression, added with bug hunt #4 — the far-future queue front.
+// Second regression — the far-future queue front.
 //
 // `fillAudioBuffer` drains the queue under one lock and pushes its unconsumed
 // leftovers back under a SECOND lock, after the render. A `reset()` (cold
-// boot, profile switch, hard reset) landing between the two used to re-seed
-// the just-emptied queue with pre-reset stamps. After a reset the CPU cycle
-// counter restarts near 0, so those stamps sit in the FAR FUTURE — and the
-// consumer is strictly front-ordered, so a single one of them blocks every
-// live toggle behind it. The speaker went silent, not glitchy, and stayed
-// silent until the audio cursor walked all the way up to the stale stamp.
+// boot, profile switch, hard reset) landing between the two could re-seed the
+// just-emptied queue with pre-reset stamps. The CPU cycle counter restarts
+// near 0, so those sit in the FAR FUTURE, and the consumer is strictly
+// front-ordered: one of them blocks every live toggle behind it, and the
+// speaker is silent until the audio cursor reaches the stale stamp.
 //
 // Two guards, both pinned below: a generation counter bumped by `reset()`
 // (leftovers whose generation moved are dropped, mirroring
-// `MockingboardCard::ayQueueGen_`), and a self-healing purge of a front
-// stamped past `latestEventCycle` so an already-corrupted queue recovers
-// within one buffer instead of within a minute.
+// `MockingboardCard::ayQueueGen_`), and a purge of a front stamped past
+// `latestEventCycle`, so a corrupted queue recovers within one buffer.
 
 #include "SpeakerDevice.h"
 
@@ -89,8 +84,7 @@ int main()
     // The queue must have actually overflowed and trimmed (guards against a
     // future cap ≥ kPushed silently making the parity check vacuous).
     assert(count < kPushed && "queue should have trimmed on overflow");
-    // Pair-drop ⇒ parity preserved ⇒ retained count is odd for an odd push
-    // count. The old single-drop trim pinned the count at the even cap.
+    // Pair-drop ⇒ parity preserved ⇒ retained count is odd for an odd push.
     assert((count & 1u) == 1u && "overflow trim must drop toggles in pairs");
 
     std::printf("OK speaker_overflow (pair-drop preserves toggle parity, n=%zu)\n",
@@ -101,10 +95,9 @@ int main()
     // Reproduce the exact shape a reset()-vs-push-back race leaves behind,
     // using only the public API: a stamp from the abandoned future queued
     // AHEAD of the live stream, with `latestEventCycle` back down at the live
-    // stream's value. On the old code the front (50 M) is never `<= window
+    // stream's value. Without the purge the front (50 M) is never `<= window
     // end` and never `< cursor`, so nothing is ever collected and the render
-    // is exact silence for ~50 emulated seconds. With the purge it recovers
-    // on the first buffer.
+    // is exact silence for ~50 emulated seconds.
     {
         SpeakerDevice s2;
         s2.setSampleRate(48000);
@@ -134,10 +127,9 @@ int main()
 
         // Race the two halves for real. The invariant is one-sided and holds
         // for every interleaving: once the render thread has joined, a queue
-        // whose last operation was reset() must be EMPTY. On the old code the
-        // renderer's push-back could refill it after that reset (which is the
-        // whole defect); it is a race, so this direction is probabilistic on
-        // the old code and deterministic on the new one.
+        // whose last operation was reset() must be EMPTY. Without the
+        // generation check the renderer's push-back can refill it after that
+        // reset; being a race, the test would then fail only some of the time.
         std::atomic<bool> stop{false};
         std::thread audio([&] {
             std::vector<float> buf(256, 0.0f);

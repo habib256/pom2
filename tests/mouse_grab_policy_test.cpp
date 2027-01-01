@@ -16,31 +16,23 @@
 
 // Mouse Card pointer-capture policy — pins src/MouseGrab.h.
 //
-// The grab is the one host-input mode that can leave a user with no visible
-// cursor and no obvious way back, so what this pins is exactly the set of
-// rules that keep it escapable and honest:
+// The grab can leave a user with no visible cursor and no obvious way back; the
+// rules pinned here keep it escapable and honest:
 //
-//   • the release chord and the release button really do match (and match
-//     nothing else) — a typo here strands the pointer;
-//   • the capturing click is distinguishable from a normal click, because
-//     the caller must SWALLOW the former (the guest cursor is not under the
-//     host pointer, so forwarding it would click at an arbitrary spot);
-//   • a button RELEASE always reaches the card, from anywhere, so the guest
-//     can never be left holding a button down;
-//   • capture bypasses the hover gate on motion (that gate is the
-//     whole reason to capture: it is what makes the guest cursor unable to
-//     reach its own clamp edges) while a non-captured pointer keeps the
-//     pre-grab contract;
-//   • an open dropdown / popup / docked panel drawn OVER the screen owns
-//     its own clicks — `screenHovered` is a z-order aware hover, not a rect
-//     containment test (see testUiOverlayOwnsItsClicks);
-//   • absolute closed-loop sync is off while captured — under
+//   • the release chord and button match, and match nothing else: a typo here
+//     strands the pointer;
+//   • a left press never captures: it always reaches the card;
+//   • a button RELEASE always reaches the card, from anywhere, so the guest is
+//     never left holding a button down;
+//   • capture bypasses the hover gate on motion, which otherwise keeps the
+//     guest cursor from reaching its own clamp edges;
+//   • an open dropdown / popup / docked panel drawn OVER the screen owns its
+//     own clicks (testUiOverlayOwnsItsClicks);
+//   • absolute closed-loop sync is off while captured: under
 //     GLFW_CURSOR_DISABLED the reported position is virtual and maps to no
 //     point on screen.
 //
-// MouseGrab.h stays GLFW-free so this test links no windowing stack; the
-// mirrored GLFW token values are re-asserted here, and MainWindow.cpp
-// static_asserts them against the real <GLFW/glfw3.h>.
+// MouseGrab.h stays GLFW-free so this test links no windowing stack.
 
 #include "MouseGrab.h"
 
@@ -52,8 +44,7 @@ namespace mg = pom2::mousegrab;
 
 namespace {
 
-// A Context with a Mouse Card plugged and the cursor over the screen —
-// the state every "does this fire?" case starts from.
+// A Mouse Card plugged and the cursor over the screen: the base state.
 mg::Context hovering()
 {
     mg::Context c;
@@ -77,16 +68,14 @@ void testToggleChord()
     assert(!mg::isToggleChord(mg::kKeyG, mg::kModControl));
     assert(!mg::isToggleChord(mg::kKeyG, mg::kModAlt));
     assert(!mg::isToggleChord(mg::kKeyG, 0));
-    // Not some neighbouring key with the right modifiers.
     assert(!mg::isToggleChord(mg::kKeyG + 1, mg::kModControl | mg::kModAlt));
     assert(!mg::isToggleChord(mg::kKeyG - 1, mg::kModControl | mg::kModAlt));
 }
 
 void testToggleButton()
 {
-    // The middle button is the only button that carries the toggle. The
-    // LEFT button is the point of this test: it must never appear here, so
-    // no left click can capture the pointer.
+    // The LEFT button must never appear here, so no left click can capture the
+    // pointer.
     assert(mg::isToggleButton(mg::kButtonMiddle));
     assert(!mg::isToggleButton(mg::kButtonLeft));
     assert(!mg::isToggleButton(1));   // right
@@ -112,8 +101,7 @@ void testToggleGrab()
     mg::Context voxel = c; voxel.voxelView = true;
     assert(!mg::shouldToggleGrab(voxel));
 
-    // RELEASE is never refused, whatever the state. An escape hatch that
-    // any condition can block is not an escape hatch: each of these would
+    // RELEASE is never refused, whatever the state: each of these would
     // otherwise strand a captured pointer with the OS cursor hidden.
     mg::Context grabbed = c;            grabbed.grabbed = true;
     assert(mg::shouldToggleGrab(grabbed));
@@ -125,19 +113,11 @@ void testToggleGrab()
     assert(mg::shouldToggleGrab(grabbedOff));
 }
 
-// A left press must reach the CARD, never the capture. This is the
-// regression the removal of click-to-grab exists to pin: with the old
-// policy the first left press over the screen was swallowed to arm a grab,
-// so the guest never saw it.
+// A left press must reach the CARD, never be swallowed to arm a capture.
 void testLeftClickNeverCaptures()
 {
-    // The left button carries no toggle, in any state — the policy has no
-    // path at all from a left press to a capture.
     assert(!mg::isToggleButton(mg::kButtonLeft));
 
-    // Hovering, card plugged, not grabbed — the exact state the old policy
-    // captured in, where the press used to be swallowed. It reaches the
-    // card now.
     mg::Context c = hovering();
     assert(mg::shouldRouteButton(c, mg::kButtonLeft, /*press=*/true));
 }
@@ -152,8 +132,7 @@ void testMotionRouting()
     mg::Context outside = c; outside.screenHovered = false;
     assert(!mg::shouldRouteMotion(outside));
 
-    // Captured: the widget rect stops meaning anything — this is the whole
-    // point of the mode.
+    // Captured: the widget rect stops meaning anything.
     mg::Context grabbedOutside = outside; grabbedOutside.grabbed = true;
     assert(mg::shouldRouteMotion(grabbedOutside));
 
@@ -189,47 +168,28 @@ void testButtonRouting()
     assert(!mg::shouldRouteButton(noCard, mg::kButtonLeft, false));
 }
 
-// Regression: a dropdown menu, popup or docked panel drawn over the Apple II
-// screen must own every click aimed at it.
+// A dropdown menu, popup or docked panel drawn over the Apple II screen must
+// own every click aimed at it.
 //
-// The bug this pins was NOT in the policy below — it was in how MainWindow
-// filled the Context. `screenHovered` used to be computed as raw rect
-// containment ("is the cursor between screenRectMin and screenRectMax?"),
-// and a menu drawn on top of the screen is geometrically *inside* that rect.
-// So opening the Machine menu and picking an item that happened to overlap
-// the screen fired the menu item AND handed the press to the Mouse Card —
-// and, with click-to-grab on, captured the pointer behind the still-open
-// menu, hiding the cursor with no visible cause.
-//
-// The contract is therefore on the *field*: `screenHovered` means "ImGui
-// says the pointer is on the screen widget", which is false whenever
-// anything of the UI is on top. Everything below is what that buys, and it
-// is only reachable if the caller honours the field's documented meaning —
-// which is why `Context::screenHovered` is documented as a hover, why the
-// name no longer says "inside", and why MainWindow.cpp feeds it from
-// `ImGui::IsItemHovered()` next to the screen Image.
+// The contract is on the *field*: `screenHovered` means "ImGui says the pointer
+// is on the screen widget", false whenever any UI is on top. MainWindow.cpp
+// must feed it from `ImGui::IsItemHovered()` next to the screen Image, never
+// from rect containment: a menu drawn on top is geometrically *inside* the
+// rect, so picking an item would also hand the press to the Mouse Card.
 void testUiOverlayOwnsItsClicks()
 {
-    // The user opens a menu that overlaps the screen and clicks an item.
-    // Same cursor coordinates as `hovering()` — only the ownership differs.
+    // Same cursor coordinates as `hovering()`; only the ownership differs.
     mg::Context menuOverScreen = hovering();
     menuOverScreen.screenHovered = false;
 
-    // The press is ImGui's: it must not reach the card. (It cannot capture
-    // the pointer either, but that is now true of every left press
-    // everywhere — see testLeftClickNeverCaptures.)
     assert(!mg::shouldRouteButton(menuOverScreen, mg::kButtonLeft, true));
-    // Moving along the menu items is the UI's too — otherwise the guest
-    // cursor tracks the user's menu navigation.
+    // Nor does the guest cursor track the user's menu navigation.
     assert(!mg::shouldRouteMotion(menuOverScreen));
 
-    // The release still passes through, exactly as for any other off-widget
-    // release: a button pressed on the screen and released after a menu
-    // opened over it must not stick down in the guest.
+    // The release still passes through, as for any off-widget release.
     assert(mg::shouldRouteButton(menuOverScreen, mg::kButtonLeft, false));
 
-    // Already captured, the UI has no pointer at all (GLFW_CURSOR_DISABLED),
-    // so nothing can be drawn "over" anything as far as the guest cares —
+    // Already captured, the UI has no pointer at all (GLFW_CURSOR_DISABLED):
     // the grab keeps winning and the escape hatch stays the chord.
     mg::Context grabbed = menuOverScreen; grabbed.grabbed = true;
     assert(mg::shouldRouteButton(grabbed, mg::kButtonLeft, true));

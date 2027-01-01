@@ -14,11 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Via6522 — minimal 65C22 VIA model, used by every POM2 card that fronts
-// AY-3-8910/8913 PSGs (Mockingboard, Phasor, Echo+). Originally lived as
-// a private nested struct inside MockingboardCard; extracted 2026-05-27
-// so PhasorCard can share the same VIA model verbatim without
-// duplicating the timer / IFR / Port-A/B logic.
+// Via6522 — minimal 65C22 VIA model, shared by every POM2 card that fronts
+// AY-3-8910/8913 PSGs (Mockingboard, Phasor, Echo+).
 //
 // Scope: T1 (both modes, INCLUDING the ACR.7 PB7 square-wave output),
 // T2 (one-shot phase-2), IFR/IER, Port A/B output latches + DDR, port-A
@@ -47,13 +44,10 @@
 //     POM2 card drives port B from outside (the AY read strobe is on
 //     port A, which does have `setPortAInput`).
 //
-// Header-only: every method is `inline`, no `Via6522.cpp` to link.
-// Cards include this header, instantiate via `std::make_unique<Via6522>`,
-// and reach the public methods directly.
-//
-// Started as a port of MAME `machine/6522via.cpp` for the subset above; it diverges from MAME wherever hardware evidence disagrees (read-back bias, IFR edge, free-run period, one-shot reload, PB7: DEV.md § Mockingboard, the 6522 table). The
-// detailed per-method MAME line references live next to each switch
-// case below.
+// Header-only. Started as a port of MAME `machine/6522via.cpp` for the subset
+// above; it diverges from MAME wherever hardware evidence disagrees
+// (read-back bias, IFR edge, free-run period, one-shot reload, PB7: the 6522
+// table in docs/dev/audio-mockingboard.md § Mockingboard: 6522s, bus, interrupts, clocks).
 
 #ifndef POM2_VIA6522_H
 #define POM2_VIA6522_H
@@ -97,9 +91,9 @@ struct Via6522
 
     // ─── State ───────────────────────────────────────────────────────────
     uint8_t portAOut = 0x00;
-    /// External level driven onto port A's pins. Real 6522 port-A reads
-    /// return `(out & ddr) | (pin & ~ddr)`; POM2 had no pin model, so an
-    /// AY READ strobe had nowhere to land (see Ay3_8910::busOut).
+    /// External level driven onto port A's pins: a port-A read returns
+    /// `(out & ddr) | (pin & ~ddr)`. An AY READ strobe lands here (see
+    /// Ay3_8910::busOut).
     uint8_t portAIn  = 0xFF;
     uint8_t portBOut = 0x00;
     uint8_t ddrA = 0x00;
@@ -114,9 +108,8 @@ struct Via6522
     int32_t  t1Counter = 0xFFFF;
     /// IFR bits raised on the last advanced cycle, not yet on the pin
     /// (irqOut). Saved in the free bit 7 of the snapshot's IFR byte (the
-    /// layout is fixed): before 2026-12-09 a restore kept the LIVE object's
-    /// flag, and a restored IRQ came an instruction early or late depending
-    /// on the machine running before.
+    /// layout is fixed): keeping the LIVE object's flag across a restore
+    /// would move the restored IRQ by an instruction.
     uint8_t  ifrFresh_ = 0;
     bool     t1FireArmed = false;  // post-reset T1 doesn't fire until SW loads T1CH
     // Timer 2. One-shot on phase-2 (ACR.bit5 PB6 pulse-counting NOT
@@ -169,8 +162,7 @@ struct Via6522
     /// How THIS instance departs from a real 6522 — configuration, not
     /// state (never reset, never in a snapshot). Every field's default is
     /// the neutral value a WDC/Rockwell/Synertek part has, and each is
-    /// applied as arithmetic or a mask, never as a branch on the card: a card with
-    /// a real 6522 runs exactly the code it ran before the fields existed
+    /// applied as arithmetic or a mask, never as a branch on the card
     /// (PERFORMANCE.md §§ 8.2/8.5; `tools/check_bench_identity.sh`).
     /// The one non-neutral set is the MEGA Audio's FPGA 6522
     /// (`setMegaAudio`, where the evidence and its grades are).
@@ -284,19 +276,17 @@ struct Via6522
 
     // ─── Snapshot (rewind) ───────────────────────────────────────────────
     // Fixed 25-byte layout (24 before 2026-07-30) of the register/timer
-    // state. Lazily-synced
-    // counters are captured as-is (the next syncToCpuCycle re-advances them,
-    // exactly as it would have on the live machine).
-    // NOT carried: `t1Pb7` and `latchA`. No POM2 card wires PB7 or a
-    // latched port A to anything, but a GUEST can read both: ORB bit 7 with
-    // ACR.7 set, ORA with ACR.0 set. They are NOT re-derived after a restore
-    // — continuous T1 TOGGLES PB7 on every underflow, so a wrong phase stays
-    // wrong until a T1CH write or a one-shot underflow (bug hunt 2026-11-17;
-    // this comment used to say otherwise). Kept out because the session
-    // format replays MBS3 / PHS3 canonically: widening this layout refuses
-    // every saved session with a Mockingboard or a Phasor. Echo+ TMS, whose
-    // blob is its own, saves both. `loadSnapshot` leaves whatever the live
-    // object held; `reset()` puts them back to 1 / $FF.
+    // state. Lazily-synced counters are captured as-is (the next
+    // syncToCpuCycle re-advances them).
+    // NOT carried: `t1Pb7` and `latchA`. No POM2 card wires PB7 or a latched
+    // port A to anything, but a GUEST can read both (ORB bit 7 with ACR.7
+    // set, ORA with ACR.0 set). `loadSnapshot` leaves what the live object
+    // held (`reset()` sets 1 / $FF) and nothing re-derives them: continuous
+    // T1 TOGGLES PB7 on every underflow, so a wrong phase stays wrong until
+    // a T1CH write or a one-shot underflow. Kept out
+    // because the session format replays MBS3 / PHS3 canonically: widening
+    // this layout refuses every saved session with a Mockingboard or a
+    // Phasor. Echo+ TMS, whose blob is its own, saves both.
     /// v1 layout (pre-2026-07-30): everything except `portAIn`.
     static constexpr std::size_t kSnapshotBytesV1 = 24;
     /// Current layout — v1 plus the port-A input pin latch.
@@ -314,19 +304,18 @@ struct Via6522
         byteio::putU8(o, static_cast<uint8_t>((static_cast<unsigned>(t2Phase) << 1) | t2Active));
         // IFR bit 7 is computed on read, so the stored byte's bit 7 is free:
         // it carries "a flag of the last cycle is not on the pin yet"
-        // (ifrFresh_). Re-derived from the counters alone, a restore held
-        // the line one cycle where the running machine had not, and a
-        // netplay / run-ahead replay diverged (bug hunt 2026-12-10).
+        // (ifrFresh_). The counters alone cannot tell, and a netplay /
+        // run-ahead replay diverges on one cycle.
         byteio::putU8(o, static_cast<uint8_t>((ifr & 0x7F) | (ifrFresh_ ? 0x80 : 0)));
         byteio::putU8(o, ier);
         byteio::putU8(o, portAIn);
     }
     /// The T1 and T2 counters of a saved section (at `d`, either layout) are
     /// ones a running 6522 can hold: at most the 16-bit latch plus two
-    /// cycles, T1 down to -`t1Extra` (the MEGA Audio sits on -1). The
-    /// session reader checks the same (safeMockingboardState); the card
-    /// loaders did not, and an SDK / libretro state with a counter of
-    /// 0x80000000 made the next timer read overflow (bug hunt 2026-12-09).
+    /// cycles, T1 down to -`t1Extra` (the MEGA Audio sits on -1). Every
+    /// loader must check it, as the session reader does
+    /// (safeMockingboardState): an SDK / libretro state with a counter of
+    /// 0x80000000 would make the next timer read overflow.
     static bool snapshotCountersInRange(const uint8_t* d, int t1Extra)
     {
         const auto i32 = [d](std::size_t at) {
@@ -388,10 +377,8 @@ struct Via6522
     }
     inline uint8_t readPortA() const
     {
-        // Input pins come from `portAIn` (default 0xFF = pulled high, the
-        // old hard-coded behaviour). Cards that drive port A externally —
-        // the Mockingboard/Phasor AY READ strobe — latch the chip's bus
-        // value there.
+        // `portAIn` defaults to 0xFF = pulled high; the Mockingboard/Phasor
+        // AY READ strobe latches the chip's bus value there.
         return (portAOut & ddrA) | (portAIn & ~ddrA);
     }
     /// Latch an external level onto port A's input pins.
@@ -399,9 +386,8 @@ struct Via6522
 
     /// What a guest read of a counter byte would return, with no side
     /// effect — `written + 1 - elapsed`, the line `read()` implements and
-    /// `via_t1_rearm_chain` pins. The diagnostic panels re-implemented this
-    /// as the RAW counter and were one too high on all four bytes, which is
-    /// the one number somebody debugging a raster problem would trust.
+    /// `via_t1_rearm_chain` pins. Diagnostic panels must use this, never the
+    /// RAW counter, which is one too high on all four bytes.
     inline uint8_t counterReadback(bool t2, bool high) const
     {
         const int32_t rb = (t2 ? t2Counter : t1Counter) - 1;
@@ -454,7 +440,7 @@ struct Via6522
         // Bit 7 is the OR of the enabled flags, the node that drives /IRQ:
         // it rises WITH the flag. Only the pin is held a cycle (irqOut(),
         // `ifrFresh_`), for the 6502's sampling — a register read at N + 2
-        // sees $C0 (bug hunt 2026-10-31; built on irqOut() it read $40).
+        // sees $C0 (built on irqOut() it would read $40).
         return static_cast<uint8_t>(
             (ifr & 0x7F) | ((ifr & ier & 0x7F) ? IFR_ANY : 0));
     }
@@ -499,48 +485,34 @@ struct Via6522
         case VIA_ORA:    return static_cast<uint8_t>(latchedPortA() & quirks.portReadMask);
         case VIA_DDRB:   return ddrB;
         case VIA_DDRA:   return ddrA;
-        // Counter read-back: while a timer is ARMED the live counter
-        // carries the +2 IRQ pre-bias (see T1CH/T2CH write cases), which
-        // must NOT be visible to the guest — MAME's get_counter1_value()
-        // returns `remaining - IFR_DELAY` while active (6522via.cpp:113-127
-        // @ mame0289), i.e. our `counter - 2`. After underflow (one-shot
-        // disarmed) MAME switches to the free-running 0xFFFF-elapsed
-        // epoch; POM2 instead reloads the counter from the latch on every
-        // underflow, one-shot or not, and raises IFR at counter == 0 (shown $FFFF; see advance()). A bare read of the biased counter
-        // returned N+2 right after a T1CH write — absolute-value
-        // detectors (write $12xx, read back expecting $12) saw $13.
-        // T1 counter read-back bias is -1, NOT MAME's -IFR_DELAY (-2 on
-        // our +2-biased counter): the visible line is `written + 1 -
-        // elapsed` — the 6522 loads the counter on the phi2 AFTER the
-        // T1C-H write, so a read e cycles later shows N-(e-1).
-        // [A] French Touch's TRIBU, a chain tuned on the iron — code whose
-        // cycle timings were tuned on a real machine is grade A (ruling of
-        // 2026-11-08, CLAUDE.md); [C] is a ROM disassembly, which this is
-        // not (DIX
+        // Counter read-back bias is -1: the live counter carries the +2 IRQ
+        // pre-bias of the T1CH/T2CH writes, and the guest sees `written + 1 -
+        // elapsed` — the 6522 loads the counter on the phi2 AFTER the T1C-H
+        // write, so a read e cycles later shows N-(e-1). The same -1 applies
+        // disarmed, so the line is continuous through the underflow. The raw
+        // biased counter would fail absolute-value detectors (write $12xx,
+        // read back expecting $12: $13).
+        // NOT MAME's -2 ([D] get_counter1_value(), `remaining - IFR_DELAY`
+        // while active, 6522via.cpp:113-127 @ mame0289; after a one-shot MAME
+        // free-runs from 0xFFFF, POM2 reloads from the latch, see advance()).
+        // [A] French Touch's TRIBU, a chain tuned on a real machine, hence
+        // grade A and not [C] (owner's ruling, 2026-11-08) (DIX
         // anthology, GPLv3; github.com/Fr3nchT0uch/DIX TRIBU/Sources/main.a)
         // phase-locks five chained T1 IRQs per PAL frame by reading the
         // free-running counter mid-handler (`ADC $C404 … STA $C405`,
         // 21 cycles read→write) and re-arming with `TIMERn + readback`,
         // every TIMERn carrying "DELAY = 24 ; value FOR APPLEWIN / REAL
-        // APPLE II". Per-link period = TIMERn + 21 + 1 + bias-line: the
-        // -1 bias holds the chain at exactly 20280 cycles/frame (drift
-        // 0, as released on hardware); with MAME's -2 every link lost
-        // one cycle — POM2 running the real disk drifted -5 cycles/frame,
-        // every raster edge crawling left one character cell every ~3
-        // frames. The continuous auto-reload period stays latch+2
-        // (`via_t1_continuous_period`, MAD EFFECT); the same -1 applies
-        // disarmed (one-shot fired, counter free-running) so the line
-        // is continuous through the underflow. Pinned by
-        // `via_t1_rearm_chain`.
+        // APPLE II". Per-link period = TIMERn + 21 + 1 + bias-line: -1 holds
+        // the chain at exactly 20280 cycles/frame; -2 drifts -5 cycles/frame
+        // and every raster edge crawls left. Pinned by `via_t1_rearm_chain`.
         // [A] Grouik (French Touch), e-mail of 2026-11-29: their code is
-        // timed on REAL Mockingboards (8910/8913), so this chain is real-
-        // 6522 timing; it agrees with [B] WDC § 2.6 and [A] mb-audit. (His
-        // first card, a MegaAudio, interrupts one cycle late — AppleWin
-        // #796, fixed in his code in June 2020; POM2 models that card apart,
-        // `setMegaAudio`.) Cite the build: the re-arm reads
+        // timed on REAL Mockingboards (8910/8913); it agrees with [B] WDC
+        // § 2.6 and [A] mb-audit. (His first card, a MegaAudio, interrupts
+        // one cycle late — AppleWin #796, fixed in his code in June 2020;
+        // modelled apart, `setMegaAudio`.) Cite the build: the re-arm reads
         // are commented out in the DIX repository's TRIBU (main.a
         // @ b7a6f233, `;ADC $CF08`); the chain transcribed in the test is
-        // the standalone 2020 disk's. DEV.md § Mockingboard ▸ Which card
+        // the standalone 2020 disk's. docs/dev/audio-mockingboard.md § Mockingboard: 6522s, bus, interrupts, clocks ▸ Which card
         // French Touch timed on.
         case VIA_T1CL: {
             const int32_t rb = t1Counter - 1;
@@ -553,20 +525,13 @@ struct Via6522
         case VIA_T1LL:   return static_cast<uint8_t>(t1Latch & 0xFF);
         case VIA_T1LH:   return static_cast<uint8_t>((t1Latch >> 8) & 0xFF);
         case VIA_T2CL: {
-            // Read-back bias -1, NOT MAME's -2: the same hardware rule the
-            // T1 cases above carry (commit c58528a) — the visible counter
-            // line is `written + 1 - elapsed`, because the counter loads on
-            // the phi2 AFTER the CxH write. T2 is the identical load/
-            // decrement silicon ([B] Synertek SY6522, 1983 Data Book p. 3-92,
-            // Fig. 18, page image: "T1 COUNT" and "T2 COUNT" on one time axis,
-            // both N in the first cycle after the write; [B] W65C22 § 2.9,
-            // p. 19: T2 one-shot "is similar to T1"), so MAME's extra cycle is
-            // the same one-low divergence that made DIX rasters crawl on
-            // T1; a beam-racer re-arming from a T2 read-back would drift
-            // the same way. Unconditional, like T1, so the line stays
-            // continuous through the underflow (armed counter carries the
-            // +2 pre-bias; after the one-shot fires, the +0x10000 free-run
-            // continues the same line). Pinned by `via_t2_timing`.
+            // Read-back bias -1, NOT MAME's -2, as for T1 above: T2 is the
+            // identical load/decrement silicon ([B] Synertek SY6522, 1983
+            // Data Book p. 3-92, Fig. 18, page image: "T1 COUNT" and "T2
+            // COUNT" on one time axis, both N in the first cycle after the
+            // write; [B] W65C22 § 2.9, p. 19: T2 one-shot "is similar to
+            // T1"). Unconditional: after the one-shot fires, the +0x10000
+            // free-run continues the same line. Pinned by `via_t2_timing`.
             const int32_t rb = t2Counter - 1;
             return static_cast<uint8_t>((rb & 0xFF) | quirks.t2ReadLoOr);
         }
@@ -608,10 +573,8 @@ struct Via6522
             // [D] MAME 6522via.cpp:847-853 @ a2b6ba2d dispatches EVERY ORB
             //     store with outputs enabled and its ayboard re-runs
             //     via_psg_ctrl on each — an artefact of the port callback,
-            //     not a bus event. POM2 adopted it on 2026-10-03 and
-            //     reverted on 2026-11-01 (audit parite-queue-audio):
-            //     AMONT FAUX, do not re-align. Pinned by
-            //     mockingboard_bus_edges.
+            //     not a bus event (audit parite-queue-audio): AMONT FAUX,
+            //     do not re-align. Pinned by mockingboard_bus_edges.
             const uint8_t prev = readPortB();
             portBOut = v;
             if (readPortB() != prev) events |= 0x01;
@@ -626,15 +589,12 @@ struct Via6522
             if ((prev & ddrA) != (v & ddrA)) events |= 0x02;
             break;
         }
-        // A DDR write moves PINS, not just the latch — the event has to be
-        // reported on the composed pin value (`readPortB`/`readPortA`), which
-        // is also what the consumer is handed. Comparing `latch & ddr` missed
-        // every bit whose latch is 0: the pin goes from pulled-up 1 to driven
-        // 0, a real edge, with both sides of the comparison reading 0. On the
-        // Mockingboard and the Phasor that pin can be PB2, the AY's /RESET —
-        // so a driver that drives only BC1+BDIR (DDRB = $03, /RESET left to
-        // the board's pull-up) and later takes PB2 over as an output asserted
-        // a reset the AY never saw, and kept the previous program's registers.
+        // A DDR write moves PINS: report the event on the composed pin value
+        // (`readPortB`/`readPortA`), never on `latch & ddr`, which misses a
+        // pin going from pulled-up 1 to driven 0. That pin can be PB2, the
+        // AY's /RESET: a driver that drives only BC1+BDIR (DDRB = $03, /RESET
+        // left to the board's pull-up) and later takes PB2 over as an output
+        // asserts a reset; missed, the AY keeps the previous program's registers.
         case VIA_DDRB: {
             const uint8_t prev = readPortB();
             ddrB = v;
@@ -652,8 +612,6 @@ struct Via6522
             t1Latch = (t1Latch & 0xFF00) | v;
             break;
         case VIA_T1CH:
-            // Latch high, transfer latches into counter, start timer,
-            // clear IFR.T1.
             t1Latch = (t1Latch & 0x00FF) | (static_cast<uint16_t>(v) << 8);
             // MAME schedules the FIRST T1 shot at `TIMER1_VALUE + IFR_DELAY`
             // (`6522via.cpp:927-943`, adjust at :941; IFR_DELAY = 3 at :102 @ mame0289)
@@ -662,13 +620,9 @@ struct Via6522
             // the cycle the counter reaches 0 (it shows $FFFF), so the +2
             // pre-bias puts the flag at N+2 (mb-audit T6522_F) and, held one
             // cycle off the pin by `ifrFresh_`, /IRQ at N+3 — MAME's
-            // first shot. The RECURRING period below is
-            // a different number — latch+2, not latch+3 — because IFR_DELAY
-            // is a one-off underflow→IFR latency and does not repeat; see
-            // the free-run comment in `advance()`. Same pre-bias protocol as
-            // the T2CH case — see the DIX beam-racing rationale there.
-            // Counter readback DELTAS are unaffected (pinned by
-            // mockingboard_4am_detect).
+            // first shot. The RECURRING period is latch+2, not latch+3:
+            // IFR_DELAY is a one-off latency (see `advance()`). Counter
+            // readback DELTAS are unaffected (mockingboard_4am_detect).
             t1Counter = t1EffectiveLatch() + 2;
             t1FireArmed = true;
             ifr &= ~IFR_T1;
@@ -706,10 +660,9 @@ struct Via6522
             // (`:958 @ mame0289`), with IFR_DELAY = 3 (latch-copy + IRQ-latch settle —
             // same constant T1 uses above). As for T1, `advance()` raises
             // IFR.T2 when the counter reaches 0: the +2 pre-bias puts the flag
-            // at N+2 (mb-audit T6522_11) and /IRQ, held a cycle, at N+3. This
-            // is what lets a Timer-2-synced beam-racer
-            // (French Touch DIX: `T2 = 7512 - latency`) land its effect on the
-            // intended scanline instead of two bytes early.
+            // at N+2 (mb-audit T6522_11) and /IRQ, held a cycle, at N+3. A
+            // Timer-2-synced beam-racer (French Touch DIX: `T2 = 7512 -
+            // latency`) lands two bytes early without it.
             // In PB6 pulse-counting mode (ACR.5) the counter does not run on
             // phi2 at all, so the load is visible at once: a read gives N, not
             // N+1 (die analysis; VICE; [D] MAME 6522via.cpp:174 @ b4d7ff30e2
@@ -725,10 +678,9 @@ struct Via6522
         case VIA_ACR: {
             // An ACR write arms nothing: T1 is armed ONLY by a T1CH write
             // (6522 die analysis — the "RS" flip-flop is set by that write
-            // alone; VICE viacore; [D] MAME @ b4d7ff30e2 (since 33d8aca83c)
-            // dropped the ACR re-arm POM2
-            // had copied from it, and mb-audit T6522_1 on real Mockingboards
-            // agrees). A one-shot that already fired stays quiet in
+            // alone; VICE viacore; [D] MAME @ b4d7ff30e2, no ACR re-arm since
+            // 33d8aca83c; mb-audit T6522_1 on real Mockingboards agrees). A
+            // one-shot that already fired stays quiet in
             // continuous mode until the next T1CH write.
             const uint8_t old = acr;
             // PA latching: enabling it while IFR.CA1 is already set freezes
@@ -858,8 +810,8 @@ struct Via6522
         // reloads on the NEXT one, so the period is latch + 2 and the first
         // shot after a T1CH write lands N + 2 cycles after it. mb-audit
         // T6522_F reads IFR on the 5th cycle of `LDA (zp),Y` exactly there
-        // (real WDC/Rockwell 65C22s, AppleWin); POM2 used to raise IFR with
-        // the reload, one cycle late — MAME's `TIMER1_VALUE + IFR_DELAY`.
+        // (real WDC/Rockwell 65C22s, AppleWin); MAME's `TIMER1_VALUE +
+        // IFR_DELAY`, IFR with the reload, is one cycle late.
         //
         // Done arithmetically on the un-reloaded line `lin`: the counter
         // passes through 0 at lin = 0, -P, -2P …, and every pass is an
@@ -868,8 +820,7 @@ struct Via6522
         {
             // `extra` is `quirks.t1ExtraCycles` (0 on a 6522): the line is
             // counted shifted by it, so IFR rises and the counter reloads
-            // that many cycles past $FFFF. At 0 every expression below is
-            // the one a real 6522 has always run.
+            // that many cycles past $FFFF.
             const int64_t extra  = quirks.t1ExtraCycles;
             const int64_t period = static_cast<int64_t>(t1EffectiveLatch()) + 2 + extra;
             const int64_t before = t1Counter + extra;
@@ -891,8 +842,7 @@ struct Via6522
                 // in one-shot. It TOGGLES (die analysis; VICE via_pb7).
                 //
                 // A latch of ZERO is no exception: the period is then 2
-                // cycles and PB7 toggles every 2. POM2 froze it until
-                // 2026-12-03, on MAME's old `if (TIMER1_VALUE > 0)`.
+                // cycles and PB7 toggles every 2.
                 // [B] Every data sheet states the toggle with no exception:
                 //     MOS MCS6522 preliminary (Nov 1977) p. 7, "the signal on
                 //     PB7 is inverted each time the counter reaches zero";
@@ -916,8 +866,8 @@ struct Via6522
                 //     guard: "A latch of 0 times out every 2 cycles, so PB7
                 //     toggles every 2 cycles"; the PR says the Ensoniq
                 //     Mirage clocks its MIDI ACIA from PB7 at latch 0 (not
-                //     checked here). The guard (6522via.cpp:532 @ mame0287,
-                //     :540 @ mame0289) came from the Victor 9000 (9cdce3047e,
+                //     checked here). That guard, `if (TIMER1_VALUE > 0)`
+                //     (6522via.cpp:532 @ mame0287, :540 @ mame0289), came from the Victor 9000 (9cdce3047e,
                 //     2025-04-11): an inference from EMULATED audio, never
                 //     a measurement. VICE viacore.c @ 66952033 toggles too.
                 // [F] PB7 itself at latch 0 was never scoped. Settled by: a
@@ -949,7 +899,7 @@ struct Via6522
             // (`Sources/main.a`). Pinned by `via_t1_continuous_period`.
             // The reload is collapsed with a CEILING, so a slice ending ON an
             // underflow leaves the counter at 0 — showing $FFFF, underflow
-            // already counted — rather than swallowing a period (bug hunt #8).
+            // already counted — rather than swallowing a period.
             if (lin < 0) {
                 const int64_t reloads = (-lin + period - 1) / period;
                 t1Counter = static_cast<int32_t>(lin + reloads * period - extra);

@@ -15,13 +15,14 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // PAL 50 Hz machine timing — pins the NTSC↔PAL video geometry that French
-// Touch / DIX (PAL, 312 lines) need. Three checks:
+// Touch / DIX (PAL, 312 lines) need:
 //   1. the VideoTiming table constants (NTSC 262/60, PAL 312/50/1.0156 MHz);
 //   2. Apple2Display::frameCycleToPos maps a cycle in the 262..311 line band to
 //      a DIFFERENT scanline under PAL vs NTSC (the 262↔312 frame wrap), while
 //      the byte column (65-cycle line) is identical;
 //   3. Memory::pushVideoEventLocked stamps soft-switch edges with the active
-//      standard's geometry, so beam-racing positions PAL effects correctly.
+//      standard's geometry, so beam-racing positions PAL effects correctly;
+//   4. the $C019 VBL period and 5. the floating bus follow the standard.
 
 #include "Apple2Display.h"
 #include "CpuClock.h"
@@ -44,7 +45,7 @@ int main()
     const VideoTiming& p = pom2VideoTiming(VideoStandard::PAL);
     assert(n.scanlinesPerFrame == 262 && n.refreshHz == 60 && n.cyclesPerFrame == 17030);
     assert(p.scanlinesPerFrame == 312 && p.refreshHz == 50 && p.cyclesPerFrame == 20280);
-    // One tick = one video frame, paced at frame / clock (2026-11-07).
+    // One tick = one video frame, paced at frame / clock.
     assert(pom2FrameIntervalNs(p) == 19968000 && pom2FrameIntervalNs(n) == 16651560);
     // Each tick ends ON a frame boundary (CpuClock.h § cyclesPerFrame).
     {
@@ -77,10 +78,8 @@ int main()
     assert(p.cpuClockHz == 1015625 && n.cpuClockHz == 1022727);
     assert(n.cyclesPerScanline == 65 && p.cyclesPerScanline == 65);
     assert(n.visibleScanlines == 192 && p.visibleScanlines == 192);
-    // Effective clock = cyclesPerFrame × refreshHz lands near the real rates.
     // The effective clock is the standard's own: one frame per frame-long
-    // tick (it was budget x nominal refresh, 1 015 650 / 1 022 700, until
-    // 2026-11-08).
+    // tick, NOT budget x nominal refresh (1 015 650 / 1 022 700).
     auto effectiveHz = [](const VideoTiming& t) {
         return double(t.cyclesPerFrame) * 1e9 / double(pom2FrameIntervalNs(t));
     };
@@ -122,8 +121,8 @@ int main()
         return static_cast<int>(evs[0].scanline);
     };
     // VBL lines stamp as 192 ("frame end" — excluded from the visible
-    // replay; see Memory::pushVideoEventLocked). They used to clamp to
-    // 191, painting a spurious split on the last visible line.
+    // replay; see Memory::pushVideoEventLocked). Clamping them to 191 would
+    // paint a spurious split on the last visible line.
     assert(recordedScanline(VideoStandard::NTSC, 280) == 18);   // 280 % 262
     assert(recordedScanline(VideoStandard::PAL,  280) == 192);  // 280 % 312 → VBL
     assert(recordedScanline(VideoStandard::NTSC, 100) == 100);

@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // DeckCounter — the cassette deck's three-digit counter and reel motion,
 // derived from where the TAPE is (CassetteDevice::tapePositionSeconds /
-// recordedSeconds), never from the host's frame time.
-//
-// The deck used to add each UI frame's seconds while PLAY or REC was down:
-// the counter and the reels went on turning while the machine was paused (the
-// tape itself was frozen), ran at x1 while the speed menu played the tape at
-// x4, and counted up during a "decorative" FF that moves no program tape (bug
-// hunt 2026-12-22). A peripheral the user watches follows the machine's time
-// (CLAUDE.md, host pacing): the tape position already does, so the counter
-// is read off it. GUI-free, so `cassette_deck_counter` pins it.
+// recordedSeconds), never from the host's frame time: a peripheral the user
+// watches follows the machine's time (CLAUDE.md, host pacing). Counting UI
+// frames would turn the reels while the machine is paused, run at x1 while
+// the tape plays at x4, and count during a "decorative" FF that moves no
+// program tape. GUI-free, so `cassette_deck_counter` pins it.
 
 #ifndef POM2_DECK_COUNTER_H
 #define POM2_DECK_COUNTER_H

@@ -26,13 +26,11 @@
 // range"; HRAMWRT' is set (writing off) by even access; "Any other type of
 // access causes HRAMWRT' to hold its current state."
 //
-// The previous POM2 formula (`writeEnable = odd && prevPrewrite`, recomputed
-// every access) diverged: it dropped/re-armed write-enable on repeated odd
-// writes/reads. That silently dropped Language-Card RAM writes for software
-// that streams data into LC RAM while toggling banks — the Nox Archaist
-// city/save decompressor (into aux LC at $D000) corrupted its own $D000 code
-// and crashed (PC ran into a bogus zero-page trampoline). Found by diffing
-// POM2 against MAME (MAME agrees with Sather here).
+// The trap: recomputing `writeEnable = odd && prevPrewrite` on every access
+// drops/re-arms write-enable on repeated odd writes/reads, which silently
+// loses LC RAM writes for software that streams data while toggling banks —
+// the Nox Archaist city/save decompressor (into aux LC at $D000) then
+// corrupts its own $D000 code and crashes. MAME agrees with Sather here.
 //
 // Test is behavioural: enable LC RAM, write a byte, read it back. write-enable
 // state is observed through whether the write to $D000 persisted.
@@ -65,9 +63,8 @@ int main()
     mem.memWrite(0xD000, 0xAA);
     CHECK(mem.memRead(0xD000) == 0xAA, "classic enable (LDA $C083 x2): LC write takes");
 
-    // ── B) THE FIX: write-enable is STICKY across WRITES to an odd switch ──
-    // STA $C083 clears prewrite but must NOT clear write-enable (MAME). The
-    // old formula cleared it on the 2nd STA, dropping this write.
+    // ── B) Write-enable is STICKY across WRITES to an odd switch ──────────
+    // STA $C083 clears prewrite but must NOT clear write-enable (MAME).
     wr(mem, 0xC083);                 // STA $C083
     wr(mem, 0xC083);                 // STA $C083 again
     mem.memWrite(0xD000, 0xBB);

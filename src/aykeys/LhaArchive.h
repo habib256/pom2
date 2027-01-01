@@ -22,7 +22,6 @@
 // 'LHA' ... ST-Sound player only support LZH file with header 0" ([B]
 // Leonard's YM format page, leonard.oxg.free.fr/ymformat.html), and Ay_Emul's
 // help puts it flatly: "for AY Emulator any YM file is LHA archive (type 5)".
-// Without this file the AY Keyboard refused nearly every YM in the wild.
 //
 // ─── Whose rules ─────────────────────────────────────────────────────────
 //
@@ -58,7 +57,7 @@
 //   [D] lhasa v0.6.0 (Simon Howard, ISC, github.com/fragglet/lhasa @ v0.6.0 = 75ed8355,
 //       lib/lh_new_decoder.c, lib/lha_file_header.c), read to settle three
 //       details ar002 leaves open, and run on real files to check this one
-//       (the comparison is in DEV.md § AY Keyboard):
+//       (the comparison is in docs/dev/audio-aykeys-formats.md § LHA):
 //         * the history starts filled with SPACES (`memset(ringbuf, ' ',
 //           ...)`) — ar002's static buffer would be zeros. A match reaching
 //           before the first byte reads $20 here.

@@ -20,10 +20,9 @@
 // publishes an immutable snapshot for ImGui, and applies a frame's commands
 // after re-resolving. Nothing SlotBus owns escapes a call.
 //
-// It also holds the host-only state that has no emulated counterpart: the
+// It also holds the host-only state, which needs no machine lock: the
 // serial-device scan, the helper program's configured and resolved paths, and
-// the status line. Those belong together because they are all answers about
-// the HOST, and none of them needs the machine lock.
+// the status line.
 
 #ifndef POM2_NETWORK_COORDINATOR_H
 #define POM2_NETWORK_COORDINATOR_H
@@ -68,9 +67,8 @@ public:
     const std::string& helperPath() const noexcept { return helperPath_; }
     const std::string& helperResolved() const noexcept
     { return helperResolved_; }
-    /// Sets the configured path AND re-resolves it against PATH, because the
-    /// two are one fact: a configured name the host cannot find is what the
-    /// panel must show as unresolved.
+    /// Sets the configured path AND re-resolves it against PATH: the panel
+    /// must show a name the host cannot find as unresolved.
     void setHelperPath(std::string path);
 
 private:

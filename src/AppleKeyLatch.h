@@ -28,22 +28,17 @@
 //     LEVELS, not events (the firmware reads bit 7 of the switch, so a level
 //     has to be held for as long as the key is down).
 //
-// The bug this exists to prevent: each source used to assign the shared latch
-// directly. The panel runs every frame, so it stamped whatever the host had
-// just set back to its own value 60x/s — and because `keyboardPanel` is never
-// destroyed once built, the panel's *closed* branch went on clearing both
-// wires for the rest of the session. Opening the keyboard window once and
-// closing it silently disabled Left/Right Alt: Open-Apple+Ctrl+Reset stopped
-// cold-booting, and every //e title that reads $C061/$C062 bit 7 as button
-// 0/1 stopped seeing the keys. It read as an emulator fault rather than a UI
-// one, because `Memory::memRead` ORs the paddle buttons in on the same case,
-// so a real joystick kept working.
+// Never let a source assign the shared latch directly: the panel runs every
+// frame, and `keyboardPanel` is never destroyed once built, so even its
+// *closed* branch would clear the host's Alt 60x/s for the rest of the
+// session — Open-Apple+Ctrl+Reset stops cold-booting and //e titles lose
+// buttons 0/1. That looks like an emulator fault, because `Memory::memRead`
+// ORs the paddle buttons in on the same case and a real joystick still works.
 //
-// The fix is structural, not a patch on the ordering: sources are held apart
-// and OR'd at the point of use, so no writer can express "and release the
-// other one". Header-only and emulator-free, so the rules stay pinnable by a
-// headless test (`tests/apple_key_latch_test.cpp`) that links no windowing
-// stack — same contract as `MouseGrab.h`.
+// So the sources are held apart and OR'd at the point of use: no writer can
+// express "and release the other one". Header-only and emulator-free, so the
+// rules stay pinnable by a headless test (`tests/apple_key_latch_test.cpp`)
+// that links no windowing stack — same contract as `MouseGrab.h`.
 
 namespace pom2 {
 
@@ -58,10 +53,8 @@ struct AppleKeyLatch {
     bool panelOpen  = false;
     bool panelSolid = false;
 
-    /// Either source alone is enough to hold the wire down — a mouse has one
-    /// pointer, so clicking OPEN-APPLE on the picture and holding Alt on the
-    /// host are both legitimate ways to get the same bit set, and a user may
-    /// well combine them (latch Open-Apple, then hold Ctrl on the host).
+    /// Either source alone is enough to hold the wire down: a mouse has one
+    /// pointer, so a user may well combine them (latch Open-Apple, then hold Ctrl on the host).
     constexpr bool openApple()  const { return hostOpen  || panelOpen;  }
     constexpr bool solidApple() const { return hostSolid || panelSolid; }
 
@@ -71,7 +64,7 @@ struct AppleKeyLatch {
     }
 
     /// The on-screen keyboard's latches for this frame. Touches only the
-    /// panel half — this is the call that used to clear the host's Alt.
+    /// panel half.
     constexpr void setPanel(bool open, bool solid) {
         panelOpen = open; panelSolid = solid;
     }

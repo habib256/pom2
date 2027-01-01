@@ -343,8 +343,7 @@ PlaybackCursor snapshotCursor(const Ssi263& chip)
 // CTL 1→0 (power-down exit) must restart AUDIO playback at the latched
 // phoneme, not only the IRQ countdown. AppleWin SSI263.cpp:200-209 runs
 // `Play(m_durationPhoneme & PHONEME_MASK)` on the H→L edge, which
-// rewinds the PCM cursor; pre-fix POM2 only re-armed
-// phonemeRemainingCycles_ and resumed mid-sample at the stale cursor.
+// rewinds the PCM cursor.
 void testCtlRestartRewindsPlaybackCursor()
 {
     Ssi263 chip;
@@ -398,9 +397,8 @@ void testIrqDisabledMode()
     std::printf("  ok: MODE_IRQ_DISABLED suppresses host IRQ but still sets A/!R (D7)\n");
 }
 
-// Audio render — with the AppleWin-ported phoneme PCM blob now linked
-// in (Ssi263PhonemeData.cpp), fillAudio() must emit non-silent samples
-// when the chip is configured to play a phoneme.
+// Audio render from the AppleWin-ported phoneme PCM blob
+// (Ssi263PhonemeData.cpp): a configured phoneme must not be silent.
 void testAudioRenderNonSilent()
 {
     Ssi263 chip;
@@ -456,7 +454,7 @@ void testDurationFollowsPcmLength()
 {
     // SSI 263A data sheet: a frame is 4096 x (16 - R) XCK periods, a
     // phoneme (4 - D) frames; XCK = 1.023 MHz on the Apple cards. The A/!R
-    // cadence used to follow the PCM sample length, so R changed nothing.
+    // cadence does not follow the PCM sample length.
     Ssi263 chip;
     chip.reset();
     chip.write(Ssi263::REG_CTTRAMP, 0x0F);
@@ -513,12 +511,10 @@ void testClockChangePreservesRemainingTime()
 // A snapshot restores (playbackPhoneme_, playbackOffset_) as an
 // unvalidated PAIR, so a cursor captured deep inside a long phoneme can
 // come back attached to a short one — after a rewind that crosses a
-// DURPHON write, or from a snapshot written by another build. Pre-fix,
-// `info.offset + playbackOffset_` then indexed PCM belonging to the NEXT
-// phoneme in the blob (an audible burst of the wrong sound) or ran past
-// the end of the blob and silently truncated the buffer at the
-// `idx >= kPhonemeDataLen` break. fillAudio must re-clamp the cursor to
-// the phoneme it is actually rendering.
+// DURPHON write, or from a snapshot written by another build. fillAudio
+// must re-clamp the cursor to the phoneme it renders, or it plays PCM of
+// the NEXT phoneme in the blob, or reaches the blob's end and silently
+// truncates the buffer at the `idx >= kPhonemeDataLen` break.
 void testSnapshotClampsPlaybackCursor()
 {
     namespace pd = pom2::ssi263_data;
@@ -535,10 +531,9 @@ void testSnapshotClampsPlaybackCursor()
 
     // A PCM table index is NOT a phoneme code: AppleWin indexes
     // `g_nPhonemeInfo[]` by code MINUS TWO (`SSI263::Play`), so the code
-    // that plays entry `e` is `e + 2` (see `ssi263_phoneme_map`). Feeding
-    // the raw index as the DURPHON code used to pick a phoneme two
-    // entries away and the "deep cursor onto a short phoneme" premise
-    // silently stopped holding.
+    // that plays entry `e` is `e + 2` (see `ssi263_phoneme_map`). With the
+    // raw index as the DURPHON code, the "deep cursor onto a short phoneme"
+    // premise silently stops holding.
     const int shortCode = shortest + 2;
     const int longCode  = longest  + 2;
     assert(shortCode <= 0x3F && longCode <= 0x3F);
@@ -618,10 +613,9 @@ void testSnapshotClampsPlaybackCursor()
 
 void testResetDropsQueuedPlayback()
 {
-    // Hunt #21: reset() restored the CPU latches but left ctlEvents_ and
-    // aPrimed_ armed, so fillAudioTimed kept rendering a phoneme the
-    // guest had just powered down (and applyPlaybackEvent rewound the
-    // cursor a snapshot restore had just written).
+    // reset() must clear ctlEvents_ and aPrimed_ with the CPU latches, or
+    // fillAudioTimed keeps rendering a phoneme the guest just powered down
+    // and applyPlaybackEvent rewinds the cursor a snapshot restore wrote.
     Ssi263 chip;
     chip.reset();
     chip.write(Ssi263::REG_CTTRAMP, 0x0F);
@@ -643,8 +637,8 @@ void testRateIsLiveForEachSixteenth()
     // A phoneme is sixteen slots; each takes the rate live when it is loaded
     // ([D] AppleWin SSI263.cpp AdvanceResponseTiming @ 3f2fe6612d, Appletini
     // ssi263_response_timing.sv @ d225b751; [B] the data sheet's formula for
-    // the whole). POM2 timed the whole phoneme at the DURPHON write, so a
-    // driver writing DURPHON then RATEINF kept the old rate to the end.
+    // the whole). A driver may write DURPHON then RATEINF: the rate must not
+    // be frozen at the DURPHON write.
     constexpr int kSlotR0 = 256 * 16 * 4;      // R = 0, D = 0
     constexpr int kSlotRF = 256 * 1 * 4;       // R = F, D = 0
     {   // mid-slot: the running slot finishes as loaded, the rest are fast
@@ -710,8 +704,7 @@ void testRateIsLiveForEachSixteenth()
     }
     {   // under a CPU four times XCK (the //c+, an accelerator), a write in
         // the period's last tick: no reload is to come, A/!R stays where it
-        // was. It used to gain a whole slot at the new rate (bug hunt
-        // 2026-11-29: "0 ticks left" was read as "on a reload").
+        // was. Trap: "0 ticks left" is not "on a reload".
         Ssi263 chip;
         chip.reset();
         chip.setXckHz(1022727.0);
@@ -732,8 +725,8 @@ void testWarmResetKeepsRegisters()
     // [B] SSI 263A data sheet, pin 18 PD/RST: "Silences audio output and
     // retains DC bias without disturbing register contents. Disables A/R
     // output." — and CTL "is also set high when the PD/RST pin is brought
-    // low". POM2 wiped DURPHON/INFLECT/RATEINF and set FILFREQ to 0, as
-    // AppleWin's ResetState(false) does.
+    // low". AppleWin's ResetState(false) differs: it wipes
+    // DURPHON/INFLECT/RATEINF and sets FILFREQ to 0.
     Ssi263 chip;
     chip.reset();
     chip.write(Ssi263::REG_INFLECT, 0x51);
@@ -765,7 +758,7 @@ void testWarmResetKeepsRegisters()
 
 // Where a rate change left the phoneme decides whether a phone written while
 // A/!R is low keeps the deadline: a copy without the anchors (a session
-// before its SSIPACE section) restarted it and asked 55 ms early.
+// before its SSIPACE section) restarts it and asks 55 ms early.
 void testAnchorsCarryTheDeadline()
 {
     Ssi263 chip;

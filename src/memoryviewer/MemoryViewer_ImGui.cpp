@@ -372,7 +372,7 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
                           "Left goes back. Tab goes to the PC.");
 
     // The bank: what the CPU sees now, one physical bank, or several. The usual ones
-    // are one click away (Grouik, 2026-12-31), the list has them all.
+    // are one click away, the list has them all.
     {
         using Ram = mv::Switches::Ram;
         const mv::Switches now = mv::switchesOf(set_.source);

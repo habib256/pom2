@@ -20,13 +20,12 @@ void persistSerialAndClockSettings(Settings& settings, SlotBus& bus,
         if (!ssc) continue;
         if (!primary) primary = ssc;
         const std::string sk = "_slot" + std::to_string(ssc->getSlot());
-        // A Hayes modem's port is the BBS it DIALS, not a listener: written
-        // as one, the next launch started a telnet listener on the BBS's
-        // port and the dial fence (OwnListenerPorts.h) refused that BBS on
-        // loopback (bug hunt 2026-12-16, pass 4). So for a Hayes card the quit
-        // writes `ssc_listening*` false and leaves the listener's `ssc_port*`
-        // as it was. A listener the host refused (its port taken by another
-        // program, a second POM2) stays wanted (listenWanted).
+        // A Hayes modem's port is the BBS it DIALS, not a listener: written as
+        // one, the next launch would listen on the BBS's port and the dial
+        // fence (OwnListenerPorts.h) refuse that BBS on loopback. So a Hayes
+        // card writes `ssc_listening*` false and leaves `ssc_port*` as it was.
+        // A listener the host refused (its port taken by another program, a
+        // second POM2) stays wanted (listenWanted).
         const bool hayes = ssc->hayesActive();
         settings.setBool("ssc_listening" + sk, ssc->listenWanted() && !hayes);
         if (ssc->getPort() && !hayes) settings.setInt("ssc_port" + sk, ssc->getPort());   // 0: the VSDrive host

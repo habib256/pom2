@@ -104,10 +104,10 @@ std::vector<uint8_t> trackOf(const DiskIICard& card, int drive, int track)
 // (6) A frame taken in the middle of a sector write, resumed after ANOTHER
 // write has started on that drive, then cut: the drive deselected with Q7
 // high, or the spindle stopping. The unfinished sector must come back as the
-// write found it (DiskIICard::cutPreWrite). Its copy was in no frame until
-// 2026-12-24 and the card only keeps the last write's, so the sector stayed
-// torn and the track was refused at the save. The write goes in the middle of
-// a data field, where RWTS's would be.
+// write found it (DiskIICard::cutPreWrite). The card only keeps the last
+// write's copy, so the frame must carry its own, or the sector stays torn and
+// the track is refused at the save. The write goes in the middle of a data
+// field, where RWTS's would be.
 void cutAfterRewind(bool deselect)
 {
     const std::string dsk = writeSyntheticDsk("pom2_rewind_cut.dsk");
@@ -266,11 +266,11 @@ int main()
 
     // (3) S2: the IN-FLIGHT write burst travels with the card.
     //
-    // `lssCycle` (the timing anchor) was already serialised while the flux
-    // edges accumulated in `writeBuffer[32]` were not, so a rewind landing
-    // INSIDE a sector write resumed with the anchor restored and the burst
-    // gone: the splice flushed short and left a hole in the sector, which
-    // reached the .dsk once write-back committed.
+    // `lssCycle` (the timing anchor) and the flux edges accumulated in
+    // `writeBuffer[32]` must both be serialised. Without the edges, a rewind
+    // landing INSIDE a sector write resumes with the anchor restored and the
+    // burst gone: the splice flushes short and leaves a hole in the sector,
+    // which reaches the .dsk once write-back commits.
     //
     // Driving a real burst needs the bit-level LSS and a WOZ/13-sector
     // medium; the serialisation is pinned directly instead, by writing a
@@ -378,10 +378,10 @@ int main()
 
     // (5) A COMMIT is irreversible, so it bumps the media epoch. A nibble
     //     write in memory does not (the ring captures it and a rewind is meant
-    //     to undo it), but a rewind across the save restored the old tracks
-    //     with their dirty flags CLEARED: the next save wrote only later
-    //     tracks and the file mixed two timelines. The WASM heartbeat commits
-    //     mid-session (bug hunt 2026-09-16).
+    //     to undo it). A rewind across the save would restore the old tracks
+    //     with their dirty flags CLEARED: the next save writes only later
+    //     tracks and the file mixes two timelines. The WASM heartbeat commits
+    //     mid-session.
     {
         const std::string copy = writeSyntheticDsk("pom2_rewind_commit_epoch.dsk");
         DiskImage img;

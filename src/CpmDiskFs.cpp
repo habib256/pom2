@@ -77,9 +77,9 @@ int extentNumber(const uint8_t* e) { return (e[12] & 0x1F) + 32 * (e[14] & 0x3F)
 // An all-free directory is not proof of CP/M: `unused` takes 32 zero bytes
 // as free, and track 3 is all zeros on a lightly used DOS 3.3 disk (DOS
 // allocates from track 18 outward and reaches track 3 last) and on a freshly
-// formatted 140 KB ProDOS volume (blocks 24-31). `pom2_cpm put` on either
-// used to write a CP/M directory over the other system's data. A disk CP/M
-// formatted is $E5 throughout, which matches neither test below.
+// formatted 140 KB ProDOS volume (blocks 24-31), where a write would destroy
+// that system's data. A disk CP/M formatted is $E5 throughout, which matches
+// neither test below.
 //
 // [B] Beneath Apple DOS ch. 4, the VTOC (track 17, sector 0): $27 = 122
 //     T/S pairs per list, $34 = 35 tracks, $35 = 16 sectors, $36-$37 = 256
@@ -126,9 +126,7 @@ std::string displayName(const uint8_t* e)
 bool sameName(const uint8_t* e, const std::string& name11)
 {
     // Case-insensitive: the request is upper-cased (toDirName), but a
-    // directory can hold lower-case bytes (MBASIC's SAVE "foo" keeps them),
-    // and `ls` listed such a file that get / rm could not find and put did
-    // not replace (bug hunt 2026-12-09).
+    // directory can hold lower-case bytes (MBASIC's SAVE "foo" keeps them).
     for (int i = 0; i < 11; ++i)
         if (std::toupper(e[1 + i] & 0x7F) != std::toupper(uint8_t(name11[size_t(i)])))
             return false;
@@ -299,14 +297,11 @@ bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& e
         return files || slots == kDirSlots ? files : -1;
     };
     const SectorOrder all[] = { SectorOrder::Dos, SectorOrder::Prodos, SectorOrder::Cpm };
-    // The extension names an order; the directory proves one. A CP/M disk
-    // saved as `.po` (or `.dsk` in CP/M order) used to be refused outright
-    // (bug hunt 2026-11-07). Then the first order with files won, the
-    // extension's: on a nearly empty disk the wrong order reads the SAME
-    // directory (sectors 0 and 15 are fixed points of every skew; the others
-    // hold $E5), and `put` wrote a DOS-order disk named .po in ProDOS order —
-    // over the one sector of its only file (bug hunt 2026-12-22). Every order
-    // is read now; see `open` in the header for the rule.
+    // The extension names an order; the directory proves one, so every order is
+    // read (the rule: CpmDiskFs.h, `open`). The first one with files is not
+    // enough: on a nearly empty disk the wrong order reads the SAME directory
+    // (sectors 0 and 15 are fixed points of every skew; the others hold $E5),
+    // and a write in it lands on another file's sectors.
     int named = directoryIn(order);
     if (orderKnown) {
         if (named < 0) { slots = kDirEntries; named = directoryIn(order); }
@@ -331,9 +326,9 @@ bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& e
         for (const SectorOrder o : all) tryOrder(o);
     }
     uint8_t fits = written ? written : withFiles;
-    // The order the name gives is out: for $E5 the disk is misnamed; for zeros
-    // alone, the file may begin with them. The other order was then taken
-    // without a word, and a write in it destroyed the file (bug hunt 2026-12-30).
+    // The order the name gives is out. For $E5 the disk is misnamed; for zeros
+    // alone, the file may really begin with them, so the orders set aside for
+    // zeros count again: the disk is ambiguous, and no write can destroy it.
     if (written && !(written & orderBit(order))) fits |= zeroed;
     if (fits) {
         SectorOrder pick = order;
@@ -390,9 +385,9 @@ std::vector<int> CpmDisk::entriesOf(int user, const std::string& name11, bool un
     std::vector<int> out;
     if (image_.empty() || user < 0 || user > 15) return out;
     // The exact bytes first; else the case-insensitive match, but only when
-    // every entry it finds carries the SAME 11 bytes — FOO.BAS and foo.BAS
-    // side by side are two files, and merging them deleted both on rm and
-    // interleaved their extents on get (bug hunt 2026-12-09, round 4).
+    // every entry it finds carries the SAME 11 bytes: FOO.BAS and foo.BAS side
+    // by side are two files, and merging them would delete both on rm and
+    // interleave their extents on get.
     const auto exact = [&name11](const uint8_t* e) {
         for (int k = 0; k < 11; ++k)
             if ((e[1 + k] & 0x7F) != uint8_t(name11[size_t(k)])) return false;

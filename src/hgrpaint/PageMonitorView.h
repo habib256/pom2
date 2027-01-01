@@ -17,12 +17,11 @@
 // PageMonitorView — the Page Monitor window's body: a READ-ONLY, live view
 // of the machine's video pages, two side by side by default.
 //
-// Why a window of its own: until 2026-11-29 it was the Paint editor's
-// "Monitor" and "Split" boxes, and one window was two tools — an editor that
-// writes video RAM and soft switches, and a monitor that must write neither
-// (a monitor that drove the display would break the very double buffering it
-// is there to watch). The owner split them: this class writes NOTHING, no
-// byte and no soft switch, and nothing in it reaches the Paint editor.
+// A window of its own, apart from the Paint editor (owner ruling, 2026-11-29):
+// the editor writes video RAM and soft switches, a monitor must write neither
+// (one that drove the display would break the very double buffering it is
+// there to watch). This class writes NOTHING, no byte and no soft switch, and
+// nothing in it reaches the Paint editor.
 //
 // Each pane shows a page picked from the list (HGR / GR / DHGR / DLGR /
 // TEXT, page 1 or 2), the page on screen, or the page NOT displayed — the

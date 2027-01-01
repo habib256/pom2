@@ -17,10 +17,9 @@
 // video_scanner_sather — `Memory::floatingBus` against the PRINTED table.
 //
 // POM2's floating bus is a verbatim port of MAME's `apple2video.cpp`
-// `scanner_address`, and until 2026-11-01 that was the whole of its
-// provenance: a port of a port, pinned only for its PAGE2 / 80STORE gating
-// (`floatingbus_page2_smoke`). Nothing checked the ADDRESSES, which is what
-// every vapor-lock and every floating-bus RNG actually depends on.
+// `scanner_address`; `floatingbus_page2_smoke` pins its PAGE2 / 80STORE
+// gating. This test checks the ADDRESSES, which every vapor-lock and every
+// floating-bus RNG depends on.
 //
 // Jim Sather, *Understanding the Apple II* (Quality Software, 1983),
 // **p. 5-11, Figure 5.6 "TEXT/LORES Video Scanning Map"** is a printed
@@ -61,9 +60,9 @@
 // (and MAME) set bit A12, i.e. +$1000, and are right.
 //
 // THE //e IS DIFFERENT, AND SATHER SAYS SO HIMSELF. POM2 suppresses the HBL
-// A12 bit on a //e (`if (!iieMode && h_clock < 25)`), which was MAME's word
-// alone until *Understanding the Apple IIe* (Quality Software, 1985) was
-// fetched on 2026-11-01. Its § TEXT/LORES Scanning, p. 5-10, settles it:
+// A12 bit on a //e (`if (!iieMode && h_clock < 25)`), as MAME does.
+// *Understanding the Apple IIe* (Quality Software, 1985), § TEXT/LORES
+// Scanning, p. 5-10, settles it:
 //
 //   "In TEXT/LORES, A15, A14, A13, and A12 equivalents are false (low,
 //    ground, zip). The A10 equivalent is (80STORE' . PAGE2)', and the A11
@@ -74,13 +73,12 @@
 // the foot of the same page spells out (PAGE 1 -> $0400-$07FF; PAGE 2 with
 // 80STORE -> $0400-$07FF; PAGE 2 with 80STORE' -> $0800-$0BFF).
 //
-// The second confirmation is the better one: THE TWO EDITIONS DIFFER EXACTLY
-// AS THE HARDWARE DOES. The 1983 book's rule 1 reads "HBL scanned memory
-// begins $18 bytes before display scanned memory PLUS $1000" and its
-// Applesoft sequence has three steps; the 1985 //e book's reads "HBL scanned
-// memory begins $18 bytes before display scanned memory" and its sequence has
-// TWO — `30 HBL = HBL+1024` is simply absent, because a //e has no A12 image
-// to add. Asserted in `testIIeHasNoHblPhantomRow`.
+// Second confirmation: the two editions differ exactly as the hardware does.
+// Where the 1983 book prints rule 2 above, the 1985 //e book reads "HBL
+// scanned memory begins $18 bytes before display scanned memory", without the
+// "plus $1000", and its Applesoft sequence has only two steps: step 30 is
+// absent, because a //e has no A12 image to add. Asserted in
+// `testIIeHasNoHblPhantomRow`.
 //
 // Everything else here is the II/II+, which is the machine the 1983 book
 // documents.
@@ -116,11 +114,9 @@ constexpr int      kFirstDisplayH = 25;
 // is recovered through `peekFloatingBus` alone: fill the reachable range
 // with the LOW byte of each address and sweep every cycle of a frame, then
 // refill with the HIGH byte and sweep again. Two passes, and the two bytes
-// of each sample compose the address the scanner was on.
-//
-// (The first draft walked a single marker through RAM per probe instead.
-// Same answer, but ~12 M memory writes a probe: standalone it passed in
-// seconds, and under `ctest -j2` it blew a 30-second timeout.)
+// of each sample compose the address the scanner was on. (Walking a single
+// marker through RAM per probe costs ~12 M memory writes each, and blows a
+// 30-second timeout under `ctest -j2`.)
 struct ScanTable {
     std::vector<int> addr;      // [v * 65 + h]
     int at(int h, int v) const { return addr[static_cast<size_t>(v) * kCyclesPerLine + h]; }
@@ -294,8 +290,8 @@ void testRules4And5(Memory& mem)
 // The table is a regular lattice, which is why it is generated here rather
 // than typed out 128 times: scanline v = 8*g + k has base
 // `kHiresHblRow8[k] + g*$80`, and the display base is $68 below it. Both
-// anchors are read off the printed page, and the generated values were
-// checked against every printed row before this was written.
+// anchors are read off the printed page; the generated values were checked
+// against every printed row.
 const uint16_t kHiresHblRow8[8] = {
     0x2068, 0x2468, 0x2868, 0x2C68, 0x3068, 0x3468, 0x3868, 0x3C68,
 };
@@ -365,11 +361,10 @@ void testRowScanRepeats(Memory& mem)
 
 // ── A //e RESET clears the DHGR (AN3) latch ─────────────────────────────
 //
-// `Understanding the Apple IIe` **p. 7-3**, explanation 1 of Figure 7.1 —
-// the IOU functional diagram, which is where POM2 and MAME both already
-// cite this rule from. Read off a RENDER of the page, not just the OCR:
-// the archive.org text layer for this book is noisy enough ("lOU" for
-// "IOU", "ail" for "all") that a behaviour change must not rest on it.
+// `Understanding the Apple IIe` **p. 7-3**, explanation 1 of Figure 7.1, the
+// IOU functional diagram. Read off a RENDER of the page: the archive.org text
+// layer for this book is too noisy ("lOU" for "IOU", "ail" for "all") for a
+// behaviour change to rest on it.
 //
 //   "All soft switches except KEYSTROBE, TEXT, and MIXED are reset when
 //    the RESET' line drops low. All soft switches appear to be cleared at
@@ -381,15 +376,13 @@ void testRowScanRepeats(Memory& mem)
 // AN0, AN1, AN2, AN3) // Sather, Fig 7.1" and then does
 // `m_an0 = m_an1 = m_an2 = m_an3 = false;`.
 //
-// POM2 preserved it, citing those same two lines for the opposite rule, so a
-// Ctrl-Reset out of a DHGR program left the //e in double hi-res where real
-// hardware drops to HGR until something sets AN3 again — the first frame
-// after the reset came out shredded.
+// So a Ctrl-Reset out of a DHGR program drops the //e to HGR until something
+// sets AN3 again; a latch that survives shreds the first frame after it.
 //
 // Sather's own hedge, which bounds the claim: Figure 7.1 is "only a
 // functional representation resulting primarily from my investigations of
 // Apple IIe operational features". It is not a die shot — but it agrees
-// with MAME, and POM2 agreed with neither.
+// with MAME.
 void testIIeResetClearsDhgr(Memory& iie)
 {
     iie.setIIEMode(true);
@@ -407,8 +400,7 @@ void testIIeResetClearsDhgr(Memory& iie)
 
     check(!iie.getDisplayState().dhgr,
           "a //e Ctrl-Reset must clear the DHGR/AN3 latch (IIe book, Fig. 7.1 note 1)");
-    // ...and the two that Sather DOES name must still survive, so the fix is
-    // not a blanket wipe.
+    // ...and the two that Sather DOES name must survive: no blanket wipe.
     check(iie.getDisplayState().textMode  == textBefore,  "TEXT must survive a reset");
     check(iie.getDisplayState().mixedMode == mixedBefore, "MIXED must survive a reset");
     std::printf("  ok: //e reset clears DHGR, keeps TEXT and MIXED\n");

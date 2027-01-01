@@ -63,9 +63,8 @@
 // That firmware is a SmartPort/ProDOS block driver ($Cn07 = $00, $CnFF =
 // driver entry) that serves the RAM as a RAM disk and formats it itself, so
 // ProDOS 8 mounts it with no driver install. ROM-GATED: without the dump the
-// slot stays empty (SlotCardFactory). A hand-written fallback was dropped on
-// purpose: the real ROM ships in roms/, and a synthetic firmware would have
-// had to invent the on-card volume layout.
+// slot stays empty (SlotCardFactory). No hand-written fallback, on purpose: it
+// would have to invent the on-card volume layout.
 //
 // ─── RamFactor ───────────────────────────────────────────────────────────
 //
@@ -78,11 +77,10 @@
 //
 // ─── Persistence ─────────────────────────────────────────────────────────
 //
-// The RAM is volatile, as on the real board (no battery): it is never
-// written to a file. It is ordinary machine state, so it rides in snapshots
-// and the rewind ring, written sparsely (only 256-byte pages that differ from
-// the $FF power-on fill, SlinkyCard.cpp). The CLAUDE.md "never cross an irreversible write" rule does not
-// apply — nothing irreversible happens here.
+// The RAM is volatile, as on the real board (no battery): never written to a
+// file, so the rewind rule on irreversible writes does not apply. It rides in
+// snapshots and the rewind ring, written sparsely (only 256-byte pages that
+// differ from the $FF power-on fill, SlinkyCard.cpp).
 
 #ifndef POM2_SLINKY_CARD_H
 #define POM2_SLINKY_CARD_H

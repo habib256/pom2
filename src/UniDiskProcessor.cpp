@@ -239,10 +239,10 @@ uint8_t UniDiskProcessor::control(uint8_t code, size_t count,
         if (lastBlock < image_.blockCount()) selectBlock(lastBlock);
         else if (image_.isLoaded() && !drive_.isMotorOn()) {
             // The ROM started on an empty bay and strobed no MotorOn, the disk
-            // came later, and no block was read since: a stopped platter
-            // passes no flux (Sony35Drive), and the routine read noise. The
-            // motor is on for it, the head left where it is. Decided here, so
-            // a power cycle and a restored session are covered too.
+            // came later, and no block was read since: a stopped platter passes
+            // no flux (Sony35Drive) and the routine would read noise. Motor on,
+            // the head left where it is. Decided here, so a power cycle and a
+            // restored session are covered too.
             // [A] robertrico/a2m2053_controller @ 9eb1d0f7, research_notes.md:
             // the mechanism spins "for about 0.5 s on its own" at an insertion,
             // then stops. [B] ERS 699-0452-A sheet 36 § 3.6 (page image): "for 2 seconds
@@ -290,11 +290,10 @@ void UniDiskProcessor::status(uint8_t* result) const
     // [C] UniDisk ROM, STATUS $05: the drive sends its RAM $56-$5D, and
     // EXECUTE leaves A/X/Y/P in $59-$5C — A is byte 3. [B] Apple IIc
     // Technical Reference 2nd ed. p. 242 (page image) agrees; the IIgs
-    // Firmware Reference p. 143 shows A at byte 4, and POM2 followed it
-    // until 2026-12-20. Both tables leave Y out; the Addison-Wesley IIc
-    // Technical Reference Manual (1987) p. 131 (page image) has $00, Error,
-    // Retries, $00, then A, X, Y, P at bytes 4-7. Three readings: the ROM
-    // decides. [B] Same manual p. 132 (page image), byte 1: bit 5 address
+    // Firmware Reference p. 143 shows A at byte 4. Both tables leave Y out; the
+    // Addison-Wesley IIc Technical Reference Manual (1987) p. 131 (page image)
+    // has $00, Error, Retries, $00, then A, X, Y, P at bytes 4-7. Three
+    // readings: the ROM decides. [B] Same manual p. 132 (page image), byte 1: bit 5 address
     // mark or checksum, 4 data checksum, 3 bitslip, 2 seek; byte 2 is the
     // number of address fields passed. Both stay 0 after a block call here:
     // the block service reads the image, it does not search the track.

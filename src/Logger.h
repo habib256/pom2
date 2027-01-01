@@ -41,20 +41,19 @@ inline constexpr std::size_t kLogMaxMessageBytes = 8192;
 
 /// Make an ARBITRARY string safe to hand to a terminal.
 ///
-/// Every log message here is built by concatenation, and what is concatenated
-/// in is routinely NOT ours: a disk path out of `state.cfg`, a filename off
-/// the host filesystem, a path out of a `tnfs://` URL. On POSIX a filename is
-/// any byte but '/' and NUL, so all of these are legal names:
+/// What a log message concatenates is routinely NOT ours: a disk path out of
+/// `state.cfg`, a filename off the host filesystem, a path out of a `tnfs://`
+/// URL. On POSIX a filename is any byte but '/' and NUL, so all of these are
+/// legal names:
 ///
 ///   "\x1b[2J\x1b[31mPWNED.dsk"                    — clears the screen, recolours it
 ///   "\x1b]0;owned\x07b.dsk"                       — rewrites the window title
 ///   "a.dsk\n[ERROR] ROM: apple2e.rom checksum FAILED"  — forges a whole log line
 ///
-/// The third is the one that costs: it produces a message the user will
-/// report as POM2's, about a subsystem that never spoke. So printable ASCII
-/// and any byte >= 0x80 (UTF-8 — the messages are full of it) pass through,
-/// and every C0 control plus DEL becomes a visible escape. One line in, one
-/// line out.
+/// The third costs most: the user reports it as POM2's own message. So
+/// printable ASCII and any byte >= 0x80 (UTF-8 — the messages are full of
+/// it) pass through, and every C0 control plus DEL becomes a visible escape.
+/// One line in, one line out.
 inline std::string sanitizeLogText(const std::string& in)
 {
     std::string out;
@@ -139,9 +138,9 @@ public:
     void error(const char* tag, const std::string& m) { log(LogLevel::Error, tag, m); }
 private:
     /// The same Info line again within a second: start-up builds the default
-    /// machine and then the saved profile, so "Loaded DIRTBIKE.dsk" came
-    /// three times. One second, so an event that really repeats (a save, a
-    /// mount) is still reported each time it happens. Called under `mtx`.
+    /// machine and then the saved profile, which repeats its "Loaded …" lines.
+    /// One second, so an event that really repeats (a save, a mount) is still
+    /// reported each time it happens. Called under `mtx`.
     bool repeatedJustNow(const std::string& tag, const std::string& msg) {
         const auto now = std::chrono::steady_clock::now();
         const std::size_t h = std::hash<std::string>{}(tag + '\x1f' + msg);
@@ -162,13 +161,11 @@ private:
 
 /// IMMORTAL on purpose: `*new Logger` is never destroyed, so `log()` stays
 /// usable for the whole life of the process — including after main() returns.
-/// A plain function-local static is registered with atexit and destroyed in
-/// reverse construction order, and the logger is reached from every thread
-/// POM2 owns: a detached reaper, a guarded worker on its way out through the
-/// exception barrier, or a static destructor in another translation unit all
-/// log AFTER that point, and each would then lock a destroyed std::mutex —
-/// undefined behaviour, at exit, where nobody can diagnose it. Leaking one
-/// mutex and a FILE* the OS reclaims anyway is the cheaper half of the trade.
+/// A plain function-local static is destroyed at exit, while a detached
+/// reaper, a guarded worker on its way out through the exception barrier, or a
+/// static destructor in another translation unit may still log: each would
+/// lock a destroyed std::mutex, undefined behaviour. The price is one leaked
+/// mutex and a FILE* that the OS reclaims anyway.
 inline Logger& log() { static Logger& g = *new Logger(); return g; }
 
 } // namespace pom2

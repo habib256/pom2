@@ -23,10 +23,9 @@ namespace pom2 {
 struct Palette;
 
 /// The window's ImGui name. It is also its identity in imgui.ini and in saved
-/// layouts (MainWindow.cpp docks it by this name). It was "CRT Settings
-/// (Composite NTSC)" until 2026-12-05; layouts saved under that name are
-/// read through UserLayouts.h renameLegacyWindows, which gives the window
-/// the place its old name had.
+/// layouts (MainWindow.cpp docks it by this name). Layouts saved under its
+/// older name, "CRT Settings (Composite NTSC)", are read through
+/// UserLayouts.h renameLegacyWindows.
 inline constexpr const char* kCrtSettingsWindowName = "CRT Settings";
 
 struct CrtSettingsView {

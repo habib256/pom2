@@ -14,12 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Keyboard — see Keyboard.h. Bodies first moved verbatim from Memory.cpp (the paste
-// FIFO's control-byte filtering, CR/LF collapse and case-fold, and the
-// newest-wins latch), with only the member renames Memory used inline
-// (lastKey → lastKey_, keyReady → keyReady_, pasteQueue → pasteQueue_,
-// publishKbLatch → publish, kbMutex → mtx_). Since extended: UTF-8 decoding,
-// the line-at-a-time hold, held keys and auto-repeat.
+// Keyboard — see Keyboard.h.
 
 #include "Keyboard.h"
 #include "ByteIO.h"
@@ -141,12 +136,9 @@ void Keyboard::clearStrobe()
     keyReady_ = false;
     pasteLatched_ = false;
     injectedKey_ = false;
-    // The next paste byte is NOT promoted here. $C010 is an acknowledgement,
-    // and a program is free to read it more than once per key ("is the key
-    // back up?"): re-arming inside the clear made every one of those polls
-    // consume a queued byte. readLatch() does the hand-over instead, on the
-    // $C000 read — the ROM still clocks the paste out at exactly the rate it
-    // can consume, one byte per poll that finds the strobe clear.
+    // The next paste byte is NOT promoted here: a program may read $C010 more
+    // than once per key ("is the key back up?"), and each poll would consume a
+    // queued byte. readLatch() hands over, on the $C000 read.
     publish();
 }
 
@@ -193,8 +185,7 @@ void Keyboard::serviceRepeat(uint64_t beamNow)
         // The beam clock went BACK under a held key (a rewind, a session or
         // quick load — the keyboard is not in a snapshot): the stamp belongs
         // to the old timeline and the key would not repeat for as long as
-        // the jump. The longest real lead is the 64-frame delay, 16 periods
-        // (bug hunt 2026-12-19).
+        // the jump. The longest real lead is the 64-frame delay, 16 periods.
         if (repeatNext_ > beamNow + 17 * repeatPeriod_) repeatNext_ = beamNow + repeatPeriod_;
         if (beamNow < repeatNext_) return;
         if (typedKeys_.none()) {
@@ -267,7 +258,7 @@ namespace {
 // One valid UTF-8 sequence at p[0..n): its code point and length. A lead
 // byte that is not the start of a well-formed 2-4 byte sequence (a lone
 // continuation, an overlong $C0/$C1, a truncated tail) is NOT UTF-8 — the
-// caller then treats the byte as Apple high-ASCII, as it always did.
+// caller then treats the byte as Apple high-ASCII.
 bool decodeUtf8(const uint8_t* p, std::size_t n, uint32_t& cp, std::size_t& len)
 {
     const uint8_t b = p[0];
@@ -291,14 +282,12 @@ bool decodeUtf8(const uint8_t* p, std::size_t n, uint32_t& cp, std::size_t& len)
 }
 
 // Whole-buffer rule: `data` is UTF-8 only if EVERY byte ≥ $80 in it sits
-// in a well-formed sequence. The per-byte rule the first version applied
-// ("a byte that starts a valid sequence is UTF-8") broke Apple high-ASCII
+// in a well-formed sequence. A per-byte rule would break Apple high-ASCII
 // text, where an upper-case letter $C2-$DF followed by a space, digit or
 // punctuation mark $A0-$BF IS a well-formed 2-byte sequence: a pasted DOS
-// 3.3 listing lost "T " from every "PRINT " (U+0520, nothing to type) —
-// bug hunt 2026-10-06. Real high-ASCII text always fails this test
-// somewhere (a lone $8D CR, a digit or space starting a line), and then
-// the whole buffer keeps the 7-bit mask it always had.
+// 3.3 listing would lose "T " from every "PRINT " (U+0520, nothing to type).
+// Real high-ASCII text always fails this test somewhere (a lone $8D CR, a
+// digit or space starting a line), and the whole buffer is masked to 7 bits.
 bool isWellFormedUtf8(const char* data, std::size_t length)
 {
     const auto* p = reinterpret_cast<const uint8_t*>(data);
@@ -362,9 +351,7 @@ std::size_t Keyboard::pushChars(const char* data, std::size_t length,
     // Filter first so an ignored byte between CR and LF does not split a
     // single line ending in two. Raw terminal controls still pass through.
     // The room test comes AFTER the filters: a byte that would be dropped
-    // anyway (the LF of CR LF, a control) is no truncation, and reporting it
-    // as one told the user a paste that fitted had been cut (bug hunt
-    // 2026-12-17).
+    // anyway (the LF of CR LF, a control) is no truncation to report.
     auto emit = [&](uint8_t b) {
         if (full) return;
         b &= 0x7F;
@@ -383,14 +370,12 @@ std::size_t Keyboard::pushChars(const char* data, std::size_t length,
     for (; i < length && !full; ++i) {
         uint8_t b = static_cast<uint8_t>(data[i]);
 
-        // CLIPBOARD text is UTF-8. Masking each byte of a multi-byte
-        // character turned its lead byte into a letter: "Café" typed
-        // "CafC)", curly quotes typed 'b', a no-break space 'B' (bug hunt
-        // 2026-09-29). Decode it and type what an Apple II keyboard could:
-        // the letter without its accent, straight quotes, a space — or
-        // nothing. A buffer that is not well-formed UTF-8 throughout is
-        // Apple high-ASCII and keeps the old mask. A TERMINAL stream
-        // (dropControls false) is raw 8-bit and is left alone.
+        // CLIPBOARD text is UTF-8: masked byte by byte, "Café" would type
+        // "CafC)". Decode it and type what an Apple II keyboard could: the
+        // letter without its accent, straight quotes, a space — or nothing.
+        // A buffer that is not well-formed UTF-8 throughout is Apple
+        // high-ASCII and takes the 7-bit mask; a TERMINAL stream (dropControls
+        // false) is raw 8-bit, never decoded.
         if (utf8 && b >= 0x80) {
             uint32_t cp = 0;
             std::size_t len = 0;

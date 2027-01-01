@@ -31,23 +31,20 @@
 #include <type_traits>
 
 namespace {
-// MAME's floppy samples aren't designed for seamless looping — every
-// looping clip (spin_loaded, spin_empty, all 4 seek_*) has a 0.4–2.7%
-// amplitude jump between the last and first sample, which produces an
-// audible click every loop iteration (~200 ms cadence for spin
-// samples). Compensated at load time by applyLoopCrossfade (below).
+// MAME's floppy samples aren't designed for seamless looping: every looping
+// clip (spin_loaded, spin_empty, all 4 seek_*) has a 0.4–2.7% amplitude jump
+// between the last and first sample, an audible click per iteration (~200 ms
+// cadence for the spin samples).
 //
-// N = ~3 ms at the sample's native rate (44.1 kHz → 132 frames). Short
-// enough that the boundary isn't audibly amplitude-modulated, long
-// enough to mask the 1–3 % step jumps.
 // Make a recording loop-clean: fold its first `window` frames into its last
 // `window` frames, then DROP the head, so the loop runs [window, n) and the
-// wrap lands on frame `window` — the frame that naturally follows the
-// blended tail's end (≈ frame window-1). The previous form blended the tail
-// toward frame window-1 and then wrapped to frame 0, which only moved the
-// discontinuity: 525_spin_loaded still ticked once per 200 ms revolution
-// (measured 0.0098 full-scale at the wrap, 3× the sample's own largest
-// step), which is what a spinning motor sounded like under a file manager.
+// wrap lands on the frame that naturally follows the blended tail. Without
+// the drop the discontinuity only moves (525_spin_loaded: measured 0.0098
+// full-scale at the wrap, 3× the sample's own largest step, heard as a tick
+// per 200 ms revolution).
+// Window = ~3 ms at the sample's native rate (44.1 kHz → 132 frames): short
+// enough not to be heard as amplitude modulation, long enough to mask the
+// 1–3 % jumps.
 void applyLoopCrossfade(std::vector<float>& data)
 {
     if (data.size() < 8) return;
@@ -103,10 +100,8 @@ bool FloppySoundDevice::loadSamples(const std::string& dir, FormFactor ff)
         Sample s;
         if (loadOneWav(pom2::utf8(full), s)) {
             s.nominalMs = e.nominalMs;
-            // Crossfade looping samples — spin_loaded / spin_empty and
-            // the four seek_* clips. spin_start_*, spin_end, step_1_1
-            // are one-shots and would lose their natural attack/decay
-            // if we blended them.
+            // The one-shots (spin_start_*, spin_end, step_1_1) would lose
+            // their natural attack/decay if blended.
             const bool isLooping =
                 (e.idx == SPIN_EMPTY || e.idx == SPIN_LOADED ||
                  e.idx == SEEK_2MS   || e.idx == SEEK_6MS    ||
@@ -172,9 +167,9 @@ bool FloppySoundDevice::loadOneWav(const std::string& path, Sample& out)
         ma_decoder_uninit(&dec);
         return false;
     }
-    // These are sub-second mechanical effects. A corrupt WAV header used to
-    // drive assign(totalFrames) directly and could terminate POM2 through a
-    // multi-gigabyte allocation before the decoder discovered truncation.
+    // These are sub-second mechanical effects. Bounded before the assign: a
+    // corrupt WAV header could otherwise ask for a multi-gigabyte allocation
+    // and terminate POM2 before the decoder discovers the truncation.
     constexpr ma_uint64 kMaxSampleFrames = 10ull * 192000ull;
     if (totalFrames > kMaxSampleFrames ||
         totalFrames > static_cast<ma_uint64>(
@@ -478,10 +473,8 @@ void FloppySoundDevice::drainCommands()
             break;
         }
         case CmdKind::MotorOff: {
-            // Don't immediately silence the loop — schedule a wall-clock
-            // hold-off so the user actually hears the motor at turbo
-            // speeds where the controller's emulated 1-sec delay is too
-            // short to play any loop samples.
+            // Wall-clock hold-off (kMotorOffHoldMs): at turbo speed the
+            // controller's emulated ~1 s delay is too short to hear the motor.
             if (audioMotorOn_ && !pendingMotorOff_) {
                 const double sr = static_cast<double>(hostSampleRate());
                 pendingMotorOff_  = true;
@@ -501,9 +494,8 @@ void FloppySoundDevice::drainCommands()
             // Audio-frame deltas would be wrong: under POM2's disk turbo
             // (~60× emulated speed) all 80 phase-sweep steps land in one
             // audio buffer, so audioFrameCounter_ shows gap=0 for every
-            // step after the first, which classified them all as single
-            // STEP_1_1 clicks (stepPos_=0 reset per event → user heard
-            // step_1_1's attack repeated buffer after buffer, "haché").
+            // step after the first: all would class as single STEP_1_1
+            // clicks, its attack repeated buffer after buffer.
             double gapMs = 1e9;
             if (anyStepSeen_) {
                 if (c.emuCycles > lastStepCycle_) {
@@ -528,10 +520,9 @@ void FloppySoundDevice::drainCommands()
                     // snapshot restore, and `noteTimeJump` re-bases the
                     // speaker and the deck but not this device (the drive
                     // keeps spinning across one, so it must not be reset).
-                    // Reading the stamp difference as a 0-cycle burst turned
-                    // the first isolated head move after every rewind into a
-                    // 100 ms SEEK_2MS buzz (bug hunt #10). It is the first
-                    // step of a new timeline: no measurable gap, one click.
+                    // It is the first step of a new timeline: no measurable
+                    // gap, one click — not a 0-cycle burst, which would be a
+                    // 100 ms SEEK_2MS buzz.
                     gapMs = 1e9;
                 }
             }
@@ -989,11 +980,9 @@ void FloppySoundDevice::fillAudioBuffer(float* output, int frameCount)
         ? 0.0f : volume_.load(std::memory_order_relaxed);
 
     // ── Wall-clock motor-off hold-off ───────────────────────────────────
-    // When the controller fires MotorOff at turbo speed, we defer the
-    // audible transition (silence the loop + start spin_end) until
-    // kMotorOffHoldMs of wall-clock audio has elapsed. A fresh MotorOn
-    // arriving in the meantime cancels the pending transition (drainCommands
-    // already clears pendingMotorOff_).
+    // The audible transition (silence the loop + start spin_end) waits for
+    // kMotorOffHoldMs of wall-clock audio; a fresh MotorOn cancels it
+    // (drainCommands clears pendingMotorOff_).
     if (pendingMotorOff_) {
         const uint64_t now =
             audioFrameCounter_.load(std::memory_order_relaxed);
@@ -1015,7 +1004,7 @@ void FloppySoundDevice::fillAudioBuffer(float* output, int frameCount)
     const double motorPitch =
         static_cast<double>(motorPitch_.load(std::memory_order_relaxed));
     // The loop takes over on the frame where the spin-up ends, inside the
-    // buffer: at the next one it left up to 78 ms of silence in 4096 frames.
+    // buffer: at the next one it would leave up to 78 ms of silence in 4096 frames.
     int used = 0;
     if (startIdx_ >= 0) {
         used = mixOneShot(startIdx_, startPos_, motorPitch, output, frameCount, gain);

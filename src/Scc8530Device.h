@@ -17,12 +17,13 @@
 // Scc8530Device — port of MAME's `src/devices/machine/z80scc.{h,cpp}`
 // (Zilog Z8530 SCC, Serial Communications Controller), pinned to MAME
 // commit 588eeb33707f8d392701716c41b0420a48c41f28 (2026-08-29), with the
-// interrupt-block and FIFO fixes MAME master made since carried forward
-// (bug hunt 2026-09-29): per-channel `reset_interrupts(index)`, WR1 turning
-// a source off clears its IP, MIE gates /INT and the acknowledge but not
-// the IP bits (RR3 polling), the Zero Count interrupt obeys WR1 D0, the
-// special condition obeys the Rx interrupt mode, and the receive ring is
-// 3 + 1 slots. Line numbers cited as "master" refer to that newer file.
+// interrupt-block and FIFO fixes MAME master made since carried forward:
+// per-channel `reset_interrupts(index)`, WR1 turning a source off clears its
+// IP, MIE gates /INT and the acknowledge but not the IP bits (RR3 polling),
+// the Zero Count interrupt obeys WR1 D0, the special condition obeys the Rx
+// interrupt mode, and the receive ring is 3 + 1 slots. Line numbers cited as
+// "master" refer to that newer file. Which later upstream commits are taken,
+// and the deliberate divergences: docs/dev/chip-scc8530.md § Zilog Z8530 SCC (`Scc8530Device`).
 //
 // The Z8530 is a two-channel USART with an on-chip baud-rate generator, a
 // 3-byte receive FIFO ([B] Zilog 1992 p. 8-3, page image), a one-byte transmit
@@ -212,17 +213,15 @@ public:
 
     /// SDLC (datasheet, not MAME): ceiling on ONE transmitted frame.
     ///
-    /// The chip has no such limit — bytes leave the shift register onto the
-    /// wire as they are loaded, and the frame ends when the transmitter
-    /// underruns. POM2 has to BUFFER the frame instead, because `frameCb_`
-    /// delivers it whole, so a guest that keeps the transmit buffer fed and
-    /// never lets the underrun latch fire grows a std::vector without bound:
-    /// a leak on the CPU thread with no error anywhere, and a frame past
-    /// 65535 bytes would also truncate the 16-bit length the snapshot writes.
+    /// The chip has no such limit, but POM2 must BUFFER the frame because
+    /// `frameCb_` delivers it whole: a guest that never lets the transmitter
+    /// underrun would grow the vector without bound, and past 65535 bytes
+    /// truncate the 16-bit length the snapshot writes.
     /// The protocol this exists for is LocalTalk: [B] Inside AppleTalk 2nd ed.
     /// p. B-3 (page image), maxDataSize 600, maxFrameSize 605 "including FCS",
-    /// so 603 bytes at most reach this buffer; 1024 is past anything legal. Reaching it ABORTS the frame — the same outcome as
-    /// WR0's Send Abort, which is what a receiver would see anyway.
+    /// so 603 bytes at most reach this buffer; 1024 is past anything legal.
+    /// Reaching it ABORTS the frame, as WR0's Send Abort does: what a receiver
+    /// would see anyway.
     static constexpr std::size_t kMaxTxFrameBytes = 1024;
 
     /// Advance the chip by `pclkCycles` PCLK ticks: the transmit shift
@@ -246,10 +245,11 @@ public:
     uint8_t peekWr(int channel, int reg) const;
     uint8_t peekRr(int channel, int reg) const;
     /// RR1 as the bus reads it: the status of the character at the FIFO
-    /// EXIT — the next one to be read — over the latched bits (Zilog SCC/ESCC
-    /// User Manual UM010902-0609 p. 47: "the status in RR1 should be checked and then the
-    /// data should be read … because the act of reading the data pops both
-    /// the data and error FIFOs"). It used to show the PREVIOUS character's.
+    /// EXIT — the next one to be read, not the previous one — over the
+    /// latched bits (Zilog SCC/ESCC User Manual UM010902-0609 p. 47: "the
+    /// status in RR1 should be checked and then the data should be read …
+    /// because the act of reading the data pops both the data and error
+    /// FIFOs").
     uint8_t rr1View(int index) const;
     /// Programmed bit rates in bits/second, 0 when no clock is selected.
     uint32_t txRate(int channel) const;
@@ -289,9 +289,8 @@ private:
         INT_RECEIVE_PRIO  = 2,
         // A Special Receive Condition is a RECEIVE interrupt: [B] 00-2057-03 p. 4-5
         // (page image), the two are "identical, including sharing the IP and IUS
-        // bits". Error Reset clears it. [D] MAME files it with Ext/Status, where a
-        // Reset Ext/Status cleared it as a side effect and Error Reset never
-        // did (bug hunt 2026-10-23).
+        // bits". Error Reset clears it. [D] MAME files it with Ext/Status, where
+        // Reset Ext/Status clears it as a side effect and Error Reset never does.
         INT_SPECIAL_PRIO  = 2,
     };
 
@@ -358,11 +357,10 @@ private:
         /// that the FIFO could not take yet. On the wire the bytes arrive one
         /// per character time and the driver drains between them; POM2's seam
         /// hands `receiveFrame` a whole frame at once and the FIFO holds
-        /// only three characters. Without this the tail vanished in SILENCE —
-        /// the overrun bit lands on the slot the write pointer never left, so
-        /// nothing reached RR1, and End Of Frame was marked on that same
-        /// unreadable slot, so RR1 D7 never came up at all. A 3-byte LLAP
-        /// control frame arrived as two bytes and no end of frame.
+        /// only three characters. Without this the tail vanishes in SILENCE:
+        /// the overrun bit and End Of Frame both land on the slot the write
+        /// pointer never left, so neither ever shows in RR1 (a 3-byte LLAP
+        /// control frame arrives as two bytes and no End Of Frame).
         std::vector<uint8_t> rxPending;
         bool rxPendingCrc = false;
     };
@@ -421,9 +419,9 @@ private:
     /// bit is set to 1. However, the Receiver Enable and Transmit Enable bits
     /// must be set before the /DCD and /CTS pins can be used in this manner."
     /// /DCD is ignored in Local Loopback, /CTS in both Auto Echo and Local
-    /// Loopback. Before `c80d0854` upstream *rewrote* WR3/WR5 from `cts_w` /
-    /// `dcd_w`, which POM2 ported: the enable bit a driver had cleared came
-    /// back on its own, and the transmitter ran with /CTS inactive.
+    /// Loopback. Never rewrite WR3/WR5 from the pins (MAME did before
+    /// `c80d0854`): an enable bit the driver cleared would come back on its
+    /// own, and the transmitter would run with /CTS inactive.
     bool receiveAllowed(int index) const;
     bool transmitAllowed(int index) const;
     void resumeTransmit(int index);

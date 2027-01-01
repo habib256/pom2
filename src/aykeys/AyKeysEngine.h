@@ -22,8 +22,8 @@
 //
 // It touches no emulated machine: it works with no card plugged, on a //c,
 // with the machine paused, in the browser. AyPsgSynth.h is the one POM2
-// header it includes; it is self-contained (Ay3_8910.h and ByteIO.h behind
-// it, the standard library behind those).
+// header it includes from outside aykeys/; it is self-contained (Ay3_8910.h and
+// ByteIO.h behind it, the standard library behind those).
 //
 // ─── Time ────────────────────────────────────────────────────────────────
 //

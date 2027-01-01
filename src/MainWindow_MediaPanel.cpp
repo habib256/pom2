@@ -23,10 +23,9 @@
 #include "imgui.h"
 
 // ─── Internal Disks & Media ─────────────────────────────────────────────
-// Split out of Slot Configuration on 2026-07-28. Everything here is
-// IMMEDIATE — Mount / Insert / Eject act on the running machine — which is
-// the opposite of the staged model next door, and the reason the two no
-// longer share a window.
+// Everything here is IMMEDIATE — Mount / Insert / Eject act on the running
+// machine — the opposite of Slot Configuration's staged model, hence two
+// windows.
 void MainWindow::renderMediaPanel()
 {
     if (!show(pom2::PanelId::Media)) return;

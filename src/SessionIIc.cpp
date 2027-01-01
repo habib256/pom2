@@ -76,13 +76,12 @@ bool describeIIcSessionDevice(SlotPeripheral* card, SessionArchive::Slot& out, s
     if (auto* cffa = dynamic_cast<CffaCard*>(card)) {
         out.kind = Card::Cffa; cffa->appendSessionIdentity(out.identity);
     } else if (auto* serial = dynamic_cast<SuperSerialCard*>(card)) {
-        // A live listener, connection or VSDrive host no longer refuses the
-        // save (2026-11-29): the runtime record is the card as the guest
-        // finds it with the cable pulled (SuperSerialCard::appendSessionState).
-        // Identity 1: a //c built-in port. Identity 2 (2026-11-29): the
-        // expansion card, followed by its firmware flag and Apple's EPROM
-        // when it runs it (an older build refuses 2: "invalid session card
-        // identity").
+        // A live listener, connection or VSDrive host never refuses the save:
+        // the record is the card with the cable pulled
+        // (SuperSerialCard::appendSessionState). Identity 1: a //c built-in
+        // port. Identity 2: the expansion card, then its firmware flag and
+        // Apple's EPROM when it runs it (builds before 2026-11-29 refuse 2:
+        // "invalid session card identity").
         const bool builtIn = serial->builtInPort();
         out.kind = Card::Serial;
         out.identity = {uint8_t(builtIn ? 1 : 2), uint8_t(serial->cable()), serial->dipSwitch1(), serial->dipSwitch2(),
@@ -100,23 +99,22 @@ bool describeIIcSessionDevice(SlotPeripheral* card, SessionArchive::Slot& out, s
     else if (auto* rgb = dynamic_cast<LeChatMauveCard*>(card)) {
         out.kind = Card::ChatMauve; out.identity = {uint8_t(rgb->variant())};
         // The Video-7's DIP switches (its text colour, `chatmauve_video7_text`)
-        // are the board's configuration, like the Grappler's and the SSC's
-        // (2026-11-30, found by session_catalog). Written only when they are
-        // off white, the factory default, so every session saved before
-        // reads the same; a build older than it refuses the 2-byte identity
-        // ("invalid session card identity").
+        // are the board's configuration, like the Grappler's and the SSC's.
+        // Written only when off white, the factory default, so older sessions
+        // read the same; builds before 2026-11-30 refuse the 2-byte identity
+        // ("invalid session card identity"). Pinned by session_catalog.
         if (rgb->variant() == LeChatMauveCard::Variant::Video7 && rgb->video7TextColour() != 15)
             out.identity.push_back(rgb->video7TextColour());
     } else if (auto* port = dynamic_cast<SmartPortCard*>(card)) {
-        // Identity 1: POM2's own firmware. Identity 2 (2026-11-29): the same
-        // HLE card on Apple's Liron dump, which only supplies the slot page's
-        // identity bytes and the $C800 bank under POM2's service overlays —
-        // its runtime state is the same record. The 4 KB dump rides in the
-        // identity, so a restore needs no roms/liron.rom; a build older than
-        // this refuses identity 2 ("invalid session card identity").
-        // Identity 3 (also 2026-11-29): the CFFA3000, POM2's firmware on
-        // fixed bays (no chain compaction) — rebuilt as itself, not as a
-        // SmartPort card that would renumber its devices.
+        // Identity 1: POM2's own firmware. Identity 2: the same HLE card on
+        // Apple's Liron dump, which only supplies the slot page's identity
+        // bytes and the $C800 bank under POM2's service overlays; the 4 KB dump
+        // rides in the identity, so a restore needs no roms/liron.rom. Its
+        // runtime state is the same record.
+        // Identity 3: the CFFA3000, POM2's firmware on fixed bays — rebuilt as
+        // itself, as a SmartPort card would renumber its devices (chain
+        // compaction). Builds before 2026-11-29 refuse 2 and 3 ("invalid
+        // session card identity").
         const bool liron = port->isLironRomLoaded();
         const bool cffa3 = dynamic_cast<Cffa3000Card*>(card) != nullptr;
         out.kind = Card::SmartPort;
@@ -214,8 +212,8 @@ bool prepareIIcSessionDevice(SlotPeripheral* card, const SessionArchive::Slot& r
     } else if (record.kind == Card::IIcMouse) {
         // Keep the live card's firmware slot: 7 on a //c Plus (its mouse
         // firmware and screen holes moved there, TN Misc #8), 4 otherwise.
-        // The default ctor said 4, so after a session load a //c Plus's
-        // Mouse inspector and the AI /mouse reported the wrong port.
+        // The default ctor says 4; the Mouse inspector and the AI /mouse
+        // report this slot.
         out = std::make_unique<IIcMouse>(static_cast<IIcMouse*>(card)->getSlot());
     }
     else if (record.kind == Card::ChatMauve) {
@@ -311,9 +309,9 @@ bool prepareSessionSonyMedia(Memory& memory, const SessionArchive::Slot& record,
             // An SDK restore (replaceUnsaved) may replace a medium with unsaved
             // writes: its host flushes the disks the state does not hold
             // before the commit (beforeRestore), and the one it holds goes
-            // back to the state's timeline. Refusing made every restore fail
-            // for up to the autosave interval after a write (bug hunt
-            // 2026-11-25). A session file keeps the strict rule.
+            // back to the state's timeline. Refusing would fail every restore
+            // for up to the autosave interval after a write. A session file
+            // keeps the strict rule.
             (image && !(replaceUnsaved ? image->sessionCaptureReady() : image->sessionReplaceable())) ||
             !r.blob(media, (16u << 20) + 32) || (!image && !media.empty())) {
             error = "session motherboard drive configuration differs or has pending writes"; return false;

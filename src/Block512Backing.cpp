@@ -39,15 +39,12 @@ namespace {
 constexpr std::uintmax_t kMaxBackingFileBytes = 64u * 1024u * 1024u;
 }
 
-// ProDOS block numbers are 16-bit. The highest block INDEX is $FFFF, so a
-// volume can hold up to 65536 blocks (indices 0..$FFFF); the synthetic HDV
-// card's selectedBlock (uint16_t) reaches every one. The cap is therefore the
-// block COUNT 0x10000 — anything that needs index $10000+ is unaddressable.
+// The cap is a block COUNT: ProDOS indices are 16-bit, 0..$FFFF. See
+// Block512Backing.h (kMaxBlocks).
 static_assert(Block512Backing::kMaxBlocks <= 0x10000u,
               "kMaxBlocks must keep the highest block index within 16 bits");
 
-// Phase 1 of the two-phase mount — see the header. Pure file I/O against a
-// local buffer: no object state is read or written, so this needs no lock.
+// Phase 1 of the two-phase mount: no object state touched, no lock needed.
 bool Block512Backing::readImageFile(const std::string& path, PreparedImage& out,
                                     std::string& error)
 {
@@ -99,11 +96,9 @@ bool Block512Backing::readImageBytes(const std::string& path, PreparedImage& out
     }
 
     // Host-filesystem write protection, probed HERE rather than at adopt time:
-    // it is a syscall, and phase 2 runs under the lock. A chmod-read-only
-    // image previously accepted a whole session of writes into RAM and then
-    // failed at flush time ("Cannot open … for write", log-only) — silent data
-    // loss. Surfacing it as WP makes the guest see the error at write time,
-    // like a locked floppy.
+    // it is a syscall, and phase 2 runs under the lock. Surfaced as WP so the
+    // guest sees the error at write time, like a locked floppy, instead of
+    // losing a session of writes at the flush.
     out.hostWritable = !pom2::mediaFileIsReadOnly(path);   // MediaNotch.h
 
     // The stat taken BEFORE the read (`statBefore`): a writer that slips in
@@ -111,10 +106,9 @@ bool Block512Backing::readImageBytes(const std::string& path, PreparedImage& out
     out.stamp = statBefore;
     if (out.stamp.known) out.stamp.hash = pom2::hashMediaBytes(out.bytes.data(), out.bytes.size());
     // Here, in phase 1 and UNLOCKED: it takes the media order's mutex, which a
-    // floppy commit holds across its whole write (it was called under
-    // stateMutex at the adopt, and a mount then waited for that commit). The
-    // same-file re-read in adoptImage still runs this under stateMutex: that
-    // rare path waits for a floppy commit in flight.
+    // floppy commit holds across its whole write. The same-file re-read in
+    // adoptImage still runs this under stateMutex: that rare path waits for a
+    // floppy commit in flight.
     pom2::forgetStaleOwnMediaStamp(path, out.stamp);
     out.path  = path;
     out.valid = true;
@@ -124,11 +118,10 @@ bool Block512Backing::readImageBytes(const std::string& path, PreparedImage& out
 
 bool Block512Backing::loadImage(const std::string& path)
 {
-    // Inline form: keep the historical ORDER — flush the outgoing medium
-    // first, then read the new one. It matters when both are the same file:
-    // reading first would capture the pre-flush bytes and then overwrite the
-    // guest's writes with them. adoptImage() detects that collision for the
-    // two-phase callers.
+    // ORDER: flush the outgoing medium first, then read the new one. When both
+    // are the same file, reading first would capture the pre-flush bytes and
+    // overwrite the guest's writes with them. adoptImage() detects that
+    // collision for the two-phase callers.
     if (refusedWhileDetaching()) return false;
     if (!saveDirty()) return false;
 
@@ -141,7 +134,6 @@ bool Block512Backing::loadImage(const std::string& path)
     return adoptPrepared(std::move(prepared));
 }
 
-// Phase 2 of the two-phase mount — see the header.
 bool Block512Backing::refusedWhileDetaching()
 {
     if (detachReservation_.expired()) return false;
@@ -166,6 +158,7 @@ bool Block512Backing::reloadCleanImage(PreparedImage&& prepared)
     return adoptPrepared(std::move(prepared));
 }
 
+// Phase 2 of the two-phase mount — see the header.
 bool Block512Backing::adoptImage(PreparedImage&& prepared)
 {
     if (!prepared.valid) {
@@ -177,32 +170,22 @@ bool Block512Backing::adoptImage(PreparedImage&& prepared)
 
     // Same file: the prepared bytes were read BEFORE the flush below, so
     // adopting them would silently roll the guest's writes back. Flush, then
-    // re-read under the lock. The one path where the two-phase form degrades
-    // to the inline cost.
+    // re-read under the lock: the one path that degrades to the inline cost.
     //
-    // This test used to carry an `anyDirty_` term, which was sound only while
-    // nothing but the CALLER'S OWN flush could clear the dirty set. Background
-    // autosave broke that premise: `collectWriteBack` recomputes `anyDirty_`
-    // on a successful commit and `EmulationController::pollBlockWriteBacks`
-    // runs it under `stateMutex` on the CPU worker. A commit landing between
-    // MediaMount's unlocked whole-file read and its locked adopt therefore
-    // left `anyDirty_` FALSE with the file on disk already newer than the
-    // bytes in hand — and `adoptPrepared` installed that pre-write image,
-    // marked clean, over the mounted volume. RAM behind the file, nothing
-    // dirty left to rewrite it, and the next ProDOS allocation cross-links
+    // Do NOT make this depend on `anyDirty_`: a background autosave collected
+    // on the CPU worker (`EmulationController::pollBlockWriteBacks`, under
+    // `stateMutex`) between MediaMount's unlocked read and this adopt clears
+    // it with the file already newer than the bytes in hand. The stale image
+    // would be installed clean, and the next ProDOS allocation cross-links
     // the volume.
     //
-    // Re-reading unconditionally on a same-path remount is the fix, rather
-    // than a cheaper freshness stamp, because no stamp discriminates here: a
-    // block image keeps a FIXED size across commits, and an mtime can tie with
-    // the read at one-second filesystem granularity. The extra read costs only
-    // the rare remount-the-same-file case, which already paid it when dirty.
+    // Nor on a freshness stamp: a block image keeps a FIXED size across
+    // commits, and an mtime can tie with the read at one-second granularity.
     //
-    // "Same file" is the FILE, not the spelling: the Disk Library hands out a
-    // canonical path, settings keep what the user typed, and a symlink names
-    // the image under another name. Comparing strings let `./x.hdv` against
-    // `x.hdv` adopt the stale bytes (bug hunt 2026-09-16). `equivalent` is
-    // two stats — metadata, not the payload the lock rule is about.
+    // "Same file" is the FILE, not the spelling (`./x.hdv`, a symlink): the
+    // Disk Library hands out a canonical path, settings keep what the user
+    // typed. The `equivalent` in sameFile is two stats: metadata, not the
+    // payload the lock rule is about.
     const bool sameFileNeedsReread =
         loaded_ && !path_.empty() && sameFile(path_, prepared.path);
 
@@ -226,8 +209,7 @@ bool Block512Backing::adoptImage(PreparedImage&& prepared)
     return adoptPrepared(std::move(prepared));
 }
 
-// The parse-and-adopt half, shared by both entry points. No file I/O: every
-// byte it needs is already in `prepared`.
+// Shared by both entry points. No file I/O, so it is cheap under the lock.
 bool Block512Backing::adoptPrepared(PreparedImage&& prepared)
 {
     const std::vector<uint8_t>& bytes = prepared.bytes;
@@ -302,23 +284,17 @@ bool Block512Backing::adoptPrepared(PreparedImage&& prepared)
         return false;
     }
 
-    // The 32 MiB copy this used to make was the whole remaining cost of the
-    // locked half. A raw .hdv — no container, payload is the entire file — can
-    // simply TAKE the buffer phase 1 already allocated, which turns a memcpy of
-    // the medium into a pointer swap. Measured on a 32 MiB image: the locked
-    // half went from 10.4 ms to 0.4 ms.
-    //
-    // A 2IMG still copies: its payload starts 64 bytes in, and moving the
-    // buffer then shifting the payload down would be the same memcpy wearing a
-    // different hat. Containers are the smaller case and the honest one to pay
-    // for.
+    // A raw .hdv (payload = the entire file) TAKES phase 1's buffer: on a
+    // 32 MiB image the locked half measures 0.4 ms, against 10.4 ms with a
+    // copy. A 2IMG still copies: its payload starts past the header, and
+    // shifting it down in place would be the same memcpy.
     if (parsedOffset == 0 && parsedLength == bytes.size()) {
         DeferMediaFileReleases::retireImage(image_);
         image_ = std::move(prepared.bytes);
     } else {
-        // Retire first: `assign` on the live vector freed the outgoing medium
-        // under the lock when the payload was larger, and kept a 32 MiB
-        // allocation behind a small .2mg when it was smaller.
+        // Retire first: `assign` on the live vector would free the outgoing
+        // medium under the lock when the payload is larger, and keep a 32 MiB
+        // allocation behind a small .2mg when it is smaller.
         DeferMediaFileReleases::retireImage(image_);
         image_.assign(bytes.begin() + static_cast<std::ptrdiff_t>(parsedOffset),
                       bytes.begin() + static_cast<std::ptrdiff_t>(parsedOffset + parsedLength));
@@ -326,11 +302,7 @@ bool Block512Backing::adoptPrepared(PreparedImage&& prepared)
     dataOffset_ = parsedOffset;
     dataLength_ = parsedLength;
     wpHeader_   = parsedWp;
-    // Host-filesystem write protection: a chmod-read-only image previously
-    // accepted a whole session of writes into RAM, then saveDirty() failed
-    // at flush time ("Cannot open … for write", log-only) — silent data
-    // loss. Probe writability once at load and surface it as WP so the
-    // guest sees the error at write time, like a locked floppy.
+    // Probed in phase 1 (readImageBytes, which says why it mounts as WP).
     hostReadOnly_ = !prepared.hostWritable;
     if (!wpHeader_ && hostReadOnly_) {
         pom2::log().info("HDV",
@@ -463,19 +435,18 @@ void Block512Backing::eject()
     hostReadOnly_ = false;
     anyDirty_ = false;
     // The Disk Inspector's block map was this medium's (keyed to its mount).
-    // An empty backing is not in the window's inventory, so the window can
-    // no longer let it go: a map left here was recorded, with the window
-    // closed, for the next medium mounted in this bay.
+    // An empty backing is not in the window's inventory, so the window cannot
+    // let it go: a map left here would be recorded, with the window closed,
+    // for the next medium mounted in this bay.
     blockTrail_.reset();
 }
 
 bool Block512Backing::saveDirty()
 {
-    // One call, the whole story: a commit that finds the file replaced or
-    // gone only flags it (it holds no whole volume), and the take that
-    // follows diverts. This inline form does both at once, so a quit, a card
-    // destructor or an SDK host that saves once does not lose the guest's
-    // blocks on the refusal (bug hunt 2026-11-25).
+    // A commit that finds the file replaced or gone only flags it (it holds no
+    // whole volume), and the take that follows diverts. This inline form does
+    // both, so a quit, a card destructor or an SDK host that saves once does
+    // not lose the guest's blocks on the refusal.
     if (saveDirtyOnce()) return true;
     if (synth_ || !loaded_ || fileVerdict_->load() == 0) return false;
     return saveDirtyOnce();
@@ -483,16 +454,13 @@ bool Block512Backing::saveDirty()
 
 bool Block512Backing::saveDirtyOnce()
 {
-    // Composed from the two-phase pair so there is ONE copy of the write
-    // logic. The phases are simply not separated in time here: this entry
-    // point is for single-threaded callers (CLI, tests, the flush inside
-    // adoptImage), where there is no lock to get out from under.
+    // Composed from the two-phase pair so there is ONE copy of the write logic.
+    // For single-threaded callers (CLI, tests) and the flush inside adoptImage.
     PendingWriteBack pending = takeWriteBack();
     if (!pending.valid) return true;
 
     // takeWriteBack() MOVED the dirty set out; keep the indices so a failed
-    // commit can put them back (pre-split behaviour: a failed save leaves
-    // the blocks dirty so the next attempt still has them).
+    // commit leaves the blocks dirty for the next attempt.
     const std::vector<uint32_t> captured = pending.dirtyIndices;
     const bool wasSynth = pending.synth;
     std::string error;
@@ -508,27 +476,18 @@ bool Block512Backing::saveDirtyOnce()
         backgroundGeneration_ = 0;
         backgroundVersions_.clear();
     }
-    // The medium is STILL MOUNTED here (this is the flush path, not the eject
-    // path), and the write-back just rewrote host files. Re-stamp the volume
-    // so those files are not "host-newer" on the next flush — otherwise the
-    // guest's first save landed and every save after it was silently
-    // preserved away as if the user had edited the file behind POM2's back.
+    // The medium is STILL MOUNTED and the write-back just rewrote host files:
+    // re-stamp the volume, or the next flush takes them for host edits and
+    // silently preserves every later guest save away.
     //
-    // The restamp has to happen when the commit FAILED too (bug hunt #4).
-    // `decodeVolumeToFolder` commits files individually. Files written during
-    // a partial pass appear newer than the old mount stamp. On the retry
-    // `preserveNewerThan` reads those as host edits and skips them —
-    // permanently, and it is the guest's own saves that are dropped. The
-    // stamp covers everything the failed pass wrote, so adopting it is what
-    // keeps the next pass from preserving POM2's own output away.
+    // Also when the commit FAILED: `decodeVolumeToFolder` commits files one by
+    // one, and a retry would skip for good those a partial pass wrote
+    // (`preserveNewerThan`). The published stamp covers them.
     //
-    // A pass that failed BEFORE its walk (folder gone — an unplugged USB
-    // stick — or not creatable / resolvable) wrote nothing and publishes no
-    // stamp. Adopting the default `file_time_type{}` there moved the mount
-    // stamp to the clock's epoch, after which every host file read as a
-    // host edit and every later guest save went to .pom2-conflicts/. A walk
-    // that ran (success or partial) always publishes, so this never skips
-    // the restamp the paragraph above needs.
+    // A pass that failed BEFORE its walk (folder gone, not creatable) wrote
+    // nothing and publishes no stamp (min()). Adopting a default
+    // `file_time_type{}` would set the mount stamp to the clock's epoch and
+    // send every later guest save to .pom2-conflicts/.
     if (wasSynth && synth_ && loaded_ &&
         stamp != std::filesystem::file_time_type::min()) {
         mountTime_    = stamp;
@@ -559,7 +518,7 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
     PendingWriteBack out;
     // `isMediumLocked()`, not `isWriteProtected()`: the notch can be flipped
     // on a MOUNTED image and must not strand blocks the guest already wrote.
-    // See the comment on Block512Backing::isMediumLocked.
+    // See Block512Backing.h (isMediumLocked).
     if (detachedSession_ || !loaded_ || !anyDirty_ || !keepsWrites()
         || isMediumLocked() || !supportsWriteBack_) {
         return out;                      // valid = false → nothing to commit
@@ -574,15 +533,14 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
     // table and no mutex here). Replaced by another program: from now the
     // mount saves to a copy beside it, as a floppy's does, so the guest's
     // volume is neither merged into a foreign one nor trapped in RAM. The
-    // whole volume travels until that copy exists (bug hunt 2026-11-25).
+    // whole volume travels until that copy exists.
     if (!synth_) {
         const int verdict = fileVerdict_->exchange(0);
         if (verdict != 0) {
             // 1 = the image was replaced: divert, once (a late verdict about
             // the image, from a capture taken before the diversion, keeps the
             // copy). 2 = the COPY was replaced, or its name taken, by another
-            // program: leave it, and carry on in a fresh one — the copy used
-            // to be merged into whatever was there (bug hunt 2026-12-01).
+            // program: leave it, never merge into it, carry on in a fresh one.
             if (!diverted_ || verdict == 2) {
                 const std::filesystem::path was(pom2::fsPath(diverted_ ? divertedFrom_ : path_));
                 std::string ext = pom2::utf8(was.extension());
@@ -597,14 +555,12 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
                 path_ = pom2::utf8(was.parent_path() / pom2::fsPath(pom2::stemWithRoom(pom2::utf8(was.stem())) + ".guest-" + std::to_string(now) + "-" +
                                               std::to_string(mountId_) + again + ext));
                 diverted_ = true;
-                // A new target, a new verdict: a commit still in flight for
-                // the old one (two captures can be, through a sync or an
-                // eject during a background save) reports into the old
-                // token, which nobody reads. Sharing one, its late verdict
-                // re-armed the whole-volume capture over a copy that already
-                // existed — so the flag that ends it was never set again, and
-                // every later autosave copied up to 32 MiB under the machine
-                // lock — or abandoned a fresh, complete copy for another.
+                // A new target, a new verdict token: a commit still in flight
+                // for the old one (a sync or an eject during a background
+                // save) reports into the old token, which nobody reads. With a
+                // shared one its late verdict would re-arm the whole-volume
+                // capture for good (up to 32 MiB per autosave under the
+                // machine lock), or abandon a fresh, complete copy.
                 fileVerdict_ = std::make_shared<std::atomic<int>>(0);
                 // The copy was never read, so no contents to check. The
                 // volume of the image's folder stays: with the image gone,
@@ -632,10 +588,8 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
     out.dataOffset = diverted_ ? 0 : dataOffset_;   // a copy is the bare volume; the base image keeps its offset
     out.dataLength = dataLength_;
 
-    // Captured in BOTH cases: the file commit writes these blocks, and a
-    // failed commit restores them through `restoreDirty` either way.
-    // Phase 0 already estimated this count. Avoid growing the index vector
-    // repeatedly during a large capture, even if the estimate is stale.
+    // Captured in BOTH cases: a failed commit restores them through
+    // `restoreDirty`. Reserved from phase 0's estimate, which may be stale.
     out.dirtyIndices.reserve(std::min(dirtyBlocks_.size(), scratch.size() / kBlockBytes));
     for (size_t b = 0; b < dirtyBlocks_.size(); ++b) {
         if (!dirtyBlocks_[b]) continue;
@@ -643,9 +597,8 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
     }
 
     if (synth_) {
-        // The folder decode needs the whole volume, so it is copied. That is
-        // a memcpy of at most the image size — microseconds against the
-        // directory walk and the file writes phase 2 does.
+        // The folder decode needs the whole volume, so it is copied: a memcpy,
+        // small against the directory walk and file writes of phase 2.
         out.synthImage   = image_;
         out.hasMountTime = hasMountTime_;
         out.mountTime    = mountTime_;
@@ -653,18 +606,13 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
         out.preserved    = preserved_;
         out.nameMap      = nameMap_;
     } else {
-        // The file case only needs the blocks that actually changed, which
-        // is normally a handful even on a 32 MiB image. When it is NOT a
-        // handful — a volume copy or a format dirties most of the 65536 —
-        // the cost here is not the memcpy but the FRESH allocation it used
-        // to land in: 30 MiB of pages first touched with `stateMutex` held,
-        // 3-5 ms on a desktop and 33 ms on a CI virtual machine
-        // (storage_lock_budget D, 2026-11-01). A caller with an unlocked
-        // phase 0 hands in a buffer it already sized and touched
-        // (`pom2::prefaultCaptureBuffer`, MediaMount.h): used as is when it
-        // is large enough — a shrink frees nothing and faults nothing. Too
-        // small (the guest dirtied more blocks since phase 0), or absent,
-        // it grows here, which is the old cost for the rare case.
+        // Only the changed blocks. When a volume copy or a format dirties most
+        // of the 65536, the cost is not the memcpy but the page faults of a
+        // FRESH 30 MiB allocation under `stateMutex`: 3-5 ms on a desktop,
+        // 33 ms on a CI virtual machine (storage_lock_budget D, 2026-11-01).
+        // Hence `scratch`, sized and touched with no lock held
+        // (`pom2::prefaultCaptureBuffer`, MediaMount.h): a shrink faults
+        // nothing; too small or absent, it grows here at that cost.
         out.dirtyBytes = std::move(scratch);
         const size_t needed = out.dirtyIndices.size() * kBlockBytes;
         if (out.dirtyBytes.size() != needed) out.dirtyBytes.resize(needed);
@@ -686,10 +634,9 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
         }
     }
 
-    // The move half of "move out": retire what was captured, atomically
-    // under the caller's lock. A guest write landing while phase 2 runs
-    // unlocked re-marks its block; it is NOT in this payload, so its flag
-    // must survive for the eject's own inline flush (or the next save).
+    // Retire what was captured HERE, atomically under the caller's lock, never
+    // after the commit: a guest write landing while phase 2 runs unlocked is
+    // NOT in this payload, and its flag must survive for the next save.
     std::fill(dirtyBlocks_.begin(), dirtyBlocks_.end(), false);
     anyDirty_ = false;
     return out;
@@ -737,15 +684,15 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     } complete{pending.commitTicket ? pending.commitTicket->barrier : nullptr};
     if (complete.barrier) complete.barrier->wait();
 
-    // Two mounted backings can name the same file or the same host folder
-    // (even via different paths). Serialize complete host transactions, not
-    // just rename: otherwise two workers can each read the old file and lose
-    // the other's disjoint blocks, or collide on the sibling temporary. The
-    // synth branch takes it too (MED-1): two decodes of one tree interleaved
-    // their file writes with the losing blocks already retired clean. The
-    // mount refuses a second bay on one folder; this is the backstop for a
-    // pair that got past it (a restore, a race with the check). This mutex
-    // is never used by guest reads/writes or capture; only off-machine I/O.
+    // Two mounted backings can name the same file or host folder (even via
+    // different paths). Serialize complete host transactions, not just the
+    // rename: otherwise two workers each read the old file and lose the
+    // other's disjoint blocks. The synth branch takes it too (MED-1): two
+    // decodes of one tree would interleave their file writes, the losing
+    // blocks already retired clean. The mount refuses a second bay on one
+    // folder; this is the backstop for a pair that got past it (a restore, a
+    // race with the check).
+    // Off-machine I/O only: never taken by guest reads/writes or capture.
     // Taken after the per-mount barrier, which never waits on it.
     static std::mutex imageCommitMutex;
     std::lock_guard<std::mutex> commitLock(imageCommitMutex);
@@ -762,10 +709,9 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
             pending.hasMountTime ? &pending.mountTime : nullptr, sticky,
             pending.textConversion, pending.nameMap.get());
         // Published BEFORE the failure return: a failed pass has usually
-        // still written part of the tree, and those files carry the decode's
-        // stamp. Returning early left the caller with nothing to adopt.
-        // Not when the decode stopped before its walk (completedAt still
-        // default): nothing was written, so the old stamp stays valid.
+        // written part of the tree, and the caller must adopt its stamp
+        // (saveDirtyOnce). Not when the decode stopped before its walk:
+        // nothing was written, so the old stamp stays valid.
         if (newMountTime && r.completedAtValid) *newMountTime = r.completedAt;
         if (!r.ok) {
             error = r.error;
@@ -791,9 +737,9 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
 
     // A file another program replaced since the mount (a sync tool, a disk
     // editor) is never patched: the guest's blocks merged into a foreign
-    // ProDOS volume cross-link it (bug hunt 2026-11-25; floppies divert to a
-    // sibling in commitMediaInOrder). The blocks stay dirty in the machine,
-    // as after any failed commit, and the message says why.
+    // ProDOS volume cross-link it (floppies divert to a sibling in
+    // commitMediaInOrder). The blocks stay dirty in the machine, as after any
+    // failed commit.
     if (!pom2::mediaFileIsOurs(pending.path, pending.mounted)) {
         if (pending.verdict) pending.verdict->store(1);
         error = pending.path + " was changed by another program since it was mounted; "
@@ -820,9 +766,9 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
         std::error_code probe;
         if (!std::filesystem::exists(std::filesystem::symlink_status(pom2::fsPath(pending.path), probe))) {
             // Not into an empty mount point: the volume the image was on
-            // dropped, and the folder is now the root file system's (bug
-            // hunt 2026-12-22). Retried until the volume is back. The image
-            // still there under its name is proof enough (2026-12-23).
+            // dropped, and the folder is now the root file system's. Retried
+            // until the volume is back. The image still there under its name
+            // is proof enough.
             if (!pom2::mediaCopyFolderUsable(pending.path, pending.divertedFrom, pending.mounted)) {
                 error = pom2::mediaVolumeGoneError(pending.path);
                 pom2::log().warn("HDV", error);
@@ -869,10 +815,9 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     std::ifstream source(pom2::fsPath(pending.path), std::ios::binary | std::ios::ate);
     if (!source) {
         // A diverted mount's copy deleted from a folder that is still there
-        // (it looks like junk beside the image) never comes back, and only
-        // the dirty blocks travel: no retry could rebuild it, every later
-        // save failed, and the quit lost the guest's writes. The next take
-        // starts a fresh copy and sends the whole volume.
+        // (it looks like junk beside the image) never comes back, and no retry
+        // can rebuild it from the dirty blocks alone: verdict 2 makes the next
+        // take start a fresh copy with the whole volume.
         std::error_code gone;
         const auto copyPath = pom2::fsPath(pending.path);
         const auto folder = copyPath.has_parent_path() ? copyPath.parent_path()
@@ -880,7 +825,7 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
         const bool missing = !std::filesystem::exists(std::filesystem::symlink_status(copyPath, gone));
         // A folder still there but no longer on the image's volume is an
         // empty mount point: no new copy into it (the root file system's),
-        // and the rescue at quit goes elsewhere (bug hunt 2026-12-22).
+        // and the rescue at quit goes elsewhere.
         if (missing && !(pending.diverted
                 ? pom2::mediaCopyFolderUsable(pending.path, pending.divertedFrom, pending.mounted)
                 : pom2::mediaFolderOnItsVolume(pending.path, pending.mounted))) {
@@ -919,7 +864,7 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
         return false;
     }
     // Closed before the rename below: Windows replaces no file that a stream
-    // still has open, so no hard disk could be saved there (2026-12-24).
+    // still has open.
     source.close();
     for (size_t i = 0; i < pending.dirtyIndices.size(); ++i) {
         std::memcpy(output.data() + pending.dataOffset +
@@ -929,17 +874,13 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     }
     const size_t written = pending.dirtyIndices.size();
 
-    // Unique per process + per call: a fixed `<image>.pom2tmp` is the name
-    // every POM2 instance derives, so two of them flushing the same image
-    // truncated each other's in-flight write. See tempSiblingPath().
+    // Unique per process + per call, or two POM2 instances flushing the same
+    // image truncate each other's in-flight write. See tempSiblingPath().
     const std::filesystem::path tmp = tempSiblingPath(pom2::fsPath(pending.path));
-    // Same temp-path scrutiny as `Disk35Image::saveDirty` and every other
-    // AtomicFileReplace caller: the TARGET was validated at mount, but this
-    // sibling name is derived afterwards and gets none of that. A symlink
-    // planted at <image>.pom2tmp redirects the trunc onto whatever it points
-    // at and the rename then carries the link away, destroying the user's
-    // image with nothing left to show what happened; a hard link to the image
-    // itself truncates it before anything is committed. See prepareTempPath.
+    // The TARGET was validated at mount, this sibling name was not: a symlink
+    // planted there redirects the trunc onto whatever it points at (the rename
+    // then carries the link away, leaving no trace), and a hard link to the
+    // image truncates it before anything is committed. See prepareTempPath.
     std::error_code prepEc;
     if (!prepareTempPath(tmp, prepEc)) {
         error = "Temp path unusable " + pom2::utf8(tmp) + ": " + prepEc.message();
@@ -1027,9 +968,9 @@ bool Block512Backing::writeBlockLatched(uint32_t blk, const uint8_t* src512)
         if (replayWithholdsMediaWrite()) return true;   // a diverging replay (header)
         std::memcpy(&image_[base], src512, kBlockBytes);
         markDirty(blk);
-        // A rewind may not cross a media write — see mediaWriteEpoch() in
-        // the header. Bumped here rather than in markDirty(): that one is
-        // idempotent per block (and is also how a failed commit re-marks
+        // A rewind may not cross a media write (Block512Backing.h,
+        // mediaWriteEpoch). Bumped here rather than in markDirty(): that one
+        // is idempotent per block (and is also how a failed commit re-marks
         // its captured set), so a second write to the same block, or a
         // restoreDirtyBlocks, would not move the epoch.
         noteMediaWrite();

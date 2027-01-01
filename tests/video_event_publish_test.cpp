@@ -15,18 +15,15 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Per-video-frame publication of the beam-racing event log — pins the
-// producer/consumer handoff that replaced the per-worker-tick bracket.
+// producer/consumer handoff.
 //
-// Old model: the worker opened the log each CPU tick and the UI *stole* it at
-// vsync (takeVideoEvents closed the bracket; every event recorded until the
-// next tick was silently dropped). Under PAL (worker 50 Hz, UI 60 Hz) ~1 UI
-// render in 6 landed twice inside one tick and saw an EMPTY log → mid-scanline
-// effects (French Touch *Mad Effect* / DIX) flickered at the 10 Hz beat.
-//
-// New model: recording is continuous; Memory::advanceCycles publishes the
-// completed {frame-start state, events} at each video-frame boundary
-// (65 × 262 NTSC / 65 × 312 PAL cycles) and takeVideoEvents returns a COPY of
-// the last published frame — consumable any number of times, nothing dropped.
+// Recording is continuous; Memory::advanceCycles publishes the completed
+// {frame-start state, events} at each video-frame boundary (65 × 262 NTSC /
+// 65 × 312 PAL cycles) and takeVideoEvents returns a COPY of the last
+// published frame — consumable any number of times, nothing dropped. It must
+// not be a take-once log per worker tick: under PAL (worker 50 Hz, UI 60 Hz)
+// ~1 UI render in 6 would see an EMPTY log, and mid-scanline effects (French
+// Touch *Mad Effect* / DIX) flicker at the 10 Hz beat.
 // The legacy synchronous bracket (beginVideoEventFrame) is kept for the
 // beam-racing render tests and pinned here too.
 
@@ -146,7 +143,7 @@ int main()
     // frame boundary (cycleCounter + currentInstructionCycles wraps to
     // scanline ~0) but publication runs after the instruction — the event
     // must be carried into the NEW frame, not published into the closing
-    // one (which applied the switch a frame early). ──────────────────────
+    // one (which would apply the switch a frame early). ──────────────────
     {
         Memory mem;
         M6502  cpu(&mem);

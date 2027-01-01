@@ -18,10 +18,9 @@
 // multiplied by. tests/CMakeLists.txt hands every test
 // POM2_TEST_TIME_SCALE = POM2_TEST_TIMEOUT_SCALE, the same integer that
 // scales the ctest TIMEOUTs: CI's nightly sanitizer job sets 6, on a machine
-// the project measured as 5.9x slower, while ~15 bounds inside the tests
-// ("returned within 60 ms", "a 20 ms TTL between two calls") stayed literal
-// and failed there for no reason but the build (bug hunt 2026-11-01 round 2,
-// test quality #3). 1 when unset, so a plain run asserts exactly what it did.
+// the project measured as 5.9x slower, where a literal bound ("returned
+// within 60 ms", "a 20 ms TTL between two calls") fails for no reason but the
+// build. 1 when unset: a plain run asserts the literal bound.
 //
 // Scale the bound that says "it came back promptly", never a bound that is
 // the property under test in the other direction (a timeout that must FIRE).

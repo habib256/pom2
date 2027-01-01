@@ -16,12 +16,9 @@
 
 // Applied Engineering TransWarp — port of MAME `a2bus/transwarp.cpp`.
 //
-// The card has no readable register, so nothing here can be checked by
-// asking it what it is. Everything is checked through what it DOES: the
-// multiplier it publishes, the accesses it swallows, and the 4 KB it swaps
-// under $F000. The last group drives the card through a real Memory + a
-// real SlotBus, because the snoop hooks live in those two files and a test
-// that called the card directly would pin the card and not the wiring.
+// The card has no readable register: it is checked through what it DOES (the
+// multiplier it publishes, the accesses it swallows, the 4 KB it swaps under
+// $F000), through a real Memory + SlotBus, where the snoop hooks live.
 
 #include "TestTempPath.h"
 #include "M6502.h"
@@ -219,9 +216,8 @@ void testJoystickWindowIsAWholePread()
     mem.advanceCycles(30);
     assert(tw->slowCyclesRemaining() > 2700);
 
-    // 2026-12-01: the window is real time at the machine's standard clock.
-    // It was sized with the NTSC constant whatever the machine: 2891
-    // cycles of 1.015625 MHz on a PAL one, 0.7 % past 11 x 257 µs.
+    // The window is real time at the machine's standard clock: the NTSC count
+    // on a PAL machine (1.015625 MHz) is 0.7 % past 11 x 257 µs.
     assert(window == 2891);                           // 2827 µs x 1 022 727 Hz
     mem.advanceCycles(3000);
     tw->setStandardClock(1015625.0);
@@ -243,8 +239,8 @@ void testRomShadow()
     assert(!tw->hasRom() && !tw->shadowActive() &&
            "no dump plugged yet — the card still accelerates");
     // The card probes through findResource, like the ROM Status panel: a
-    // dump the panel calls present must be one the card loads (it used to
-    // walk a private cwd ladder and miss the per-user data dir entirely).
+    // dump the panel calls present must be one the card loads, the per-user
+    // data dir included.
     {
         const bool panelSees = !pom2::findFirstResource(
             { TranswarpCard::kRomPath, "roms/ae transwarp rom v1.4.bin" }).empty();
@@ -256,9 +252,7 @@ void testRomShadow()
     // A dump that LOADS covers $F000-$FFFF there and then — the card comes
     // up reading AE's boot firmware (MAME: m_bReadA2ROM clear out
     // of reset), so the Apple byte is only still visible when nothing
-    // resolved. This used to be an unconditional `== 0xA5` and it held only
-    // because roms/ shipped no TransWarp dump; adding the real one
-    // (2026-09-16) made the test assert the absence of the feature.
+    // resolved.
     if (tw->hasRom()) {
         assert(tw->shadowActive());
         assert(mem.memRead(0xF000) != 0xA5 &&
@@ -269,11 +263,10 @@ void testRomShadow()
     }
 
     // Now a synthesised dump, so the bytes are recognisable. When the real
-    // one above already engaged the shadow this is also the regression for
-    // setRom-while-shadowing: engageShadow() early-returns on `shadowing_`,
-    // so the card kept the PREVIOUS image mapped until setRom learned to
-    // swap it in itself (without re-capturing `displaced_`, checked below
-    // by the $C072 handback still giving the Apple's 0xA5).
+    // one above engaged the shadow this also pins setRom-while-shadowing:
+    // engageShadow() early-returns on `shadowing_`, so setRom must swap the
+    // image in itself, without re-capturing `displaced_` (checked below: the
+    // $C072 handback still gives the Apple's 0xA5).
     std::vector<uint8_t> warp(TranswarpCard::kRomSize, 0x5A);
     warp[0x000] = 0xAE;
     warp[0xFFF] = 0xEA;
@@ -303,9 +296,8 @@ void testRomShadow()
     // $C074 = 3 is the OTHER release. MAME `transwarp.cpp:317-323` asserts
     // HALT on the card's CPU *and* calls `lower_slot_dma()` — the Apple gets
     // its bus back and reads its own ROM again (`dma_r:273` is the only path
-    // that ever served the card's $F000 bytes). POM2 used to leave the
-    // shadow up, so a self-disabling accelerator left the machine running
-    // Applied Engineering's Monitor for good.
+    // that ever served the card's $F000 bytes). A shadow left up would keep
+    // the machine on Applied Engineering's Monitor for good.
     assert(tw->shadowActive());
     mem.memWrite(0xC074, 3);
     assert(tw->cpuHalted());
@@ -683,14 +675,13 @@ void testSnapshotRoundTrip()
 }
 
 // ── A restore reconciles the $F000 window with what the blob says ────────
-// (bug hunt #9.) `Memory::restoreMainRam` skips every byte `writable[]` says
-// is ROM, so $F000-$FFFF is NOT part of a snapshot or rewind restore: it
-// still holds whichever ROM the last engage/release left there. Deriving
-// `shadowing_` from a flag desynced the card from the machine — a rewind
-// across a `$C072` came back with the CARD's ROM live and the card believing
-// it was the Apple's, and the next engage then captured the card's own ROM
-// as the "displaced" Apple ROM: Applesoft + the Monitor gone for the
-// session, `$C072` unable to bring them back.
+// `Memory::restoreMainRam` skips every byte `writable[]` says is ROM, so
+// $F000-$FFFF is NOT part of a snapshot or rewind restore: it still holds
+// whichever ROM the last engage/release left there. If `shadowing_` is only a
+// restored flag, a rewind across a `$C072` desyncs card and machine, and the
+// next engage captures the card's own ROM as the "displaced" Apple ROM:
+// Applesoft + the Monitor gone for the session, `$C072` unable to bring them
+// back.
 void testRestoreReconcilesTheShadowWindow()
 {
     Memory mem;
@@ -717,8 +708,7 @@ void testRestoreReconcilesTheShadowWindow()
     assert(!tw->shadowActive());
     assert(mem.memRead(0xF000) == 0xA1 &&
            "restore left the card's ROM live while the card believes it released");
-    // And the Apple ROM survives the next engage/release pair — the old
-    // code captured the card's ROM as the displaced copy here.
+    // And the Apple ROM survives the next engage/release pair.
     tw->onPowerCycle();
     mem.memWrite(0xC072, 0);
     assert(mem.memRead(0xF000) == 0xA1 &&
@@ -776,9 +766,9 @@ void testTruncatedSnapshotIsIgnored()
 
 // Whoever holds the bus runs the program. The card brings its own 65C02, so
 // on an NMOS machine (][, ][+, unenhanced //e) the program runs on CMOS
-// silicon until $C074=3 hands the bus back. POM2 used to run the AE firmware
-// on the Apple's NMOS table, where `STZ $C072` ($9C) is a 3-byte NOP: $C072
-// was never written, the shadow never dropped and the ][+ never booted.
+// silicon until $C074=3 hands the bus back. On the Apple's NMOS table the AE
+// firmware's `STZ $C072` ($9C) is a 3-byte NOP: $C072 is never written, the
+// shadow never drops and a ][+ never boots.
 void testCardCpuIsA65C02()
 {
     Memory mem;
@@ -810,8 +800,8 @@ void testCardCpuIsA65C02()
     assert(stzRuns());
 
     // [A] It is a Rockwell R65C02 (board photo, M6502::ncrDispatch): RMB0 and
-    // BBS1 run, $CB and $DB are one-byte NOPs. The program was read as the NCR
-    // subset until 2026-12-25, where $07 $10 is a NOP and then BPL.
+    // BBS1 run, $CB and $DB are one-byte NOPs. In the NCR subset $07 $10 would
+    // be a NOP and then BPL.
     assert(cpu.instructionSet() == pom2::Cpu6502Set::Rockwell65C02);
     mem.memWrite(0x0010, 0xFF);
     const uint8_t bitOps[] = {0x07, 0x10, 0x9F, 0x10, 0x02};   // RMB0 $10 / BBS1 $10,$0807
@@ -872,9 +862,9 @@ void testCardCpuIsA65C02()
 }
 
 // The end-to-end version: the real AE firmware on a real ][+ ROM, NMOS
-// machine. Before the fix this sat in 1 MHz mode in $FCxx with a blank
-// screen; a 65C02 host reached the prompt. Needs both dumps (tracked in
-// roms/), skips otherwise.
+// machine. Needs both dumps (tracked in roms/), skips otherwise. Run on the
+// NMOS table it sits in 1 MHz mode in $FCxx with a blank screen; a
+// 65C02 host reaches the prompt.
 void testIIPlusBootsThroughTheFirmware()
 {
     const std::string appleRom = pom2::findResource("roms/apple2p.rom");
@@ -922,7 +912,6 @@ void testIIPlusBootsThroughTheFirmware()
     // Ctrl-Reset. The firmware is power-up only ([B] Manual v1.1 p. 6;
     // [C] it tests $1000-$14FF, copies itself over $1000-$1FFF and zeroes
     // $03F4): the RESET vector must be the Apple's, and RAM must survive.
-    // Until 2026-12-22 a RESET re-engaged the shadow and re-ran it.
     for (int a = 0x1000; a < 0x2000; ++a) mem.memWrite(uint16_t(a), uint8_t(a * 7));
     mem.slotBus().reset();
     cpu.softReset();
@@ -938,11 +927,9 @@ void testIIPlusBootsThroughTheFirmware()
 } // namespace
 
 // Reload ROM with the shadow engaged. `Memory::loadAppleIIRom` rewrites
-// $F000-$FFFF; it used to land UNDER the card's image, the card went on
-// believing it was mapped, and a later $C072 handed back the Apple ROM that
-// had been REPLACED — old Monitor over new firmware (bug hunt 2026-09-16,
-// reachable by default once roms/ae_transwarp_1.4.bin shipped). The card now
-// steps aside for the reload and re-captures the NEW bytes.
+// $F000-$FFFF: the card must step aside for the reload and re-capture the NEW
+// bytes, or a later $C072 hands back the Apple ROM that was REPLACED (old
+// Monitor over new firmware).
 void testRomReloadUnderShadow()
 {
     Memory mem;

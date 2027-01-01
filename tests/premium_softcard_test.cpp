@@ -212,9 +212,10 @@ void testHeatSink()
     CHECK(sink.cells.size() == seen);
 }
 
-// The card sits on SlotBus slot 0 (the aux slot). The rewind ring used to
-// save slots 1-7 only, so a rewind rolled the aux RAM back under a Z80 that
-// kept its live PC, its $C07E register and the DRAM under the text page.
+// The card sits on SlotBus slot 0 (the aux slot), and the rewind ring must
+// save it with slots 1-7: otherwise a rewind rolls the aux RAM back under a
+// Z80 that keeps its live PC, its $C07E register and the DRAM under the text
+// page.
 void testRewindCapturesSlot0()
 {
     Memory mem;
@@ -250,7 +251,7 @@ void testRewindCapturesSlot0()
     CHECK(card->z80().getState().pc == 0x1234 && card->z80().getState().a == 0x5A);
     CHECK(mem.auxPhysical(0x0400) == 0x77);
     // The frame's Z80 debt comes back with it: a replay restarted at zero
-    // ran the Z80 up to an instruction ahead of the run it repeats.
+    // runs the Z80 up to an instruction ahead of the run it repeats.
     CHECK(card->sessionTOwed() == -1.25);
 
     // Another card's pacing, or a damaged one, changes nothing.
@@ -403,9 +404,9 @@ int testBoot(const char* disk)
 
 // The //e has ONE auxiliary slot: a Premium SoftCard in it means no RamWorks,
 // and nothing decodes $C071/3/5/7 as a bank register (MAME apple2e.cpp:2665
-// hands $C07x to the aux card; only a2eramworks3 implements write_c07x).
-// POM2 let `ramworks_banks` and the card coexist, and a 6502 `STA $C073`
-// swapped another 64 KB in under the running Z80 (bug hunt 2026-11-01).
+// hands $C07x to the aux card; only a2eramworks3 implements write_c07x). If
+// `ramworks_banks` and the card coexisted, a 6502 `STA $C073` would swap
+// another 64 KB in under the running Z80.
 void testNoRamWorksBesideTheCard()
 {
     {   // RamWorks configured first, then the card seated: one bank.

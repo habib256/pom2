@@ -16,12 +16,12 @@
 
 // //e auxiliary-memory paging conformance test.
 //
-// Motivated by Nox Archaist freezing entering a city: a 128K LZSS decompressor
-// (input in main RAM, output to aux via RAMWRT, back-references read from aux
-// output via RAMRD toggles) loops forever on POM2 though the loaded data is
-// byte-correct and the 65C02 passes Klaus. This pins POM2's //e MMU routing
-// against the documented Apple //e behaviour (MAME `apple2e.cpp` a2_mmu /
-// `apple2e.cpp:1700-1780` read/write bank selection; IIe Tech Ref Ch.4):
+// Pins POM2's //e MMU routing against the documented Apple //e behaviour
+// (MAME `apple2e.cpp` a2_mmu / `apple2e.cpp:1700-1780` read/write bank
+// selection; IIe Tech Ref Ch.4). The workload behind it: Nox Archaist's
+// 128K LZSS decompressor on entering a city (input in main RAM, output to aux
+// via RAMWRT, back-references read from aux output via RAMRD toggles). Its
+// language-card half is pinned by iie_langcard_writeenable.
 //
 //   $0000-$01FF      ALTZP            → aux else main           (read & write)
 //   $0200-$03FF      RAMRD/RAMWRT     → aux else main

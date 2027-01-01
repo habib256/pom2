@@ -4,9 +4,7 @@
 # WHY. libc++ (AppleClang) declares many std:: facilities through OTHER
 # headers; libstdc++ (the Linux CI leg) does not. A file that uses
 # `std::abort` with no <cstdlib>, or `std::fill` with no <algorithm>, then
-# builds green on a developer's Mac and fails the Linux job — three CI cycles
-# were spent on exactly that between 2026-09-11 and 2026-09-12 (c8ac4fc,
-# 6fcfa47, and the coverage job that never reached its measurement).
+# builds green on a developer's Mac and fails the Linux job.
 #
 #     tools/check_includes.sh            # scan src/ and tests/
 #     tools/check_includes.sh --self-test
@@ -19,12 +17,10 @@
 # library today, and flagging ~590 such pairs would be noise nobody acts on.
 # Only the unreachable ones fail the scan.
 #
-# TWO FALSE-POSITIVE CLASSES ARE HANDLED, and both cost a wrong answer while
-# this was being written:
+# TWO FALSE-POSITIVE CLASSES ARE HANDLED:
 #   * size_t / uintN_t are declared by MANY headers, not one. A file getting
 #     size_t from <cstdint> is correct, so PROVIDERS maps such facilities to
-#     the full set that satisfies them. Mapping size_t to <cstddef> alone
-#     reported 35 files that were all fine.
+#     the full set that satisfies them (<cstddef> alone flags 35 good files).
 #   * A COMMENT naming a facility is not a use. DiskImage.h documents
 #     "std::thread 512 KB" and uses no thread; the matcher therefore strips
 #     line and block comments, string-literal aware so http:// survives.

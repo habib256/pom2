@@ -74,11 +74,10 @@ void MainWindow::loadCrtSettings()
     pom2::crt::Overrides& ov = *crtOverrides_;
     const pom2::NtscParams defaults;
 
-    // One-time carry-over. Until 2026-11-05 there was ONE look for every
-    // display mode, in fourteen `ntsc_*` keys. A value the user had moved off
-    // the default becomes an override on every monitor — the picture they
-    // tuned is the picture they get, on whichever mode they were using — and
-    // a value still at its default becomes nothing, so the presets apply.
+    // One-time carry-over of the fourteen global `ntsc_*` keys written by
+    // builds before 2026-11-05. A value moved off the default becomes an
+    // override on every monitor, so the user keeps the picture they tuned; a
+    // value still at its default becomes nothing, so the presets apply.
     if (!settings->getBool("crt_per_monitor", false)) {
         for (std::size_t f = 0; f < pom2::crt::kFields; ++f) {
             const auto field = static_cast<Field>(f);
@@ -108,9 +107,9 @@ void MainWindow::loadCrtSettings()
     global.palMode   = settings->getBool("ntsc_pal",        global.palMode);
     global.textSharp = settings->getBool("ntsc_text_sharp", global.textSharp);
     // The MIXED band's text: `default` | `coloured` | `crisp`
-    // (MixedTextChoice.h). It was a tick box, `ntsc_mixed_text_sharp`, on main
-    // for one day (2026-12-05) and in no release: read once when the new key
-    // is absent (true = crisp), never written again, erased at the next save.
+    // (MixedTextChoice.h). The old boolean `ntsc_mixed_text_sharp` (in no
+    // release) is read only when the new key is absent (true = crisp), never
+    // written, and erased at the next save.
     if (settings->has("ntsc_mixed_text"))
         global.mixedText = pom2::mixedTextFromKey(
             settings->getString("ntsc_mixed_text", "default").c_str(), global.mixedText);
@@ -172,11 +171,9 @@ void MainWindow::syncCrtMonitor()
 
 // ─── CRT Settings ────────────────────────────────────────────────────────
 //
-// The window itself is `CrtSettings_ImGui.cpp`, and which control it shows on
-// which display mode is `CrtPanelPolicy.h`. This is the glue: it hands the
-// window what is on screen, and applies what comes back — the per-monitor
-// layers through `Overrides::resolve`, the PAL monitor settings to the
-// display (and to `state.cfg` at once, as they always were).
+// Hands the window what is on screen and applies what comes back: the
+// per-monitor layers through `Overrides::resolve`, the PAL monitor settings
+// to the display and to the settings at once.
 void MainWindow::renderNtscSettingsWindow()
 {
     if (!show(pom2::PanelId::Crt)) return;

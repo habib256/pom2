@@ -20,22 +20,20 @@
 // Read straight from RAM, so it works whatever the program has done to the
 // screen or the output hooks.
 //
-// Both BASICs, since 2026-11-01. POM2 ships an `Apple ][ Original (1977)`
-// profile whose BASIC *is* Integer BASIC, and this menu item had nothing to
-// offer it:
+// Both BASICs:
 //
 //   * **Applesoft** — TXTTAB `$67/$68` up to VARTAB `$69/$6A`, stored
 //     UPWARD from the bottom.
-//   * **Integer BASIC** — PP `$CA/$CB` up to HIMEM `$4C/$4D`, stored
+//   * **Integer BASIC** (the BASIC of the `Apple ][ Original (1977)`
+//     profile) — PP `$CA/$CB` up to HIMEM `$4C/$4D`, stored
 //     DOWNWARD from the top (Woz, "Apple II Basic Structure").
 //
-// Applesoft is tried first, so nothing about the existing behaviour moves.
-// Both pointer pairs are ordinary zero-page bytes that hold something else
-// on a machine running the other BASIC, so the Integer attempt is gated on
-// `looksLikeProgram`, which requires the chain of line lengths to land
-// exactly on HIMEM. Reading the screen is not an option POM2 needs: the
-// capture-the-LIST-output route the transfer card takes has to keep the
-// cursor still, because LIST breaks its lines on the cursor column.
+// Applesoft is tried first. Both pointer pairs are ordinary zero-page bytes
+// that hold something else on a machine running the other BASIC, so the
+// Integer attempt is gated on `looksLikeProgram`, which requires the chain of
+// line lengths to land exactly on HIMEM. Capturing LIST's output instead (the
+// transfer card's route) would have to keep the cursor still, because LIST
+// breaks its lines on the cursor column.
 
 #include "MainWindow.h"
 #include "AtomicFileReplace.h"
@@ -73,16 +71,15 @@ void MainWindow::saveBasicListing()
     std::filesystem::create_directories(dir, ec);
     const std::filesystem::path file = dir / pom2::fsPath(std::string("listing-") + stamp + ".txt");
     // Judged after the close, inside writeFileAtomic: a listing smaller than
-    // the stream's buffer reaches the file only there, so a full disk used to
-    // read as "Saved" and the browser downloaded an empty or cut file.
+    // the stream's buffer reaches the file only there, so a full disk shows
+    // only then.
     if (!pom2::writeFileAtomic(file, text.data(), text.size(), ec)) {
         basicListingStatus_ = "Could not write " + pom2::utf8(file) + ": " + ec.message();
         return;
     }
 #ifdef __EMSCRIPTEN__
     // The browser: MEMFS loses the file on reload and emscripten's GLFW
-    // clipboard is a no-op, so "saved to <path> (and copied)" claimed two
-    // things that did not happen (WASM-4). Download it instead.
+    // clipboard is a no-op, so download it instead (WASM-4).
     {
         std::string derr;
         basicListingStatus_ = pom2::downloadBrowserFile(pom2::utf8(file), pom2::utf8(file.filename()), derr)

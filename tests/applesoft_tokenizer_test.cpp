@@ -270,7 +270,7 @@ void testRomRules()
 }
 
 // A host editor's tab is a blank outside quotes, REM and DATA (POM2's rule,
-// ApplesoftTokenizer.h): stored as $09 it sat between tokens and RUN gave
+// ApplesoftTokenizer.h): stored as $09 between tokens, it makes RUN give
 // ?SYNTAX ERROR. Inside a string, a REM or a DATA it is a character as typed.
 void testTabIsABlank()
 {

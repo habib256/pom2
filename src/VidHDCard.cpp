@@ -22,9 +22,9 @@
 
 namespace {
 // Snapshot blob: magic, version, the latched registers, the panel's phosphor.
-// v1 (v0.9.7) and v2 held $C022 $C029 $C034 $C035; v3 (2026-12-05) adds
-// $C021 $C02B $C068 $C06E and the Control Panel's text phosphor, after them
-// so the first nine bytes keep their meaning. AppleWin's unit
+// v1 (v0.9.7) and v2 hold $C022 $C029 $C034 $C035; v3 adds $C021 $C02B
+// $C068 $C06E and the Control Panel's text phosphor, after them so the
+// first nine bytes keep their meaning. AppleWin's unit
 // (SaveSnapshot, VidHD.cpp:197-217 @ d3c98bae) saves the four plus its ][+
 // memory mode, and on a ][+ or an aux-less //e the aux RAM $400-$9FFF —
 // none of which POM2 models.

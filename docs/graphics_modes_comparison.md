@@ -1,7 +1,7 @@
 # POM2 graphics modes — deep comparison with the original sources
 
 POM2 offers **ten hi-res render modes** (`Apple2Display::HiResMode`,
-[`src/Apple2Display.h:84-130`](../src/Apple2Display.h)). Each mode is
+[`src/Apple2Display.h`](../src/Apple2Display.h)). Each mode is
 ported from a reference emulator (MAME, AppleWin, OpenEmulator) or
 models a hardware behaviour (Le Chat Mauve, monochrome phosphors).
 
@@ -63,7 +63,7 @@ refined by [PR #10792](https://github.com/mamedev/mame/pull/10792)
 2. Sliding 7-bit window (3 left-context bits + 1 center + 3 right)
    over the stream.
 3. Index `kArtifactColorLut[0][w & 0x7F]` (128 entries copied verbatim
-   from MAME, [`src/Apple2VideoDecode.h:64`](../src/Apple2VideoDecode.h)).
+   from MAME, [`src/Apple2VideoDecode.h`](../src/Apple2VideoDecode.h)).
 4. `rotl4b(lutEntry, absX)` extracts the 4-bit palette index for the
    current NTSC phase (4 phases every 4 dots).
 5. `kLoResPalette[16]` (MAME's `apple2_palette[]`) yields the final RGB
@@ -123,14 +123,12 @@ pixel = kLoResPalette[palette_idx]               // is_80_column = 0 HGR, 1 DHGR
 ```
 
 **Deviations**: lo-res is drawn as flat blocks, as in mode 1. HGR and DHGR: none. Literal port of MAME `rotl4(w & 0x0f,
-x + is_80_column - 1)` (`apple2video.cpp:554-561 @ mame0289`). ⚠️ Fixed 2026-05:
-the old formula (`window >> 3`, rotation `absX`) diverged from MAME on
-~50 % of interior dots; verified bit-exact against a MAME oracle
-(0/2.2 M dots) after a coupled fix of both the nibble origin **and** the
-phase. See `docs/archive/video_parity_audit_2026-05-30.md` (history).
+x + is_80_column - 1)` (`apple2video.cpp:554-561 @ mame0289`). ⚠️ The nibble origin **and** the phase go together: `window >> 3`
+with rotation `absX` diverges from MAME on ~50 % of interior dots, where this
+form is bit-exact against a MAME oracle (0/2.2 M dots). See `docs/archive/video_parity_audit_2026-05-30.md` (history).
 
 **Tests**: `dhgr_render_smoke` + the `*/4bit` hashes of `display_golden_hash`
-(regenerated against the MAME-correct output → non-regression pin).
+(taken from the MAME-correct output: a non-regression pin).
 
 ![ColorComp4Bit](img/total_replay_03_ColorComp4Bit.png)
 
@@ -152,14 +150,12 @@ POM2 computes the Féline's own from its resistors). MAME variant: `apple2video.
 The card taps the pre-modulation digital stream at the slot connector:
 
 - **HGR**: byte-by-byte decode of the 7-bit stream, **per pixel** (port
-  of the AppleWin `RGBMonitor.cpp UpdateHiResRGBCell` algorithm, updated
-  2026-06-10). Bit 7 = palette bank (NOT a half-dot delay, as on
+  of the AppleWin `RGBMonitor.cpp UpdateHiResRGBCell` algorithm). Bit 7 = palette bank (NOT a half-dot delay, as on
   composite). Each pixel is judged against its **two neighbors**: only an
   isolated `010`/`101` pattern takes the color of its aligned pair
   (`hgrPaletteIndex[2][4]`); any other pattern is **black/white at full
-  280 px resolution** (bit runs → sharp white). The earlier variant
-  forced everything into pair blocks (1 color / 4 dots = 140 effective px
-  → soft image, blurry text/outlines). Native 560-dot output via
+  280 px resolution** (bit runs → sharp white); pair blocks
+  (1 color / 4 dots = 140 effective px) would blur text and outlines. Native 560-dot output via
   `renderHiResChatMauve80` (each pixel doubled into 2 dots). The Video-7 does
   not follow this rule: `renderHiResVideo7` ports MAME's `hgr_update` for an RGB
   monitor ([D], `artifact_color_lut[1]`, half-dot delay kept), which a film of
@@ -211,15 +207,14 @@ GLSL fragment shader. WebGL port by Zellyn Hunter
 POM2 **reimplements** the public NTSC spec (FCC §73.682) — no
 OpenEmulator code copied, POM2 stays under its own license.
 
-**POM2 algorithm** (fragment shader at
-[`NtscPostProcessor.cpp:160-293`](../src/NtscPostProcessor.cpp)):
+**POM2 algorithm** (`kFragmentShader` in
+[`NtscPostProcessor.cpp`](../src/NtscPostProcessor.cpp)):
 
 1. `Apple2Display::fillCompositeSignal` ([`Apple2Display.cpp`](../src/Apple2Display.cpp))
    serializes the current mode into 1-bit luminance at 14.318 MHz (560×192 R8).
    HGR/DHGR/40-col/80-col text/40-col lo-res all supported.
 2. Upload the R8 texture.
-3. Fragment shader, per fragment — **demodulation only**
-   ([`NtscPostProcessor.cpp:135-153`](../src/NtscPostProcessor.cpp)):
+3. Fragment shader, per fragment — **demodulation only**:
    - 17 taps around the current column, for the AppleColor Composite Monitor
      IIe; the chroma kernels are OpenEmulator's (Dolph-Chebyshev 50 dB
      window × sinc).
@@ -232,8 +227,8 @@ OpenEmulator code copied, POM2 stays under its own license.
    - Hue rotation in the U/V plane.
    - YUV → RGB (OpenEmulator decoder matrix).
 4. Barrel geometry, brightness/contrast/saturation, phosphor persistence,
-   scanlines and the shadow mask are **not** in this shader any more: they
-   are the shared `CrtEffectStack` pass every colour mode goes through.
+   scanlines and the shadow mask are **not** in this shader: they are
+   the shared `CrtEffectStack` pass every colour mode goes through.
    The demod output is 1× (no scanline doubling).
 
 **Deviations vs OpenEmulator**:
@@ -243,17 +238,17 @@ OpenEmulator code copied, POM2 stays under its own license.
 | No comb filter | OE supports notch + comb (configurable). POM2 uses notch (consistent with the Apple II, which violates NTSC phase alternation). |
 | Simplified persistence | OE models phosphor decay with configurable persistence + temporal ringing. POM2 applies a per-frame retention factor in the shared `CrtEffectStack` pass (on the final colour, with OE's −0.5/256 floor) — less physically faithful, faster. |
 | Approximated PAL | OE simulates the reduced PAL chroma band. POM2 averages each line's chroma with the line before (delay line). |
-| Lo-res supported in v2 | Initially OE-only, v2 adds lo-res signal generation via `(nibble >> (absX & 3)) & 1`. |
+| Lo-res signal | Generated as `(nibble >> (absX & 3)) & 1`. |
 | Sharp text bypass | UX-only toggle: skip the shader in text mode for legibility (would otherwise lose authentic composite fringing). |
 
 **Tests**: pinned by the ctests `oe_demod_gpu_cpu_parity` and
 `text_oecpu_crisp` — the demod exists in three copies (GLSL, the CPU twin
 `Apple2Display::renderCompositeOeCpu`, and the test's C++ re-simulation)
-under the three-way PARITY CONTRACT stated at
-[`NtscPostProcessor.cpp:155-159`](../src/NtscPostProcessor.cpp). The CPU
+under the three-way PARITY CONTRACT stated in
+[`NtscPostProcessor.cpp`](../src/NtscPostProcessor.cpp). The CPU
 port in
 [`tests/render_total_replay_modes.cpp`](../tests/render_total_replay_modes.cpp)
-(`renderCompositeShader`, line 87) also serves as an offline oracle for the
+(`renderCompositeShader`) also serves as an offline oracle for the
 captures.
 
 ![ColorCompositeOE](img/total_replay_05_ColorCompositeOE_shader.png)
@@ -289,9 +284,9 @@ history. These rules come from `decayPhosphor` and `textLitColor` in
 **Tests**: `hgr_render_smoke` (HGR colour pairs and all 16 GR dot patterns),
 `display_persistence_smoke` (decay=0 control case).
 
-The monochrome screenshots below predate the 2026-10-12 correction and show
-the former 280-pixel averaging. Monochrome graphics now use 560 dots;
-full-screen text keeps its native 280/560 width.
+The monochrome screenshots below are older than the code: they show a
+280-pixel averaging. Monochrome graphics use 560 dots; full-screen text keeps
+its native 280/560 width.
 
 ![MonoWhite](img/total_replay_06_MonoWhite.png)
 
@@ -304,8 +299,8 @@ full-screen text keeps its native 280/560 width.
 x 0.287, y 0.521 ([B] Phosphor Technology Ltd's CRT phosphor table — about
 #3DFF6F in sRGB) and which decays to 0.1 % in 32 ms ([B] Tektronix
 070-1011-03 Table 3-1). POM2's tint (0x33, 0xFF, 0x33; x 0.301, y 0.578)
-and decay are a chosen look, not P31: the "CIE x=0.280, y=0.595" an older
-comment quoted had no source and lies outside sRGB.
+and decay are a chosen look, not P31. Do not reuse the "CIE x=0.280, y=0.595"
+sometimes quoted for P31: it has no source and lies outside sRGB.
 
 **Algorithm**: identical to MonoWhite + green tint + `decay = 0.85` per
 emulated video frame. The exponential factor has a half-life of about
@@ -359,7 +354,7 @@ model): the algorithm, the IIR filter coefficients (`NTSC.cpp:151-170 @
 d3c98bae`), the YIQ→RGB matrix and the white/black/gray special cases are
 ported line-by-line, type for type, and cited in comments; the Monitor and TV
 tables equal AppleWin's byte for byte (`applewin_ntsc_tables`). What is taken
-and what is not: DEV.md § AppleWin NTSC, its pin table.
+and what is not: docs/dev/display-applewin-ntsc.md § AppleWin NTSC (`ColorAppleWin`), its pin table.
 
 **POM2 algorithm** ([`AppleWinNtsc.cpp`](../src/AppleWinNtsc.cpp)):
 
@@ -402,12 +397,9 @@ extra calibration.
 | Chroma separation | dedicated IIR band-pass @ fs/4 | implicit in the LUT | 17-tap Dolph-Chebyshev FIR (0.6 MHz chroma) |
 | Typical colors | green / magenta / blue (≈ MAME) | magenta / cyan / green | magenta / cyan / blue |
 
-**Historical note**: before 2026-05 this mode used a Gaussian
-approximation (luma σ=1.5, chroma σ=3 + DC-removal, boost ×10) that let
-the luma absorb the subcarrier and then canceled it via `signal − luma` —
-hence the near-total absence of color in flat areas (only the
-transitions were tinted). AppleWin's faithful IIR band-pass fixes the
-defect.
+**Trap**: do not swap the IIR band-pass for a Gaussian luma/chroma split
+(tried: luma σ=1.5, chroma σ=3 + DC removal, boost ×10). The luma then absorbs the subcarrier and `signal − luma` cancels it: flat areas
+lose nearly all their color and only the transitions are tinted.
 
 **Tests**: `applewin_ntsc_smoke` —
 [`tests/applewin_ntsc_smoke_test.cpp`](../tests/applewin_ntsc_smoke_test.cpp).
@@ -431,13 +423,12 @@ stream's, every sub-mode).
 *Monitor sub-mode — IIR + 4-phase LUT, sharp scanlines*
 
 ![AppleWin TV](img/total_replay_10_ColorAppleWin_Tv.png)
-*Historical capture helper: taken when the TV sub-mode still blended with the
-previous frame (here a black buffer). It now blends with the line above in the
-same frame and keeps no history.*
+*An old capture, blended with a black previous frame. The TV sub-mode blends
+with the line above in the same frame and keeps no history.*
 
 ![AppleWin Idealized](img/total_replay_11_ColorAppleWin_Idealized.png)
 *Idealized sub-mode — same 4-phase × 4096-history hue LUT as Monitor/Tv,
-chroma ×1.6 (`AppleWinNtsc.cpp:116` `kIdealChromaBoost`, applied at `:255`), "modern flat panel" look*
+chroma ×1.6 (`kIdealChromaBoost`, `AppleWinNtsc.cpp`), "modern flat panel" look*
 
 ---
 
@@ -467,7 +458,7 @@ HGR byte is set (74LS74 flip-flop in the hardware).
 | MAME | The dot word shifted by one, with the previous word's last bit carried in (`hgr_update` @ mame0289) — before the LUT, as POM2. |
 | AppleWin | The same shift and carry on the bit stream, before the filters (`NTSC.cpp:1629-1631` @ d3c98bae). |
 | OpenEmulator | Bitstream timing (the sample arrives 1/14 MHz later). |
-| **POM2** | **Pre-stream** in `buildHgrWordRow` ([`src/Apple2VideoDecode.h:102`](../src/Apple2VideoDecode.h)): if MSB=1, shift word by 1 + carry from the last bit of the previous word. Consistent with MAME, applicable to all 4 color modes via the common stream. |
+| **POM2** | **Pre-stream** in `buildHgrWordRow` ([`src/Apple2VideoDecode.h`](../src/Apple2VideoDecode.h)): if MSB=1, shift word by 1 + carry from the last bit of the previous word. Consistent with MAME, applicable to all 4 color modes via the common stream. |
 
 ### Measured performance (single x86-64 core, Release -O3)
 
@@ -482,12 +473,12 @@ by mode; these figures are not a current performance guarantee.
 | ColorCompMedium | ~0.30 ms | identical, row 1 |
 | ColorComp4Bit | ~0.25 ms | square filter, faster |
 | ChatMauveRGB | ~0.40 ms | native 560-dot |
-| ColorCompositeOE (CPU) | ~25 ms | first-class mode `ColorCompositeOECpu` (`pom2_bench --mode oecpu`), no longer only an offline oracle |
+| ColorCompositeOE (CPU) | ~25 ms | mode `ColorCompositeOECpu` (`pom2_bench --mode oecpu`) |
 | ColorCompositeOE (GPU) | ~0.05 ms | frag shader (negligible) |
 | MonoWhite/Green/Amber | ~0.40 ms | persistence buffer |
 | ColorAppleWin Monitor | ~0.50 ms | LUT lookup, placed 2 samples early |
 | ColorAppleWin Tv | ~0.55 ms | + 3/4 + 1/4 line blend |
-| ColorAppleWin Idealized | ~0.30 ms | same 4-phase × 4096-history hue LUT as Monitor with chroma ×1.6 — the figure dates from a mistaken "16-entry LUT" description; expect Monitor-class cost |
+| ColorAppleWin Idealized | ~0.30 ms | same 4-phase × 4096-history hue LUT as Monitor with chroma ×1.6; the figure dates from a mistaken "16-entry LUT" description, expect Monitor-class cost |
 
 The recorded OE-CPU figure exceeds a 16.6 ms frame budget. It must not be
 combined with the other rows into a claim that every CPU path sustains
@@ -542,7 +533,4 @@ cp mode_captures/*.png docs/img/
 ```
 
 The default (60 M instructions) stops on the title splash of the probed
-image. To target another moment, set `POM2_RENDER_INSTRS=N`. The old
-cue-sheet (11M = Mr. Robot, 15M ≈ ARCHON, 17M = Pitfall II, 22M = HERO,
-30M = Bruce Lee) was tied to the retired Total Replay v5.2 image and no
-longer lands on those screens.
+image. To target another moment, set `POM2_RENDER_INSTRS=N`.

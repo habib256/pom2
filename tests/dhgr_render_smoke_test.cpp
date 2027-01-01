@@ -106,9 +106,8 @@ int main()
     mem.memRead(SET_HIRES);
     mem.memWrite(IIE_80COL_ON, 0);
 
-    // ── Test pattern A: aux=0x55, main=0x14 — designed to put two
-    // *distinct* gray-coded cells side by side, so the Chat Mauve
-    // "two-grays" trademark is empirically visible.
+    // ── Test pattern A: aux=0x55, main=0x14 puts two *distinct* gray-coded
+    // cells side by side, to show the Chat Mauve "two-grays" trademark.
     //
     //   aux 0x55  → dots 0..6 = 1,0,1,0,1,0,1
     //   main 0x14 → dots 7..13 = 0,0,1,0,1,0,0      (0x14 = 0b0001_0100)
@@ -128,17 +127,14 @@ int main()
     }
 
     // ── ColorNTSC (composite) path. Per-pixel decode via kArtifactColorLut.
-    // For the leftmost pixels the LUT produces palette idx 10 (Light Gray
-    // in NTSC = 0xFF808080). We don't pin every pixel — composite per-
-    // pixel coloring varies — but the leftmost cell anchor and the all-
-    // zero region are stable.
+    // Only the leftmost anchor and the all-zero region are pinned: composite
+    // per-pixel colouring varies in between.
     disp.setHiResMode(Apple2Display::HiResMode::ColorNTSC);
     disp.render(mem);
     assert(disp.width()  == 560);
     assert(disp.height() == 192);
     {
         const uint32_t* pix = disp.pixels();
-        // Anchor: far-right scanline of the all-zero region is black.
         assert(pix[100 * 560 + 540] == kBlack);
         // Composite at the leftmost pixel: LUT[0x28]=0x55, rotl4b(0x55,1)
         // = 10 → kLoResPalette[10] = 0xFF808080.
@@ -146,26 +142,20 @@ int main()
     }
 
     // ── ChatMauveRGB (RGB-card) path. Same pattern, but per-cell (4-dot
-    // block), `rotl4(n,1)` rotation, and the Chat Mauve palette.
-    //   Cells 0..1 → idx 10 = #AAAAAA (Light Gray Chat Mauve).
-    //   Cell 2     → idx 5  = #555555 (Dark Gray Chat Mauve, distinct
-    //                from Light Gray — the famous two-grays trademark).
-    //   Cell 3     → idx 0  = black.
+    // block), `rotl4(n,1)` rotation, and the Chat Mauve palette: cells 0..1 →
+    // idx 10, cell 2 → idx 5, cell 3 → black (worked out above).
     disp.setHiResMode(Apple2Display::HiResMode::ChatMauveRGB);
     disp.render(mem);
     {
         const uint32_t* pix = disp.pixels();
-        // Cells 0 + 1 → idx 10 (Light Gray Chat Mauve).
         assert(pix[0]  == kCmLight10);
         assert(pix[3]  == kCmLight10);   // last pixel of cell 0
         assert(pix[4]  == kCmLight10);   // first pixel of cell 1
         assert(pix[7]  == kCmLight10);   // last pixel of cell 1
-        // Cell 2 → idx 5 (Dark Gray Chat Mauve, distinct from Light).
         assert(pix[8]  == kCmDark5);
         assert(pix[9]  == kCmDark5);
         assert(pix[10] == kCmDark5);
         assert(pix[11] == kCmDark5);
-        // Cell 3 → black.
         assert(pix[12] == kBlack);
         assert(pix[15] == kBlack);
         // The trademark: idx 5 and idx 10 are *distinct* under Chat Mauve.
@@ -182,11 +172,9 @@ int main()
         mem.auxDataMutable()[addr1] = 0x03;     // dots 0,1 = 1,1; dots 2..6 = 0
         mem.memWrite(addr1, 0x00);
 
-        // Composite first: pix[0..1] should be Medium Blue (NTSC palette,
-        // 0xFFFF9019), pix[2..3] black. The "different colours within a
-        // single 4-dot cell" property is unique to composite — proves the
-        // per-pixel artifact decode is active (the RGB-card path would
-        // paint all 4 the same).
+        // Composite: different colours within a single 4-dot cell prove the
+        // per-pixel artifact decode is active (the RGB-card path paints all 4
+        // the same).
         disp.setHiResMode(Apple2Display::HiResMode::ColorNTSC);
         disp.render(mem);
         const uint32_t* pix = disp.pixels();
@@ -207,8 +195,7 @@ int main()
         assert(pix2[1 * 560 + 1] == kCmMediumBlue6);
         assert(pix2[1 * 560 + 2] == kCmMediumBlue6);
         assert(pix2[1 * 560 + 3] == kCmMediumBlue6);
-        // Both modes agree the colour is in the "blue" family — neither
-        // is purple. This is the original "too much mauve" regression pin.
+        // Neither mode paints it purple: the "too much mauve" pin.
         assert(pix [1 * 560 + 0] != 0xFFFF28E6u);   // NTSC Purple idx 3
         assert(pix2[1 * 560 + 0] != 0xFFCB0091u);   // Chat Mauve idx 3 (Feline magenta)
     }

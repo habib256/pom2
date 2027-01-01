@@ -15,8 +15,8 @@
 namespace fs = std::filesystem;
 int main()
 {
-    // A Save answer with no extension gets the filter's first one (bug hunt
-    // 2026-11-17); pure, so it runs even where the protocol below skips.
+    // A Save answer with no extension gets the filter's first one; pure, so it
+    // runs even where the protocol below skips.
     assert(pom2::withDefaultExtension("/tmp/page1", "png") == "/tmp/page1.png");
     assert(pom2::withDefaultExtension("/tmp/tape", "aci,wav") == "/tmp/tape.aci");
     assert(pom2::withDefaultExtension("/tmp/tape.wav", "aci,wav") == "/tmp/tape.wav");
@@ -46,10 +46,9 @@ int main()
     ::setenv("POM2_DIALOG_OUTPUT", picked.c_str(), 1);
     ::setenv("POM2_DIALOG_MODE", "selected", 1);
     // findOnPath searches /usr/bin and the other system directories BEFORE
-    // PATH (bug hunt #3: a PATH entry must not shadow a system tool), so on a
-    // desktop with a real zenity or kdialog the fake helper is never reached
-    // and the test would open a real dialog and wait for a click. Skip there;
-    // CI images have neither, and run the protocol.
+    // PATH (a PATH entry must not shadow a system tool), so on a desktop with a
+    // real zenity or kdialog the test would open a real dialog and wait for a
+    // click. Skip there; CI images have neither, and run the protocol.
     for (const char* tool : {"zenity", "kdialog"}) {
         const std::string found = pom2::ChildProcess::findOnPath(tool);
         if (!found.empty() && fs::path(found).parent_path() != root) {

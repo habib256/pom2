@@ -69,17 +69,14 @@ void MainWindow::renderAbstractionPanel()
     using Live  = Panel::Live;
     Panel::Snapshot snap;
 
-    // Plug state comes from the slot plan rather than from the dozen
-    // `*Card` pointers (one uniform test that covers every catalogued card,
-    // including the ones MainWindow keeps no pointer to) AND from the live
-    // bus — the plan alone showed a refused ROM-gated card as Active
-    // (`pom2::slotPlanKeyLive`, pinned by abstraction_catalog).
+    // Plug state comes from the slot plan AND the live bus: the plan alone
+    // would show a refused ROM-gated card as Active (`pom2::slotPlanKeyLive`,
+    // pinned by abstraction_catalog).
     static_assert(SlotBus::kSlotCount == 8, "slotPlanKeyLive takes 8 slots");
     std::array<bool, SlotBus::kSlotCount> occupied{};
     // Card flags read under the lock with the topology: `useBitLss` is
     // rewritten under stateMutex by an AI-thread WOZ insert and by a
-    // snapshot restore, which these rows used to race every frame (bug hunt
-    // 2026-11-17). The pointers themselves are UI-thread-confined.
+    // snapshot restore. The pointers themselves are UI-thread-confined.
     bool diskIIBitLss = false, smartPortLironRom = false, iicRom255 = false;
     {
         auto st = controller->lockState();
@@ -113,11 +110,9 @@ void MainWindow::renderAbstractionPanel()
     };
 
     // ── Storage ─────────────────────────────────────────────────────────
-    // Disk II is the sharpest case in the whole table: no P6 dump and no WOZ
-    // mounted means the legacy 32-cycle nibble gate, which reads stock DOS
-    // 3.3 fine and loses every bitstream-reading protection. `usingBitLss()`
-    // is the honest test — a mounted WOZ forces the bit-level path (POM2's
-    // own sequencer when there is no roms/diskii_p6.rom).
+    // `usingBitLss()`, not the P6 dump's presence: a mounted WOZ forces the
+    // bit-level path (POM2's own sequencer when there is no
+    // roms/diskii_p6.rom). The legacy gate still reads stock DOS 3.3.
     degradable("diskii", primaryDiskII() != nullptr,
                diskIIBitLss, pom2::AbsLevel::H1,
                "roms/diskii_p6.rom absent and no WOZ mounted — running the "
@@ -176,8 +171,7 @@ void MainWindow::renderAbstractionPanel()
                        ? Live::Active : Live::NotPlugged);
 
     // ── Video ───────────────────────────────────────────────────────────
-    // Exactly one of the two colour paths is running, which makes this pair
-    // the clearest live illustration of the axis in the whole panel.
+    // At most one of the two colour paths is running.
     {
         const auto hi = display->getHiResMode();
         const bool oe = (hi == Apple2Display::HiResMode::ColorCompositeOE ||
@@ -204,11 +198,8 @@ void MainWindow::renderAbstractionPanel()
                    plugged("phasor"))
                       ? Live::Active : Live::NotPlugged);
     row("tms5220", plugged("echoplus_tms") ? Live::Active : Live::NotPlugged);
-    // Same shape as the Grappler+ and the Liron: plugged with Apple's EPROM
-    // is L2, plugged on the hand-assembled fallback page is H1 and says so.
-    // Not on a //c: its two ports are not slots, the machine's own ROM
-    // serves $C100/$C200, and the card there models the soldered ACIAs
-    // only — nothing is degraded by the EPROM's absence.
+    // Never degraded on a //c: the machine's own ROM serves $C100/$C200, and
+    // the card there models the soldered ACIAs only.
     degradable("ssc", primarySerialCard() != nullptr,
                primarySerialCard() &&
                    (primarySerialCard()->firmwareLoaded() ||
@@ -219,11 +210,10 @@ void MainWindow::renderAbstractionPanel()
                "firmware; programs that probe the EPROM see the stub.");
     row("uthernet",  plugged("uthernet")  ? Live::Active : Live::NotPlugged);
     row("uthernet2", plugged("uthernet2") ? Live::Active : Live::NotPlugged);
-    // The one entry in this group that used to report nothing, so it
-    // defaulted to NotApplicable ("always present") — which is exactly the
-    // silent-degradation blind spot the panel exists to close. libslirp is
-    // an OPTIONAL build dependency: without it the cards get POM2's built-in
-    // NAT (NetworkCardSettings.cpp), so the row is live either way.
+    // libslirp is an OPTIONAL build dependency: without it the cards get POM2's
+    // built-in NAT (NetworkCardSettings.cpp), so the row is live either way.
+    // Always report a row: a missing one renders as NotApplicable ("live") and
+    // would hide the fallback.
 #ifdef POM2_HAVE_SLIRP
     row("netbackend", Live::Active,
         "libslirp linked — user-mode NAT available to both Uthernet cards.");
@@ -329,10 +319,8 @@ void MainWindow::renderAbstractionPanel()
                          ? Live::Active : Live::NotPlugged);
 
     // ── The switchable boundaries ───────────────────────────────────────
-    // Availability is gated on the dump each low side needs, because the
-    // whole point of the panel is that a missing dump silently costs you a
-    // level — offering a switch that would land on the fallback would repeat
-    // the exact mistake it exists to expose.
+    // Availability is gated on the dump each low side needs: never offer a
+    // switch that would land silently on the fallback.
     auto have = [](const char* rel) {
         return !pom2::findResource(rel).empty();
     };
@@ -455,13 +443,9 @@ void MainWindow::renderAbstractionPanel()
             swapSlotCardVariant(req.option == 0 ? "printer" : "grappler",
                                 req.option == 0 ? "grappler" : "printer");
             break;
-        // Both through applySettingWithRebuild, like the three toggles above
-        // go through swapSlotCardVariant: these two used to save the key
-        // BEFORE the rebuild and never undo it, so a refused rebuild left the
-        // next launch running the level the user was told could not be
-        // applied. Saved only once the machine took it. The keys stay LITERAL
-        // at the call site — tools/check_settings_keys.sh reads the writes
-        // statically, and a key behind a variable reads as never written.
+        // Saved only once the machine took it (applyFirmwareToggle). The keys
+        // stay LITERAL at the call site: tools/check_settings_keys.sh reads the
+        // writes statically, and a key behind a variable reads as never written.
         case pom2::AbsToggle::SerialFirmware:
             applyFirmwareToggle("ccs7710_firmware",
                                 req.option == 0 ? "ccs" : "pom2");

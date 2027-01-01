@@ -13,11 +13,9 @@ namespace pom2 {
 // emulated machine (SuperSerialCard::lineSeconds), never the host's clock:
 // the escape guard is a pause in what the GUEST sends, so a guest that
 // waits one second of its own time must be recognised whatever the speed
-// menu says (CLAUDE.md, the host-pacing law). Until 2026-12-16 the worker
-// stamped bytes with the host's steady_clock when it drained them: under MAX
-// a one-second guest pause lasted a few host milliseconds and the escape was
-// never recognised, and in slow motion or across a pause a guest that typed
-// "+++" in one burst got an escape it never waited for.
+// menu says (the host-pacing law, HostPacing.h). On host time, MAX would shrink that second
+// to a few milliseconds and the escape would be missed, and slow motion or a
+// pause would turn a "+++" typed in one burst into an escape.
 //
 // [B] Hayes 44-012 *Technical Reference for Hayes Modem Users* (1993, OCR
 // text of the bitsavers scan): "+++ Escape Sequence" p. 1-53 — a guard time
@@ -103,9 +101,9 @@ struct HayesModem {
     ///
     /// One or two escape characters followed by a guard with no third have
     /// failed as an escape: they go to the line (`send`) then, not when the
-    /// guest's next byte comes — a BBS's "+ for the next page" typed after a
-    /// pause sat in the modem until the next key (bug hunt 2026-12-16, pass
-    /// 4). With S12=0 timing is not a factor, and they wait for that byte.
+    /// guest's next byte comes, or a BBS's "+ for the next page" typed after a
+    /// pause would sit in the modem until the next key. With S12=0 timing is
+    /// not a factor, and they wait for that byte.
     template<class Reply, class Send>
     void tick(double now, double next, Reply reply, Send send) {
         const double guard = guardSeconds();

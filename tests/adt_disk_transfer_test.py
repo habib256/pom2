@@ -133,7 +133,7 @@ with tempfile.TemporaryDirectory() as work:
     for args in invalid:
         result = subprocess.run([tool, *args], capture_output=True, timeout=30)
         # ONE line that says what is wrong and where the help is — not the
-        # whole usage, which hid the reason.
+        # whole usage, which hides the reason.
         lines = result.stderr.decode().strip().splitlines()
         if (result.returncode != 2 or len(lines) != 1 or not lines[0].startswith("pom2_adt: ")
                 or "--help" not in lines[0] or b"Usage:" in result.stderr):

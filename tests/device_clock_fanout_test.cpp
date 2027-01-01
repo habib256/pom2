@@ -16,12 +16,11 @@
 
 // The clock every emuCycles consumer is handed is the clock the MACHINE runs
 // at — not the video standard's nominal. The //c+ carries a soldered 4×
-// accelerator (defaultCyclesPerFrame = 68180); setVideoStandard used to hand
-// its speaker, cassette, floppy sounds and every slot card 1 022 727 Hz, so
-// each of them read a //c+ cycle stamp as four times the time it is (a 4 kHz
-// tone at 1 kHz, four seconds of audio per second). The toolbar's speed
-// buckets have the same rule: "1×" is the profile's stock speed, so a stock
-// //c+ does not read as "4×" and picking 1× does not un-solder it.
+// accelerator: handed 1 022 727 Hz, its speaker, cassette, floppy sounds and
+// slot cards read a cycle stamp as four times the time it is (a 4 kHz tone at
+// 1 kHz). The toolbar's speed buckets have the same rule: "1×" is the
+// profile's stock speed, so a stock //c+ does not read as "4×" and picking 1×
+// does not un-solder it.
 
 #include "CassetteDevice.h"
 #include "CpuClock.h"
@@ -119,9 +118,9 @@ int main()
                ctrl.cassette().hostPacing() == 1.0 &&
                "the controller's own sources get k = 1.0 past x16 too");
     }
-    // The //c+: its 4 MHz is its built-in accelerator since 2026-10-21 (a
-    // ZipChip its ROM sets fast at reset), on a 1x budget — and the devices
-    // must be told the clock it actually burns, 4 MHz (MAME's Zip speed).
+    // The //c+: its 4 MHz is its built-in accelerator (a ZipChip its ROM sets
+    // fast at reset), on a 1x budget — and the devices must be told the clock
+    // it actually burns, 4 MHz (MAME's Zip speed).
     if (const std::string rom = pom2::findResource("roms/apple2cp.rom"); !rom.empty()) {
         EmulationController ctrl;
         const auto& cp = pom2::profileConfig(pom2::SystemProfile::AppleIIcPlus);
@@ -150,11 +149,10 @@ int main()
                "the //c+ must hand its devices the 4 MHz clock it actually runs at");
         ctrl.setMode(EmulationController::Mode::Stopped);
     }
-    // Bug hunt #10: a plugged TransWarp multiplied the frame's cycle budget
-    // by 3.5 but every emuCycles consumer kept the stock clock — a 1 kHz tone
-    // rendered at 298 Hz and two thirds of the toggles were purged. The //c+
-    // defect of bug hunt #7, arriving through a slot. The clock the devices
-    // are told must be the clock the frame actually burns.
+    // The same rule through a slot: a plugged TransWarp multiplies the frame's
+    // cycle budget by 3.5, and the devices must be told that clock. Kept at
+    // the stock one, a 1 kHz tone renders at 298 Hz and two thirds of the
+    // toggles are purged.
     {
         EmulationController ctrl;
         ctrl.setVideoStandard(VideoStandard::NTSC);
@@ -172,7 +170,7 @@ int main()
 
     // The toolbar's 1x bucket = the profile's stock budget, which is the
     // video standard's own cyclesPerFrame on every profile — the //c+'s 4x
-    // is its accelerator's, not its budget's (68180 until 2026-10-21).
+    // is its accelerator's, not its budget's.
     for (const pom2::SystemProfile p : pom2::allProfiles()) {
         const auto& cfg = pom2::profileConfig(p);
         assert(cfg.defaultCyclesPerFrame == pom2VideoTiming(cfg.videoStandard).cyclesPerFrame);

@@ -25,7 +25,7 @@
 //   * a LOAD of either half reads the other one BESIDE it — the same name
 //     and the same tag as the file picked, not the current page's tag: a
 //     pair saved from page 1 loads into page 2 too, and never pulls in the
-//     page-2 pair of the same stem instead (bug hunt round 6).
+//     page-2 pair of the same stem instead.
 //
 // The caller joins the names to the picked file's folder.
 
@@ -75,8 +75,8 @@ inline bool endsWithAux(const std::string& stem)
 
 struct PagePair { std::string main, aux; };
 
-/// The two halves a SAVE writes for the name typed: its stem (the tag and a
-/// trailing ".AUX" suffixes dropped) under the page's own tag.
+/// The two halves a SAVE writes for the name typed: its stem (the tag and
+/// every trailing ".AUX" dropped) under the page's own tag.
 inline PagePair savePair(const std::string& name, uint16_t base)
 {
     std::string stem = untagged(name);

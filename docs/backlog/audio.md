@@ -2,14 +2,7 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-Reorganised 2026-10-05. Priorities are inherited from the original TODO;
-older reports are **To verify**, not confirmed defects on current main.
-Before implementation, reproduce the described behavior on current main and
-record the result. If already resolved, remove the active entry and link its
-resolution in the changelog. Frozen work requires a named software need or
-an explicit request before scheduling.
-
-<a id="historical-findings"></a>
+States, the recheck before acting and the rule for frozen work: [README.md](README.md#task-lifecycle).
 
 ## Task index
 
@@ -31,7 +24,7 @@ an explicit request before scheduling.
 
 ## AUDIO-011 — Bug hunt #16's speech residue
 
-**Priority:** 🟠 · **State:** Needs a hardware oracle ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): recordings of a real SSI263 are required for inflection, articulation and output levels.
+**Priority:** 🟠 · **State:** Needs a hardware oracle ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): recordings of a real SSI263 are required for inflection, articulation and output levels.
 
 **Acceptance criterion:** Verify the remaining SSI waveform/reset and
 Phasor speech behavior against a stated oracle. Echo+ TMS5220C synthesis is
@@ -39,42 +32,29 @@ implemented; its independent board/pin-timing validation remains separate
 from the SSI263 work.
 
 **Evidence:** [original report](../archive/todo-2026-10-05.md#source-1952),
-[DEV SSI263](../../DEV.md#ssi263--echo-street-electronics), CHANGELOG 2026-10-17.
+[DEV SSI263](../dev/audio-ssi263.md#ssi-263-speech-chip-registers-requests-timing-evidence), CHANGELOG 2026-10-17.
 
-Resolved against AppleWin `6c579da5bd94`: power-on DURPHON=$C0/FILFREQ=$FF,
-CTL-latched mode/IRQ selection, repeated requests, Sound II's SSI enable
-gate on VIA2.CA1, silent playback continuity and PCM-derived durations.
-Both timer and renderer now use the primary `Update()` read/average/skip
-loop. The old debug-log formula and the differing debugger fallback are
-not timing oracles. All 64 codes, four DUR values, two function classes and
-three CPU clocks have independent waveform/duration checks; future CTL
-mode events and mid-phoneme acceleration changes are pinned too.
-Sound II now preserves its disconnected SSI263 across bus RESET while
-clearing VIA/AY state, including pending audio events and CA1 request
-behavior. Cold boots use a separate power-cycle hook and clear speech.
-The separate Phasor PSG pass corrected native GAL selection/latch/read
-routing, full-page VIA decode, Echo+ single-VIA/stereo operation and host
-mute continuity, with AppleWin hardware notes and timeline regressions.
+Settled, with evidence in DEV: power-on DURPHON=$C0/FILFREQ=$FF, CTL-latched mode/IRQ
+selection, repeated requests, Sound II's SSI enable gate on VIA2.CA1, silent playback
+continuity, and Phasor PSG routing ([D] AppleWin `6c579da5bd94`). Traps to keep:
 
-**2026-10-27:** the A/!R period follows the SSI 263A data sheet —
-4096 × (16 − R) × (4 − D) XCK periods, XCK = the slot bus's phase 0
-(1.0227 MHz NTSC, 1.0156 MHz PAL) — instead of the PCM sample length, so
-the rate nibble now changes the guest's IRQ cadence (`ssi263_smoke`,
-`ssi263_phoneme_map`). MAME has no SSI263 to port: its `ssi263hle.cpp` is
-a placeholder driving a Votrax SC-01 ("completely wrong", its own header),
-used only by Thayer's Quest, and it ignores inflection, rate, articulation,
-amplitude and filter frequency.
-
-**2026-11-29:** re-audited against AppleWin `3f2fe6612d` (PR #1536, which
-deleted the recorded phonemes for a parameter-ROM synthesiser), Appletini ONE
-`d225b751` and the SSI 263A data sheet. Fixed: RATE is live for each of a
-phoneme's sixteen slots; a warm reset (PD/RST) keeps the registers, as the
-data sheet says, instead of AppleWin's wipe. A third voice,
-`ssi263_voice = native` (`Ssi263Native.h/.cpp`, pinned `ssi263_native`),
-ports AppleWin's synthesiser and is the default whenever the SSI-263A
-parameter ROM (`roms/ssi263a.bin`) is present — the one voice measured
-against real SSI 263 AP chips (Appletini's capture, as reported). Pin table
-in [DEV](../../DEV.md#pin-table-re-audited-2026-11-29).
+- AppleWin's old debug-log formula and its differing debugger fallback are not timing
+  oracles; the primary `Update()` read/average/skip loop is.
+- The A/!R period follows the SSI 263A data sheet [B]: 4096 × (16 − R) × (4 − D) XCK
+  periods, XCK = the slot bus's phase 0 (1.0227 MHz NTSC, 1.0156 MHz PAL), so the rate
+  nibble changes the guest's IRQ cadence (`ssi263_smoke`, `ssi263_phoneme_map`). RATE is
+  live for each of a phoneme's sixteen slots.
+- A warm reset (PD/RST) keeps the registers, as the data sheet says, where AppleWin
+  wipes them. Sound II keeps its disconnected SSI263 across bus RESET while clearing
+  VIA/AY state; a cold boot uses a separate power-cycle hook and clears speech.
+- MAME has no SSI263 to port: its `ssi263hle.cpp` is a placeholder driving a Votrax
+  SC-01 ("completely wrong", its own header), used only by Thayer's Quest, and it ignores
+  inflection, rate, articulation, amplitude and filter frequency.
+- The voice `ssi263_voice = native` (`Ssi263Native.h/.cpp`, pinned `ssi263_native`) ports
+  the synthesiser of AppleWin `3f2fe6612d` (PR #1536) and is the default whenever the
+  parameter ROM (`roms/ssi263a.bin`) is present: the one voice measured against real
+  SSI 263 AP chips (Appletini's capture, as reported; Appletini ONE `d225b751`). Pin table
+  in [DEV](../dev/audio-ssi263.md#pin-table-re-audited-2026-11-29).
 
 Remaining:
 
@@ -96,16 +76,13 @@ Remaining:
   channel B and the output levels still need a hardware measurement.
 - `echoplus_tms` now implements the real VIA/PSG decode and TMS5220C
   FIFO/LPC synthesis (2026-10-18). Independent board audio and analog output
-  calibration remain open; see [DEV](../../DEV.md#echoplustms5220card).
+  calibration remain open; see [DEV](../dev/card-echoplus-tms5220.md#street-electronics-echo-echoplustms5220card-catalog-echoplus_tms).
 
 <a id="audio-001"></a>
 <a id="audio-002"></a>
 
-AUDIO-001 and AUDIO-002 were reproduced and resolved on 2026-10-17:
-mute preserves speech playback time on the SSI263 card and Sound II, and the
-SSI263 card's callback applies a 5 ms gain ramp without scratch allocation.
-See [CHANGELOG](../../CHANGELOG.md#2026-10-17--speech-keeps-its-place-while-muted)
-and `ssi263_speech_timeline` for the audible-reference regression.
+AUDIO-001 and AUDIO-002 (speech muting, gain ramp): done 2026-10-17, pinned `ssi263_speech_timeline`
+→ [CHANGELOG](../archive/CHANGELOG-pre-1.3.0.md#2026-10-17--speech-keeps-its-place-while-muted).
 
 <a id="audio-012"></a>
 
@@ -157,57 +134,28 @@ with the capture's numbers pinned in a test.
 
 **Acceptance criterion (after revalidation):** Measure the same AY register stream through both output chains and record gain and bass response relative to the speaker.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1376). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1376).
 
-Raised by "il reste des choses à améliorer au niveau des basses". The
-2026-08-02 sweep measured the whole card render chain against MAME and found
-it already correct down to 27.5 Hz — volume table within 0.0001 of Westcott's
-data, linear channel sum matching `a2mockingboard.cpp`, box integrator with a
-sinc gain of 1.0000 below 100 Hz, no stereo cancellation. The one real gap
-was the DC blocker (1-pole where MAME uses a 2-pole Butterworth), now ported,
-worth ≤0.8 dB below 80 Hz.
+The 2026-08-02 sweep found the card's render chain already correct down to 27.5 Hz: volume table
+within 0.0001 of Westcott's data, linear channel sum matching `a2mockingboard.cpp`, box
+integrator with a sinc gain of 1.0000 below 100 Hz, no stereo cancellation (CHANGELOG
+2026-08-02). So the question is the level, not the frequency response. POM2 normalises
+the per-side chip sum by `/3` (Mockingboard) and `/6` (Phasor); MAME routes each AY
+channel at 0.5 and the speaker at 0.4. POM2's speaker
+nominal amplitude is 0.4; new Mockingboard instances default to 0.35 and saved volume
+values remain authoritative. `audio_stereo` renders both POM2 chains at their defaults
+and measures an AY/speaker ratio of 0.2940.
 
-That is almost certainly **too small to be what is actually heard**, so the
-remaining suspect is level rather than frequency response: POM2 normalises
-the per-side chip sum by `/3` (Mockingboard) and `/6` (Phasor), while MAME
-routes each AY channel through `add_route(ALL_OUTPUTS, "speaker", 0.5, ch)`.
-Those are different scalings, and a card that sits low against the speaker
-and disk channels reads as thin. Wants a numbers-first comparison of POM2's
-end-to-end output level against MAME's for the same register stream, not more
-tuning inside `AyPsgSynth.h`. → `CHANGELOG.md` 2026-08-02.
-
-**2026-10-18 calibration:** The original "card sits low" diagnosis was not
-confirmed for a single full-scale tone. At shipped defaults, POM2's AY and
-speaker were almost equal in RMS. MAME's Apple II configuration routes AY
-channels at 0.5 and the speaker at 0.4; its AY resistor model (1 kOhm load,
-Westcott table) gives levels 0.0590383 and 0.2987533 at amplitudes 0 and
-15. A 50%-duty tone therefore gives an AY/speaker RMS ratio of 0.2996. The
-new `audio_stereo` check renders both POM2 chains at their defaults and
-measures 0.2940. The speaker nominal amplitude is 0.4; new Mockingboard
-instances default to 0.35, while saved volume values remain authoritative.
-`speaker_audio_quality` and `mockingboard_audio_quality` remain green.
-
-The comparison is against MAME's published signal model and routes, not a
-captured MAME WAV: the local MAME installation lacks the Apple IIe ROM set.
-Keep the broader item open for a same-program recording and a listening or
-hardware check before changing bass response or speech balance.
-
-**2026-10-27 MAME recording.** MAME 0.288 ran `apple2ee -sl4 mockingboard`
-from the repo's own dumps (system halves of `apple2e.rom`, the 4 KB
-`342-0265-a.chr`) plus zero-filled placeholders for the keyboard ROM and
-`sc01a.bin`, which it accepts with a checksum warning and which this
-measurement does not use. A Lua autoboot script ran a 50 % speaker square
-from a 6502 loop, then a full-scale AY tone written straight to the VIA,
-and `-wavwrite` captured both. MAME 0.288 writes a five-channel output
-mix: the mono speaker landed on channel 0 (RMS 0.0955), the AY tone on
-channels 0/1 (0.0331 / 0.0991). Those per-channel gains come from MAME's
-output mapping, not from the cards, so the raw ratio (≈1.0-1.1) is not
-comparable with the model's 0.30 yet. Next step: fix the output layout
-(or tap the two devices' streams) so both sources go through the same gain.
+**Still wanted:** a listening or hardware check before changing bass response or speech
+balance.
 
 **2026-12-15 isolated recordings.** MAME 0.288 `-wavwrite` writes each
 speaker device to its own channel (0 = the //e speaker, 1-2 = the card's
-left/right), so one source per run is already isolated. Same program on both
+left/right), so one source per run is already isolated. MAME runs `apple2ee` from
+the repo's own dumps (system halves of `apple2e.rom`, the 4 KB `342-0265-a.chr`) plus
+zero-filled placeholders for the keyboard ROM and `sc01a.bin`, accepted with a checksum
+warning and unused here (method of the 2026-10-27 recording, where a Lua autoboot script
+ran the speaker square from a 6502 loop and wrote the AY tone straight to the VIA). Same program on both
 emulators (a 250 Hz 50 % `$C030` square, then AY1 tone A at volume 15,
 period $100), AC RMS over two seconds:
 
@@ -217,9 +165,12 @@ period $100), AC RMS over two seconds:
 | POM2 (`pom2_headless --mockingboard 4 --wav`) | 0.1978 | 0.0581 | **0.29** |
 | AppleWin `d3c98bae` (read from the code) | ~1.0 | ~0.22 | **~0.22** |
 
-The 2026-10-18 figure of 0.30 misread MAME. Its Mockingboard keeps the
+The 0.30 was set on 2026-10-18 from MAME's 1 kOhm resistor levels (0.0590383 and
+0.2987533 at amplitudes 0 and 15, so 0.2996 against the speaker with the 0.5 and 0.4 routes), which
+its Apple II does not use. At POM2's defaults before that, AY and speaker were almost
+equal in RMS. MAME's Mockingboard keeps the
 AY's default `AY8910_LEGACY_OUTPUT`, the normalised table `(n-0.25)*0.5`
-(`ay8910.cpp:1580`, `:848` @ mame0288), not the 1 kOhm resistor levels.
+(`ay8910.cpp:1580`, `:848` @ mame0288).
 Its speaker loses about 5 dB because `spkrdev.cpp:393-395 @ mame0289` divides the sinc
 kernel by the sum of |coefficients|. Both are MAME conventions [D].
 
@@ -245,11 +196,11 @@ trimmers act on both, so the ratio does not depend on them).
 
 ## AUDIO-005 — Analog output stage.
 
-**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../audits/backlog-triage-2026-10-28.md). No model in MAME or POM2 and no calibrated reference. Reopen with a scope capture of a Sweet Micro board's output for a known AY square, frequency and level.
+**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../archive/backlog-triage-2026-10-28.md). No model in MAME or POM2 and no calibrated reference. Reopen with a scope capture of a Sweet Micro board's output for a known AY square, frequency and level.
 
 **Acceptance criterion (after revalidation):** Require a hardware waveform reference before choosing an analog-stage model; compare the approved model with that reference.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1442). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1442).
 
 - 🟢 **Analog output stage.** The real Sweet Micro board's LM386 pair
   makes the output *triangular*, not square (deater's scope capture:
@@ -262,11 +213,11 @@ trimmers act on both, so the ratio does not depend on them).
 
 ## AUDIO-006 — Mutex contention.
 
-**Priority:** 🟢 · **State:** Confirmed by reading ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)); contention not measured — measure after ARCH-003, change only on a measured wait.
+**Priority:** 🟢 · **State:** Confirmed by reading ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)); contention not measured — measure after ARCH-003, change only on a measured wait.
 
 **Acceptance criterion (after revalidation):** Profile contention under independent CPU/audio clocks and show any approved handoff avoids underruns while preserving event order.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1448). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1448).
 
 - 🟢 **Mutex contention.** SPSC handoff *if* a profile still shows it after
   the GUI TSan half ([ARCH-003](architecture-tooling.md#arch-003)). `advanceCycles` takes the card mutex on every
@@ -286,9 +237,7 @@ trimmers act on both, so the ratio does not depend on them).
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1433). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1433).
 
 - 🧊 **ayumi-grade resampling** (native clock/8 → 8× quadratic interp →
   192-tap FIR decimation + moving-average DC filter,
@@ -306,9 +255,7 @@ trimmers act on both, so the ratio does not depend on them).
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1457). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1457).
 
 - 🧊 **8-bit DAC (Marczewski)** — 8-bit slot latch → R-2R DAC. Niche
   demos (Music Studio, trackers). AppleWin refs `Card::CT_DX1`. *1 d.*
@@ -328,7 +275,7 @@ disks are not in the test-media archive yet. Then remove this entry. Also
 open: run the WinMM backend on Windows and the ALSA backend on a Linux host
 (both compile in CI since 2026-11-19; neither has been heard).
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1459). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1459).
 
 - 🧊 **Passport MIDI Music Card** — 6840 + 6850, Master Tracks Pro /
   Performer. MAME refs `mc6840.cpp` + `acia6850.cpp`. *3 d.*
@@ -348,20 +295,16 @@ what is left is a hardware question.
 
 French Touch's "Something is very wrong with the AY-3-8913" (2024) and
 AppleWin #1330 describe the 8913 holding notes and freezing envelope basses.
-POM2 modelled the 8913's register read-back (2026-11-01), not its sound.
 
-**Done 2026-11-29:** setting `mockingboard_ay_voicing` = `8910` (default,
-the tick model unchanged — hashed against the tree before) | `8913`, for
-every AY (Mockingboard, 4c, Phasor, Echo+); Audio Mixer and Mockingboard
-panel ▸ *AY sound chip*, headless `--ay-voicing`. The 8913 voicing runs
-equality comparators: a tone or envelope period lowered below the running
-count holds the output until the counter wraps (≤ 32 ms / ~1 s at 1 MHz),
-and the tone counters run in lock-step after /RESET. Not tomcw's mute
-theory: the real recordings show a held level. Checked against tomcw's
-real-hardware Cybernoid recording (80 % of frames agree in the noisy
-stretch, against 55 % for the mute model) and FT's Digidream comparison
-video (7 of 7 windows lean the right way). Evidence table and grades:
-[DEV § The AY-3-8913](../../DEV.md#the-ay-3-8913-audio-014). Pinned
+Setting `mockingboard_ay_voicing` = `8910` (default) | `8913`, for every AY
+(Mockingboard, 4c, Phasor, Echo+); Audio Mixer and Mockingboard panel ▸ *AY sound chip*,
+headless `--ay-voicing`. The 8913 voicing runs equality comparators: a tone or envelope
+period lowered below the running count holds the output until the counter wraps (≤ 32 ms /
+~1 s at 1 MHz), and the tone counters run in lock-step after /RESET. Not tomcw's mute
+theory: the real recordings show a held level. Checked against tomcw's real-hardware
+Cybernoid recording (80 % of frames agree in the noisy stretch, against 55 % for the mute
+model) and FT's Digidream comparison video (7 of 7 windows lean the right way). Evidence
+table and grades: [DEV § The AY-3-8913](../dev/audio-ay-psg.md#the-ay-3-8913-audio-014). Pinned
 `ay8913_voicing`, `ay_music_export`.
 
 **Recovered A/B capture (2026-12-01):** `reports/Digidream-SID-AY-AB.zip`

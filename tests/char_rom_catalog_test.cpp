@@ -17,16 +17,12 @@
 // CharRomCatalog — the locale table, its settings keys, and the profile
 // partition that decides which entries a machine may be offered.
 //
-// The 2026-08-28 coverage run put this file at 0 %: it is reachable only
-// from three UI translation units, and nothing headless linked it. What it
-// holds is not UI, though — it is a *persistence contract* (`state.cfg`
-// stores a string key) and a *dispatch table* written three times over:
-// once as the catalog vector, once as the enum→key switch, and once as the
-// key→enum `if` chain. Three hand-synced copies of one mapping is the exact
-// shape that drifts, and the drift is silent: a locale whose key is missing
-// from `charRomLocaleFromKey` reads back as ProfileDefault, so the user's
-// French //e ROM quietly becomes the stock US one on the next launch, with
-// no error anywhere. That is what this file exists to make loud.
+// It is a *persistence contract* (`state.cfg` stores a string key) and a
+// *dispatch table* hand-synced in three places: the catalog vector, the
+// enum→key switch and the key→enum `if` chain. Drift is silent: a locale whose
+// key is missing from `charRomLocaleFromKey` reads back as ProfileDefault, so
+// the user's French //e ROM quietly becomes the stock US one on the next
+// launch, with no error anywhere. This file makes it loud.
 //
 // The key strings themselves are asserted verbatim. They are on disk in
 // every user's settings file; renaming one is not a refactor, it is a
@@ -339,9 +335,9 @@ int main()
         expect(std::filesystem::exists(got),
                "resolved path '" + got + "' exists on disk");
         // The ROM Status panel judges a present dump by the size the entry
-        // implies (RomStatus_ImGui: `size`, else 4 KB IIe-class / 2 KB).
-        // The 8 KB two-set parts used to be painted red as "a different
-        // file, not a variant" (bug hunt 2026-09-16).
+        // implies (RomStatus_ImGui: `size`, else 4 KB IIe-class / 2 KB): an
+        // 8 KB two-set part needs its `size`, or it is painted red as "a
+        // different file, not a variant".
         std::error_code sec;
         const auto have = std::filesystem::file_size(got, sec);
         const std::size_t want = e.size ? e.size : (e.isIIeClass ? 4096u : 2048u);

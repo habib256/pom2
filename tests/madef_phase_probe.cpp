@@ -20,8 +20,6 @@
 // GPLv3 sources shipped alongside it in disks_5.4/demo/madef/) and dumps the
 // horizontal position of every page-flip the demo throws in one frame.
 //
-// What it answers
-// ---------------
 // The demo draws each scanline as a PAGE1 window inside a PAGE2 background:
 // `LDA $C054` opens, `LDA $C055` closes, and the two delays come from
 // `Sources/routine.a` Table1[line] / Table2[line] (which satisfy
@@ -98,8 +96,8 @@ int main(int argc, char** argv)
     }
 
     Memory mem;
-    // Same cold-machine ritual every other raster probe performs. Skipping
-    // clearRam()/resetSoftSwitches() left the //e paging state at whatever a
+    // Same cold-machine ritual as every other raster probe: without
+    // clearRam()/resetSoftSwitches() the //e paging state is whatever a
     // default-constructed Memory happens to hold.
     mem.clearRam();
     mem.resetSoftSwitches();
@@ -123,13 +121,11 @@ int main(int argc, char** argv)
 
     // The demo's whole frame sync is a Mockingboard 6522 T1 interrupt — with
     // no card in slot 4 it never syncs and the effect is meaningless. The
-    // card ALSO needs the CPU: its 6522s sync lazily off the CPU's cycle
-    // counter, and without setCpu() every sync early-outs, T1 never expires,
-    // no IRQ is raised and the demo sits in its wait loop for ever. That is
-    // what made this probe report "MAD EFFECT never runs" while
-    // dix_menu_raster_probe — which does call setCpu — saw 384 PAGE2 events
-    // per frame on the same class of disk. The card is constructed here,
-    // AFTER the CPU, for exactly that reason.
+    // card ALSO needs the CPU (so it is built here, AFTER it): its 6522s sync
+    // lazily off the CPU's cycle counter, and without setCpu() every sync
+    // early-outs, T1 never expires, no IRQ is raised and the demo sits in its
+    // wait loop for ever. (dix_menu_raster_probe sees 384 PAGE2 events per
+    // frame on the same class of disk.)
     auto mb = std::make_unique<MockingboardCard>(4, MockingboardCard::Variant::AC);
     mb->setCpu(&cpu);
     mem.slotBus().plug(4, std::move(mb));
@@ -441,15 +437,8 @@ int main(int argc, char** argv)
         }
     }
 
-    // ── Clamp-boundary margin ───────────────────────────────────────────
-    // `byteCol = clamp(hpos - OFF, 0, 40)` makes hpos OFF the boundary
-    // between "governs the whole line (column 0)" and "column 1 onwards".
-    // A switch landing within +/-1 of it makes column 0 — the first 7-pixel
-    // block — flip between two states as the demo's own +/-1 cycle frame
-    // jitter walks it across the boundary. That is a visible instability
-    // confined to exactly one byte column, and it is the criterion that
-    // separates the otherwise-equivalent candidates in the clean band:
-    // pick the OFF whose boundary is furthest from where switches land.
+    // ── Clamp-boundary margin, full histogram ───────────────────────────
+    // The same criterion as the block above, over all 65 bins and OFF 20..26.
     {
         int hist[65] = {0};
         for (const auto& e : best) {

@@ -65,8 +65,8 @@ void    wr(SoftCardIICard& c, uint8_t o, uint8_t v) { c.deviceSelectWrite(o, v);
 // Boot mode: the 6502 sends `LD A,$5A / LD ($1000),A / OUT ($00),A`. Each
 // byte is fed only once the previous one is taken; the store below $8000
 // comes back on the latch and does NOT reach RAM (A15 low is the mailbox);
-// the OUT ends boot mode, after
-// which the Z80 runs from its own RAM (zero from $0007: NOPs).
+// the OUT ends boot mode, after which the Z80 runs from its own RAM (zero
+// from $0007: NOPs).
 void testBootMode()
 {
     SoftCardIICard c;
@@ -100,8 +100,8 @@ void testBootMode()
 
     // A 16-bit immediate fed through the latch arrives low byte first, as
     // the Z80 fetches it (M2 then M3). The latch serves bytes in CALL order,
-    // so a core that evaluated `rd(a) | rd(a+1) << 8` right to left read
-    // $3412 here (GCC -O2, the 2026-10-31 red nightly).
+    // so a core that evaluates `rd(a) | rd(a+1) << 8` right to left (GCC -O2
+    // does) reads $3412 here.
     SoftCardIICard e;
     const uint8_t ldhl[] = { 0x21, 0x34, 0x12 };    // LD HL,$1234
     for (uint8_t b : ldhl) { wr(e, 0, b); e.advanceCycles(20); }
@@ -167,12 +167,11 @@ void testSnapshot()
 }
 
 // The OS-call trace's decoder is not in the blob, and a restore leaves it
-// lost: it cannot know whether the restored moment falls inside a call. Left
-// where the watched run had got to, a rewind to before a call made that
-// call's own bytes the tail of the one in flight: "$06 (out of step)", then a
-// READSLOT that never happened. Lost, it prints nothing until a call fits
-// whole and ends on the 6502's reply (here the READSEC, not printed: a run
-// of bytes can fit one by chance), then prints the next one.
+// lost: it cannot know whether the restored moment falls inside a call, and
+// one left where the watched run had got to would invent calls. Lost, it
+// prints nothing until a call fits whole and ends on the 6502's reply (here
+// the READSEC, not printed: a run of bytes can fit one by chance), then
+// prints the next one.
 void testTraceDecoderFollowsARestore()
 {
     struct Lines final : pom2::Z80Observer {
@@ -222,11 +221,10 @@ void testTraceDecoderFollowsARestore()
 }
 
 // The trace switched off and on again while the Z80 is inside a call. The
-// decoder is fed only while an observer hangs on the Z80, so it missed the
-// call's first bytes; until 2026-12-22 it was still in step, read the
-// drive, slot and sector of a READSEC as READMEM $0506 and printed a call
-// that never happened. Attached, it now starts lost (SoftCardIICard::
-// feedTrace) and prints from the next call it reads whole.
+// decoder is fed only while an observer hangs on the Z80, so it misses the
+// call's first bytes (the rest of a READSEC would read as READMEM $0506).
+// Attached, it starts lost (SoftCardIICard::feedTrace) and prints from the
+// next call it reads whole.
 void testTraceDecoderLosesStepWhenTheTraceComesOn()
 {
     struct Lines final : pom2::Z80Observer {
@@ -286,13 +284,10 @@ void testTraceDecoderLosesStepWhenTheTraceComesOn()
 // The decoder alone, fed the mailbox bytes. A program polling the console
 // (STATSLOT: 7, slot 3, the 6502's reply $00 "not ready", again and again)
 // and a decoder that starts between the 7 and the 3, as after a reset of the
-// decoder at that moment: the 3 opens a READSEC. Its 257-byte reply used to
-// swallow the polls, and the decoder dropped the byte that overflowed it —
-// the next 7 — so the following 3 opened a READSEC again, for as long as the
-// polling lasted: an "out of step" line every three polls and never a
-// STATSLOT. Since 2026-12-04 the 6502's $00, a reply before the READSEC's
-// parameters, is the out-of-step byte itself. Back in step within a call,
-// said once.
+// decoder at that moment: the 3 opens a READSEC, whose 257-byte reply could
+// swallow the polls for as long as they last. The 6502's $00, a reply before
+// the READSEC's parameters, is the out-of-step byte itself: back in step
+// within a call, said once.
 void testTraceDecoderComesBackInStep()
 {
     std::vector<std::string> lines;
@@ -366,8 +361,8 @@ void testTraceDecoderComesBackInStep()
 
     // In step, 6502 bytes the call does not take: before its parameters (a
     // WRITESEC waits for 260 Z80 bytes) or past its reply (a WRITESLOT takes
-    // one status byte). Each is said once and the decoder is lost — it used
-    // to keep every such byte, without bound.
+    // one status byte). Each is said once and the decoder is lost; the
+    // bytes are not kept, or they would pile up without bound.
     lines.clear();
     p.reset();
     p.z80Sent(4);                                     // WRITESEC

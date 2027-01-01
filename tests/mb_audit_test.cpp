@@ -29,11 +29,11 @@
 // a Sound II (Mockingboard with SSI263) in 4; a Phasor in 4; two
 // Mockingboards (2 and 4, the multi-card tests).
 //
-// Every configuration must pass everything, reset tests included. Three
-// POM2 bugs were found this way (CHANGELOG 2026-10-31): the 6522's IFR edge
-// one cycle late (T6522_F/10/11), the AY bus not floating high (21:14), and
-// the 65C02's indexed-store dummy read (T263_1, "Willy Byte"). A config's
-// `knownFailure` can park a run at a known first failure while one is open.
+// Every configuration must pass everything, reset tests included. Bug classes
+// this suite catches (CHANGELOG 2026-10-31): the 6522's IFR edge one cycle
+// late (T6522_F/10/11), the AY bus not floating high (21:14), the 65C02's
+// indexed-store dummy read (T263_1, "Willy Byte"). A config's `knownFailure`
+// can park a run at a known first failure while one is open.
 //
 // POM2_MBAUDIT_ONLY=<name> runs one configuration; POM2_DUMP=1 prints every
 // final screen.

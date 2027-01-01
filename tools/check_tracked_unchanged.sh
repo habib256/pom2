@@ -9,12 +9,11 @@
 # Why. Media write by default (CLAUDE.md), and dozens of tests boot the
 # tracked images: a card commits a dirty disk in its destructor, the floppy
 # autosave a second after the drive goes quiet. The rule is that such a test
-# copies the image first — and ctest sets POM2_MEDIA_WRITE_DEFAULT=protected
-# as the backstop — but nothing CHECKED it: a test that wrote into
-# disks_5.4/DIRTBIKE.dsk left a green suite and a modified tree, and the
-# next commit carried the damage. The same goes for a probe or a test that
-# drops its output in the working directory instead of under
-# pom2test::probeOutDir().
+# copies the image first, and ctest sets POM2_MEDIA_WRITE_DEFAULT=protected
+# as the backstop; this checks it, since a test that writes into a tracked
+# disk leaves a green suite and the next commit carries the damage. The same
+# goes for a probe or a test that drops its output in the working directory
+# instead of under pom2test::probeOutDir().
 #
 # What is compared: `git status --porcelain` (tracked changes AND untracked,
 # non-ignored files) plus a hash of `git diff HEAD`, so a tree that was

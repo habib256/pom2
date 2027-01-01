@@ -33,8 +33,8 @@
 //   1. DiskImage::trackPeriod() scales linearly with the timing field.
 //   2. The first flux event lands at the expected centre cycle.
 //
-// Building on the helpers in woz_load_smoke_test.cpp, but kept self-
-// contained so this TU compiles independently in CI bisects.
+// The builders repeat woz_load_smoke_test.cpp's on purpose: this TU compiles
+// independently in CI bisects.
 
 #include "TestTempPath.h"
 #include "DiskImage.h"
@@ -322,10 +322,10 @@ bool checkSpeedDrift() {
         if (d1 != d2) differs = true;
     }
     // Continuous: two neighbouring events never see offsets more than a
-    // rounding step apart. The drift used to be one curve per revolution
-    // number, and that number turned over at an angle other than 0, so the
-    // offset jumped up to 16 cycles mid-turn and one byte a turn read wrong
-    // (13 woz-a-day titles, 2026-11-24).
+    // rounding step apart. A curve chosen per revolution number jumps up to
+    // 16 cycles mid-turn, because that number turns over at an angle other
+    // than 0, and one byte a turn reads wrong (13 woz-a-day titles,
+    // 2026-11-24).
     for (size_t i = 1; ok && i < ea.size(); ++i) {
         const int64_t step = (ea[i] - es[i]) - (ea[i - 1] - es[i - 1]);
         if (step > 1 || step < -1) fail("the offset jumps between two neighbouring events");
@@ -338,8 +338,8 @@ bool checkSpeedDrift() {
 
 // A value that is not a multiple of 4 (STORAGE-016). 33 quarter cycles =
 // 8.25 LSS cycles a cell: Prisoner 2's WOZ boots only with it (its weak-bit
-// check wants $C9 one 13-cycle loop later than 32 gives). Before 2026-11-18
-// lssCyclesPerCell() truncated 33/4 to 8 and the image ran as a 32.
+// check wants $C9 one 13-cycle loop later than 32 gives), so 33/4 must never
+// be truncated to 8 cycles a cell.
 // Cell i is centred at (i*33 + 16)/4 and starts at ceil(i*33/4); the period
 // is (bits*33 + 2)/4. A write at a cell's centre must land in that cell.
 bool checkFractionalObt33() {
@@ -429,14 +429,9 @@ bool checkWoz1FallsBackTo32() {
 //
 // A WOZ 2.1 FLUX track's revolution period is the SUM of its tick
 // deltas (1 tick = 125 ns; MAME `as_dsk.cpp:81-102 @ mame0289` accumulates the same
-// stream) — it is NOT a bit-count × optimal_bit_timing product.
-// Regression: loadFluxTrack sized a synthetic bit stream at a hard-coded
-// 8 LSS cycles/cell while trackPeriod multiplied the bit length by
-// optimal_bit_timing/4, so for obt ≠ 32 the reported period was scaled
-// by obt/32 (and even at obt = 32 it was ceil-rounded up to a cell
-// boundary) — the flux timeline slipped against the angular wrap every
-// revolution. trackPeriod must return the true tick-sum period for
-// flux-loaded quarter-tracks.
+// stream) — it is NOT a bit-count × optimal_bit_timing product. That product
+// scales the period by obt/32 (and rounds it up to a cell boundary even at
+// 32), so the flux timeline slips against the angular wrap every revolution.
 bool checkFluxTrackPeriod(uint8_t obt) {
     // Layout (all offsets fixed):
     //   0     magic + CRC                (12 B)
@@ -448,8 +443,8 @@ bool checkFluxTrackPeriod(uint8_t obt) {
     const std::vector<uint8_t> deltas = { 100, 100, 0xFF, 55, 100, 45 };
     // totalTicks = 655. A tick is 125 ns and an LSS cycle half a bus cycle —
     // 488.9 ns on the NTSC machine a bare image assumes, 176/45 ticks, not 4
-    // (DiskImage.h, fluxBusHz_; until 2026-11-06 this pinned the flat /4:
-    // period 164, events 25, 50, 127, 152). So the period is
+    // (DiskImage.h, fluxBusHz_; a flat /4 would give period 164 and events 25,
+    // 50, 127, 152). So the period is
     // ceil(655 × 45/176) = 168, and the events at cumulative ticks 100, 200,
     // 510, 610 fall in LSS cycles 25, 51, 130, 155
     // (0xFF = no-flux continuation), PLUS the final byte: [B] WOZ 2.1
@@ -506,9 +501,8 @@ bool checkFluxTrackPeriod(uint8_t obt) {
                     static_cast<unsigned>(obt), img.getLastError().c_str());
         return false;
     }
-    // Writable FLUX tracks can now be encoded back into the WOZ container.
-    // The separate write-back test covers persistence; this timing test also
-    // guards against mistakenly marking them protected on load.
+    // FLUX tracks are writable (encoded back into the WOZ container; the
+    // write-back test covers persistence), so loading must not protect them.
     img.setWriteBackEnabled(true);
     if (img.isWriteProtected()) {
         std::printf("FAIL: writable FLUX image loaded as protected\n");
@@ -552,8 +546,8 @@ bool checkFluxTrackPeriod(uint8_t obt) {
 bool checkHostileFluxExpansionRejected()
 {
     // 40 KiB of maximum deltas describes >2.5 million synthetic cells at
-    // obt=8. The source is tiny, but the old loader allocated from the delta
-    // sum and could multiply it through 160 duplicate FIDX entries.
+    // obt=8. The source is tiny, but a loader that allocates from the delta
+    // sum multiplies it through 160 duplicate FIDX entries.
     const std::vector<uint8_t> deltas(40u * 1024u, 0xFF);
     std::vector<uint8_t> woz;
     woz.insert(woz.end(), {'W','O','Z','2',0xFF,0x0A,0x0D,0x0A});

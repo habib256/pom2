@@ -32,11 +32,11 @@
 //
 // Mode mapping (POM2 RenderMode == MAME rgbmode):
 //   BW560(0)=mono DHR   Chunky160(2)=160-wide (the patent's geometry, not
-//   MAME's, since 2026-12-04)   COL140(3)=full color
+//   MAME's)   COL140(3)=full color
 // The card is the VIDEO-7 variant: it is the one with the 160-wide mode (the
 // Chat Mauve boards fold that latch value into COL140) and the one MAME's
-// rgb_monitor semantics describe. Mixed(1) is NOT pinned against MAME any
-// more: MAME's byte-level rule paints a partial cell from the mixed nibble
+// rgb_monitor semantics describe. Mixed(1) is NOT pinned against MAME:
+// MAME's byte-level rule paints a partial cell from the mixed nibble
 // where the hardware (measured on a //c adapter) repeats the last BW dot —
 // chatmauve_dot_rules pins the measured rule against AppleWin instead.
 //
@@ -90,7 +90,7 @@ void mameDhgrRow(Mode mode, const uint8_t aux[40], const uint8_t main[40],
                  uint32_t out[560])
 {
     if (mode == Mode::Chunky160) {
-        // NOT MAME's rgbmode==2 any more (three dots a code, 480 wide between
+        // NOT MAME's rgbmode==2 (three dots a code, 480 wide between
         // black margins): the card's patent, US 4,631,692, has each video
         // byte held "for seven 14 MHz pixels" and transferred twice — two
         // codes a byte, 160 across the whole 560 (Apple2Display.cpp, same

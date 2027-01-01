@@ -64,10 +64,6 @@ FR 2 509 560 A1 was re-fetched from patents.google.com for the two quotations.
      panel preference. On the card they share one field, so a program writing
      $C021=0 also clears the panel's choice.
 
-Results:
-- ctest `vidhd_card`, `vidhd_preferences`: pass.
-- Chat Mauve tests: see "Tests" below.
-
 ## Citation / comment changes (≈ 30 sites)
 
 ### VidHD
@@ -154,7 +150,7 @@ Results:
 
 ### Docs
 
-- **DEV.md § VidHD:**
+- **docs/dev/card-vidhd.md § VidHD card (Super Hi-Res):**
   - the sources paragraph (va convention, sha256);
   - register-table rows $C021 (rewritten), $C029 bit 7 / bit 6, $C02B and $C068;
   - the RESET paragraph (both readings);
@@ -162,7 +158,7 @@ Results:
   - Colours (va, the $C022 path, widening);
   - the pause (va, RESET);
   - preference rows: IIGS, Hi-Res and DHGR, Show Scan-lines (75/50/0/100).
-- **DEV.md § Le Chat Mauve:** the Video-7 power-up now cites the manual.
+- **docs/dev/display-chat-mauve.md § Le Chat Mauve and the other RGB cards (`LeChatMauveCard`):** the Video-7 power-up now cites the manual.
 - **docs/chatmauve_plan.md:**
   - § 3.1.1 rewritten on the manual read directly (power-up, inverse,
     F/B, App. A, the § 7.6.4 warning);
@@ -174,7 +170,8 @@ Results:
 
 ### Needs the owner's decision
 
-- **VidHD RESET** (C3): POM2 still clears only NEWVIDEO.
+- **VidHD RESET** (C3): POM2 clears only NEWVIDEO. A paused card ignores the reset,
+  as the firmware does (`VidHDCard::onReset`).
   - The firmware's reset routine also restores white on black, clears the
     border, clears $C02B's language, loses a panel phosphor, and is ignored
     while the card is paused.
@@ -231,20 +228,3 @@ unambiguous and now cited. AppleWin and MAME are flagged as wrong for this card.
   firmware's cycle order (No, Light, Medium, Dark), reorder `kScanLineLabels`,
   `kScanLineKeys` and the enum together. That is safe, since only keys are
   stored.
-- Nothing else.
-
-## Tests and guards
-
-- ctest `vidhd_card`, `vidhd_preferences`: pass (after updating the § 1
-  Light-gap expectation 0x7F → 0xC0).
-- ctest `le_chat_mauve_smoke`, `chatmauve_latch_split`, `chatmauve_dot_rules`,
-  `video7_parity_smoke`, `chatmauve_feline_screens`: all pass (7/7 with the two VidHD tests, rebuilt after every edit)
-- `tools/check_file_sizes.sh`: none of my files is over budget. Its FAILs
-  (DiskImage.cpp, ImageWriter.cpp, Memory.cpp, Scc8530Device.cpp, TMS9918.cpp,
-  W5100Device.cpp) are other domains' files.
-- `tools/check_includes.sh`: clean.
-- `tools/check_doc_refs.sh`: passed (0 errors).
-- Headers changed: `VidHDPreferences.h` and `VidHDCard.h`, included by the VidHD
-  card, the panel, SlotCardFactory and the tests. `drawsGrey`'s signature
-  changed (one argument). Its only callers are `VidHDCard.h` and
-  `vidhd_preferences_test.cpp`.

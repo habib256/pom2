@@ -16,22 +16,11 @@
 
 // CardShortcutMenu — the menu shortcuts onto the slot plan: Devices ▸
 // Graphics cards, Devices ▸ Z80 / CP/M cards and Devices ▸ Sound ▸ MEGA
-// Audio (and their command-palette
-// rows). Which cards each offers on THIS machine, where each one goes, and
-// what a click has to do. No ImGui, no machine state: the same shape and the
-// same reason as `MouseGrab.h` / `KeyChord.h` — a policy inside a menu
-// callback cannot be tested, and this one carries rules a test should hold.
-//
-// Why it exists (2026-11-28). The graphics cards were scattered: the five Le
-// Chat Mauve models were one catalog key (`chatmauve`) whose model is a combo
-// Slot Configuration shows only once the slot already holds the card; the
-// Videoterm, UltraTerm, VidHD and E-Z Color were rows in a 40-entry slot
-// picker; the RGB monitor sat among Display's colour pipelines and the Card
-// Monitor switch inside its own panel. Putting a Video-7 into a //e was
-// Devices ▸ Slot Configuration ▸ slot-7 combo ▸ model combo ▸ Apply, then
-// Display ▸ RGB card: six clicks in three windows, knowing where to look.
-// The four Z80 slot cards were in the same picker and the fifth Z80 card,
-// the Premium SoftCard //e, under "Accelerators & AUX slot".
+// Audio (and their command-palette rows). Which cards each offers on THIS
+// machine, where each one goes, and what a click has to do. No ImGui and no
+// machine state, so a test can hold the rules. They replace a hunt through
+// Slot Configuration's picker and model combo, then Display: see
+// docs/dev/ui-slot-config.md § Slot Configuration window and card shortcut menus
 //
 // From the machine's profile and its effective slot plan this decides:
 //   * the choices, and why one is greyed on this machine — the SAME rules as
@@ -211,10 +200,9 @@ bool planHasOwnPictureCard(const CardShortcutMachine& m);
 /// a click would still do exactly that on `now`. The modal stays open across
 /// frames, and a session load (File, a drop, the AI server's /session/load)
 /// or a profile switch can rebuild the machine under it; acting on the old
-/// plan then plugged the old machine's card into the new one's keys — a
-/// //e's UltraTerm written into a //c's `iic_rgb_adapter`, its DB-15 adapter
-/// gone (bug hunt 2026-11-29). `discardsStagedChanges` is not compared: the
-/// question already says what is discarded, from the live count.
+/// plan would plug the old machine's card into the new one's keys (a //e's
+/// UltraTerm into a //c's `iic_rgb_adapter`). `discardsStagedChanges` is not
+/// compared: the question already says what is discarded, from the live count.
 bool cardShortcutPlanStillHolds(std::string_view id, const CardShortcutPlan& planAtOpen,
                                 const CardShortcutMachine& now);
 /// The same for a removal: `slot` still holds `cardKey`, removable on `now`.

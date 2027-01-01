@@ -169,13 +169,10 @@ bool testFavorites()
 {
     const std::string base = (pom2test::tempDir() / "pom2_femu_sd").string();
     // `favdisks.txt` lives INSIDE the emulated SD card, so the guest can
-    // write it. The listing has always clamped navigation to the SD root;
-    // this path used an absolute line verbatim and let `../..` be collapsed
-    // out by lexically_normal and then followed — so one line in a text file
-    // the guest controls put an arbitrary host file (or the user's whole
-    // home) one click away from being mounted. Both escapes are now dropped
-    // rather than rewritten: a favourite that does not name something on the
-    // card is not a favourite. (Bug hunt 2026-09-06 #H8.)
+    // write it: an absolute line, or a `../..` that lexically_normal
+    // collapses, would put an arbitrary host file one click away from being
+    // mounted. Both are dropped rather than rewritten: a favourite that does
+    // not name something on the card is not a favourite. (#H8)
     const std::string content =
         "automount 2\n"
         "# a comment line\n"
@@ -223,12 +220,10 @@ bool testFavorites()
 }
 
 // R-hunt4-#10: the lexical clamp above proves only that the SPELLING stays
-// inside the card. It says nothing about what the components RESOLVE to, and
-// the guest controls `favdisks.txt`: it writes a line naming `LINK/x.po`
-// where `LINK` is a symlink out of the tree, and the favourite pointed at an
-// arbitrary host file one click from being mounted. `listing()` has refused to
-// FOLLOW symlinks since 2026-09-06; this path never looked. Both sides are
-// resolved now and the containment test re-applied.
+// inside the card, not what the components RESOLVE to. The guest controls
+// `favdisks.txt` and can name `LINK/x.po` where `LINK` is a symlink out of the
+// tree, so both sides are resolved and the containment test re-applied
+// (`listing()` never follows a symlink either).
 bool testFavoriteSymlinkEscape()
 {
     std::error_code ec;

@@ -16,25 +16,18 @@
 
 #pragma once
 
-// Two-finger pinch zoom — the POLICY (owner request 2026-11-28: "zoom on a
-// touchpad or on a tablet with two fingers").
-//
-// Every host says "pinch" in its own words: macOS an NSEventTypeMagnify that
-// GLFW never forwards, a Windows precision touchpad a Ctrl+wheel, a Windows
-// touch screen a WM_GESTURE GID_ZOOM, a browser a `wheel` with ctrlKey (Chrome,
-// Firefox, Edge), a `gesturechange` (Safari) or two touches. The platform
-// sources (PinchZoomHost*.{cpp,mm}, wasm/pinch_zoom.js) turn each into ONE
+// Two-finger pinch zoom — the POLICY. The platform sources
+// (PinchZoomHost*.{cpp,mm}, wasm/pinch_zoom.js; which host sends what: DEV.md
+// § Two-finger pinch zoom (`PinchZoom.h`)) turn each host's gesture into ONE
 // portable event — a natural-log scale delta and, when the source knows it,
-// the focal point in window coordinates — and push it here. This header
-// decides the rest, and it is GLFW-free and ImGui-free so a headless test
-// pins it (`pinch_zoom_policy`), the same shape as MouseGrab.h / KeyChord.h:
+// the focal point in window coordinates — and push it here. GLFW-free and
+// ImGui-free so a headless test pins it (`pinch_zoom_policy`):
 //
 //   • accumulation: every event of a frame sums into one gesture, the focal
 //     point is the last one reported, and a gesture no view took is dropped
 //     at the next frame — it never leaks into a later frame or panel;
-//   • the sign: > 0 zooms IN. The platform convention (spread = in) is the
-//     default, because the OS already gives that sign; the setting
-//     `pinch_zoom_inverted` flips it for whoever wants the opposite;
+//   • the sign: > 0 zooms IN, the platform convention (spread = in); the
+//     setting `pinch_zoom_inverted` flips it;
 //   • clamping: one event, and one frame, move at most ×4 either way, and a
 //     NaN / infinite source value is refused;
 //   • Ctrl+wheel → the same delta: one notch = ×1.25, the step the memory
@@ -156,9 +149,8 @@ struct LadderAccumulator {
 /// fitted scale `fit` that is no rung when `current` is -1. Returns a rung,
 /// or -1 to stay fitted. From the fit the first step is the rung next to it
 /// in the gesture's direction, and with no rung that way the view stays: a
-/// pinch never moves the other way. (Starting from the NEAREST rung and
-/// adding the step did — a fitted 2.6 pinched in went to 2.0 — and skipped
-/// the rung next to the fit when the nearest one lay beyond it.)
+/// pinch never moves the other way. (Do not start from the NEAREST rung: a
+/// fitted 2.6 pinched in would go to 2.0, or skip the rung next to the fit.)
 inline int ladderMove(const float* rungs, int n, int current, float fit, int steps)
 {
     if (n <= 0 || steps == 0) return current;

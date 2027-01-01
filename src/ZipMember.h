@@ -16,11 +16,10 @@
 
 // ZipMember.h — read one member out of a zip archive held in memory.
 //
-// RomFetch unpacks MAME romsets. It used to shell out to `unzip`, falling
-// back to `tar` — but GNU tar, the one a Linux box without unzip has, does
-// not read zip at all, so the fallback failed every romset there (bug hunt
-// 2026-09-16). Stored and deflated members cover every zip RetroBIOS
-// serves; the inflater is stb_image's, which POM2 already bundles.
+// RomFetch unpacks MAME romsets with it rather than with a host tool: a Linux
+// box may have no `unzip`, and GNU tar does not read zip at all. Stored and
+// deflated members cover every zip RetroBIOS serves; the inflater is
+// stb_image's, which POM2 already bundles.
 #pragma once
 
 #include <cstddef>
@@ -54,11 +53,10 @@ struct ZipEntry {
 
 /// Every entry in `zip`'s central directory, in archive order. Read many
 /// members through these: `readZipMember` walks the directory from the start
-/// each time, so a loop over 65 535 names did it 65 535 times (bug hunt
-/// 2026-11-17: a hostile zip dropped as a ROM froze the UI for a minute).
-/// Refused as malformed when two entries share, or overlap, their local
-/// header and data: a 3 KB zip whose thousands of entries all named one
-/// compressed block unpacked 40 MB (bug hunt 2026-12-01).
+/// each time, so looping it over a hostile zip's 65 535 names freezes the UI
+/// for a minute. Refused as malformed when two entries share, or overlap,
+/// their local header and data: a 3 KB zip whose thousands of entries all
+/// name one compressed block would unpack 40 MB.
 bool listZipEntries(const std::vector<std::uint8_t>& zip,
                     std::vector<ZipEntry>& entries, std::string& err);
 

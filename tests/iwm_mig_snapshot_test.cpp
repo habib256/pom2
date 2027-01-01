@@ -18,26 +18,22 @@
 //
 //   1. IWMDevice's eight absolute emuCycles stamps (now_, lastSync_,
 //      nextStateChange_, syncUpdate_, asyncUpdate_, revStart35_,
-//      fluxWriteStart_, delayDeadline_) survive a save/restore. They did
-//      not before: a rewind rolled the machine's cycleCounter backwards
-//      while the IWM kept its larger lastSync_, so sync()'s
-//      `while (nextSync > lastSync_)` walker stopped advancing and the
-//      controller sat frozen until emulated time caught back up. Reachable
+//      fluxWriteStart_, delayDeadline_) survive a save/restore. Otherwise a
+//      rewind rolls the machine's cycleCounter back under a larger
+//      lastSync_, sync()'s `while (nextSync > lastSync_)` walker stops, and
+//      the controller is frozen until emulated time catches up. Reachable
 //      on every //c-class profile — ioReadIWM ticks the IWM on each
 //      $C0E0-$C0EF access even in shadow mode.
 //   2. The //c+ MIG gate array's 2 KB RAM and its auto-incrementing page
-//      pointer round-trip; they used to come back zeroed, so the alt
-//      firmware read something other than what it had written.
-//   3. Backward compatibility: a blob truncated before the new trailer
-//      still loads, leaving the live device values alone (the exact
-//      pre-fix behaviour, so old saves do not regress).
-//   4. A corrupt MIG page pointer is sanitised to 0x7E0 on the way in.
-//      migRead indexes migRam_[migPage_ + (offset & 0x1F)], so the index
-//      only stays inside the 2 KB array because the live cursor is 32-byte
-//      ALIGNED (starts at 0, only ever advances by 0x20) — the highest
-//      legal page is 0x7E0, not 0x7FF. A `& 0x7FF` mask therefore let a
-//      crafted blob restore 0x7FF and index up to 0x81E, 31 bytes past the
-//      array and over migPage_ / migIntDrive_ / migHdSel_ / iwm_ / hub_.
+//      pointer round-trip: the alt firmware reads back what it wrote.
+//   3. Backward compatibility: a blob truncated before the trailer still
+//      loads, leaving the live device values alone.
+//   4. A corrupt MIG page pointer is sanitised with `& 0x7E0` on the way in.
+//      migRead indexes migRam_[migPage_ + (offset & 0x1F)], inside the 2 KB
+//      array only because the live cursor is 32-byte ALIGNED (starts at 0,
+//      only ever advances by 0x20): the highest legal page is 0x7E0. A `& 0x7FF` mask would let a crafted blob index
+//      up to 0x81E, 31 bytes past the array and over migPage_ /
+//      migIntDrive_ / migHdSel_ / iwm_ / hub_.
 
 #include "Disk35Image.h"
 #include "DiskIICard.h"
@@ -82,15 +78,11 @@ void testIwmRoundTrip()
     std::vector<uint8_t> blob;
     a.appendSnapshotState(blob);
     assert(blob.size() > 4);
-    // 'IWM2' since 2026-09-01: the state-machine timestamps in this blob are
-    // IWM ticks (7 per CPU cycle) rather than CPU cycles, which is a
-    // different number for the same instant. The magic is what stops an old
-    // blob being restored verbatim and parking the walker seven times too
-    // early — a device frozen until emulated time catches up, which is the
-    // exact failure this file exists to prevent.
+    // 'IWM2': the state-machine stamps are IWM ticks (7 per CPU cycle). The
+    // magic stops an older blob, in CPU cycles, from being restored verbatim
+    // and parking the walker seven times too early.
     assert(std::memcmp(blob.data(), "IWM2", 4) == 0);
 
-    // A fresh device is at cycle 0 — the exact desync the bug produced.
     pom2::IWMDevice b;
     assert(b.emuCycles() == 0);
     assert(b.loadSnapshotState(blob.data(), blob.size()));
@@ -142,37 +134,36 @@ void testMemoryTrailerCarriesIwm()
     // Backward compatibility: lop the length-prefixed trailer off
     // entirely, computing its true size from the sections a blob of this
     // configuration carries — IWM (4-byte length + payload), profile
-    // (4 + 0, no //c profile here), the paging/IOU flags (4 + 11), the
+    // (4 + 0, no //c profile here), the paging/IOU flags (4 + 85), the
     // No-Slot Clock (4 + 0, none wired here) and the two on-board Sony 3.5"
     // mechanisms (4 + 0 each, no SmartPortHub here), then the native //c
     // mouse (4 + 0, no mouse here).
     //
-    // The IOU section is 10 bytes since 2026-09-09: intC8Rom, ioudis,
-    // vblIrqMask, vblIrqPending, then AN0/AN1/AN2 (AN2 selects the live 4 KB
-    // half of an 8 KB international char ROM), then vblWasActive (the VBL
-    // edge detector), iicCardWindow_ (the //c $C800 window latch) and the
-    // $C800 expansion-window owner (bug hunt #13). 11 since 2026-09-17: the
-    // //c Mockingboard 4c wake latch. 43 since 2026-10-28: the four 558
-    // paddle timers (latches 1-3, then each axis's armed count). 83 since
-    // 2026-12-12: the beam's clock at each trigger and its anchor's fraction.
-    // 85 since 2026-12-24: the interrupts a //c is inside.
+    // The IOU section, 85 bytes, by the end offset of each part: 10 =
+    // intC8Rom, ioudis, vblIrqMask, vblIrqPending, AN0/AN1/AN2 (AN2 selects
+    // the live 4 KB half of an 8 KB international char ROM), vblWasActive
+    // (the VBL edge detector), iicCardWindow_ (the //c $C800 window latch)
+    // and the $C800 expansion-window owner; 11 = the //c Mockingboard 4c wake
+    // latch; 43 = the four 558 paddle timers (latches 1-3, then each axis's
+    // armed count); 83 = the beam's clock at each trigger and its anchor's
+    // fraction; 85 = the interrupts a //c is inside.
     //
-    // A fixed "-8" bit-rotted the moment a third section was added: it
-    // only removed the newest section and the "old blob" kept restoring
-    // the IWM. Keep this sum in step with Memory::appendSnapshotState.
+    // Keep this sum in step with Memory::appendSnapshotState: too short, it
+    // removes only the newest sections and the "old blob" still restores the
+    // IWM.
     std::vector<uint8_t> iwmBlob;
     iwm.appendSnapshotState(iwmBlob);
     const size_t trailerLen = (4 + iwmBlob.size()) + (4 + 0) + (4 + 85)
                             + (4 + 0) + (4 + 0) + (4 + 0) + (4 + 0) + (4 + 0)
-                            + (4 + 0)    // the Zip Chip section (2026-10-16)
-                            + (4 + 0)    // the beam clock (2026-10-27), empty at 1x
-                            + (4 + 5);   // the Joyport trailer (2026-11-06), never empty
+                            + (4 + 0)    // the Zip Chip section
+                            + (4 + 0)    // the beam clock, empty at 1x
+                            + (4 + 5);   // the Joyport trailer, never empty
     pom2::IWMDevice iwm3;
     Memory mem3;
     mem3.setIWM(&iwm3);
     const size_t shortLen = blob.size() - trailerLen;
     assert(mem3.loadSnapshotState(blob.data(), shortLen));
-    assert(iwm3.emuCycles() == 0);   // untouched, exactly as before the fix
+    assert(iwm3.emuCycles() == 0);   // untouched
 
     // Once a trailer starts, a torn length prefix is corruption, not the
     // backward-compatible "trailer absent" case.
@@ -206,7 +197,7 @@ void testMigPageMasked()
 
     // ── The bound itself, on a real //c-class profile ──────────────────
     // The check above never reaches the sanitiser (no profile to consume
-    // the section), so it pinned nothing. Drive the profile directly and
+    // the section), so it does not pin it. Drive the profile directly and
     // read the restored cursor back out through appendSnapshotState — the
     // only public window onto migPage_.
     std::vector<uint8_t> rom(0x4000, 0x00);
@@ -243,11 +234,10 @@ void testMigPageMasked()
 
 void testRomBankRoundTrip()
 {
-    // romBank_ ($C028 ROMSWITCH) was the highest-impact snapshot gap on
-    // //c-class machines: the //c+ alt firmware runs from bank 1 during
-    // MIG/3.5" work, and a rewind across a toggle restored a PC captured
-    // under one bank while the ROM reader served the other — the CPU got
-    // the wrong 16 KB of firmware at $C100-$FFFF.
+    // romBank_ ($C028 ROMSWITCH) must travel: the //c+ alt firmware runs from
+    // bank 1 during MIG/3.5" work, and a rewind across a toggle would restore
+    // a PC captured under one bank while the ROM reader serves the other 16 KB
+    // at $C100-$FFFF.
     std::vector<uint8_t> payload(0x4000, 0x00);   // //c signature: [0x3bbf]=0
     std::vector<uint8_t> altBank(0x4000, 0xEE);
     constexpr size_t kMigBytes = 4 + 2 + 0x800;   // magic + page + RAM
@@ -285,9 +275,8 @@ void testRomBankRoundTrip()
     std::printf("  ok: romBank ($C028) round-trips; old blobs keep live bank\n");
 }
 
-// The external-3.5" select travels too (2026-09-17). A bank-0 return clears
-// it, so a rewind taken during an external 3.5" read came back routed to the
-// 5.25" drive.
+// The external-3.5" select travels too. A bank-0 return clears it, so without
+// it a rewind into an external 3.5" read comes back routed to the 5.25" drive.
 void testSel35RoundTrip()
 {
     std::vector<uint8_t> payload(0x4000, 0x00);
@@ -309,14 +298,14 @@ void testSel35RoundTrip()
 }
 
 // A restore must not re-anchor the 3.5" revolution when the MIG section
-// re-points the hub (2026-09-17). The IWM section put `revStart35_` back, and
-// the MIG push that followed — the live machine had deselected the internal
-// drive — attached it again as a LIVE event, anchoring the surface at "now".
-// Set when the only case that pins the 3.5" revolution anchoring did not run:
-// `main` returns 77 so ctest RECORDS the skip. It used to print a lowercase
-// word mid-line and return 0, so neither half of tools/check_ctest_skips.sh
-// could see it and the case could stop running with no signal at all. Both
-// fixtures are in tools/test_media.sha256, so CI never takes this path.
+// re-points the hub. The IWM section puts `revStart35_` back; the MIG push
+// that follows, when the live machine has deselected the internal drive, must
+// not attach it again as a LIVE event, which anchors the surface at "now".
+//
+// Set when that case, the only one that pins the 3.5" revolution anchoring,
+// did not run: `main` returns 77 so ctest RECORDS the skip and
+// tools/check_ctest_skips.sh sees it. Both fixtures are in
+// tools/test_media.sha256, so CI never takes this path.
 static bool g_revolutionCaseSkipped = false;
 
 void testRestoreKeepsTheRevolution()
@@ -362,8 +351,8 @@ void testRestoreKeepsTheRevolution()
     std::printf("  ok: a restore keeps the 3.5\" revolution across a hub change\n");
 }
 
-// The new second external Sony must survive rewind without moving the old
-// mouse section, and snapshots without the appended section still load.
+// The second external Sony must survive rewind without moving the older mouse
+// section, and snapshots without the appended section still load.
 void testThirdSonySnapshot()
 {
     Memory mem;
@@ -380,7 +369,7 @@ void testThirdSonySnapshot()
     assert(third.track() != originalTrack);
     assert(mem.loadSnapshotState(blob.data(), blob.size()));
     assert(third.track() == originalTrack);
-    // Drop the Joyport trailer (2026-11-06, 4 + 5), the (empty) beam-clock
+    // Drop the Joyport trailer (4 + 5), the (empty) beam-clock
     // and Zip Chip sections that follow it, then the Sony's.
     blob.resize(blob.size() - (4 + 5) - 4 - 4 - sonyBlob.size() - 4);
     assert(mem.loadSnapshotState(blob.data(), blob.size()));
@@ -391,8 +380,8 @@ void testThirdSonySnapshot()
 
 // The MIG has no A0-A4 pins: each control is a 32-byte block. [B] Apple IIc
 // Technical Reference 2nd ed. Table 11-15 p. 328 (page image): address pins
-// A5, A6, A7, A9, A10, A11. POM2 decoded $CC40 and $CEA0 as single bytes
-// until 2026-12-22 ([D] MAME apple2e.cpp:666/719 @ mame0289 does).
+// A5, A6, A7, A9, A10, A11. [D] MAME apple2e.cpp:666/719 @ mame0289 decodes
+// $CC40 and $CEA0 as single bytes.
 void testMigDecodesBlocks()
 {
     std::vector<uint8_t> rom(0x4000, 0x00), alt(0x4000, 0x00);
@@ -429,11 +418,11 @@ void testMigDecodesBlocks()
 }
 
 // A card's restore re-points the shared IWM at the restored drive. The IWM has
-// taken its own record by then (MEX comes before SLOT6): the re-point used to
-// flush the write window that record had just put back, so a
-// //c+ rewound into a write, from a moment when the other drive was selected,
-// was not on the frame (bug hunt 2026-12-23). A session restore holds the guard already and must
-// find it still held.
+// taken its own record by then (MEX comes before SLOT6), so the re-point must
+// not flush the write window that record has just put back: a //c+ rewound
+// into a write, from a moment when the other drive was selected, would
+// otherwise lose it from the frame. A session restore holds the guard already and must find it
+// still held.
 void testCardRestoreKeepsTheWriteWindow()
 {
     pom2::IWMDevice iwm;

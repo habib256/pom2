@@ -34,7 +34,6 @@ std::vector<uint8_t> frame(uint32_t version, uint32_t machineId, const std::vect
     byteio::putU32(bytes, version);
     byteio::putU32(bytes, machineId);
     byteio::putU32(bytes, uint32_t(payload.size()));
-    // Include the header in the checksum as well as the payload.
     bytes.insert(bytes.end(), payload.begin(), payload.end());
     byteio::putU32(bytes, crc32(bytes.data(), bytes.size()));
     return bytes;

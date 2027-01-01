@@ -44,9 +44,8 @@ void MainWindow::restoreStartupSettings()
     diskInspector_.setFadeSeconds(settings->getFloat("disk_inspector_fade", pom2::diskview::kDefaultFadeSeconds));
     restoreTextEditorSettings();
     controller->rewind().setEnabled(settings->getBool("rewind_enabled", false));
-    // History length, in seconds → frames at THIS profile's refresh rate.
-    // The panel writes the key (renderRewindWindow); without this read the
-    // ring silently came back at its 30 s default on every launch.
+    // History length, in seconds → frames at THIS profile's refresh rate
+    // (default 30 s). The panel writes the key (renderRewindWindow).
     {
         const int histSec = settings->getInt("rewind_history_seconds", 0);
         if (histSec >= 5 && histSec <= 120) {
@@ -94,37 +93,24 @@ void MainWindow::restoreStartupSettings()
     // toolbar, Apple II Screen window, and bottom status bar. Users can
     // still open panels from the menus after boot.
     //
-    // FIRST VISIT ONLY, since 2026-09-01. This block used to run on every
-    // browser launch, which was harmless while the browser build had no
-    // persistence at all and actively wrong once it did: the settings
-    // store had just restored the visitor's panels three lines above
-    // (loadPanelVisibility), and this closed every one of them again. A
-    // returning visitor gets what they left; a new one gets the curated
-    // opening. `empty()` is the honest test — no state.cfg in IDBFS, or
-    // an IDBFS that could not be read.
+    // FIRST VISIT ONLY: a returning visitor keeps the panels
+    // loadPanelVisibility has just restored. `empty()` is the honest test —
+    // no state.cfg in IDBFS, or an IDBFS that could not be read.
     if (settings->empty()) {
         display->setHiResMode(Apple2Display::HiResMode::ColorCompMedium);
         lastColorHiResMode_ = Apple2Display::HiResMode::ColorCompMedium;
-        // Was 28 assignments naming 28 panels, which meant every panel
-        // added after it was written stayed open on the browser build —
-        // the list could only rot in one direction. The registry knows
-        // all of them.
-        hideAllPanels();
+        hideAllPanels();   // by the registry: no hand-kept list to rot
         monitorArtworkEnabled = false;
-        // …except the greeting a browser user with no ROM still needs:
-        // the constructor opened it above, and chrome-light is about
-        // chrome.
+        // …except the greeting a browser user with no ROM still needs.
         if (!romLoaded_) show(pom2::PanelId::Welcome) = true;
     }
-    // Seed the Apple II Screen alone (2026-10-23; it used to open beside
-    // Drives, `wasm_screen_drives_layout`). Once per visitor, returning
-    // ones included, so a layout from that time gets it once too; later
-    // visits keep their panels and docking through state.cfg and
-    // imgui.ini. The Emulation preset still assigns the storage panels
-    // to a right column, so one opened from the menus docks there
-    // instead of floating over the screen. Also when imgui.ini is missing:
-    // ImGui writes it after 5 s, and a first visit shorter than that kept
-    // the flag without the layout.
+    // Seed the Apple II Screen alone, once per visitor, returning ones
+    // included (older layouts opened it beside Drives); later visits keep
+    // their panels and docking through state.cfg and imgui.ini. The Emulation
+    // preset still assigns the storage panels to a right column, so one opened
+    // from the menus docks there instead of floating over the screen. Also
+    // when imgui.ini is missing: ImGui writes it after 5 s, so a shorter first
+    // visit keeps the flag without the layout.
     if (std::error_code ec; !settings->getBool("wasm_screen_only_layout", false) ||
         !std::filesystem::exists(pom2::userConfigDir() / "imgui.ini", ec)) {
         hideAllPanels();
@@ -164,9 +150,7 @@ void MainWindow::restoreStartupVideoMode()
 
     // Seed the toolbar's colour-side memory from what was just restored,
     // so the first mono → colour round-trip returns to the mode the user
-    // is actually looking at rather than to this member's ColorNTSC
-    // initialiser. Mattered the moment the default stopped being
-    // ColorNTSC.
+    // is actually looking at, not to this member's ColorNTSC initialiser.
     {
         const auto m = display->getHiResMode();
         if (m == Apple2Display::HiResMode::MonoWhite ||

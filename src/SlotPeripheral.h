@@ -35,8 +35,7 @@
 //
 // Default implementations match an empty/inactive socket (device-select and
 // slot-ROM reads return the floating bus through openBus(), $FF on a bus with
-// no source; the expansion ROM reads $FF; writes silently dropped). Override only the methods your card
-// actually implements.
+// no source; the expansion ROM reads $FF; writes silently dropped).
 
 #ifndef POM2_SLOT_PERIPHERAL_H
 #define POM2_SLOT_PERIPHERAL_H
@@ -95,26 +94,19 @@ public:
     virtual bool firmwareDependsOnCpu() const { return false; }
 
     /// $C0(8+N)X — 16-byte device-select range. `low4` is the low nibble
-    /// of the address (0..15). Reads and writes are dispatched separately
-    /// so a card can implement asymmetric semantics (e.g. a 6551's data register: a read takes the
-    /// received byte, a write sends one).
-    /// A card that decodes no read here drives nothing: the floating bus,
-    /// as [D] MAME's base `read_c0nx` (`a2bus.cpp:370` @ a2b6ba2d, `return get_open_bus();`)
-    /// and an empty slot. It used to be a hard $FF (bug hunt 2026-11-01);
-    /// a bus with no floating-bus source still answers $FF.
+    /// of the address (0..15). A card that decodes no read here drives
+    /// nothing: the floating bus, as an empty slot and [D] MAME's base
+    /// `read_c0nx` (`a2bus.cpp:370` @ a2b6ba2d, `return get_open_bus();`).
     virtual uint8_t deviceSelectRead (uint8_t /*low4*/)              { return openBus(); }
     virtual void    deviceSelectWrite(uint8_t /*low4*/, uint8_t /*v*/) {}
 
     /// $C(N)XX — 256-byte slot ROM. `low8` is the low byte of the address
-    /// (0..255). On real hardware most cards leave this read-only, but a
-    /// handful (notably the Sweet Microsystems Mockingboard, which decodes
-    /// its 6522 VIAs at $Cn00 / $Cn80 instead of in the 16-byte device-
-    /// select range) treat $CnXX as memory-mapped I/O. The SlotBus
-    /// forwards both reads and writes; cards that don't override
-    /// `slotRomWrite` get the default no-op (matching ROM behaviour).
+    /// (0..255). Writes are forwarded because a few cards use the page as
+    /// I/O (the Sweet Microsystems Mockingboard decodes its 6522 VIAs at
+    /// $Cn00 / $Cn80, not in the device-select range).
     /// A card with no slot ROM drives nothing there: the floating bus
     /// (AppleWin's empty-page read; the SoftCard II's CP/M loader counts on
-    /// it — sbabcoc's SoftCard2 HARDWARE-REFERENCE.md). It used to be $FF.
+    /// it — sbabcoc's SoftCard2 HARDWARE-REFERENCE.md).
     virtual uint8_t slotRomRead (uint8_t /*low8*/)              { return openBus(); }
     virtual void    slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/) {}
 
@@ -124,9 +116,8 @@ public:
     /// only then releases it (MAME `c800_r` / `c800_w` — the owner's
     /// read_c800(0x7ff) is the byte read, its write_c800 sees the store), so
     /// a card does receive offset 0x7FF; an unowned window reads the
-    /// floating bus. Expansion ROM is conventionally read-only, but we
-    /// forward writes anyway so cards that hide soft switches in this
-    /// window (rare) keep working.
+    /// floating bus. Writes are forwarded for the rare card that hides soft
+    /// switches in this window.
     virtual uint8_t expansionRomRead (uint16_t /*offset*/) { return 0xFF; }
     virtual void    expansionRomWrite(uint16_t /*offset*/, uint8_t /*v*/) {}
 
@@ -134,10 +125,9 @@ public:
     /// debugger and memory viewer (`Memory::peekCpuView`): the byte the CPU
     /// would read, with nothing latched, acknowledged or clocked. False =
     /// this card cannot answer without an action (the CFFA's task file) —
-    /// the viewer then shows its flat mirror. Since 2026-12-16 a card whose
-    /// page is a chip's REGISTERS answers too (the Mockingboard's, the
-    /// Phasor's and the Echo+'s 6522s, `Via6522::peek`), and says so with
-    /// `slotPageIsRegisters`.
+    /// the viewer then shows its flat mirror. A card whose page is a chip's
+    /// REGISTERS answers too (the Mockingboard's, the Phasor's and the
+    /// Echo+'s 6522s, `Via6522::peek`), and says so with `slotPageIsRegisters`.
     virtual bool peekSlotRom(uint8_t /*low8*/, uint8_t& /*out*/) const { return false; }
     virtual bool peekExpansionRom(uint16_t /*offset*/, uint8_t& /*out*/) const { return false; }
     /// The $Cn00 page `peekSlotRom` answers is I/O, not firmware: the
@@ -244,12 +234,9 @@ public:
 
     /// The motherboard ROM is about to be rewritten (`Memory::loadAppleIIRom`,
     /// e.g. Reload ROM) and has just been. A card that maps something OVER
-    /// that ROM — the TransWarp's $F000 shadow — lets go before and takes hold
-    /// again after, so what it keeps as "the Apple's own bytes" is the NEW
-    /// ROM, not the one that was replaced. Without it the reload landed
-    /// underneath the shadow, the card went on believing it was mapped, and a
-    /// later $C072 put the OLD $F000 page back over the new firmware
-    /// (bug hunt 2026-09-16).
+    /// that ROM — the TransWarp's $F000 shadow — must let go before and take
+    /// hold again after, so what it keeps as "the Apple's own bytes" is the NEW
+    /// ROM; otherwise a later $C072 puts the OLD $F000 page back over it.
     virtual void beforeMainRomReload() {}
     virtual void afterMainRomReload()  {}
 
@@ -262,17 +249,6 @@ public:
     virtual bool validateIicMouseState(const uint8_t*, size_t) const { return true; }
     virtual bool loadIicMouseState(const uint8_t*, size_t) { return true; }
 
-    /// Rewind / snapshot hooks. `appendSnapshotState` serializes the card's
-    /// volatile runtime state — NOT its ROMs or mounted media — by appending
-    /// to `out`; `loadSnapshotState` restores from a blob a previous
-    /// `appendSnapshotState` produced. Cards with no rewindable state keep
-    /// the default no-ops (and write no per-slot section). A card MUST tag
-    /// its blob with its own magic/version and ignore foreign/old data on
-    /// load, because the slot it lands in might hold a different card than
-    /// when the snapshot was taken. The rewind ring buffer and the
-    /// AI-control /snapshot API drive these via per-slot "SLOTn" sections
-    /// (see MachineSnapshot). Restoring drive position keeps an in-progress
-    /// disk read from corrupting after a rewind.
     /// The PACED CPU clock changed: the standard's crystal x the speed menu's
     /// pacing x any accelerator (EmulationController::applyClockLocked — a
     /// profile switch, a speed-menu change, an accelerator's change of speed).
@@ -280,25 +256,21 @@ public:
     /// cursors, HostPacing.h); a real-time reference the guest can observe
     /// re-derives on setMachineCpuClock below, or the speed menu reaches it.
     /// Default: no-op (most cards count guest cycles, which is already
-    /// standard-correct). Implemented by every card with a cycle-to-time
-    /// conversion of its own (23 today: the sound, speech, clock, mouse,
-    /// serial, MIDI and Z80 cards, the Disk II, the Liron, the Workstation
-    /// Card; grep `setCpuClock(double` for the list). Since 2026-09-07 `setVideoStandard` fans this out to
-    /// EVERY plugged card plus the speaker and the cassette, not only the
-    /// Mockingboard: a card plugged later via Slot Config used to keep the
-    /// NTSC constant under PAL.
+    /// standard-correct). Must reach EVERY plugged card (one plugged later via
+    /// Slot Config included, or it keeps the NTSC constant under PAL), the
+    /// speaker and the cassette; a card with its own cycle-to-time conversion
+    /// overrides it (grep `setCpuClock(double` for the list).
     virtual void setCpuClock(double /*hz*/) {}
     /// The MACHINE's own CPU clock: the standard's crystal times any
     /// accelerator, never the speed menu's pacing. The menu's x2 / x4 / MAX
     /// fast-forward the whole machine, so nothing that keeps the machine's
-    /// own time may see them (STORAGE-015, 2026-11-08: the Disk II took the
-    /// paced setCpuClock value as a 4 MHz CPU against its 1 MHz bus, turned
-    /// at a quarter of the program's pace under x4, and DOS 3.3 read
-    /// nothing). setCpuClock keeps the paced value for what maps cycles to
-    /// host time (audio replay cursors). EmulationController calls this
-    /// right AFTER setCpuClock; a host that never does keeps setCpuClock's
-    /// behaviour. Default: no-op; phase-0 devices override this separately from
-    /// the paced audio replay clock.
+    /// own time may see them (STORAGE-015: a Disk II fed the paced value
+    /// takes it for a 4 MHz CPU against its 1 MHz bus, turns at a quarter of
+    /// the program's pace under x4, and DOS 3.3 reads nothing). setCpuClock
+    /// keeps the paced value for the audio replay cursors.
+    /// EmulationController calls this right AFTER setCpuClock; a host that
+    /// never does keeps setCpuClock's behaviour. Default: no-op; phase-0
+    /// devices override this separately from the paced clock.
     virtual void setMachineCpuClock(double /*hz*/) {}
     /// The video STANDARD's nominal clock (1 022 727 NTSC / 1 015 625 PAL),
     /// never scaled by an accelerator. For a timebase that is MECHANICAL —
@@ -310,7 +282,7 @@ public:
     /// for their AYs' pin-20 CLOCK and their 6522 timers ([D] MAME
     /// a2mockingboard.cpp:153-206 @ mame0289 clocks the 6522s and AYs at a
     /// fixed 1 022 727 Hz literal, NTSC phase 0 even on its PAL machines,
-    /// whatever the CPU does), so a TransWarp no longer raises the pitch or the
+    /// whatever the CPU does), so a TransWarp does not raise the pitch or the
     /// tempo. Default: no-op; implemented by every card whose chip runs on
     /// the bus clock or a mechanical timebase (the Liron's Sony mechanisms,
     /// the Mockingboard and Phasor, the Disk II motor, the mice, the clock,
@@ -323,6 +295,14 @@ public:
     virtual double busClockFraction() const { return 0.0; }
     virtual void setBusClockFraction(double /*fraction*/) {}
 
+    /// Rewind / snapshot hooks: the card's volatile runtime state (drive
+    /// position included, or a disk read in progress corrupts after a
+    /// rewind), NOT its ROMs or mounted media. Append to `out`, never clear
+    /// it. Driven by the rewind ring and the AI-control /snapshot API through
+    /// per-slot "SLOTn" sections (MachineSnapshot); a card that appends nothing gets no section.
+    /// A card MUST tag its blob with its own magic/version and ignore
+    /// foreign/old data on load: the slot may hold a different card than when
+    /// the snapshot was taken.
     virtual void appendSnapshotState(std::vector<uint8_t>& /*out*/) const {}
     virtual void loadSnapshotState(const uint8_t* /*data*/, std::size_t /*len*/) {}
 
@@ -334,8 +314,8 @@ public:
     /// carries the value in its own field, SessionCardsCpu.cpp). A rewind
     /// frame is the same run, so it records the value BESIDE the blob
     /// (MachineSnapshot's PACEn section, never written to a file) and puts
-    /// it back after the blob: without it every replay of the frame ran the
-    /// card's processor up to an instruction ahead of the run it repeats.
+    /// it back after the blob: without it a replay runs the card's processor
+    /// up to an instruction ahead of the run it repeats.
     /// The blob is the card's own (its tag, then 8-byte words:
     /// `pom2::putReplayPacing`); a load that does not recognise it changes
     /// nothing. Machine-time quantities, so host pacing never reaches them.
@@ -370,8 +350,7 @@ public:
     /// witnessProcessors). Default: nothing.
     virtual void appendReplayWitness(std::vector<uint8_t>& /*out*/) const {}
 
-    /// Cycle pacing — for cycle-driven peripherals (Disk II's stepper, a
-    /// future serial card's UART, …). Forwarded by SlotBus from
+    /// Cycle pacing, for cycle-driven peripherals. Forwarded by SlotBus from
     /// Memory::advanceCycles().
     virtual void advanceCycles(int /*cycles*/) {}
 
@@ -413,8 +392,9 @@ public:
     /// After a session load: take `x`/`y` as the host's running counters
     /// WITHOUT turning the difference into motion, and `button` as the host
     /// button. The counters are host state, never in a session; a card the
-    /// load built new starts them at 0, so the next routeHostMouse banked the
-    /// whole counter as one cursor jump (reconstructSession calls this).
+    /// load built new starts them at 0, and without this the next
+    /// routeHostMouse banks the whole counter as one cursor jump
+    /// (reconstructSession calls this).
     virtual void seedHostMouse(uint8_t x, uint8_t y, bool button) { (void)x; (void)y; (void)button; }
     /// The host input a mouse holds OUTSIDE its snapshot — where the host
     /// pointer and button stand, motion banked and not yet polled — as one
@@ -433,9 +413,9 @@ public:
     /// Back that landed (or was given up) asks before it hands the mice the
     /// LIVE host pointer again through seedHostMouse — the frame's pointer
     /// it restored for the replay is not where the host is now, and the GUI
-    /// sends nothing until the pointer moves or clicks again (a release made
-    /// while stopped was undone, and a drag went on). Default: nothing to
-    /// re-seat.
+    /// sends nothing until the pointer moves or clicks again (else a button
+    /// released while stopped stays down and a drag goes on). Default:
+    /// nothing to re-seat.
     virtual bool hostMouseStandsAt(uint8_t /*x*/, uint8_t /*y*/, bool /*button*/) const { return true; }
 
     /// Reads the host's game pads itself, outside Memory's input path (the
@@ -458,26 +438,26 @@ public:
     /// eight slots, because the stock-time mapping is asked per IWM access.
     virtual bool holdsHostCpu() const { return false; }
 
-    /// Bus snooping — for cards that watch addresses OUTSIDE their own slot
-    /// windows. On real hardware every card sees every cycle; POM2 only
-    /// forwards to cards that ask, because the snoop sites sit on the path
-    /// of every $C0xx and slot-ROM access. `snoopsBus()` is read at plug
-    /// time and cached by SlotBus, so it must not change over a card's life.
-    ///
-    /// Return true from `busSnoop` to CONSUME the access — the machine then
-    /// skips its own handling of it. Only a card that genuinely takes the
-    /// address off the bus should do that (the TransWarp does, for its
-    /// $C074 speed register, which never reaches the Apple).
     /// True while this card waits for HOST work whose answer the guest is
     /// timing (a served file being read): the CPU worker parks the machine
     /// for the tick, a bounded number of times (EmulationController::
     /// alignedTickBudget). Read under stateMutex, once a tick.
     virtual bool awaitsHostWork() const { return false; }
+    /// Bus snooping — for cards that watch addresses OUTSIDE their own slot
+    /// windows. On real hardware every card sees every cycle; POM2 only
+    /// forwards to cards that ask, because the snoop sites sit on the path
+    /// of every $C0xx and slot-ROM access. `snoopsBus()` is read at plug
+    /// time and cached by SlotBus, so it must not change over a card's life.
     virtual bool snoopsBus() const { return false; }
     /// The snooping accelerator's 6502 makes one bus cycle at the Apple's
     /// 1 MHz, starting at 6502 cycle `at`: how many of its own cycles that
-    /// costs beyond the one counted, the wait for it included. Memory lengthens the instruction by as much (noteSlowBusCycle).
+    /// costs beyond the one counted, the wait for it included. Memory
+    /// lengthens the instruction by as much (noteSlowBusCycle).
     virtual int slowBusCycle(uint64_t at) { (void)at; return 0; }
+    /// Return true to CONSUME the access — the machine then skips its own
+    /// handling of it. Only a card that genuinely takes the address off the
+    /// bus should do that (the TransWarp does, for its $C074 speed register,
+    /// which never reaches the Apple).
     virtual bool busSnoop(uint16_t /*addr*/, bool /*isWrite*/, uint8_t /*value*/)
     {
         return false;
@@ -488,11 +468,11 @@ public:
     /// priority chain is wired on the board ([B] Sather, *Understanding
     /// the Apple II* p. 4-14, see SlotBus::dmaClaimant); [D] MAME
     /// a2bus.cpp:265-268 @ mame0289 forwards the line with no arbitration.
-    /// While `dmaActive()` returns
-    /// true, EmulationController's frame loop hands each CPU budget
-    /// slice to `dmaRun(cycles)` instead of `M6502::run` — `cycles` is
-    /// in **6502 cycles** and the card must keep `Memory::advanceCycles`
-    /// fed in that same domain (emuCycles never leaves the 6502 clock).
+    /// While `dmaActive()` returns true, EmulationController's frame loop
+    /// hands each CPU budget slice to `dmaRun(cycles)` instead of
+    /// `M6502::run` — `cycles` is in **6502 cycles** and the card must keep
+    /// `Memory::advanceCycles` fed in that same domain (emuCycles never
+    /// leaves the 6502 clock).
     /// Return the cycles actually consumed (overshoot allowed, same
     /// contract as M6502::run). At most one card should claim DMA;
     /// SlotBus::dmaClaimant() picks the lowest slot if several do.
@@ -547,12 +527,10 @@ public:
     /// native IOU mouse — which is not a card at all on real hardware.
     virtual int iicRomWindowPage() const { return -1; }
 
-    /// This card's audio output, or null if it makes no sound. On the base
-    /// since 2026-09-12 so a mixer can WALK the bus instead of knowing three
-    /// card names: `Pom2Core::pullAudio` knew about one Mockingboard and
-    /// nothing else, so an embedder heard silence from a Phasor, an Echo+ or
-    /// a second Mockingboard that the GUI played fine. The sound cards
-    /// already declare exactly this signature.
+    /// This card's audio output, or null if it makes no sound. On the base so
+    /// a mixer WALKS the bus instead of knowing card names
+    /// (`Pom2Core::pullAudio`): every sound card, and a second Mockingboard,
+    /// is heard by an embedder as in the GUI.
     virtual class AudioSource* audioSource() { return nullptr; }
 
     /// The card's Z80, for a card that carries one (SoftCard, SoftCard II,
@@ -599,12 +577,11 @@ public:
 
 protected:
     /// Assert (true) or release (false) this slot's contribution to the
-    /// CPU's wire-OR'd IRQ line. Idempotent — repeated true→true or
-    /// false→false calls are no-ops, so cards don't need their own edge
-    /// tracking. Safe to call before plug (becomes a no-op until SlotBus
-    /// attaches the card). `SlotBus::plug()` and `SlotBus::unplug()`
-    /// auto-release any still-asserted bit before letting the card go,
-    /// so cards rarely need to clear in `onUnplug()` themselves.
+    /// CPU's wire-OR'd IRQ line. Idempotent, so cards need no edge tracking
+    /// of their own. A no-op until SlotBus attaches the card.
+    /// `SlotBus::plug()` and `SlotBus::unplug()` auto-release any
+    /// still-asserted bit before letting the card go, so cards rarely need
+    /// to clear in `onUnplug()` themselves.
     void assertIrq(bool asserted);
 
     /// Pull (true) or release (false) the bus /NMI line, pin 29. Every slot
@@ -626,12 +603,11 @@ protected:
     void restoreNmiLevel(bool asserted);
 
     /// What this card should return from a decoded address it does NOT
-    /// drive — [D] MAME's `get_open_bus()` tail (@ a2b6ba2d), which several a2bus cards end
-    /// their `read_c0nx` on (`a2cffa.cpp:224`, `a2mockingboard.cpp:48`, …).
-    /// `SlotBus::openBus()` forwards to the source `Memory` installed with
-    /// `setFloatingBusSource` (hunt #3); a card that is not plugged, or a
-    /// bus with no source (several test harnesses), gets $FF — the constant
-    /// that was hard-coded everywhere before.
+    /// drive — [D] MAME's `get_open_bus()` tail (@ a2b6ba2d), which several
+    /// a2bus cards end their `read_c0nx` on (`a2cffa.cpp:224`,
+    /// `a2mockingboard.cpp:48`, …). `SlotBus::openBus()` forwards to the
+    /// source `Memory` installed with `setFloatingBusSource`; a card that is
+    /// not plugged, or a bus with no source (several test harnesses), gets $FF.
     uint8_t openBus() const;
 
     /// The machine's CPU cycle counter (`Memory::cycleCounter`), for a card
@@ -669,12 +645,12 @@ protected:
 
 private:
     friend class SlotBus;
-    /// Called by SlotBus::plug() right BEFORE onPlug(), so onPlug already sees busSlot() and can assertIrq(). Wires the card to
-    /// its bus + slot number so `assertIrq()` can fan out.
+    /// Called by SlotBus::plug() right BEFORE onPlug(), so onPlug already
+    /// sees busSlot() and can assertIrq().
     void attachToBus(SlotBus* bus, int slot);
-    /// Called by SlotBus::plug()/unplug()/clear() right AFTER onUnplug(), so onUnplug still runs attached. Drops any pending IRQ contribution and the /NMI pull,
-    /// and clears the bus pointer so a
-    /// post-unplug stray assertIrq() is a no-op.
+    /// Called by SlotBus::plug()/unplug()/clear() right AFTER onUnplug(), so
+    /// onUnplug still runs attached. Drops any pending IRQ contribution and
+    /// the /NMI pull; a post-unplug stray assertIrq() is a no-op.
     void detachFromBus();
 
     SlotBus* bus_       = nullptr;

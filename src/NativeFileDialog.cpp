@@ -43,13 +43,10 @@ bool nativeFileDialogAvailable()
 #elif defined(__EMSCRIPTEN__)
     return false;
 #else
-    // Once per process. The panels ask on EVERY frame (a Browse button's
-    // width, a SmartPort card's 8-14 rows twice each), and a miss stats every
-    // system directory, every PATH entry and the usual extra homes: hundreds
-    // of stat calls per frame on the UI thread when zenity is absent, frame
-    // stalls with a PATH or $HOME on NFS (bug hunt 2026-11-17). A helper
-    // removed later is caught where it matters: nativeFileDialog looks it up
-    // again and answers Unavailable.
+    // Cached: the panels ask on EVERY frame, and a miss stats every system
+    // directory, PATH entry and extra home (hundreds of calls per frame on the
+    // UI thread, stalls on NFS). A helper removed later is caught by
+    // nativeFileDialog, which looks it up again and answers Unavailable.
     static const bool available = !ChildProcess::findOnPath("zenity").empty() ||
                                   !ChildProcess::findOnPath("kdialog").empty();
     return available;
@@ -67,8 +64,7 @@ FileDialogResult runPicker(const std::string& executable, std::vector<std::strin
     for (auto& arg : owned) argv.push_back(arg.data());
     argv.push_back(nullptr);
     // POM2's UI is English; the picker would otherwise follow the desktop's
-    // language (a fr_FR session showed "Annuler" / "Ouvrir" in an English
-    // UI). LANGUAGE outranks LC_ALL / LC_MESSAGES / LANG for gettext (GTK)
+    // language. LANGUAGE outranks LC_ALL / LC_MESSAGES / LANG for gettext (GTK)
     // and KDE's translations, while LANG keeps its UTF-8 codeset, so host
     // file names with accents still display. Built before the fork: the child
     // may not allocate.
@@ -182,9 +178,8 @@ FileDialogResult nativeFileDialog(bool save, const std::string& title,
     }
     const FileDialogResult ran = runPicker(executable, owned, path);
     if (ran != FileDialogResult::Selected) return ran;
-    // zenity and kdialog leave a typed "page1" as it is (bug hunt
-    // 2026-11-17: a PNG, a PDF and a tape saved with no extension). Their
-    // overwrite question was about the name without it.
+    // zenity and kdialog leave a typed "page1" as it is. Their overwrite
+    // question was about the name without the extension.
     if (save) path = withDefaultExtension(path, extCsv);
 #endif
     return path.empty() ? FileDialogResult::Cancelled : FileDialogResult::Selected;
@@ -201,9 +196,9 @@ FileDialogResult nativeFolderDialog(const std::string& title, const std::string&
 #elif defined(_WIN32)
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const auto wideTitle = pom2::fsPath(title).wstring();
-    // The folder already in the field is where the chooser opens, as on
-    // macOS and Linux: SHBrowseForFolder itself starts at the Desktop, and
-    // is told otherwise once its window exists.
+    // Open at the folder already in the field, as on macOS and Linux:
+    // SHBrowseForFolder itself starts at the Desktop, and can only be told
+    // otherwise once its window exists.
     // [B] Microsoft Learn, BrowseCallbackProc: BFFM_INITIALIZED, then
     // BFFM_SETSELECTIONW with wParam TRUE and lParam a path. It works in the
     // old dialog and in the new one. Not run on Windows by hand.
@@ -224,10 +219,9 @@ FileDialogResult nativeFolderDialog(const std::string& title, const std::string&
     // COINIT_MULTITHREADED on this thread the call FAILS when
     // BIF_NEWDIALOGSTYLE is set. The UI thread can be in that apartment
     // already (miniaudio's context initialises COM multithreaded and keeps
-    // it), and CoInitializeEx then answers RPC_E_CHANGED_MODE: the button
-    // did nothing at all. So the new style only where the apartment is
-    // ours; otherwise the old dialog, which opens in either. Not run on
-    // Windows by hand (bug hunt 2026-12-08).
+    // it), and CoInitializeEx then answers RPC_E_CHANGED_MODE. So the new
+    // style only where the apartment is ours; otherwise the old dialog, which
+    // opens in either. Not run on Windows by hand.
     info.ulFlags = BIF_RETURNONLYFSDIRS;
     if (SUCCEEDED(com)) info.ulFlags |= BIF_NEWDIALOGSTYLE;
     PIDLIST_ABSOLUTE list = SHBrowseForFolderW(&info);

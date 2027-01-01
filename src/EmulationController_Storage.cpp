@@ -12,9 +12,8 @@ namespace {
 /// A card that streams a block byte by byte into its image (the `hdv`
 /// card's $C0n2 loop: ~7,700 cycles a block, across the 4096-cycle chunks)
 /// would be captured half new, half old: the timed poll waits for the block
-/// to end (bug hunt 2026-12-09) — a WRITE only: one stray read of the data
-/// register held the autosave off until the next block (2026-12-10). A
-/// forced sync does not wait.
+/// to end. A WRITE only: otherwise one stray read of the data register holds
+/// the autosave off until the next block. A forced sync does not wait.
 bool midBlock(SlotPeripheral* card, size_t bay)
 {
     auto* media = dynamic_cast<pom2::MountableMediaCard*>(card);
@@ -228,8 +227,7 @@ bool EmulationController::eject35Round(int idx, int round, uint64_t expectMount)
                 pending     = image->takeWriteBack();
                 // The image's mount, not the capture's: a clean medium
                 // yields an invalid capture, and phase 3 still has to
-                // recognise it as the disk it was asked to eject — by
-                // mount, as StorageCoordinator does (bug hunt 2026-11-07).
+                // recognise it as the disk it was asked to eject.
                 pendingMount = image->mountId();
                 // The capture left the medium clean: a guest EjectOn during
                 // phase 2 would drop it on the spot, and a failing commit
@@ -271,7 +269,7 @@ bool EmulationController::eject35Round(int idx, int round, uint64_t expectMount)
     if (!image) return false;
     if (!committed) {
         // Refuse the eject and hand the writes back, so the user can fix the
-        // cause and retry — the pre-split behaviour. Only if the SAME medium
+        // cause and retry. Only if the SAME medium
         // is still in the bay: a mount that landed while phase 2 ran unlocked
         // owns the drive now, and re-dirtying it would write this disk's
         // blocks into that one's file. The reservation kept a guest EjectOn
@@ -295,30 +293,25 @@ bool EmulationController::eject35Round(int idx, int round, uint64_t expectMount)
     // the firmware capture then holds those writes in the queue and left the
     // medium clean, so the late capture below finds nothing and `eject()`
     // would drop the only place a FAILED queued commit could hand them back
-    // to. Phase 1 waits for exactly this; phase 3 must too (bug hunt
-    // 2026-10-16). Drain unlocked, then start over: the completion has
-    // either ejected the disk (→ no-op) or put it back loaded and dirty.
+    // to. Phase 1 waits for exactly this; phase 3 must too. Drain unlocked,
+    // then start over: the completion has either ejected the disk (→ no-op)
+    // or put it back loaded and dirty.
     if (drive && drive->isEjectPending()) {
         lk.unlock();
         writeBackQueue_.drain();
         return eject35Round(idx, round, expectMount);
     }
     // The CPU kept running through phase 2, and a block ProDOS wrote during
-    // the commit re-dirtied the medium AFTER the capture — `eject()` would
-    // discard it silently and report success. Same defect the slot-card
-    // bays closed on 2026-09-02 (`ejectBay` saves inline first); this
-    // on-board sibling never got it (bug hunt 2026-10-06). Capture again:
-    // normally nothing is owed and this is a no-op. When something is, the
-    // capture is the WHOLE image (800 KB + fsync, Disk35Image.cpp: "the
-    // payload is the whole image either way"), not one block's worth as
-    // this said — so it does not go to the file under the lock (bug hunt
-    // 2026-12-03: the CPU worker and the window froze for the commit, and
-    // for whatever floppy commit was ahead of it in the media order). Start
-    // over instead: phase 1 captures it, phase 2 writes it unlocked. The
-    // reservation was released above; between the two locks a guest eject
-    // goes through the write-back queue, which phase 1 waits for.
+    // the commit re-dirtied the medium AFTER the capture: `eject()` would
+    // discard it silently and report success. Capture again; normally nothing
+    // is owed. When something is, the payload is the WHOLE image (800 KB +
+    // fsync, Disk35Image.cpp), and committing it under the lock would freeze
+    // the CPU worker and the window, also for any floppy commit ahead of it
+    // in the media order. So start over: phase 1 captures, phase 2 writes
+    // unlocked. The reservation was released above; between the two locks a
+    // guest eject goes through the write-back queue, which phase 1 waits for.
     // A guest that writes during EVERY pass would never let this end, so
-    // after two restarts the commit is paid inline, as before.
+    // after two restarts the commit is paid inline.
     // The test is a REAL capture, not the dirty flag: a medium that cannot
     // be written (write-back off, a protected file, a detached session
     // disk) stays dirty with nothing to capture, and would restart for
@@ -351,10 +344,10 @@ bool EmulationController::eject35Round(int idx, int round, uint64_t expectMount)
 
 // The destructor's last word on the //c+ 3.5" disks, after the media worker
 // was drained: what could not be saved goes to a rescue copy (MediaRescue.h).
-// COLLECTED first — an autosave that landed during the drain leaves the disk
-// "dirty" until its result is collected, and a disk that WAS saved got a
-// `.guest-` copy, an error line and a notice at the next launch (bug hunt
-// 2026-12-03; Block512Backing::rescueUnsaved has always collected first).
+// COLLECTED first, as Block512Backing::rescueUnsaved does — an autosave that
+// landed during the drain leaves the disk "dirty" until its result is
+// collected, and a disk that WAS saved would get a `.guest-` copy, an error
+// line and a notice at the next launch.
 // A poll may also start the capture of a disk gone quiet meanwhile: drained
 // and collected too, so nothing is still in flight when the images die.
 void EmulationController::rescueOnboardDisk35()

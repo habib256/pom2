@@ -16,11 +16,10 @@
 
 // WindowCapture — POM2 saving a picture of its OWN window, panels included.
 //
-// A development aid: the Apple screen already has a screenshot (F9, the AI
-// server's /screen.ppm), but nothing showed the debugger or any other panel,
-// and the operating system's capture needs a permission an automated session
-// does not have (macOS Screen Recording). So the frame is read back from
-// OpenGL, which needs none.
+// A development aid: F9 and the AI server's /screen.ppm give the Apple screen
+// only, and the operating system's capture needs a permission an automated
+// session does not have (macOS Screen Recording). Reading the frame back from
+// OpenGL needs none.
 //
 // Off unless $POM2_WINDOW_SHOT names a PNG file. Then, each frame, POM2
 // looks for "<that file>.request": when it exists, the frame just drawn is

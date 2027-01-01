@@ -151,8 +151,8 @@ public:
     /// `onReset()`. Divided by the CPU cycles handed to `advanceCycles()`
     /// this must converge on MCU_CLOCK_NUMERATOR / MCU_CLOCK_DENOMINATOR
     /// (0.5), i.e. [D] MAME mouse.cpp:188 @ mame0289 `M68705P3(…, 2043600)` divided by 4
-    /// against the 1.02 MHz bus. Pinned by tests/mouse_card_smoke_test.cpp — dropping
-    /// the run overshoot instead of billing it used to clock the MCU
+    /// against the 1.02 MHz bus. Pinned by tests/mouse_card_smoke_test.cpp:
+    /// dropping the run overshoot instead of billing it clocks the MCU
     /// 26-50 % fast. Never affects emulation.
     uint64_t mcuCyclesRun() const { return mcuCyclesRun_; }
 
@@ -161,8 +161,8 @@ public:
     uint8_t deviceSelectRead (uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
     uint8_t slotRomRead(uint8_t low8) override;
-    // Side-effect-free view for the debugger (bug hunt 2026-11-18: without
-    // it the stepper read $00 here and F8 over a call into this ROM ran away).
+    // Side-effect-free view for the debugger: without it the stepper reads
+    // $00 here and F8 over a call into this ROM runs away.
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override
     {
         out = slotRom[static_cast<size_t>(low8) | romBank];
@@ -176,8 +176,7 @@ public:
     /// M68705P3 MCU (registers + 112 B RAM + ports + timer + interrupt
     /// latches) and the MC6821 PIA, plus the card's own bridge state
     /// (ROM bank, PIA→MCU port shadows, quadrature counters, pacing).
-    /// The MCU is the reason this card was the last one without
-    /// serialization: a rewind mid-mouse-interrupt used to drop the
+    /// Without the MCU in it, a rewind mid-mouse-interrupt would drop the
     /// restored firmware into the LIVE MCU's handshake.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
@@ -211,8 +210,8 @@ public:
     ///     — X1/X2 are jumper pads; the 6805's EXT input (pin 4) takes the
     ///     "2 MHZ CLOCK" from the PAL16R4 U2A (pin 18), which is fed Q3
     ///     (P1-37). So the MCU follows the BUS clock (PAL included), never
-    ///     an accelerator: under a TransWarp or a Zip it ran 3.6-4x fast and
-    ///     its 60 Hz VBL interrupt with it. Same split as MockingboardCard
+    ///     an accelerator (a TransWarp or a Zip would run it, and its 60 Hz
+    ///     VBL interrupt, 3.6-4x fast). Same split as MockingboardCard
     ///     (SlotBusClock.h).
     /// [D] MAME mouse.cpp:188 @ mame0289 — M68705P3(config, m_mcu, 2043600).
     void    setCpuClock(double hz) override { busClock_.setCpuClock(hz); }
@@ -258,12 +257,10 @@ private:
     int16_t countAxis[2] = { 0, 0 };
     uint8_t portBState = 0xFF;     // running snapshot of MCU PB pins
 
-    // MCU pacing — the 68705 retires half a machine cycle per bus cycle. Holds the
-    // signed cycle budget owed to the MCU: advanceCycles credits it and
-    // debits what `mcu.run()` actually retired, so the instruction the
-    // MCU was mid-way through when the budget expired is paid for out of
-    // the next tick instead of being run for free. Goes negative while a
-    // long instruction is being amortised.
+    // MCU pacing — the 68705 retires half a machine cycle per bus cycle. The
+    // signed budget owed to the MCU: advanceCycles credits it and debits what
+    // `mcu.run()` actually retired, so an overshoot is paid for out of the
+    // next tick. Negative while a long instruction is being amortised.
     int mcuCycleAccum = 0;
     pom2::SlotBusClock busClock_;   // CPU cycles -> unaccelerated bus ticks
 

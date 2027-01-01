@@ -83,9 +83,8 @@ size_t findAt(const std::string& hay, const std::string& needle, size_t from = 0
 
 void testStructureAndRoundTrip()
 {
-    // Two tiny sheets at different DPIs. Sheet 1: 4x3 @ 72 dpi (4.00 x
-    // 3.00 pt... no — 72 dpi → 1 px = 1 pt, so 4.00 3.00). Sheet 2:
-    // 6x2 @ 144 dpi → 3.00 1.00 pt.
+    // Two tiny sheets at different DPIs. Sheet 1: 4x3 @ 72 dpi (1 px = 1 pt)
+    // → 4.00 x 3.00 pt. Sheet 2: 6x2 @ 144 dpi → 3.00 x 1.00 pt.
     ImageWriter::Page a;
     a.w = 4; a.h = 3; a.dpi = 72;
     a.pix = { 0, 31, 0x3F, 0,
@@ -215,11 +214,10 @@ void testErrorContract()
     std::printf("  ok: error contract (empty list / malformed raster)\n");
 }
 
-// The export used to be a bare `ofstream(trunc)`: it destroyed the PREVIOUS
-// export the instant it opened, followed a symlink at the destination, and
-// published bytes still in page cache. It goes through the same durable
-// temp + rename commit as every other write-back now.
-// (Bug hunt 2026-09-06 #H6.)
+// The export goes through the same durable temp + rename commit as every
+// other write-back. A bare `ofstream(trunc)` would destroy the PREVIOUS
+// export the instant it opened, follow a symlink at the destination, and
+// publish bytes still in page cache.
 void testDurableCommit()
 {
     namespace fs = std::filesystem;

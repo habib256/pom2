@@ -25,34 +25,19 @@
 //
 //   1. THE STACK FIXUP, INCLUDING THE PAGE-1 WRAP. A SmartPort call is
 //      `JSR $Cn0D` followed by THREE INLINE BYTES (command, then a pointer to
-//      the parameter list). The host has to rewrite the pushed return address
-//      to step over them, or the ROM's RTS returns straight into the command
-//      byte and the guest executes its own parameter list as code.
-//
-//      The wrap is a separate hazard with the same blast radius: the FujiNet
-//      AppleWin fork's `regs.sp` is already a full $01xx address, so it
-//      indexes mem[regs.sp + 1]; POM2's getStackPointer() is the 8-bit
-//      register, so the $0100 base and the & $FF are mandatory. Written
-//      without the mask, a call made with SP near the bottom of the page
-//      writes the fixed-up address to $0200 instead of $0100 — corrupting
-//      somebody else's memory and leaving the real return address stale.
-//      testStackWrapAtPageBoundary is what catches that.
-//
-//   2. THE BOOT PATH WORKS AND FAILS SAFE. With a peer, block 0 loads to
-//      $0800 and runs. WITHOUT one — the common case, since the FujiNet
-//      desktop build is a separate program the user may not have started —
-//      the ROM must CONTINUE THE AUTOSTART SLOT SCAN instead of erroring,
-//      or plugging this card into slot 7 would break booting from the Disk II
-//      in slot 6 whenever no FujiNet is running.
-//
-//   3. A BUS SCAN TERMINATES WITH NO PEER. STATUS unit 0 / code 0 is answered
-//      locally, so a guest enumerating the bus gets "0 devices" immediately
-//      rather than one full timeout per probe.
-//
-//   4. THE I/O PAGE IS NEVER USED AS A BUFFER. A parameter list pointing at
-//      $C0xx must be refused: "reading memory" there toggles soft switches,
-//      so a malformed call could flip the machine's video mode or bank state
-//      as a side effect.
+//      the parameter list). The host must step the pushed return address over
+//      them, or the RTS makes the guest execute its own inline bytes.
+//      The wrap: the FujiNet AppleWin fork's `regs.sp` is a full $01xx address,
+//      POM2's getStackPointer() is the 8-bit register, so the $0100 base and
+//      the & $FF are mandatory (testStackWrapAtPageBoundary).
+//   2. THE BOOT PATH WORKS AND FAILS SAFE. With a peer, block 0 loads to $0800
+//      and runs. Without one (the FujiNet desktop build is a separate program)
+//      the ROM must CONTINUE THE AUTOSTART SLOT SCAN, or this card in slot 7
+//      would stop the Disk II in slot 6 from booting.
+//   3. A BUS SCAN TERMINATES WITH NO PEER: STATUS unit 0 / code 0 is answered
+//      locally, not after one timeout per probe.
+//   4. THE I/O PAGE IS NEVER USED AS A BUFFER: a parameter list pointing at
+//      $C0xx is refused, since touching it toggles soft switches.
 
 #include "Block512Backing.h"
 #include "FujiNetCard.h"
@@ -183,11 +168,10 @@ void standardHandler(const std::vector<uint8_t>& req, std::vector<uint8_t>& wire
     case kSpStatus: {
         const uint8_t code = req[6];
         if (code == 0x03) {
-            // Unit 2 is the PRINTER, and it reproduces the firmware's own
-            // mislabelling: iwmPrinter::create_dib_reply_packet sets
-            // dib.type = SP_TYPE_BYTE_FUJINET_MODEM ($15). If POM2 keyed the
-            // printer tap on the type byte instead of the name, this unit
-            // would be taken for a modem and nothing would ever reach paper.
+            // Unit 2 is the PRINTER with the firmware's own mislabelling:
+            // iwmPrinter::create_dib_reply_packet sets dib.type =
+            // SP_TYPE_BYTE_FUJINET_MODEM ($15). Keyed on the type byte instead
+            // of the name, the printer tap would take it for a modem.
             const bool printer = (unit == 2);
             const char* nm = printer ? "PRINTER" : "FUJINET";
             const uint8_t nlen = static_cast<uint8_t>(std::strlen(nm));
@@ -268,12 +252,9 @@ struct Machine {
         while (done < cycles) done += cpu->run(64);
     }
 
-    /// Step instruction by instruction until the PC hits `target`.
-    ///
-    /// Needed rather than "run, then look at the PC" for any target in ROM
-    /// space: no Apple II ROM is loaded in this harness, so $D000-$FFFF reads
-    /// as zeroes and the Language Card swallows writes — a landmark cannot be
-    /// planted at $FABA to make the CPU park there.
+    /// Step instruction by instruction until the PC hits `target`. Needed for
+    /// any target in ROM space: no Apple II ROM is loaded here, $D000-$FFFF
+    /// reads as zeroes and swallows writes, so the CPU cannot be parked there.
     bool runUntilPc(uint16_t target, int maxSteps = 20000)
     {
         for (int i = 0; i < maxSteps; ++i) {
@@ -323,11 +304,9 @@ void testRomSignature()
 {
     Machine m;
 
-    // The 256-byte page is hand-assembled, and every region declares where it
-    // ends (SlotRomAsm.h). A routine that outgrew its budget used to overwrite
-    // its neighbour in silence — that is how SmartPortCard's ProDOS STATUS
-    // became dead code. The flag says nothing here fits by accident; the byte
-    // checks below say the layout is also the layout the callers assume.
+    // The 256-byte page is hand-assembled and every region declares where it
+    // ends (SlotRomAsm.h): the flag catches a routine that overwrites its
+    // neighbour, the byte checks below the layout the callers assume.
     assert(!m.card->romLayoutError());
 
     // The ProDOS block-device signature POM2's own bootFromSlot validates.
@@ -405,13 +384,8 @@ void testBootWithNoPeerContinuesSlotScan()
 
     m.cpu->setProgramCounter(kSlotRom);
 
-    // THE assertion: with no FujiNet answering, the card hands the scan back
-    // rather than taking over the machine. Without this, a FujiNet card in
-    // slot 7 would stop slot 6 from booting whenever the FujiNet is off.
-    //
-    // $FABA is the Monitor's "keep scanning" entry, so it lives in ROM space
-    // that this harness has not loaded — hence stepping to catch the PC on
-    // its way through rather than expecting the CPU to settle there.
+    // With no FujiNet answering, the card hands the scan back: $FABA is the
+    // Monitor's "keep scanning" entry (ROM space, see runUntilPc).
     assert(m.runUntilPc(0xFABA));
 
     m.card->transportLink().stop();
@@ -525,11 +499,10 @@ void testStackWrapAtPageBoundary()
     placeSmartPortCall(m, kSpStatus, 0x0310);
 
     // SP = $01: the JSR pushes across the bottom of page 1, so the return
-    // address ends up at $0100/$0101 and the handler's index wraps. Computed
-    // without the & $FF mask, the fixup would be written to $0200 instead —
-    // clobbering RAM and leaving the stale address on the stack.
+    // address ends up at $0100/$0101 and the handler's index wraps. Without
+    // the & $FF mask, the fixup would go to $0200 and leave the stale address
+    // on the stack.
     m.cpu->setStackPointer(0x01);
-    // Anything at $0200 would be corrupted by the un-masked form; watch it.
     m.mem.memWrite(0x0200, 0x5A);
     m.mem.memWrite(0x0201, 0xA5);
 
@@ -565,16 +538,10 @@ void testDeviceCountWithoutPeer()
     assert(m.cpu->getAccumulator() == 0x00);     // success...
     assert(m.mem.memRead(0x4000) == 0x00);       // ...with zero devices
     assert(m.cpu->getXRegister() == 8);
-    // Answered locally: a bus-scan probe must never become a link call.
-    //
-    // This was a stopwatch (`assert(ms < 100)` around the run above), and the
-    // stopwatch could not measure what its comment claimed: with no peer
-    // attached, `SpOverSlipLink::transact` returns on `!transport_->isOpen()`
-    // BEFORE the 250 ms wait, so the "network timeout per probe" failure mode
-    // is unreachable in this test. All the bound could ever react to was host
-    // speed — and it duly fired under a valgrind run of the suite, on a path
-    // with nothing network about it. The link's own counters state the
-    // intended property directly, and no slowdown can perturb them.
+    // Answered locally: a bus-scan probe must never become a link call. Read on
+    // the link's counters, not a stopwatch: with no peer attached,
+    // `SpOverSlipLink::transact` returns on `!transport_->isOpen()` BEFORE the
+    // 250 ms wait, so a time bound would only measure host speed.
     const auto stats = m.card->transportLink().stats();
     assert(stats.calls == 0);
     assert(stats.timeouts == 0);
@@ -586,9 +553,8 @@ void testDeviceCountWithoutPeer()
 
 // An extended call ($40-$7F) carries a FOUR-byte list pointer, so five
 // inline bytes follow the JSR (IIgs Firmware Reference, SmartPort chapter).
-// The card stepped the return address by 3 for every call, so the RTS landed
-// in the pointer's high bytes — $00 = BRK. It must answer "bad command" and
-// return past all five.
+// The card must answer "bad command" and return past all five: stepping by 3
+// lands the RTS in the pointer's high bytes — $00 = BRK.
 void testExtendedCallReturnsPastFiveBytes()
 {
     Machine m;
@@ -613,9 +579,8 @@ void testExtendedCallReturnsPastFiveBytes()
 //
 // A SmartPort chain is contiguous 1..N and what unit 0 answers is a COUNT,
 // not a highest-unit number. Every standard chain walk stops at the first
-// unit that answers "no device", so a device parked past the peer's last one
-// is invisible to the very scan meant to find it — which is what a fixed unit
-// 11 did: with no peer the guest probed unit 1, got nothing, and stopped.
+// unit that answers "no device", so a device parked at a fixed high unit
+// would be invisible to the scan meant to find it.
 void testBuiltInNetworkIsInsideTheChain()
 {
     Machine m;
@@ -649,16 +614,15 @@ void testBuiltInNetworkIsInsideTheChain()
     char name[8] = {};
     for (int i = 0; i < 7; ++i) name[i] = static_cast<char>(m.mem.memRead(0x4105 + i));
     assert(std::string(name) == "NETWORK");
-    // b7 is "block device" and this is a character device. 0xF8 claimed block
-    // device, zero blocks and formattable all at once.
+    // b7 is "block device" and this is a character device ($F8 would claim a
+    // formattable block device of zero blocks).
     assert((m.mem.memRead(0x4100) & 0x80) == 0);
     assert(m.mem.memRead(0x4100) == 0x30);         // online, read; writes are not served
     assert(m.mem.memRead(0x4117) == 0x00 && m.mem.memRead(0x4118) == 0x01);   // version
 
-    // The GENERAL status call is not the network status. Answering the latter
-    // put $00 in byte 0 whenever nothing was open, and byte 0 is the status
-    // byte: b4 clear reads as "offline, no read, no write", so a chain walker
-    // concluded the device was dead before ever opening anything.
+    // The GENERAL status call is not the network status: byte 0 is the status
+    // byte, and $00 there (nothing open) has b4 clear, "offline", so a chain
+    // walker would take the device for dead before ever opening anything.
     m.mem.memWrite(0x0310, 0x03);
     m.mem.memWrite(0x0311, 0x01);
     m.mem.memWrite(0x0312, 0x00);
@@ -810,9 +774,8 @@ void testIoPageBufferRefused()
     FakePeer peer(m.port, standardHandler);
     assert(waitFor([&] { return m.card->link().deviceCount() == 2; }));
 
-    // Point the buffer at $C050 — the TEXT/GRAPHICS soft switch. If the card
-    // marshalled through Memory blindly, servicing this call would flip the
-    // machine into graphics mode as a side effect of "writing memory".
+    // Point the buffer at $C050, the TEXT/GRAPHICS soft switch: marshalled
+    // blindly, this call would flip the machine into graphics mode.
     m.mem.memWrite(0x0310, 0x03);
     m.mem.memWrite(0x0311, 0x01);
     m.mem.memWrite(0x0312, 0x50);
@@ -879,15 +842,15 @@ void testCardRomBufferRefused()
 void testControlListCannotWrapAddressSpace()
 {
     Machine m;
-    // CONTROL payload points at $FFFF. Reading its uint16 length used to read
-    // the high byte from $0000, then payload+2 wrapped to $0001.
+    // CONTROL payload points at $FFFF: its uint16 length must not take the high
+    // byte from $0000, nor payload+2 wrap to $0001.
     m.mem.memWrite(0x0310, 0x03);
     m.mem.memWrite(0x0311, 0x01);
     m.mem.memWrite(0x0312, 0xFF);
     m.mem.memWrite(0x0313, 0xFF);
     m.mem.memWrite(0x0314, 0x01);
     // With no peer the loopback fence answers a CONTROL $28 before the list is
-    // read (bug hunt 2026-12-22); opened, the call reaches the guard pinned here.
+    // read; opened, the call reaches the guard pinned here.
     m.card->setAllowLoopback(true);
     placeSmartPortCall(m, kSpControl, 0x0310);
 
@@ -995,7 +958,7 @@ void testPrinterTap()
 }
 
 // A WRITE BLOCK that went out on the link is irreversible: it must bump the
-// media-write epoch so the rewind ring cannot span it (bug hunt 2026-09-29).
+// media-write epoch so the rewind ring cannot span it.
 void testWriteBlockBumpsMediaEpoch()
 {
     Machine m;
@@ -1019,9 +982,9 @@ void testWriteBlockBumpsMediaEpoch()
 }
 
 // ProDOS mirrors SmartPort units 3 and 4 into another slot and calls this
-// card's driver with that slot in $43. The decode took bit 7 only, so a
-// mirrored S3,D1 READ / FORMAT went to unit 1 (bug hunt 2026-11-07; the same
-// fix SmartPortCard took on 2026-10-25, after the Liron's $CC1E).
+// card's driver with that slot in $43. Decoding bit 7 only would send a
+// mirrored S3,D1 READ / FORMAT to unit 1 (SmartPortCard decodes it the same
+// way, after the Liron's $CC1E).
 void testProDosUnitByteKeepsTheSlotBits()
 {
     Machine m;
@@ -1062,7 +1025,7 @@ void testProDosUnitByteKeepsTheSlotBits()
 }
 
 // ═════════════════════════════════════════════════════════════════════════
-// Bug hunt 2026-12-03: what the card answers itself, and what it forwards
+// What the card answers itself, and what it forwards
 // ═════════════════════════════════════════════════════════════════════════
 
 /// A peer that records every request it receives.

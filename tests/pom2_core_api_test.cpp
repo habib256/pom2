@@ -187,9 +187,8 @@ void testSmartPort(const std::string& sourceDir)
     assert(blockOnHost(8, 0x33));
 
 #ifndef _WIN32
-    // A failed flush names ITS cause. SmartPort35Unit::saveDirty never copied
-    // the image's error, so lastError() replayed the last failed LOAD (here
-    // "cannot open …missing.po") or the generic fallback. A read-only
+    // A failed flush names ITS cause (SmartPort35Unit::saveDirty), not the
+    // last failed LOAD (here "cannot open …missing.po"). A read-only
     // directory refuses the atomic replace's sibling temp; root ignores that.
     if (geteuid() != 0) {
         const std::string dir = "pom2_core_api_ro";
@@ -235,7 +234,7 @@ void testSmartPort(const std::string& sourceDir)
     }
 
     // A //c forces INTCXROM and shows a slot-5 card only while ARMED, the
-    // arm every reset clears. Unarmed, the CPU ran the //c's own $C500.
+    // arm every reset clears. Unarmed, the CPU runs the //c's own $C500.
     {
         pom2::Core iic({
             pom2::CpuModel::CMOS65C02,
@@ -295,11 +294,10 @@ void testSetCpuState()
         c.step();                                                // RTS
         assert(c.cpuState().programCounter == 0x0400 && c.cpuState().stackPointer == 0xFF);
 
-        // A HALTED CPU is released: the next step runs at the new PC (bug
-        // hunt 2026-12-09: it idled in its halt). $0500: KIL on the NMOS
-        // 6502 ($02). The SDK's 65C02 is not a WDC part: it has no STP ($DB
-        // is a NOP there), so nothing halts it — the release is pinned on
-        // the NMOS model only.
+        // A HALTED CPU is released: the next step runs at the new PC. $0500:
+        // KIL on the NMOS 6502 ($02). The SDK's 65C02 is not a WDC part: it
+        // has no STP ($DB is a NOP there), so nothing halts it — the release
+        // is pinned on the NMOS model only.
         if (model != pom2::CpuModel::NMOS6502) continue;
         c.write(0x0500, 0x02); c.write(0x0501, 0xEA); c.write(0x0502, 0xDB);
         pom2::CpuState h = c.cpuState();
@@ -371,9 +369,8 @@ void testMouse(const std::string& sourceDir)
         assert(holeX() == 300 && holeY() == 120 && "absolute position converges");
 
         // A push that cannot move the cursor must not latch setMouse false
-        // for the session (bug hunt 2026-11-07): aim past INITMOUSE's
-        // 0..1023 window, so the cursor stops at the edge, then at a
-        // reachable point — it must still converge.
+        // for the session: aim past INITMOUSE's 0..1023 window, so the cursor
+        // stops at the edge, then at a reachable point — it must converge.
         for (int frame = 0; frame < 30; ++frame) {
             c.setMouse(1500, 120, false);
             c.run(17030);
@@ -578,7 +575,7 @@ void testDiskIISlot(const std::string& sourceDir)
     assert(!core.diskWriteProtected(0) && !senseProtect());
     assert(core.setDiskWriteProtected(0, true));
     assert(core.diskWriteProtected(0) && senseProtect());
-    {   // …and after a restore: the tab is the disk's (bug hunt 2026-12-12).
+    {   // …and after a restore: the tab is the disk's.
         std::vector<std::uint8_t> state;
         assert(core.saveState(state) && core.loadState(state.data(), state.size()));
         assert(core.diskWriteProtected(0) && senseProtect());
@@ -598,16 +595,12 @@ void testDiskIISlot(const std::string& sourceDir)
     assert(std::remove(imagePath.c_str()) == 0);
 }
 
-// setBusWatch / watchAddresses (pom2games' CHROMABREAK request 1): each CPU
-// access to a watched address, at the cycle it lands on; the host's own
-// read()/write() click the speaker but are not reported.
-// A state saved by an older POM2 (bug hunt 2026-12-16, pass 3): a Disk II
-// with no boot PROM dump runs POM2's own page (DiskIIBootRom.h), and v1.3.3
-// rewrote that page. The state's identity record carries the page, so every
-// libretro-v1.3.2 state of a //c, a //c+, or a machine without disk2.rom was
-// refused as "Disk II firmware differs". POM2's own page of an earlier
-// release is accepted now and comes back with the state; any other page, and
-// a change to a dump of Apple's (the user's firmware), is still refused.
+// A state saved by an older POM2: a Disk II with no boot PROM dump runs
+// POM2's own page (DiskIIBootRom.h), which v1.3.3 rewrote, and the state's
+// identity record carries the page (a //c, a //c+, any machine without
+// disk2.rom). POM2's own page of an earlier release is accepted and comes
+// back with the state; any other page, and a change to a dump of Apple's
+// (the user's firmware), is refused as "Disk II firmware differs".
 void testOwnBootPromFromAnOlderState(const std::string& sourceDir)
 {
     // buildDiskIIBootRom(6) as v1.1.0 to v1.3.2 built it.
@@ -636,7 +629,7 @@ void testOwnBootPromFromAnOlderState(const std::string& sourceDir)
     };
     // The same page as v1.3.2 built it for SLOT 5 (buildDiskIIBootRom(5)):
     // in its list too, but POM2's page is built for its slot, and an SDK
-    // state does not say where its Disk II sat (bug hunt pass 9).
+    // state does not say where its Disk II sat.
     static const std::uint8_t kSlot5[][2] = {
         {0x38,0x50},{0x3C,0xD9},{0x3F,0xDA},{0x42,0xDE},{0x4B,0x50},{0x5F,0xDC},{0x68,0xDC},{0x71,0xDC},
         {0x88,0xDC},{0x90,0xDC},{0xA9,0xDC},{0xB8,0xDC},{0xC6,0x50},{0xC8,0xDC},{0xF8,0xC5},{0xFA,0x50}};
@@ -675,9 +668,8 @@ void testOwnBootPromFromAnOlderState(const std::string& sourceDir)
             assert(loaded);
             for (int i = 0; i < 256; ++i) assert(core.read(std::uint16_t(0xC600 + i)) == kPage132[i]);
             // And back: a state of this release still loads once the card
-            // runs the older page (two save slots, one from each release).
-            // Refused until the fourth pass of 2026-12-16: the card no
-            // longer ran today's page, so neither page counted as POM2's own.
+            // runs the older page (two save slots, one from each release):
+            // today's page counts as POM2's own whatever page the card runs.
             assert(core.loadState(today.data(), today.size()));
             for (int i = 0; i < 256; ++i) assert(core.read(std::uint16_t(0xC600 + i)) == page[std::size_t(i)]);
         } else {
@@ -687,6 +679,9 @@ void testOwnBootPromFromAnOlderState(const std::string& sourceDir)
     }
 }
 
+// setBusWatch / watchAddresses (pom2games' CHROMABREAK request 1): each CPU
+// access to a watched address, at the cycle it lands on; the host's own
+// read()/write() click the speaker but are not reported.
 void testBusWatch(const std::string& sourceDir)
 {
     pom2::Core core;
@@ -738,10 +733,9 @@ void testBusWatch(const std::string& sourceDir)
     runProgram(core, { 0xAD, 0x30, 0xC0 });
     assert(seen.size() == 3);
 
-    // Every access on its own bus cycle, opcode fetch = 0 (bug hunt
-    // 2026-11-07: the fetch was stamped +1, both operand bytes on one cycle,
-    // both pushes on one cycle). JSR $0310: fetch 0, lo 1, old stack slot 2,
-    // PCH 3, PCL 4, hi 5. RTS at +6: pulls at +9 and +10.
+    // Every access on its own bus cycle, opcode fetch = 0. JSR $0310: fetch
+    // 0, lo 1, old stack slot 2, PCH 3, PCL 4, hi 5. RTS at +6: pulls at +9
+    // and +10.
     seen.clear();
     core.write(0x0310, 0x60);                                    // RTS
     core.setBusWatch([&seen](std::uint16_t a, std::uint8_t v, bool w,
@@ -918,8 +912,8 @@ void testEzColor(const std::string& sourceDir)
     assert(!iic.attachEzColor(4));                   // no slots
 
     // The VDP keeps its own crystal's time on a PAL core: 59.92 frames a
-    // second of emulated time, not 59.51 (the card used to be plugged with
-    // no clock, so it counted PAL cycles as NTSC ones; bug hunt 2026-12-08).
+    // second of emulated time. 59.51 means the card was plugged with no clock
+    // and counts PAL cycles as NTSC ones.
     {
         pom2::CoreConfig palCfg;
         palCfg.timing = pom2::VideoTiming::PAL;
@@ -938,9 +932,9 @@ void testEzColor(const std::string& sourceDir)
     }
 }
 
-// coldBoot() is a POWER cycle for the cards too, as the application's is:
-// the bus RESET it used to send kept a 6522's timer latches (power-on is
-// $FFFF, Via6522.h) and a Sound II's SSI263 talking (bug hunt 2026-11-01).
+// coldBoot() is a POWER cycle for the cards too, as the application's is: a
+// bus RESET alone keeps a 6522's timer latches (power-on is $FFFF, Via6522.h)
+// and a Sound II's SSI263 talking.
 void testColdBootPowerCyclesTheCards(const std::string& sourceDir)
 {
     pom2::Core plus;
@@ -984,10 +978,6 @@ void writeBlocks140K(const std::string& path)
     assert(disk.good());
 }
 
-// Machine::AppleIIcPlus: its own ROM drives the MIG, the IWM and the 3.5"
-// Sony behind the SmartPort calls, and boots it from slot 5; and its slot-6
-// ProDOS block driver at $C64E — the slot-5 SmartPort code called as slot 6
-// (M.G., "Apple IIc Plus: SmartPort Secrets", 2018) — reads the 5.25" disk.
 // The //c Plus seats the 4c+ the same way: one 6522 behind both halves —
 // mb-audit #39 measured a real MB4c+ — and whatever model is asked for,
 // since the internal connector takes that board only (as Slot Config's
@@ -1008,6 +998,10 @@ void testIIcPlusMockingboard4c(const std::string& sourceDir)
     std::printf("  ok: Machine::AppleIIcPlus — the Mockingboard is the 4c+\n");
 }
 
+// Machine::AppleIIcPlus: its own ROM drives the MIG, the IWM and the 3.5"
+// Sony behind the SmartPort calls, and boots it from slot 5; and its slot-6
+// ProDOS block driver at $C64E — the slot-5 SmartPort code called as slot 6
+// (M.G., "Apple IIc Plus: SmartPort Secrets", 2018) — reads the 5.25" disk.
 void testIIcPlus(const std::string& sourceDir)
 {
     pom2::CoreConfig cfg;
@@ -1153,10 +1147,9 @@ int main()
     // 558's pulse has a FLOOR: Sather's `(RP + 100) x .022` us gives ~2.2 us
     // even with the pot at its stop (PaddleInputs.h `kFloorCycles`). `Core`
     // reads cost no emulated time, so without this the strobe and the sample
-    // are the same cycle -- a situation no 6502 can be in, since the `LDA
-    // $C070` / `LDA $C064` pair a real program uses already spends 4 cycles
-    // between them. Eight is comfortably past the floor and nowhere near the
-    // 255-paddle on $C065 (3368 cycles).
+    // share a cycle, which no 6502 can do: a real `LDA $C070` / `LDA $C064`
+    // pair spends 4 cycles between them. Eight is past the floor and nowhere
+    // near the 255-paddle on $C065 (3368 cycles).
     assert(inputCore.run(8) >= 8);
     assert((inputCore.read(0xC064) & 0x80) == 0);
     assert((inputCore.read(0xC065) & 0x80) != 0);
@@ -1263,8 +1256,8 @@ int main()
     cassetteCore.stopCassette();
     assert(!cassetteCore.cassetteState().playEngaged);
     // rewindCassette() then playCassette(), no run() between: the tape starts
-    // at its beginning, one whole half-cycle (1024) at the low level. It
-    // played on from where it stood. Played, then again with the tape paused.
+    // at its beginning, one whole half-cycle (1024) at the low level, not
+    // where it stood. Played, then again with the tape paused.
     const auto playFromWithin = [&cassetteCore] {
         cassetteCore.playCassette();
         cassetteCore.read(0xC060);

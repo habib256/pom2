@@ -21,9 +21,9 @@
 // it under a fresh name, then NEW + LOADs it back, and asserts both
 // program lines reappear on the screen via LIST.
 //
-// Pinned regression: I/O ERROR on SAVE due to the LSS write-side timing
-// bug that fired an extra flush of the stale prologue latch in the slot
-// right after the data prologue, shifting the running-XOR checksum.
+// Pinned bug class: I/O ERROR on SAVE when the LSS write side fires an extra
+// flush of the stale prologue latch in the slot right after the data
+// prologue, which shifts the running-XOR checksum.
 //
 // Skips silently when the user hasn't placed apple2.rom + disk2.rom +
 // dos33_master.dsk in the conventional locations (this isn't a CI gate,
@@ -197,13 +197,11 @@ int main(int argc, char** argv) {
     // RWTS's write entry is `LDA $C08D,X` (Q6 high) / `LDA $C08E,X` (Q7 low,
     // write-protect sense) / `STA $C08F,X` with the first $FF sync byte, motor
     // running. On an IWM host that address pair is the mode/data register, and
-    // the chip takes a MODE only while idle — running, the byte is DATA. The
-    // shadow in DiskIICard used to skip that check, so this very SAVE latched
-    // $FF as a mode, arming mode bit 2 and killing the long motor coast for
-    // the rest of the session (nothing clears iwmMode). This assert is what
-    // makes the audit's scenario real rather than hypothetical: it is a stock
-    // DOS 3.3 RWTS doing the writing, not a replayed access sequence.
-    // `docs/audits/parite-iwm-2026-11-01.md`, constat 1.
+    // the chip takes a MODE only while idle — running, the byte is DATA.
+    // Without that check in DiskIICard's shadow, this very SAVE latches $FF as
+    // a mode: bit 2 is armed and the long motor coast is dead for the session
+    // (nothing clears iwmMode). Here a stock DOS 3.3 RWTS does the writing,
+    // not a replayed sequence. `docs/archive/parite-iwm-2026-11-01.md`, constat 1.
     if (cardRaw->iwmModeRegister() != 0) {
         std::fprintf(stderr,
             "FAIL: DOS 3.3's RWTS write reached the IWM mode register "

@@ -86,16 +86,12 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
         }
     }
 
-    // Apple II paddles (4) and push buttons (3). The Memory side already
-    // handles the $C064-$C067 RC discharge model and $C061-$C063 push
-    // buttons; we just hand it fresh values once per frame. Hold stateMutex
-    // while writing: the CPU worker reads paddleValue/paddleButton inside
-    // softSwitchAccess under the same lock (during processor.run()), so an
-    // unlocked write here is a data race on those non-atomic arrays.
-    // While the kiosk disk selector is open the pad drives the menu, not the
-    // game: feed the Apple II centered paddles + released buttons so the A/B
-    // navigation presses (which share physical buttons with PB0/PB1) don't
-    // leak into the running title.
+    // Fresh paddles (4) and push buttons (3) for Memory, once per frame.
+    // Written under stateMutex: softSwitchAccess reads those non-atomic
+    // arrays on the CPU worker, so an unlocked write is a data race.
+    // While the kiosk disk selector is open the pad drives the menu: feed
+    // centred paddles + released buttons, or the A/B navigation presses
+    // (same physical buttons as PB0/PB1) leak into the running title.
     const bool menuActive = kiosk_.open() || diskSwapHold_;
     const JoystickInput::GamepadPlay play = joystick->play();
 
@@ -190,11 +186,9 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
             }
             mem.setJoyportContacts(player, contacts);
         }
-        // ONE write per paddle per frame, of the value that wins: the mouse
-        // and the keyboard overrides below used to be second writes, so the
-        // stored value went stick -> mouse -> stick every frame, and each of
-        // those is a change — an input the debugger's Step Back cannot
-        // replay (HostIoEpoch.h) — with nothing moving at all.
+        // ONE write per paddle per frame, of the value that wins (stick, mouse
+        // or keyboard): each stored change is an input the debugger's Step
+        // Back cannot replay (HostIoEpoch.h), even with nothing moving.
         uint8_t paddle[4];
         for (int i = 0; i < 4; ++i)
             paddle[i] = (menuActive || snesMaxInstalled) ? 128 : joystick->paddleValue(i);
@@ -234,17 +228,11 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
         }
     }
 
-    // 4play: four DIGITAL joysticks, one host pad each. Separate from the
-    // block above on purpose — the Apple game port carries paddles 0-3 as
-    // analogue values and the card carries four whole sticks, so they are
-    // different devices reading different hardware, not two views of one.
-    // Host pads 1-4 (GLFW slots 0-3) map to players 1-4 in order; the pad
-    // bound to the analogue game port keeps that job as well, which is what
-    // a real desk with one stick and one card would do.
-    //
-    // The card's four bytes are atomics (see FourPlayCard.h), so this needs
-    // no lock — only the slot-bus topology read, which is UI-thread-confined
-    // and allowed unlocked (CLAUDE.md § Reach the emulated state).
+    // 4play: four DIGITAL joysticks, a device apart from the analogue game
+    // port above. Host pads 1-4 (GLFW slots 0-3) are players 1-4 in order;
+    // the pad bound to the game port keeps that job as well.
+    // No lock: the card's four bytes are atomics (FourPlayCard.h), and the
+    // slot-bus topology read is UI-thread-confined.
     for (int s2 = 1; s2 <= 7; ++s2) {
         auto* fp = dynamic_cast<pom2::FourPlayCard*>(
             controller->memory().slotBus().peripheral(s2));
@@ -281,18 +269,13 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
     // Keyboard routing for the digital controls — outside stateMutex, since
     // queueKey has its own keyboard lock. Only in-game (menu closed, swallow
     // drained) and only for a gamepad-mapped pad whose layout we can trust.
-    //
-    // Its own reference, deliberately: the paddle block above reaches Memory
-    // through the state lock, this one must NOT hold that lock (queueKey
-    // takes `Keyboard::mtx_`, the finer-grained one). Sharing a single
-    // reference across the two, as this function used to, is what made the
-    // split invisible.
+    // Its own Memory reference, deliberately: the paddle block above goes
+    // through the state lock, this one must NOT hold it.
     Memory& mem = controller->memory();
     // A held direction is a held KEY (tokens past GLFW's last key code):
     // the machine's own encoder repeats it, on the beam's clock (Keyboard.h
-    // § Auto-repeat) — the //e and //c do, a ][ / ][+ does not. It repeated
-    // on the host's clock until 2026-11-30, which the speed menu does not
-    // scale (the host-pacing law).
+    // § Auto-repeat) — the //e and //c do, a ][ / ][+ does not. Never repeat
+    // it on the host's clock, which the speed menu does not scale.
     constexpr uint16_t kPadArrowToken = 500;
     if (suppressGame || snesMaxInstalled || joyportActive || !play.valid) {
         // Release, so a direction still held from menu navigation presses

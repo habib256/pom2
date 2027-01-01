@@ -16,17 +16,14 @@
 
 // DiskImage GCR round-trip smoke test.
 //
-// Pins the 4-and-4 address field encoding and the 6-and-2 data field
-// encoding by walking DiskImage's pre-nibblized track buffer with the same
-// rules a Disk II controller uses on read-back. If this test passes, our
-// .dsk image is structurally sound and any boot failure is in the
-// controller / dispatch / timing — not in the encoding itself.
+// Pins the 4-and-4 address field and the 6-and-2 data field encodings by
+// walking DiskImage's pre-nibblized track buffer with a Disk II controller's
+// read rules. If it passes, a .dsk boot failure is in the controller /
+// dispatch / timing, not in the encoding.
 //
-// Method: build a 143 360-byte image where every sector i (0..15) of
-// track t (0..34) holds a deterministic pattern (so we can detect any
-// sector mis-skewing), nibblize it via DiskImage, then for track 0 hunt
-// for the address-field prologue and recover all 16 logical sectors
-// through the standard decode path.
+// Method: a 143 360-byte image with a deterministic pattern per sector (any
+// mis-skew shows), nibblized by DiskImage; on track 0 recover all 16 logical
+// sectors from the address-field prologues.
 
 #include "DiskImage.h"
 
@@ -63,8 +60,7 @@ std::array<uint8_t, 256> buildGcrInverse()
     return inv;
 }
 
-// 4-and-4 decode: combine the "odd" and "even" nibble halves back into
-// a single byte. ((odd << 1) | 1) & even.
+// 4-and-4 decode: ((odd << 1) | 1) & even.
 inline uint8_t decode4and4(uint8_t hi, uint8_t lo)
 {
     return static_cast<uint8_t>(((hi << 1) | 1) & lo);
@@ -79,7 +75,6 @@ size_t findMarker(const uint8_t* buf, size_t len,
                   size_t pos,
                   uint8_t a, uint8_t b, uint8_t c)
 {
-    // Linear search; the buffer is 6656 bytes so brute force is fine.
     for (size_t i = pos; i + 2 < len; ++i) {
         if (buf[i] == a && buf[i + 1] == b && buf[i + 2] == c) {
             return i + 3;
@@ -134,12 +129,11 @@ bool decodeDataField(const uint8_t* buf, size_t pos,
     if (sixChk == 0xFF) return false;
     if ((prev ^ sixChk) != 0) return false;     // checksum mismatch
 
-    // Reconstruct 256 bytes — mirror the boot PROM's combine pass exactly.
-    // The PROM pulls byte[i]'s low-2 bits from low2[85 - (i mod 86)] at
-    // slot (i / 86), then swaps the bit-pair (LSR-ROL-LSR-ROL undoes the
-    // encoder's rev2). Decoding via low2[i mod 86] would mask a sector-
-    // skew bug because BOTH encoder and decoder would share the same off-
-    // by-86 — keep this index pinned to what the PROM actually does.
+    // Mirror the boot PROM's combine pass exactly: byte[i]'s low 2 bits come
+    // from low2[85 - (i mod 86)] at slot (i / 86), bit pair swapped
+    // (LSR-ROL-LSR-ROL undoes the encoder's rev2). Decoding via low2[i mod 86]
+    // would hide a sector-skew bug: encoder and decoder would share the same
+    // off-by-86.
     for (int i = 0; i < 256; ++i) {
         const int slot = i / 86;
         const uint8_t pair = (low2[85 - (i % 86)] >> (slot * 2)) & 0x3;
@@ -261,7 +255,6 @@ int main()
 {
     const auto gcrInv = buildGcrInverse();
 
-    // Build + load image.
     std::vector<uint8_t> source;
     buildSyntheticImage(source);
     const std::string path = writeTempImage(source, "disk_image_smoke.dsk");
@@ -283,9 +276,8 @@ int main()
     std::remove(path.c_str());
     if (dosErr != 0) return dosErr;
 
-    // ProDOS round-trip. Same synthetic source bytes, but loaded via the
-    // .po extension so DiskImage applies the ProDOS skew. Physical sector
-    // P now holds ProDOS-logical kProDos[P].
+    // ProDOS round-trip: same source bytes, .po extension. Physical sector P
+    // now holds ProDOS-logical kProDos[P].
     static constexpr int kProDos[16] = {
         0, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15
     };
@@ -306,9 +298,8 @@ int main()
     std::remove(poPath.c_str());
     if (poErr != 0) return poErr;
 
-    // Explicit-order overload: forcing DOS 3.3 on a synthetic image (no
-    // extension) must reproduce the DOS skew, even when the bytes are the
-    // same source.
+    // Explicit-order overload: forcing DOS 3.3 on an image with no known
+    // extension must reproduce the DOS skew.
     const std::string anyPath = writeTempImage(source, "disk_image_smoke.bin");
     DiskImage forced;
     if (!forced.loadFile(anyPath, DiskImage::SectorOrder::Dos33)) {

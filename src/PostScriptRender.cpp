@@ -40,9 +40,8 @@ namespace pom2 {
 
 namespace {
 
-/// Ghostscript is slow on a pathological job and POM2 must not wait forever
-/// for one. Generous against a real page (a text page is well under a second
-/// on any machine POM2 runs on) and short against a hang.
+/// Generous against a real page (a text page is well under a second on any
+/// machine POM2 runs on) and short against a hang.
 constexpr int kRenderTimeoutMs = kPsRenderTimeoutMs;
 constexpr long kMaxInterpreterKb = 512L * 1024;   // 512 MB
 constexpr int kPollMs          = 10;
@@ -93,9 +92,7 @@ struct PgmBlock {
     std::size_t end  = 0;     // one past the last raster byte
 };
 
-/// Parse the `P5` block starting at `i`. Same rules as the single-page reader
-/// always had; factored out so the pages after the first go through exactly
-/// the same code rather than a second, looser copy of it.
+/// Parse the `P5` block starting at `i`. Every page of a job goes through here.
 bool readPgmBlock(const uint8_t* d, std::size_t n, std::size_t i,
                   PgmBlock& out, std::string& err)
 {
@@ -139,15 +136,11 @@ void normalisePgm(std::vector<uint8_t>& gray, long maxval)
         v = static_cast<uint8_t>(v * 255 / maxval);
 }
 
-/// Remove `pom2ps_*` leftovers from an earlier RUN.
-///
-/// Every job stages a `.ps` and a `.pgm` under the scratch directory and the
-/// Scrub guard below removes both on every exit path — but only on an exit.
-/// A crash, a kill, or a power cut during a render leaves the pair behind,
-/// and nothing ever collected them: the directory grew by up to a page raster
-/// (megabytes) per lost job, for the life of the install. Swept once per
-/// process, and only for files older than an hour so a CONCURRENT POM2's
-/// in-flight job is never pulled out from under it.
+/// Remove `pom2ps_*` leftovers from an earlier RUN: a crash, a kill or a power
+/// cut during a render skips the Scrub guard below and leaves up to a page
+/// raster (megabytes) behind. Swept once per process, and only for files older
+/// than an hour so a CONCURRENT POM2's in-flight job is never pulled out from
+/// under it.
 void pruneStaleScratch(const std::string& dir)
 {
     namespace fs = std::filesystem;
@@ -172,12 +165,11 @@ void pruneStaleScratch(const std::string& dir)
 
 std::string uniqueStem(const std::string& dir, const void* salt)
 {
-    // No Date/random needed: the address of the caller's request plus a
-    // counter is unique within a process, and the files are removed before
-    // this function's caller returns.
-    // …and the pid, because the scratch directory is per USER: two POM2s
-    // could draw the same heap address and counter, and one's Scrub then
-    // removed the other's files (bug hunt 2026-11-18).
+    // The address of the caller's request plus a counter is unique within a
+    // process, and the files are removed before this function's caller returns.
+    // The pid, because the scratch directory is per USER: two POM2s can draw
+    // the same heap address and counter, and one's Scrub would remove the
+    // other's files.
     static unsigned long counter = 0;
 #ifdef _WIN32
     const unsigned long pid = static_cast<unsigned long>(::_getpid());
@@ -241,8 +233,8 @@ bool parsePgm(const uint8_t* data, std::size_t n, PsRenderResult& out)
 
     // Every further `P5` block is another sheet of the SAME job: Ghostscript
     // writes each `showpage` into the same pgmraw file whenever the output
-    // name carries no `%d`. Reading only the first is what truncated
-    // multi-page jobs in silence.
+    // name carries no `%d`. Reading only the first truncates multi-page jobs
+    // in silence.
     std::size_t i     = first.end;
     std::size_t bytes = out.gray.size();
     while (out.more.size() < kMaxPagesPerJob) {
@@ -307,15 +299,10 @@ bool renderPostScript(const std::string& interpreterPath,
     const std::string psPath  = stem + ".ps";
     const std::string pgmPath = stem + ".pgm";
 
-    // Everything below must clean up both files on every exit path.
-    //
-    // ORDERING, and it matters: `scrub` is declared HERE, before the
-    // ChildProcess below, so it is destroyed LAST — the interpreter is
-    // reaped (or killed by ChildProcess's own destructor) before its input
-    // and its raster are unlinked. Declaring the child first would invert
-    // that and pull the `.ps` out from under a still-running gs, and the
-    // `.pgm` out from under its final write. Keep this declaration above the
-    // `ChildProcess gs`.
+    // Cleans up both files on every exit path. ORDER MATTERS: declared above
+    // `ChildProcess gs`, so destroyed after it — the interpreter is reaped (or
+    // killed) before its input and its raster are unlinked. Declared below, it
+    // would pull both files out from under a still-running gs.
     struct Scrub {
         const std::string &a, &b;
         ~Scrub() {
@@ -343,12 +330,12 @@ bool renderPostScript(const std::string& interpreterPath,
     // to reading what it was given. -dPARANOIDSAFER is the older spelling and
     // is accepted as an alias by every version that matters.
     //
-    // The raster is bounded HERE, before it reaches the disk (bug hunt
-    // 2026-10-23). -dFIXEDMEDIA / -dFIXEDRESOLUTION: without them a job's own
-    // `setpagedevice /PageSize` overrides -g, and `[14400 14400]` wrote an
-    // ~830 MB file into the spool before the size check below ever ran.
+    // The raster is bounded HERE, before it reaches the disk.
+    // -dFIXEDMEDIA / -dFIXEDRESOLUTION: without them a job's own
+    // `setpagedevice /PageSize` overrides -g, and `[14400 14400]` writes an
+    // ~830 MB file into the spool before the size check below ever runs.
     // -dLastPage: no more pages than parsePgm can keep — `{showpage} loop`
-    // used to write ~2 MB a page until the timeout.
+    // otherwise writes ~2 MB a page until the timeout.
     const std::size_t pageBytes =
         static_cast<std::size_t>(wpx) * static_cast<std::size_t>(hpx);
     const std::size_t lastPage = std::max<std::size_t>(1,
@@ -356,7 +343,7 @@ bool renderPostScript(const std::string& interpreterPath,
                               pageBytes ? kMaxRasterBytes / pageBytes : 1));
     const std::vector<std::string> args = {
         "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dNOPROMPT",
-        // The guest writes the program: `{ 65535 string } loop` allocated
+        // The guest writes the program: `{ 65535 string } loop` allocates
         // without bound for the whole timeout. [B] Ghostscript Use.htm, -K:
         // the interpreter's allocation limit, in KB.
         "-K" + std::to_string(kMaxInterpreterKb),
@@ -418,10 +405,9 @@ bool renderPostScript(const std::string& interpreterPath,
     const std::streampos end = in.tellg();
     // A multi-page job is several P5 blocks in this one file, so the ceiling
     // is the raster budget plus one header per page it may hold. A longer
-    // job (an interpreter that ignored -dLastPage) is read up to the ceiling:
-    // parsePgm keeps the whole pages that fit and drops the cut one. The
-    // gate used to refuse the whole file — 35 pages at 144 dpi printed
-    // nothing at all.
+    // job (an interpreter that ignored -dLastPage) is read up to the ceiling,
+    // not refused (35 pages at 144 dpi would print nothing at all): parsePgm
+    // keeps the whole pages that fit and drops the cut one.
     if (end <= 0) {
         out.error = "the rendered page is empty";
         return false;
@@ -455,8 +441,8 @@ bool renderPostScript(const std::string& interpreterPath,
 
 PostScriptSpooler::~PostScriptSpooler()
 {
-    // Quitting during a render froze the window for the rest of the 20 s
-    // timeout (bug hunt 2026-11-18): the worker is told to stop its child.
+    // The worker is told to stop its child, or quitting during a render
+    // freezes the window for the rest of the 20 s timeout.
     cancel_.store(true, std::memory_order_relaxed);
     joinWorker();
 }
@@ -464,8 +450,7 @@ PostScriptSpooler::~PostScriptSpooler()
 void PostScriptSpooler::joinWorker()
 {
     // Never under `mtx_`: the worker takes it to publish its result, so
-    // joining with it held is a deadlock. Same shape, same reason, as
-    // SpOverSlipLink::stop().
+    // joining with it held is a deadlock (as in SpOverSlipLink::stop()).
     if (worker_.joinable()) worker_.join();
 }
 
@@ -493,12 +478,9 @@ void PostScriptSpooler::feed(const uint8_t* data, std::size_t n)
         for (std::size_t i = 0; i < n; ++i) {
             if (data[i] == kPsEndOfJob) {
                 // End of job. Anything after the Ctrl-D belongs to the NEXT
-                // one, so it stays in `pending_` rather than being lost — and
-                // the job that just closed is QUEUED even while a render is
-                // in flight. Ignoring the separator when busy (which is what
-                // this did) concatenated the two jobs into one buffer: the
-                // second `%!PS-Adobe` landed mid-stream and the interpreter
-                // saw one nonsensical job instead of two good ones.
+                // one and stays in `pending_`. The closed job is QUEUED even
+                // while a render is in flight: ignoring the separator when
+                // busy would weld two jobs into one nonsensical stream.
                 closeJobLocked();
                 startNextLocked(stale);
                 continue;
@@ -600,14 +582,9 @@ void PostScriptSpooler::startNextLocked(std::thread& retired)
     req.heightIn   = heightIn_;
     const std::string scratch = scratchDir_;
 
-    // Look for the interpreter BEFORE spawning. Two reasons: a host without
-    // Ghostscript paid a thread per job to produce one error string, and — the
-    // sharp one — in the browser there is no interpreter and no pthreads, so
-    // `std::thread`'s constructor threw ENOTSUP into a build with no exception
-    // landing pads and `abort()` tore the tab down. Switching the head to the
-    // LaserWriter and printing one byte was enough. `ChildProcess` is already
-    // stubbed under Emscripten, so the empty path is the honest answer there
-    // and this branch needs no `#ifdef`.
+    // Before spawning: a host without Ghostscript needs no thread to produce
+    // one error string. The browser comes through here too (`ChildProcess` is
+    // stubbed under Emscripten, so the path is empty).
     if (gsPath.empty()) {
         PsRenderResult r;
         r.ok = false;
@@ -620,12 +597,10 @@ void PostScriptSpooler::startNextLocked(std::thread& retired)
     }
 
 #ifdef __EMSCRIPTEN__
-    // Belt as well as braces. The lookup above already answers empty in the
-    // browser (ChildProcess is stubbed there), so this is unreachable at
-    // runtime — but that is a runtime argument, and the browser build has no
-    // pthreads: `std::thread`'s constructor throws into a build with no
-    // exception landing pads and abort()s the whole module. A COMPILE-time
-    // guard is what makes the property checkable, and key_chord_policy's
+    // Unreachable at runtime (the lookup above answers empty), but the browser
+    // build has no pthreads: `std::thread`'s constructor throws ENOTSUP into a
+    // build with no exception landing pads and abort()s the whole module. This
+    // COMPILE-time guard makes the property checkable: key_chord_policy's
     // source scan checks it.
     PsRenderResult r;
     r.ok = false;
@@ -637,8 +612,8 @@ void PostScriptSpooler::startNextLocked(std::thread& retired)
 #else
     if (pom2::startGuardedThread(worker_, "LaserWriter",
                                  [this, req, scratch, gsPath, grantMs]() {
-        // Published on EVERY exit: a render that threw left busy_ set, and the
-        // printer took no other job until reset().
+        // Published on EVERY exit: a render that threw would leave busy_ set,
+        // and the printer would take no other job until reset().
         struct Publish {
             PostScriptSpooler& s;
             PsRenderResult     r;
@@ -662,10 +637,9 @@ void PostScriptSpooler::startNextLocked(std::thread& retired)
             std::chrono::steady_clock::now() - began).count();
         std::lock_guard<std::mutex> lk(mtx_);
         budget_.charge(spent);
-        // A job that never finished takes the ones waiting behind it with
-        // it. They were queued while it ran, by the stream that sent it; the
-        // likeliest reading of a `{} loop` followed by fifteen more jobs is
-        // fifteen more of the same, each worth another timeout.
+        // A job that never finished takes the ones waiting behind it with it:
+        // queued by the same stream, they are likely more of the same `{} loop`,
+        // each worth another timeout.
         if (r.timedOut && !queued_.empty()) {
             r.error += "; " + std::to_string(queued_.size()) +
                        " waiting job(s) dropped";

@@ -384,17 +384,13 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
 
     // ── "--flag VALUE" for a flag that only takes "--flag=VALUE" ────────
     // `--ai-control`, `--fujinet`, `--fujinet-serial`, `--ezcolor` and
-    // `--rgb-card-invert-bit7` carry their value after an `=`; written with a
-    // space the value fell through to the POSITIONAL branch and became
-    // `bootDiskPath`. `POM2 --ai-control 6503` therefore armed the server on
-    // the DEFAULT port and then reported "unrecognised disk image: 6503" —
-    // two wrong things from one plausible command line, neither of them an
-    // error.
+    // `--rgb-card-invert-bit7` carry their value after an `=`. With a space
+    // the value would become the positional `bootDiskPath`: `--ai-control
+    // 6503` arms the DEFAULT port, then "unrecognised disk image: 6503".
     //
-    // The test is deliberately narrow rather than the general "next token
-    // does not start with '-'": `POM2 --ai-control game.dsk` is a legitimate
-    // invocation (bare flag + positional disk) and must keep working. So each
-    // flag only rejects a next token that looks like ITS OWN value.
+    // Narrow on purpose: each flag rejects only a next token that looks like
+    // ITS OWN value, because `POM2 --ai-control game.dsk` (bare flag +
+    // positional disk) is legitimate.
     auto looksLikePort = [](const char* s) {
         if (!s || !*s) return false;
         for (const char* p = s; *p; ++p)
@@ -434,8 +430,8 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
 
-        // These set up the machine POM2 starts with, which the session has
-        // replaced by the time they are reached: accepted, then lost.
+        // These set up the start-up machine, which the session has replaced
+        // by the time they are reached: refused, or they would be lost.
         if (sawSessionLoad) {
             const std::string flag = a.substr(0, a.find('='));
             for (const char* startup : {"-p", "--preset", "--ii-plus", "--ii+",
@@ -451,7 +447,7 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
         // LaunchServices still hands `-psn_0_NNNN` to an app it opens from
         // Finder on some macOS releases (a quarantined first launch, which is
         // exactly how an unnotarised POM2.app is first opened). Rejected as an
-        // unknown flag, it made that first launch quit with no window.
+        // unknown flag, it would make that first launch quit with no window.
         // (Spelt without a quoted dash: the usage/parser symmetry test reads
         // every "-x literal here as a flag the usage text must document.)
         if (a.size() > 5 && a[0] == '-' && a.compare(1, 4, "psn_") == 0) continue;
@@ -461,9 +457,6 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
             helpRequestedOut = true;
             return std::nullopt;
         }
-        // `pom2_headless --version` has always worked; `POM2 --version` was
-        // rejected as an unknown flag, which is the one thing a user reaching
-        // for it (attaching a version to a bug report) cannot work around.
         // Same exit path as --help: printed, and the caller exits 0.
         if (a == "--version" || a == "-v") {
             std::printf("POM2: %s\n", POM2_VERSION_STRING);
@@ -490,13 +483,9 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
                 rejectSpacedValue(i, "--ai-control", looksLikePort))
                 return std::nullopt;
             if (eq != std::string::npos) {
-                // parseIntPositive, not atoi — the rule the rest of the parser
-                // already applies (see --fujinet-slot). atoi has no error
-                // channel: it stops at the first non-digit, so
-                // `--ai-control=8080junk` armed 8080, and its out-of-range
-                // result is a WRAPPED int, so `--ai-control=4294967376` came
-                // back as a perfectly valid 80 and the control server bound
-                // there. A port is either a port or a typo (bug hunt #10).
+                // parseIntPositive, never atoi, as everywhere in this parser:
+                // atoi reads `8080junk` as 8080 and wraps
+                // 4294967376 to a valid-looking 80.
                 int p = 0;
                 if (!parseIntPositive(a.substr(eq + 1), p) ||
                     p <= 0 || p > 65535) {
@@ -525,8 +514,6 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
                 rejectSpacedValue(i, "--fujinet", looksLikePort))
                 return std::nullopt;
             if (eq != std::string::npos) {
-                // Same as --ai-control above: atoi truncated `--fujinet=1985x`
-                // to 1985 and wrapped `--fujinet=4294968021` to 725.
                 int p = 0;
                 if (!parseIntPositive(a.substr(eq + 1), p) ||
                     p <= 0 || p > 65535) {
@@ -547,9 +534,6 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
         }
         else if (a == "--fujinet-slot") {
             const char* v = needArg(i, "--fujinet-slot"); if (!v) return std::nullopt;
-            // parseIntPositive, not atoi: the same rule the rest of the
-            // parser applies. `--fujinet-slot 3junk` came back as a
-            // perfectly good 3, which is the shape of a typo nobody notices.
             int s = 0;
             if (!parseIntPositive(v, s) || s < 1 || s > 7) {
                 pom2::log().error("CLI", std::string("--fujinet-slot must be 1-7, got ") + v);
@@ -569,8 +553,7 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
             std::string key = spec.substr(2);
             // `empty` is the spelling that empties a slot; a bare `N=` is a
             // missing key (`--slot 3=$CARD` with CARD unset), not a request
-            // to unplug the card — it matched the catalogue's own "" row and
-            // rebuilt the machine without it (bug hunt 2026-11-17).
+            // to unplug the card — it would match the catalogue's own "" row.
             if (key.empty()) {
                 pom2::log().error("CLI", "--slot " + spec + ": no card key (use N=empty to empty a slot)");
                 return std::nullopt;
@@ -605,8 +588,8 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
             }
             if (sawSessionLoad) {
                 // After a --session-load: on the RESTORED card, in order — the
-                // load rebuilds an SSC whose identity it changed, and a spec
-                // applied before it was silently lost (bug hunt 2026-12-09).
+                // load rebuilds an SSC whose identity it changed, which would
+                // silently lose a spec applied before it.
                 CliAction act{};
                 act.kind = CliAction::Kind::PrinterPort;
                 act.pathS = spec;
@@ -645,10 +628,9 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
                 pom2::log().error("CLI", std::string("invalid --speed: ") + v);
                 return std::nullopt;
             }
-            // Shared ceiling with the AI server's POST /speed —
-            // POM2_MAX_CYCLES_PER_FRAME in CpuClock.h (rationale there).
-            // Clamp + warn rather than reject so existing scripted
-            // launches keep working.
+            // Ceiling shared with the AI server's POST /speed (rationale in
+            // CpuClock.h). Clamp + warn, not reject: scripted launches keep
+            // working.
             if (n > POM2_MAX_CYCLES_PER_FRAME) {
                 pom2::log().warn("CLI",
                     "--speed " + std::to_string(n) + " exceeds the " +
@@ -720,7 +702,7 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
             CliPlan::Mount m;
             int n = 0;
             const std::string key = colon == std::string::npos ? spec : spec.substr(0, colon);
-            // Digits only after the d: sscanf alone took "s6d+1" and "s6d 1".
+            // Digits only after the d: sscanf alone takes "s6d+1" and "s6d 1".
             const bool digits = key.size() >= 4 && key.size() <= 5 &&
                                 key.find_first_not_of("0123456789", 3) == std::string::npos &&
                                 key[3] != '0';
@@ -952,9 +934,7 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
             else it->debuggerMode = a == "--session-keep-debugger" ? 1 : 2;
         }
         else if (!a.empty() && a[0] != '-') {
-            // First non-flag argument = positional disk image to mount +
-            // boot (5.25" / 3.5" / HDV, auto-routed). A second positional
-            // is an error — we only boot one disk.
+            // The positional disk image to mount + boot; only one.
             if (!plan.bootDiskPath.empty()) {
                 pom2::log().error("CLI",
                     "unexpected extra argument: " + a +
@@ -971,10 +951,8 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
         }
     }
 
-    // `--fujinet-slot N` picks the slot of a card `--fujinet` or
-    // `--fujinet-serial` plugs; alone it was validated, recorded and then
-    // ignored by every consumer (bug hunt 2026-11-01 round 3, CLI-5) — the one
-    // accepted-but-inert input in a parser that refuses every near-miss.
+    // Alone, `--fujinet-slot` would be accepted and then ignored by every
+    // consumer (CLI-5).
     if (plan.fujiNetSlotExplicit && plan.fujiNet == CliPlan::FujiNetTransport::None) {
         pom2::log().error("CLI", "--fujinet-slot needs --fujinet or --fujinet-serial "
                                  "(it chooses the slot of the card they plug)");

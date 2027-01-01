@@ -16,19 +16,19 @@
 
 // card_video_source — pins the two decisions CardVideoSource.h makes for the
 // cards with a picture of their own (Videx Videoterm, UltraTerm, VidHD,
-// E-Z Color), header-only and with fakes (bug hunt 2026-10-31):
+// E-Z Color), header-only and with fakes:
 //
 //  1. Which card's picture the Apple II Screen gets. The display holds one
-//     source; every plug site used to overwrite it, so with two such cards
-//     the higher slot won. A ][+ with a Videoterm in slot 3 and an E-Z Color
-//     in slot 4 lost its 80 columns entirely: PR#3 turned TEXT + AN0 on and
-//     the screen stayed on 40 columns, the E-Z Color never taking the screen
-//     by its own rule. A card that can take the main screen now wins it over
-//     one that cannot (`takesMonitor`), and the Card Monitor panel prefers
-//     the other way round — the card's own second monitor.
-//  2. When the Card Monitor tab offers itself. It compared card POINTERS, and
-//     every Slot Config apply or profile switch rebuilds every card, so a tab
-//     the user had closed came back each time.
+//     source: a card that can take the main screen wins it over one that
+//     cannot (`takesMonitor`), whatever the slots. Were the higher slot to
+//     win, a ][+ with a Videoterm in slot 3 and an E-Z Color in slot 4 would
+//     lose its 80 columns (PR#3 turns TEXT + AN0 on, the screen stays on 40:
+//     the E-Z Color never takes the screen, by its own rule).
+//     The Card Monitor panel prefers the other way
+//     round — the card's own second monitor.
+//  2. When the Card Monitor tab offers itself: keyed on slot and card, not on
+//     card POINTERS, because every Slot Config apply or profile switch
+//     rebuilds every card and a tab the user closed would come back.
 
 #include "CardVideoSource.h"
 

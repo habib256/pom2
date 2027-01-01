@@ -14,9 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// AbstractionLevels_ImGui — implementation. See the header for why this
-// window exists; `docs/lle_vs_hle.md` is the reference for every level in
-// the catalog below, and the two must be edited together.
+// See AbstractionLevels_ImGui.h for why this window exists. The levels come
+// from AbstractionCatalog.cpp, edited together with `docs/lle_vs_hle.md`.
 
 #include "AbstractionLevels_ImGui.h"
 
@@ -50,9 +49,8 @@ ImU32 levelColour(AbsLevel l)
     return p.text;
 }
 
-// A filled chip rather than coloured text: the level is the column the eye
-// scans, and at a glance a chip separates from prose in a way a coloured
-// word does not. Drawn by hand because ImGui has no badge primitive.
+// A filled chip, not coloured text: the level is the column the eye scans.
+// Drawn by hand because ImGui has no badge primitive.
 void levelChip(AbsLevel l)
 {
     const ImU32 col = levelColour(l);
@@ -94,10 +92,9 @@ AbstractionLevels_ImGui::render(bool* open, const Snapshot& snap)
     const Palette& pal = palette();
     const auto u32 = ImGui::ColorConvertU32ToFloat4;
 
-    // ── Legende : les cinq niveaux, tout le discours en infobulle ───────
-    // La fenetre etait deux paragraphes, une section de commutateurs, trois
-    // filtres et une table de prose. Elle est maintenant UNE table ; le
-    // raisonnement complet vit dans docs/lle_vs_hle.md et les infobulles.
+    // ── Legend: the five levels ─────────────────────────────────────────
+    // The window is ONE table; the full reasoning lives in the tooltips and
+    // in docs/lle_vs_hle.md.
     {
         static const AbsLevel kAll[] = { AbsLevel::L0, AbsLevel::L1,
                                          AbsLevel::L2, AbsLevel::H1,
@@ -199,7 +196,6 @@ AbstractionLevels_ImGui::render(bool* open, const Snapshot& snap)
             ImGui::TableSetColumnIndex(1);
             ImGui::TextUnformatted(e.subsystem);
             if (ImGui::IsItemHovered()) {
-                // Toute la prose de l'ancienne table vit ici.
                 ImGui::BeginTooltip();
                 ImGui::PushTextWrapPos(30.0f * ImGui::GetFontSize());
                 ImGui::TextColored(u32(levelColour(e.level)), "%s — %s",
@@ -219,8 +215,8 @@ AbstractionLevels_ImGui::render(bool* open, const Snapshot& snap)
                 r->live == Live::Active) {
                 ImGui::TextColored(u32(pal.ok), ICON_FA_CIRCLE_CHECK " live");
             } else if (r->live == Live::Degraded) {
-                // La raison d'etre de cette colonne : un chemin degrade
-                // n'est PAS une panne, c'est pour ca qu'il faut le dire.
+                // Why this column exists: a degraded path is NOT a failure,
+                // so nothing else would tell the user.
                 ImGui::TextColored(u32(pal.warn),
                                    ICON_FA_TRIANGLE_EXCLAMATION " %s now",
                                    levelBadge(r->actual));
@@ -230,7 +226,7 @@ AbstractionLevels_ImGui::render(bool* open, const Snapshot& snap)
             if (r && !r->detail.empty() && ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", r->detail.c_str());
 
-            // ── Le bouton de bascule, quand l'autre niveau existe ───────
+            // ── The switch button, when the other level exists ──────────
             ImGui::TableSetColumnIndex(3);
             auto pit = pair.find(e.id);
             if (pit != pair.end()) {
@@ -257,8 +253,8 @@ AbstractionLevels_ImGui::render(bool* open, const Snapshot& snap)
                     ImGui::EndDisabled();
                     if (ImGui::IsItemHovered(
                             ImGuiHoveredFlags_AllowWhenDisabled)) {
-                        // AllowWhenDisabled : l'explication du grisage est
-                        // exactement ce qu'on veut pouvoir lire.
+                        // AllowWhenDisabled: why the button is greyed out is
+                        // exactly what the user needs to read.
                         if (!switchable)
                             ImGui::SetTooltip("Nothing to switch — neither "
                                               "side is plugged. Add the card "

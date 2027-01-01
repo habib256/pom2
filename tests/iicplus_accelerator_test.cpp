@@ -22,8 +22,7 @@
 // (EmulationController::installSocketAccelerator) on a 1× budget, and the
 // real ROM does the rest at every reset: unlock, fast, slot mask, lock —
 // then `LDA $C000 / STA $CE04 … CMP #$9B` ($FD82, $FDD3): Esc held through
-// the reset puts it back to 1 MHz. Until 2026-10-21 the profile was a fixed
-// 4× budget and Esc did nothing.
+// the reset puts it back to 1 MHz.
 
 #include "EmulationController.h"
 #include "IWMDevice.h"
@@ -56,13 +55,8 @@ int main()
 {
     const std::string rom = pom2::findResource("roms/apple2cp.rom");
     if (rom.empty()) {
-        // 77, not 0: this gates the WHOLE test — the CGGA 4 MHz model,
-        // cpuSpeedMultiplier() after reset, "Esc held at reset -> 1 MHz",
-        // the pre-2026-10-21 snapshot compatibility and the IWM
-        // drive-disable delay in crystal time (the 2026-10-25 bug this file
-        // was written for). Exiting 0 made all of it a silent pass, and the
-        // lowercase word was invisible to tools/check_ctest_skips.sh, whose
-        // detector matched `^SKIP` only (widened 2026-11-01).
+        // 77, not 0: this gates the WHOLE test, and ctest counts a 0 as a
+        // pass. tools/check_ctest_skips.sh catches the SKIP line.
         // roms/apple2cp.rom is in tools/test_media.sha256, so CI never skips.
         std::printf("SKIP iicplus_accelerator: needs roms/apple2cp.rom\n");
         return 77;
@@ -204,10 +198,10 @@ int main()
     }
 
     // The IWM's drive-disable delay (rev B, Applefritter #111007,
-    // ~1.163 s) is crystal time. Under the 4 MHz it was counted in CPU
-    // cycles and the drive went idle after ~0.3 s once the slot-6 slow
-    // window had lapsed (bug hunt 2026-10-25). A chip left fast, no slow
-    // window: the delay must last its stock length in CPU cycles x 3.9.
+    // ~1.163 s) is crystal time: counted in 4 MHz CPU cycles the drive would
+    // go idle after ~0.3 s once the slot-6 slow window had lapsed. A chip left
+    // fast, no slow window: the delay must last its stock length in CPU
+    // cycles x 3.9.
     {
         pom2::ZipChip fastZip;               // fast, slowUntil = 0
         constexpr uint64_t kDelayStock = 1'188'974;
@@ -246,9 +240,8 @@ int main()
     // BELOW the stock clock: the //c Plus's chip set to $84 (0.6667 MHz,
     // [B] ZIP CHIP manual Table 3 p. 23), its slot mask cleared so no slow
     // window ever opens. The IWM keeps the crystal's time, so its clock moves
-    // stock/0.6667 MHz = 1.534 cycles per CPU cycle. Until 2026-12-22 only a
-    // CPU above stock was converted and the IWM ran at the CPU's rate (1.0
-    // per cycle): its 1 s drive-disable delay lasted 1.5 s.
+    // stock/0.6667 MHz = 1.534 cycles per CPU cycle: a CPU below stock is
+    // converted too, or the 1 s drive-disable delay lasts 1.5 s.
     {
         auto st = c.lockState();
         const uint8_t prog[] = {

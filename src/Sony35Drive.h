@@ -44,18 +44,9 @@
 //     `src/devices/imagedev/floppy.cpp:3208-3420 @ mame0289`. The register
 //     table in the .cpp lists the bits POM2 honours.
 //
-// Phase 1 scope (this file):
-//   * `seekPhaseW(uint8_t phases)` — interprets the phase bits as a
-//     read-register select OR a strobed write-register, drives the
-//     internal state (motor on/off, eject, direction, head select).
-//   * `senseR()` — returns the current SENSE bit for the selected
-//     read register. The //c+ firmware probes the drive via this
-//     register set during the cold-boot dispatch (`$C8xx` SmartPort
-//     handler in bank 1) — without this, the probe reads back garbage
-//     and the firmware loops indefinitely.
-//   * `monW(bool enableHigh)` — /ENBL. Low starts nothing (the motor is a
-//     strobed command); high presets the latches: motor off, /DIRTN zero.
-//   * Disk image attach (`setImage(Disk35Image*)`).
+// The //c+ firmware probes the drive through senseR()'s registers during the
+// cold-boot dispatch (`$C8xx` SmartPort handler in bank 1): a garbage answer
+// makes it loop indefinitely.
 //
 // Flux side: nextTransition() (cells from the zoned GCR encoder, or a
 // WOZ/MOOF capture's own cells and flux) and writeStart()/writeFlux()
@@ -139,30 +130,25 @@ public:
     void ssW(bool side1);
 
     /// IWM phase bus (m_floppy->seek_phase_w). Bits 0..3 = CA0, CA1,
-    /// CA2 (or PH2 / HD), LSTRB. SEL is a separate IWM control bit
-    /// `m_control & 0x20` → device select 1 vs 2; we don't have it
-    /// here so we feed it through `setSel`. `emuCycles` is the host's
-    /// emulated CPU cycle counter at the moment the IWM strobed —
-    /// forwarded to the FloppySoundSink for head-step / motor-on
-    /// cadence (mirrors `DiskIICard::seekPhaseW` on the 5.25" side).
+    /// CA2 (or PH2 / HD), LSTRB; SEL comes through `setSel`. `emuCycles` is
+    /// the emulated CPU cycle of the IWM strobe, forwarded to the
+    /// FloppySoundSink for head-step / motor-on cadence (as
+    /// `DiskIICard::seekPhaseW` on the 5.25" side).
     /// `enabled` false: a drive whose /ENBL is high follows the address lines
     /// but takes no LSTRB command. [B] ERS 699-0452-A sheet 16 § 3.1: "For
     /// any communication with the drive, the /ENBL line must be low."
     void seekPhaseW(uint8_t phases, uint64_t emuCycles = 0, bool enabled = true);
 
-    /// Inject the mechanical-sound source (head step, motor spin-up /
-    /// down, disk insert / eject click). Optional — when nullptr the
-    /// drive is silent. Same plumbing as `DiskIICard::setFloppySound`
-    /// but per-drive so internal vs external can route to different
-    /// pitch / volume profiles if needed later.
+    /// Inject the mechanical-sound sink (head step, motor spin-up / down,
+    /// insert / eject click). nullptr = silent. Per drive, unlike
+    /// `DiskIICard::setFloppySound`.
     void setFloppySound(FloppySoundSink* fs) { sound_ = fs; }
 
     /// Where the firmware-issued eject (register 7) sends its write-back.
     ///
-    /// That register is strobed from the IWM path, i.e. on the CPU worker
-    /// with `stateMutex` held — and CLAUDE.md's rule is that the lock is
-    /// never held across file I/O: an 800 KB rewrite plus two fsyncs there
-    /// freezes the machine and the window together, cancel button included.
+    /// That register is strobed on the CPU worker with `stateMutex` held,
+    /// which must never be held across file I/O (docs/conventions.md): an
+    /// 800 KB rewrite plus two fsyncs there freezes machine and window.
     /// With a sink wired the drive captures the payload (a memcpy) and the
     /// host writes it with the lock released. Without one it saves inline,
     /// which is what a single-threaded host (CLI, tests) wants.
@@ -206,17 +192,15 @@ private:
 
 public:
 
-    /// Convenience accessors for inspectors / save state.
     bool isMotorOn()        const { return motorOn_; }
     /// A firmware eject is queued on the write-back sink and not yet on disk.
     bool isEjectPending()   const { return ejectPending_; }
 
     /// A HOST eject is saving this medium with the machine lock released
     /// (EmulationController::eject35, phase 2). Its capture took the writes
-    /// out and left the medium clean, so a guest EjectOn in that window used
-    /// to find nothing to save and drop the disk on the spot — and when the
-    /// host commit then failed, phase 3 found no medium to hand the writes
-    /// back to. While reserved, EjectOn is HELD (remembered, not acted on);
+    /// out and left the medium clean: a guest EjectOn acted on in that window
+    /// would drop the disk, and a failed host commit would have no medium to
+    /// hand the writes back to. While reserved, EjectOn is HELD (remembered);
     /// the host eject decides at phase 3: it ejects on success (the guest's
     /// request with it), or leaves the disk loaded and dirty on failure,
     /// the guest's eject refused as a sinkless EjectOn refuses one whose
@@ -238,24 +222,17 @@ public:
     /// address checksum, data checksum and the DE AA epilogue all valid.
     /// `sectorsCommitted` counts the subset that actually changed a block.
     ///
-    /// They are deliberately two numbers, because they answer two different
-    /// questions and only the first one is about the emulator. A guest that
-    /// rewrites a sector with the bytes already on the disk has written
-    /// correctly and changed nothing — which is exactly what ProDOS 8 does
-    /// while booting the //c+. `iicplus_boot35` asserted the image had gone
-    /// dirty and read "the write path never ran" out of a clean image; the
-    /// write path had in fact fed six complete 717-byte sectors. Measured
-    /// 2026-09-12: 9 sectors accepted on track 53, 12 on tracks 0 and 2,
-    /// every one identical to the medium.
+    /// Two numbers on purpose: only the first says the write path ran. A guest
+    /// that rewrites a sector with the bytes already there changes nothing,
+    /// and ProDOS 8 does exactly that while booting the //c+ (measured
+    /// 2026-09-12: 9 sectors accepted on track 53, 12 on tracks 0 and 2, all
+    /// identical to the medium), so a clean image proves nothing
+    /// (`iicplus_boot35`).
     uint32_t sectorsDecoded()   const { return sectorsDecoded_; }
     uint32_t sectorsCommitted() const { return sectorsCommitted_; }
-    /// Asked of the MEDIUM, never of a cache. There used to be a
-    /// `writeProtect_` member refreshed only by `reset()` / `setImage()` /
-    /// `notifyMediaChange()`, so every later change — the user toggling
-    /// write-back on the mounted image — left it stale, and the UI snapshot
-    /// (StorageCoordinator.cpp) overwrote the image's correct value with it.
-    /// `writeFlux` and sense register 0x9 always asked the image directly, so
-    /// the cache only ever disagreed with the drive's own behaviour.
+    /// Asked of the MEDIUM, never of a cache: it can change while mounted
+    /// (write-back toggled), and `writeFlux` and sense register 0x9 ask the
+    /// image directly too.
     bool isWriteProtected() const {
         return !image_ || image_->isWriteProtected();
     }
@@ -291,11 +268,10 @@ public:
 
     /// The machine's crystal-derived CPU clock (`VideoTiming::cpuClockHz`).
     /// The RPM is real time, so a PAL machine (1 015 625 Hz) turns the
-    /// platter in fewer CPU cycles than an NTSC one; the drive used the
-    /// compile-time NTSC constant everywhere, 0.7 % off on both PAL profiles
-    /// (TODO G5-3). The IWM needs no such retune: it counts ticks of the same
-    /// crystal (seven per CPU cycle on either standard). Not the ACCELERATED
-    /// clock — see SlotPeripheral::setStandardClock.
+    /// platter in fewer CPU cycles than an NTSC one (0.7 %; TODO G5-3). The
+    /// IWM needs no such retune: it counts ticks of the same crystal (seven
+    /// per CPU cycle on either standard). Not the ACCELERATED clock — see
+    /// SlotPeripheral::setStandardClock.
     void   setStandardClock(double hz);
     double standardClockHz() const { return standardClockHz_; }
 
@@ -314,8 +290,7 @@ public:
     /// land 2 or 3 cycles apart (they are 2.02 apart) and the IWM's walker
     /// cannot hold alignment through a 700-byte data field — measured at ~4
     /// address fields per revolution and zero sectors. Pinned by
-    /// `sony35_iwm_read_path` (its IWM half has run by default since
-    /// 2026-09-01; `POM2_GCR_CONTROL_ONLY=1` skips it).
+    /// `sony35_iwm_read_path` (`POM2_GCR_CONTROL_ONLY=1` skips its IWM half).
     int64_t nextTransition(int64_t fromTick, int64_t revStartTick) const;
 
     /// The revolution anchor: the CPU cycle (the controller's clock,
@@ -326,12 +301,11 @@ public:
     /// from off, at the strobe's cycle, unless the disk is still coasting
     /// from a disable); dropped by MotorOff, a reset and a medium change; kept
     /// across a disable (monW: the platter coasts, [F]) and a head step,
-    /// re-based when the step
-    /// changes the speed zone so the ANGLE stays continuous. A drive with no
-    /// anchor (never spun up through MotorOn since its medium arrived, or a
-    /// restored mechanism from a build that did not save one) adopts
-    /// `seedCycle` the first time it is asked — the IWM passes the cycle it
-    /// attached the drive at, which is what every read used before.
+    /// re-based when the step changes the speed zone so the ANGLE stays
+    /// continuous. A drive with no anchor (never spun up through MotorOn since
+    /// its medium arrived, or a restored mechanism from a build that did not
+    /// save one) adopts `seedCycle` the first time it is asked — the IWM
+    /// passes the cycle it attached the drive at.
     /// [D] MAME floppy.cpp:809-839 @ mame0289 (`mon_w`, off -> on:
     /// `m_revolution_start_time = machine().time()`; on -> off: never) and
     /// :651 (load with the motor on).
@@ -355,15 +329,15 @@ public:
     //
     // The MECHANISM state only: head track, side, motor, SEL/phase
     // latches, the step direction, the disk-change latch, the WP sense,
-    // the sound-cadence stamp and the revolution anchor (an optional tail of the v1 record). Everything else on the drive either derives
-    // (the bit-cell cache — `loadSnapshotState` invalidates it) or is a
-    // host wiring pointer (`image_`, `sound_`, `writeBackSink_`).
+    // the sound-cadence stamp and the revolution anchor (an optional tail of
+    // the v1 record). Everything else either derives (the bit-cell cache —
+    // `loadSnapshotState` invalidates it) or is a host wiring pointer
+    // (`image_`, `sound_`, `writeBackSink_`).
     //
-    // Why it has to travel: `IWMDevice` already restores its own state
-    // machine, so a rewind put the controller back where it was while the
-    // drive kept the head, side and motor of the ABANDONED future — the
-    // walker then read cells from the wrong track and the //c+ / Liron 3.5"
-    // reported I/O ERROR until the next recalibrate.
+    // Why it has to travel: `IWMDevice` restores its own state machine, and a
+    // drive left with the head, side and motor of the ABANDONED future feeds
+    // it cells of the wrong track — I/O ERROR on the //c+ / Liron 3.5" until
+    // the next recalibrate.
     //
     // The MEDIA is deliberately NOT captured here (an 800 K image per
     // rewind frame). The controller clears the rewind ring on a 3.5" write
@@ -427,9 +401,8 @@ private:
     std::function<void()> ejectHandler_;
     /// A firmware eject whose payload is queued but not yet on disk. The
     /// medium stays in the bay until the sink reports: `submit()` returning
-    /// means "queued", not "saved", and the pre-sink code ejected on the spot
-    /// — a failed commit then logged a line about a disk that no longer
-    /// existed, with the session's writes gone. Further EjectOn strobes are
+    /// means "queued", not "saved", and ejecting on the spot would lose the
+    /// session's writes if the commit failed. Further EjectOn strobes are
     /// ignored while it is set (the payload is already captured).
     bool         ejectPending_  = false;
     /// See reserveHostEject.
@@ -485,9 +458,8 @@ private:
     // [D] MAME's `floppy_image_device::write_start` (floppy.cpp:1261-1279 @ 7870bf4b4a) latches
     // `m_write_cyl` / `m_write_ss` when the controller enters write mode, and
     // `write_do_flush` commits to THAT pair (floppy.cpp:1345 @ 7870bf4b4a). POM2's phase
-    // strobes reach `seekPhaseW` without flushing the IWM, so a step or a side
-    // flip between the last written flux and the flush applied the bit stream
-    // to whatever track the head had reached by then.
+    // strobes reach `seekPhaseW` without flushing the IWM, so without the latch
+    // a step or side flip before the flush would send the bits to another track.
     bool writeVoid_ = false;    // this arc started on no disk or a stopped one, or the disk left during it
     bool writeActive_ = false;
     // `decodeAndCommit` is const (it is reachable from the const read path),
@@ -535,11 +507,10 @@ public:
     //
     // `bitPeriodTicks` is the controller's OWN bit period (IWM
     // `2 × half_window_size()`, [D] MAME iwm.cpp:335-347 @ mame0289: 14 / 16 / 28 / 32 ticks).
-    // It is not the medium's cell period (14.62 ticks on the outer zone) and
-    // must not be confused with it: quantising each flux stamp onto the
-    // encoder's cell grid collided two consecutive bits into one cell every
-    // ~23 bits and deleted 4 % of everything ever written. Bits are laid
-    // into CONSECUTIVE cells instead, which is what a real head does.
+    // It is not the medium's cell period (14.62 ticks on the outer zone):
+    // quantising each flux stamp onto the encoder's cell grid collides two
+    // consecutive bits into one cell every ~23 bits and loses 4 % of what is
+    // written. Bits are laid into CONSECUTIVE cells, as a real head does.
     /// Latch the write destination. Called from `IWMDevice::writeClockStart`,
     /// mirroring MAME `iwm_device::write_clock_start` → `m_floppy->
     /// write_start()` (iwm.cpp:336-344 @ c690a9ed43).

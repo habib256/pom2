@@ -103,10 +103,9 @@ int main()
     // The whole run lives in a sandboxed HOME (and XDG_CONFIG_HOME, which
     // userConfigDir() prefers on Linux): this test drives coordinator
     // commands that persist, and a Settings that is not read-only saves to
-    // the REAL per-user state.cfg — which is exactly what happened until
-    // 2026-09-08. A sentinel config is written first and compared at the
-    // end, so any future non-read-only Settings here fails the test instead
-    // of wiping a developer's profile.
+    // the REAL per-user state.cfg. A sentinel config is written first and
+    // compared at the end, so a non-read-only Settings here fails the test
+    // instead of wiping a developer's profile.
     const std::filesystem::path sandboxHome =
         pom2test::tempDir() / "pom2_storage_coordinator_home";
     {
@@ -297,8 +296,8 @@ int main()
 
         // A process protected by DEFAULT (ctest runs this one so) has every
         // live write-back flag off without the user opting out of anything.
-        // Persisting those `false`s wrote the legacy opt-out keys, which the
-        // next normal launch migrated into a chmod of every mounted image.
+        // Persisted, those `false`s are the legacy opt-out keys, which the
+        // next normal launch migrates into a chmod of every mounted image.
         {
             assert(!pom2::mediaWritableByDefault());
             auto protectedSnap = mediaSnapshot;
@@ -314,9 +313,8 @@ int main()
         }
 
         // `--prodos-folder` borrows an HDV drive for a host folder. The
-        // rebuild / quit writer cleared hdv_path for it, so the configured
-        // image was gone at the next launch; it must leave both keys alone,
-        // as the per-mount writer always did.
+        // rebuild / quit writer must leave both keys alone, as the per-mount
+        // writer does, or the configured image is gone at the next launch.
         {
             auto folderSnap = mediaSnapshot;
             folderSnap.primaryHdv->path = "[host folder] /tmp/pom2_host";
@@ -332,9 +330,8 @@ int main()
         // Shutdown persistence adds legacy primary aliases to the same
         // per-slot/two-drive values, under the SAME HDV rule as the rebuild:
         // an auto-provisioned card is skipped, so the configured image and
-        // opt-in survive the quit. This case used to pin the opposite (the
-        // path was cleared), which wiped the configured disk after any
-        // one-shot `POM2 image.hdv` boot (TODO G5-8).
+        // opt-in survive the quit after a one-shot `POM2 image.hdv` boot
+        // (TODO G5-8).
         pom2::Settings sessionSettings;
         sessionSettings.setString("hdv_path", "configured.hdv");
         sessionSettings.setString("hdv_path_drive2", "configured2.hdv");
@@ -423,8 +420,7 @@ int main()
             assert(rebuiltHdv->getImagePath() == hdvPath);
             assert(rebuiltCffa->getImagePath() == cffaPath);
 
-            // Eager drive-2 persistence must clear only drive 2; the old
-            // implementation accidentally cleared drive 1's key here.
+            // Eager drive-2 persistence must clear only drive 2's key.
             assert(rebuiltDisk4->ejectDisk(1));
             assert(mediaStorage.persistDiskIIDrive(
                 settings, bus, 4, 1));
@@ -466,7 +462,7 @@ int main()
             assert(newDisk2->getDiskPath(1) == slot2Disk2Path);
             assert(newDisk2->isWriteBackEnabled());
 
-            // One image, one drive — at restore too (bug hunt 2026-09-16).
+            // One image, one drive — at restore too.
             // Settings naming slot 4's drive-1 image for slot 2's drive 2
             // (a hand edit, or a build without the rule) must not mount a
             // second copy: slot order decides, slot 2 comes first, so slot 2
@@ -528,15 +524,11 @@ int main()
             mediaController, commandSettings, 4, true);
         assert(command.ok);
         assert(commandSettings.getBool("disk_writeback_slot4"));
-        // Ejecting drive 2 clears drive 2's key AND LEAVES DRIVE 1's ALONE.
-        // The second half is the regression that matters: every hand-rolled
-        // eject in the frontend built `disk_path_slot<N>` for both drives, so
-        // ejecting drive 2 cleared the path of the disk still sitting in
-        // drive 1 while leaving `_drive2` set — after a crash or a kill (a
-        // clean quit rewrites both keys from live state and hides it), drive 1
-        // came back empty and the disk the user had just ejected came back
-        // mounted. Those call sites now delegate here; this asserts the
-        // contract they depend on.
+        // Ejecting drive 2 clears drive 2's key AND LEAVES DRIVE 1's ALONE:
+        // the contract every frontend eject depends on. With
+        // `disk_path_slot<N>` used for both drives, a crash or a kill brings
+        // drive 1 back empty and the ejected disk back mounted; a clean quit
+        // rewrites both keys from live state and hides it.
         command = mediaStorage.mountDiskII(
             mediaController, commandSettings, 4, 0, diskPath, true);
         assert(command.ok);
@@ -597,10 +589,10 @@ int main()
             std::filesystem::remove(orderPath, ec);
         }
 
-        // ── Two-phase Disk II eject (bug hunt 2026-09-06 #13) ───────────
+        // ── Two-phase Disk II eject ─────────────────────────────────────
         // `ejectDisk` re-encodes the dirty tracks, rewrites the image and
-        // fsyncs twice; doing that under `stateMutex` froze the CPU worker
-        // and the window together. The split mirrors `prepareDisk` +
+        // fsyncs twice; under `stateMutex` that freezes the CPU worker and
+        // the window together. The split mirrors `prepareDisk` +
         // `installDisk` on the mount side: phase 1 lifts the medium out
         // (a move, no syscall), phase 2 writes it with the lock released,
         // phase 3 puts it back when the write failed.
@@ -614,7 +606,7 @@ int main()
                 assert(DiskIICard::prepareDisk(from.empty() ? diskPath : from,
                                                true, *staged, err));
                 // In a sync gap at or after `nibble` (SyncGapWrite.h): a bit
-                // flipped inside a field made the track unsaveable.
+                // flipped inside a field makes the track unsaveable.
                 assert(pom2test::writeInSyncGap(*staged, track, nibble) >= 0);
                 assert(staged->hasUnsavedChanges());
                 return staged;
@@ -641,7 +633,7 @@ int main()
             pending.reset();   // committed: the drive's reservation ends
 
             // Phase 3: a failed commit re-mounts the medium so the writes
-            // are not lost — what the inline path did by never ejecting.
+            // are not lost.
             {
                 auto state = mediaController.lockState();
                 auto* card = dynamic_cast<DiskIICard*>(
@@ -669,10 +661,9 @@ int main()
                 // The image's FOLDER replaced by a regular file is the
                 // deterministic, portable save failure: nothing can be
                 // created under it. (A file merely removed is written again
-                // whole since 2026-12-17; a directory, a FIFO or a changed
-                // file at the image's own name is not replaced but SUCCEEDS
-                // into a `.guest-` sibling since 2026-12-22: MediaAutosave.h,
-                // pinned by media_external_change.)
+                // whole; a directory, a FIFO or a changed file at the image's
+                // own name is not replaced but SUCCEEDS into a `.guest-`
+                // sibling: MediaAutosave.h, pinned by media_external_change.)
                 std::filesystem::remove_all(doomedDir, ec);
                 assert(!ec);
                 { std::ofstream blocker(doomedDir); blocker << "not a folder"; }
@@ -718,7 +709,7 @@ int main()
         assert(command.ok);
         assert(commandSettings.getBool("hdv_writeback"));
 
-        // ── The ProDOS HD card's drive 2 (2026-09-11) ─────────────────
+        // ── The ProDOS HD card's drive 2 ──────────────────────────────
         // Its own `_drive2` keys, written with the mount and cleared with
         // the eject, never touching drive 1's `hdv_path`; and a slot rebuild
         // brings it back through the rebuild snapshot.
@@ -802,9 +793,9 @@ int main()
 
         // ── A type change must not destroy a dirty unit ────────────────
         // `setBayType` drops the unit's unique_ptr, and the destructor
-        // flushes with `(void)backing_.saveDirty()` — result DISCARDED. So a
-        // write-back that could not be written took the guest's only copy
-        // with it, and the command still reported success (bug hunt 4 #3).
+        // flushes with `(void)backing_.saveDirty()` — result DISCARDED. A
+        // write-back that cannot be written must refuse the command, or the
+        // guest's only copy goes with the unit.
         // Forced here by making the image's PARENT DIRECTORY read-only: the
         // write-back rewrites a sibling temp file and renames it over the
         // target, which needs a writable directory.
@@ -907,7 +898,7 @@ int main()
         // machine lock.
         // A card with bays but no keyspace of its own — the Liron — goes
         // through the generic media_slotN_bayK_* keys, so what the user
-        // mounted is back on the next launch (bug hunt 3 left this open).
+        // mounted is back on the next launch.
         {
             // In its OWN directory: one of the cases below makes the parent
             // read-only to force a save failure, which must not touch the
@@ -957,10 +948,8 @@ int main()
                     auto state = mediaController.lockState();
                     auto& bus = state.memory().slotBus();
                     // `hdv_path` in commandSettings names a file that does
-                    // not exist ("configured-command.hdv"); since bug hunt
-                    // #15 every card kind says so instead of skipping the
-                    // mount silently, so the only warnings allowed here are
-                    // those.
+                    // not exist ("configured-command.hdv"); every card kind
+                    // says so, and the only warnings allowed here are those.
                     const auto restored = mediaStorage.restoreMediaFromSettings(
                         bus, commandSettings);
                     for (const auto& w : restored.warnings)
@@ -976,7 +965,7 @@ int main()
                 }
                 commandSettings.setString("media_slot1_bay0_path", "");
 
-                // ── The chain length (2026-09-11) ───────────────────────
+                // ── The chain length ────────────────────────────────────
                 // A Liron carries 2, 4, 6 or 8 units. The count persists in
                 // the generic keyspace, is restored BEFORE the bays (it
                 // decides how many there are), and is never shrunk over a
@@ -1053,12 +1042,11 @@ int main()
                     }
                 }
 
-                // ── flushAll reaches a generic media bay (bug hunt #1) ──
-                // `flushAll` walked Disk II / block / SmartPort cards only,
-                // so the Liron — a MountableMediaCard outside all three —
-                // was flushed by nothing: quit and profile switch destroyed
-                // the card with the session's writes still in RAM, and the
-                // remount read the untouched file back.
+                // ── flushAll reaches a generic media bay ────────────────
+                // The Liron is a MountableMediaCard that is neither Disk II,
+                // block nor SmartPort card. Missed by `flushAll`, quit and
+                // profile switch would destroy it with the session's writes
+                // still in RAM.
                 {
                     {   // the persistence case above unplugged it
                         auto state = mediaController.lockState();
@@ -1097,11 +1085,11 @@ int main()
                            "flushAll must reach every mountable media bay");
                 }
 
-                // ── …and it does it OFF the lock (bug hunt #2 R4) ───────
+                // ── …and it does it OFF the lock ────────────────────────
                 // `flushBay` writes 800 KB plus two fsyncs inline, and
                 // `flushAll` is called under `stateMutex` by every quit,
-                // profile switch and Slot Config Apply — the machine and the
-                // window froze behind it. The two-phase form captures under
+                // profile switch and Slot Config Apply: inline, the machine
+                // and the window freeze. The two-phase form captures under
                 // the lock and commits outside: nothing may reach the file
                 // until `commitDeferredFlushes` runs.
                 {
@@ -1152,19 +1140,16 @@ int main()
                            "phase 2 writes what phase 1 captured");
                 }
 
-                // ── a failed save must refuse the eject (bug hunt #2) ────
-                // `LironCard::ejectBay` discarded saveDirty()'s return and
-                // ejected anyway; `Disk35Image::eject()` then dropped the
-                // ONLY copy of everything written since the mount, with a
-                // success return.
+                // ── a failed save must refuse the eject ─────────────────
+                // `LironCard::ejectBay` must heed saveDirty()'s return:
+                // `Disk35Image::eject()` drops the ONLY copy of everything
+                // written since the mount.
                 //
                 // The sabotage is a read-only PARENT directory: the temp
                 // sibling cannot be created there, whatever name the writer
-                // picks. It used to plant a directory at the fixed
-                // `<image>.pom2tmp`, which stopped being the name once temp
-                // siblings became unique per process (AtomicFileReplace.h).
-                // Skipped when the process can write through it anyway (root
-                // in a container), where nothing would fail.
+                // picks (unique per process: AtomicFileReplace.h). Skipped
+                // when the process can write through it anyway (root in a
+                // container), where nothing would fail.
                 if (lironDirWritable) {
                     std::error_code ec;
                     std::filesystem::permissions(
@@ -1230,11 +1215,10 @@ int main()
             mediaController, commandSettings, 3, 0, hdvPath).ok);
         assert(mediaStorage.mountMediaBay(
             mediaController, commandSettings, 7, 0, cffaPath).ok);
-        // Eject-all is three-phase now (bug hunt #2 L5): the write-backs are
-        // captured under the lock, committed without it, and only then does
-        // the medium go. A commit that fails must leave that medium MOUNTED
-        // and report it without aborting the others — the aggregated-failure
-        // contract the inline version had.
+        // Eject-all is three-phase: the write-backs are captured under the
+        // lock, committed without it, and only then does the medium go. A
+        // commit that fails must leave that medium MOUNTED and report it
+        // without aborting the others.
         {
             auto state = mediaController.lockState();
             auto* card = dynamic_cast<ProDOSHardDiskCard*>(
@@ -1342,12 +1326,10 @@ int main()
         disk35 = disk35Storage.captureDisk35(disk35Controller);
         assert(disk35.drives[0].loaded);
         assert(disk35.drives[0].path == disk35Path);
-        // The on-board pair persists on the COMMAND, like every other medium
-        // (bug hunt #2 L10). Only the shutdown path wrote `disk35_path_N`, so
-        // a mid-session mount survived only a clean quit — and there was no
-        // `disk35_writeback_N` key at all, so a drive the user had opted in
-        // came back write-protected on the next launch and dropped the next
-        // session's writes at eject.
+        // The on-board pair persists on the COMMAND, like every other medium:
+        // `disk35_path_N` and `disk35_writeback_N` must not wait for a clean
+        // quit. With no write-back key, a drive the user opted in comes back
+        // write-protected and drops the next session's writes at eject.
         assert(disk35Settings.getString("disk35_path_1") == disk35Path);
         // A protected process must not persist a legacy opt-out that
         // would make the next launch mark the file read-only.
@@ -1375,12 +1357,10 @@ int main()
         assert(disk35Settings.getString("disk35_path_1").empty() &&
                "an ejected on-board 3.5\" must not come back next launch");
 
-        // ...and "Eject all" is an eject like any other. It ran the on-board
-        // pair AFTER `settings.save()` and appended no keys of its own, so
-        // `disk35_path_1` still named the image that had just left the drive
-        // and the next launch mounted it again — Eject All undone by a
-        // restart, for the one pair of drives that is not a slot card.
-        // (Bug hunt 3 R13.)
+        // ...and "Eject all" is an eject like any other: the on-board pair,
+        // the one pair of drives that is not a slot card, must clear its
+        // `disk35_path_N` BEFORE `settings.save()`, or a restart mounts the
+        // image again.
         assert(disk35Storage.mountDisk35(
             disk35Controller, disk35Settings, 0, disk35Path).ok);
         assert(disk35Storage.setDisk35WriteBack(
@@ -1400,13 +1380,9 @@ int main()
         assert(disk35Settings.getBool("disk35_writeback_1"));
 
         // Exercise the complete WOZ -> writable PO transaction on a SYNTHETIC
-        // 800K WOZ2. It used to copy `disks_3.5/The Oregon Trail 800K.woz`;
-        // that disk is commercial and left the repository on 2026-09-05
-        // (TODO.md § G1), and its absence aborted this test rather than
-        // skipping it. A core test must not rest on a disk POM2 is not
-        // allowed to redistribute — and the fixture is strictly better here,
-        // because it pins the transaction against a known payload instead of
-        // whatever one particular image happens to contain.
+        // 800K WOZ2: a core test must not rest on a disk POM2 is not allowed
+        // to redistribute (TODO.md § G1), and the fixture pins the
+        // transaction against a known payload.
         const auto tempWoz =
             pom2::test::writeSyntheticWoz35("pom2_storage_convert.woz");
         const auto tempPo = pom2test::tempDir() /
@@ -1523,10 +1499,10 @@ int main()
     // CLAUDE.md: a rewind may never cross a media change. Restoring a frame
     // captured before the swap puts the OLD disk's in-flight controller state
     // on top of whatever is in the bay now, and the next commit writes it
-    // into the new image. `StorageCoordinator::mountDiskII` has always
-    // cleared the ring; the RAW helper `pom2::mountDiskII` — which the AI
-    // control server, the CLI and eleven GUI buttons call — did not
-    // (bug hunt 4 #7). Same for `pom2::mountBlockCard` (#8's mount arm).
+    // into the new image. `StorageCoordinator::mountDiskII` clears the ring;
+    // pinned here on the RAW helpers, which do not go through it:
+    // `pom2::mountDiskII` (boot routing, kiosk, Floppy Emu) and
+    // `pom2::mountBlockCard`.
     {
         EmulationController rewindController;
         pom2::StorageCoordinator rewindStorage;
@@ -1594,7 +1570,7 @@ int main()
         // ── One image, one drive ───────────────────────────────────────
         // Two mounted copies of one file each keep their own view of the
         // disk and write their own blocks back into it — a file neither copy
-        // ever held (bug hunt 2026-09-16). The raw helpers are the funnel the
+        // ever held. The raw helpers are the funnel the
         // GUI, the CLI and the Library use, so they refuse; putting a disk
         // back into the drive it is already in stays allowed.
         {
@@ -1641,9 +1617,9 @@ int main()
                 std::filesystem::remove(alias, aec);
             }
 #endif
-            // The coordinator's own mount commands obey the same rule
-            // (2026-09-17): the Disk Library's "insert only" and "mount into
-            // the next free unit" go through them, not the raw helpers.
+            // The coordinator's own mount commands obey the same rule: the
+            // Disk Library's "insert only" and "mount into the next free
+            // unit" go through them, not the raw helpers.
             pom2::Settings dupSettings;
             dupSettings.setReadOnly(true);
             auto dup = rewindStorage.mountDiskII(
@@ -1662,7 +1638,7 @@ int main()
             }
             // The notch reaches a mounted copy named by another spelling of
             // the same file (the Library's relative paths vs an absolute
-            // mount) — 2026-09-17.
+            // mount).
             {
                 std::error_code rec;
                 const std::string rel =
@@ -1693,13 +1669,12 @@ int main()
 
     // ── Re-mounting the SAME host folder with unsaved guest writes ──────
     // `mountBlockBytes` takes bytes the caller synthesised from the folder
-    // BEFORE the command flushes the outgoing volume into that folder. It
-    // used to install them as they were: the flush landed the guest's save
-    // on disk, and the machine then mounted the pre-save snapshot over it.
-    // The stale volume's next flush rewrote every file whose bytes differed
-    // from its copy — the guest's first save, reverted by its second, with
-    // both reported as written. Same hazard the file-image path closes in
-    // `Block512Backing::adoptImage`; the synth path must re-synthesise.
+    // BEFORE the command flushes the outgoing volume into that folder, so it
+    // must re-synthesise them. Installed as they are, the pre-save snapshot's
+    // next flush rewrites every file whose bytes differ from its copy: the
+    // guest's second save reverts its first, with both reported as written.
+    // The file-image path closes the same hazard in
+    // `Block512Backing::adoptImage`.
     {
         const auto folder = pom2test::tempDir() /
                             "pom2_storage_samefolder";
@@ -1713,12 +1688,8 @@ int main()
         }
         EmulationController folderController;
         // Read-only, like every other Settings in this file: the host-folder
-        // commands below persist, and Settings::save() writes the REAL
-        // per-user state.cfg. Without this, `ctest -R storage_coordinator`
-        // replaced the developer's whole config with the two keys this block
-        // happens to set (hdv_path + hdv_writeback) — profile, slot map,
-        // volumes and mounted media all gone, silently, on every run (bug
-        // hunt #11).
+        // commands below persist, and Settings::save() would replace the
+        // whole per-user state.cfg with the two keys this block sets.
         pom2::Settings folderSettings;
         folderSettings.setReadOnly(true);
         pom2::StorageCoordinator folderStorage;
@@ -1849,9 +1820,8 @@ int main()
 
     // A dirty host folder re-mounted under ANOTHER SPELLING of its path
     // (a trailing '/', a relative path, /tmp vs /private/tmp) must be
-    // re-synthesised after the flush, like the exact spelling. It was a
-    // string compare: the pre-flush snapshot was mounted, and the guest's
-    // next save reverted its first one (bug hunt 2026-09-29).
+    // re-synthesised after the flush, like the exact spelling: a string
+    // compare of the two paths is not enough.
     {
         namespace fs = std::filesystem;
         const auto folder = pom2test::tempDir() / "pom2_samefolder_remount";

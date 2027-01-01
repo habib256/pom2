@@ -30,9 +30,8 @@
 //   2. Mixed DHGR: per-byte mux, free-running 4-dot cell, "cut" into a BW
 //      byte, "repeat last BW dot" into a colour byte. Random rows, and the
 //      three named cases with the expected dots written out.
-//   3. COL140 stays the same picture whether the row is decoded through the
-//      MAME 28-bit window (the previous code) or the per-cell path (the
-//      new one) — the refactor did not move a nibble.
+//   3. COL140 is the same picture whether the row is decoded through the
+//      MAME 28-bit window or POM2's per-cell path.
 //   4. Variant fallbacks: Féline latch 160 → COL140 (AppleWin
 //      RGB_Is140Mode), Eve latch mixed → COL140 (Manuel Arlequin).
 //   5. The Eve's HR1 / HR2 / HR3, all eight values, against the product
@@ -107,15 +106,11 @@ void awHiResRGBCell(int x, const uint8_t main[40], uint32_t out[14])
         if (i == 7) offset = (byteval3 & 0x80) != 0;
         const int color = dwordval_tmp & 0x3;
         // AppleWin indexes g_pPaletteRGB, its FULL 16-entry palette, so
-        // `6 - color` at color == 0 lands on a real (if meaningless) entry
-        // there. kAwHgr is only the 6-entry slice this oracle needs, so the
-        // same expression runs one past the end — which is what the nightly
-        // UBSan leg reported ("index 6 out of bounds for type 'unsigned
-        // int [6]'"). The value is dead either way: the loop below reads
-        // colors[i] ONLY when the 3-dot window is 010 or 101, i.e. exactly
-        // when color is 1 or 2. Keep AppleWin's arithmetic verbatim — it is
-        // the point of the oracle — and give the entries nothing reads a
-        // defined value instead of a read off the end.
+        // `6 - color` at color == 0 is a real entry there and one past the end of the
+        // 6-entry kAwHgr (UBSan). The value is dead: the loop below reads
+        // colors[i] only when color is 1 or 2 (window 010 or 101). AppleWin's
+        // arithmetic stays verbatim — the point of the oracle — and the
+        // entries nothing reads get a defined value.
         const int idx = offset ? 1 + color : 6 - color;
         colors[i] = (idx < static_cast<int>(std::size(kAwHgr)))
                         ? g_pal[kAwHgr[idx]] : kBlack;
@@ -202,7 +197,7 @@ void awDhgrRow(const uint8_t aux[40], const uint8_t main[40], uint32_t out[560],
     for (int x = 0; x < 40; ++x) awDHiResCellRGB(x, aux, main, out + x * 14, mix, inv);
 }
 
-// ── Oracle 3: MAME dhgr_update rgbmode 3 (COL140) — the previous POM2 code ─
+// ── Oracle 3: MAME dhgr_update rgbmode 3 (COL140) ─────────────────────────
 void mameCol140Row(const uint8_t aux[40], const uint8_t main[40], uint32_t out[560])
 {
     for (int c = 0; c < 40; c += 2) {
@@ -387,7 +382,7 @@ void testMixedBoundaries()
     std::printf("  Mixed DHGR boundaries: aligned / colour->BW cut / BW->colour repeat (1 and 0)\n");
 }
 
-// ── 3. COL140: per-cell path == the MAME 28-bit window it replaced ────────
+// ── 3. COL140: per-cell path == the MAME 28-bit window ────────────────────
 void testCol140Unchanged()
 {
     Rig rig(Variant::Feline);

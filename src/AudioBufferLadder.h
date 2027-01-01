@@ -5,17 +5,12 @@
 // AudioBufferLadder — the device-buffer ladder's STATE: when to climb a rung,
 // what was learned, what a restart starts from.
 //
+// The ladder cures the crackle of a slow host (a Raspberry Pi, a phone).
 // `AudioBufferPolicy.h` holds the rungs and the escalation rule as pure
-// functions; the state that drives them — the late-callback window, the
-// highest rung reached, the pin, the browser's one-climb-per-load — lived as
-// five fields inside `AudioCoordinator`, read through the real `AudioDevice`
-// and the wall clock. No test could reach it: the 2026-11-01 mutation audit
-// found the climb, `learnedFrames_` and `audio_buffer_learned` touched by
-// none, so the crackle on a Raspberry Pi or a phone the ladder exists to cure
-// could come back with the suite green. This is that state with no device and
-// no clock in it — same shape and same reason as `AudioDeviceWatch.h`,
-// `MouseGrab.h` and `KeyChord.h`. `AudioCoordinator` feeds it the device's
-// counters and applies the rung it answers.
+// functions; this is the state that drives them — the late-callback window,
+// the highest rung reached, the pin, the browser's one-climb-per-load — with
+// no device and no clock in it, so a test can reach it. `AudioCoordinator`
+// feeds it the device's counters and applies the rung it answers.
 //
 // [F] The window and the threshold (`AudioBufferPolicy::kWindowSec`,
 //     `kLateToEscalate`) are judgement, not measurement — see that file.
@@ -87,9 +82,7 @@ public:
     /// The device was opened again (a new rung, a re-route, an unpin): its
     /// late callbacks are not the old one's. The next poll opens a new window
     /// and takes the counter THEN as its baseline, so the callbacks between
-    /// the re-open and that poll (one UI frame) are not counted. There used
-    /// to be a variant that took the counter at the re-open; the poll
-    /// overwrote it, so it did exactly this (bug hunt 2026-11-17).
+    /// the re-open and that poll (one UI frame) are not counted.
     void restartWindow() { windowOpen_ = false; }
 
     /// Once per UI frame. `lateNow` is the device's running count of late
@@ -127,9 +120,8 @@ public:
 
     /// The device took `frames` (it re-opened there, or the browser stored
     /// it for the next load): from now on the start rung of a launch. Not
-    /// done by `poll`, which only proposes — a rung that failed to open used
-    /// to be remembered all the same and tried again at every launch (bug
-    /// hunt 2026-11-17).
+    /// done by `poll`, which only proposes: a rung that failed to open must
+    /// not be remembered, or every launch would try it again.
     void reached(std::uint32_t frames) { learned_ = std::max(learned_, frames); }
 
     std::uint32_t pinned()  const { return pinned_; }

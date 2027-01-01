@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # midi2ym.py — turn a piano piece in a Standard MIDI File into a YM tune for
-# POM2's AY Keyboard (Tools ▸ Sound ▸ AY Keyboard, DEV.md § AY Keyboard).
+# POM2's AY Keyboard (Tools ▸ Sound ▸ AY Keyboard, docs/dev/audio-aykeys.md § AY Keyboard window).
 #
 # Usage:
 #   tools/midi2ym.py piece.mid                      → piece.ym beside it

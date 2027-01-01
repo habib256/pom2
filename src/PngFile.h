@@ -8,10 +8,10 @@
 
 // PngFile — a PNG on the disk, whole or not at all.
 //
-// stbi_write_png() checks neither its fwrite nor its fclose and answers 1: on
-// a full disk a truncated picture was synced, renamed over the previous good
-// one and reported as saved (bug hunt 2026-12-12). So the picture is encoded
-// in memory and written through AtomicFileReplace.h, which checks both.
+// Never stbi_write_png(): it checks neither its fwrite nor its fclose and
+// answers 1, so on a full disk a truncated picture would replace the previous
+// good one and be reported as saved. The picture is encoded in memory and
+// written through AtomicFileReplace.h, which checks both.
 //
 // Include "stb_image_write.h" BEFORE this header, as the file that uses it
 // wants it (its own copy, or the program's). Internal linkage for that reason.

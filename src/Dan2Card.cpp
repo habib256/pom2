@@ -64,7 +64,7 @@ void Dan2Card::buildOwnFirmware()
      .branch(0xB0, "next")                           // BCS: nothing to boot
      .emit({ 0xA2, s }).emit({ 0x4C, 0x01, 0x08 })   // LDX #$n0 / JMP $0801
      .label("next")
-     .jmp("bootFail");                               // was JMP $FABA unchecked
+     .jmp("bootFail");                               // never JMP $FABA unchecked
     a.region("drv", 0x30, 0xFC)
      .emit({ 0xA9, 0xFA, 0x8D, ctl, 0xC0 })          // 8255: mode 2 on port A
      .emit({ 0xA9, kMagic }).jsr("send")
@@ -108,11 +108,11 @@ void Dan2Card::buildOwnFirmware()
      // be SLOOP's LDY #imm ($A0) — it is JSR $F954 on a 1977 ][ and LDA $AC
      // on a //c (roms/apple2o.rom, apple2c-32Kv0.rom, read 2026-12-20). Then
      // on to the next slot down; anything else (PR#n, Cn00G, POM2's Boot)
-     // prints ERR and cold-starts BASIC. Until then the page jumped to $FABA
-     // unchecked. The real card rarely gets here: its ATmega answers a failed
-     // SAFEREAD with its boot-menu program ([C] ThorstenBr/Apple2Card @
-     // 28e95956, Apple2Arduino.ino), which POM2 does not carry — and the real
-     // EPROM, too, jumps to $FABA unchecked on ESC at its prompt.
+     // prints ERR and cold-starts BASIC. The real card rarely gets here: its
+     // ATmega answers a failed SAFEREAD with its boot-menu program ([C]
+     // ThorstenBr/Apple2Card @ 28e95956, Apple2Arduino.ino), which POM2 does
+     // not carry — and the real EPROM jumps to $FABA unchecked on ESC at its
+     // prompt.
      .label("bootFail")
      .emit({ 0xA6, 0x01, 0xEC, 0xF8, 0x07 }).branch(0xD0, "bootMsg")   // LDX $01 / CPX $07F8
      .emit({ 0xAD, 0xBA, 0xFA, 0x49, 0xA0, 0x05, 0x00 })               // LDA $FABA / EOR #$A0 / ORA $00
@@ -273,11 +273,10 @@ void Dan2Card::execute()
         if (!b.isLoaded() && cmd == 10 && block == 0 && epromLoaded_) {
             // The boot read of an empty bay, under the REAL EPROM. The card
             // answers it with its boot-menu program ([C] Apple2Arduino.ino @
-            // 28e95956, do_read + read_bootblock), which POM2 does not carry;
-            // answered $28, the EPROM returned (SEC / RTS) into whatever RAM
-            // held at $0801 — its BRK goes to $0008. So the answer is OK and
-            // a block of POM2's own: the guard of POM2's own page
-            // (buildOwnFirmware, bootFail), at $0801.
+            // 28e95956, do_read + read_bootblock), which POM2 does not carry.
+            // Never $28: the EPROM then returns (SEC / RTS) into whatever RAM
+            // holds at $0801 — its BRK goes to $0008. So the answer is OK and
+            // a block of POM2's own: buildOwnFirmware's bootFail, at $0801.
             static constexpr uint8_t kNoVolume[] = {
                 0x01,                                     // $0800
                 0xA6, 0x01, 0xEC, 0xF8, 0x07, 0xD0, 0x0C, // LDX $01 / CPX $07F8 / BNE msg
@@ -369,8 +368,8 @@ bool Dan2Card::restoreRuntime(const uint8_t* d, std::size_t len)
     const uint8_t pc = d[p++], flags = d[p++], n = d[p++];
     const bool inCmd = (flags & 1) != 0;
     // A command still collecting has under 6 bytes (the 6th executes it),
-    // and a write in flight under 512 (the 512th commits it): a record
-    // saying otherwise wedged the parser, every later byte growing a vector.
+    // and a write in flight under 512 (the 512th commits it): a record saying
+    // otherwise would wedge the parser, every later byte growing a vector.
     if (n > 6 || (inCmd && n >= 6)) return false;
     const uint8_t* c = d + p; p += 6;
     const int wu = int(d[p++]) - 1;

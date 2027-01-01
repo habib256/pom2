@@ -694,7 +694,7 @@ void testCoordinatorRecording()
     pom2::MidiOutputCoordinator c;          // no port: nothing is played
     c.startRecording();
     // The CPU-cycle stamps are those of a 4x accelerator that slowed down in
-    // between; the file is timed by the bus ticks alone (2026-12-01).
+    // between; the file is timed by the bus ticks alone.
     std::vector<pom2::MidiOutByte> frame = {{20000, 0x90, 5000}, {20000, 0x3C, 5000}, {21308, 0x64, 5327}};
     c.feed(frame, true, 1022727.0);
     assert(frame.empty() && c.recording() && c.recordedEvents() == 1);
@@ -744,10 +744,9 @@ void testCoordinatorTimeJump()
 }
 
 // Slot Config's Apply or a profile switch rebuilds the card between two
-// frames, and the new card counts its ticks from zero. The recording used to
-// put every later message on the old card's last tick (a delta of 0) until
-// the new count overtook the old one; it now carries on from the instant last
-// seen, at the new card's clock.
+// frames, and the new card counts its ticks from zero. The recording carries on
+// from the instant last seen, at the new card's clock — not with deltas of 0
+// until the new count overtakes the old one.
 void testCoordinatorRebuiltCard()
 {
     pom2::MidiOutputCoordinator c;
@@ -785,10 +784,9 @@ void testCoordinatorRebuiltCard()
     std::printf("  ok: a rebuilt card carries the .mid on from the instant last seen\n");
 }
 
-// Quitting with a take running dropped it: the writer keeps the track in
-// memory until Stop, and nothing called Stop at quit. MainWindow's teardown
-// now saves it through saveRecordingInto, which picks a name of its own and
-// never replaces a file.
+// The writer keeps the track in memory until Stop, so MainWindow's teardown
+// saves a running take through saveRecordingInto, which picks a name of its
+// own and never replaces a file.
 void testCoordinatorSavesATakeAtQuit()
 {
     const auto dir = pom2test::tempDir() /
@@ -900,11 +898,9 @@ void testRecordingTimingBoundaries()
     assert(first == 0 && clockChange == 1920 && replug == 2880);
 }
 
-// A write that failed (a read-only folder, a full disk) lost the whole take:
-// the coordinator had already let go of it, and the button went back to
-// "Record .mid" with nothing to retry. It now keeps recording, every event
-// kept, so Stop and save can be tried again in another place; the quit path
-// likewise tries a second folder.
+// After a write that fails (a read-only folder, a full disk) the coordinator
+// keeps recording, every event kept, so Stop and save can be tried again in
+// another place; the quit path likewise tries a second folder.
 void testCoordinatorKeepsATakeWhenTheWriteFails()
 {
     const auto dir = freshTempDir("pom2_passport_midi_fail_");
@@ -950,10 +946,9 @@ void testCoordinatorKeepsATakeWhenTheWriteFails()
     std::printf("  ok: a .mid write that fails keeps the take, still recording\n");
 }
 
-// The quit-time name was picked by looking (exists()) and then written with
-// replace: a second POM2 quitting in the same second could replace the first
-// one's take, and with every suffix up to -999 taken the loop wrote over
-// -999. Each name is now claimed by the write itself.
+// Each quit-time name is claimed by the write itself, not by looking
+// (exists()) first: a second POM2 may quit in the same second. With every
+// suffix taken nothing is written over.
 void testQuitTakeNeverReplacesAFile()
 {
     // The writer alone: an existing name is refused and left as it was.
@@ -1030,15 +1025,14 @@ std::size_t stepCard(pom2::PassportMidiCard& c, uint8_t& next, std::vector<pom2:
     return scratch.size();
 }
 
-// 2026-11-30. The record held the time left on the character in 1/16 bus
-// tick, truncated: a character whose end fell less than 1/16 tick past a
-// whole tick ended one tick EARLY after a load — at 500 kHz, the ACIA clock
-// until 2026-12-25 (testFractionalRecord). At phase 0 / 2 every frame is a
-// whole number of ticks and both forms are exact. Every cycle of the target characters is
-// captured, restored into a fresh card and run on against the original:
-// TDRE, the IRQ bit and each byte handed to the host must fall on the same
-// cycle. The record without the exact times (an older build's) must still
-// load and write itself back unchanged.
+// Every cycle of the target characters is captured, restored into a fresh card
+// and run on against the original: TDRE, the IRQ bit and each byte handed to
+// the host must fall on the same cycle. An older build's record, without the
+// exact times, holds the time left in 1/16 bus tick, truncated: a character
+// ending less than 1/16 tick past a whole tick then ends one tick EARLY after
+// a load (testFractionalRecord). At phase 0 / 2 every frame is a whole number
+// of ticks and both forms are exact. That older record must still load and
+// write itself back unchanged.
 void testMidCharacterRecord()
 {
     struct Line { const char* name; double bus, accel; uint8_t control; int targets[2]; };
@@ -1173,15 +1167,13 @@ void testFractionalRecord()
     std::printf("  ok: 6850 record exact on a fractional frame\n");
 }
 
-// 2026-12-01. Every byte was timed by its CPU-cycle stamp at ONE clock (the
-// .mid at the machine clock of the recording's start, the live port at the
-// one of the frame's drain). Under an accelerator that changes speed inside
-// the stream — a Zip Chip slows slot 2 at each $C0A8/$C0A9 access, a
-// TransWarp's windows, a FASTChip — a CPU cycle is worth 1/4 of a bus tick
-// on one side and a whole one on the other, and no clock converts the
-// stream. Back-to-back characters through four such changes: one frame
-// (320 bus ticks) apart on the bus-tick stamps every time, while
-// the CPU-cycle gaps are four times longer at 4x.
+// Bytes are timed by bus-tick stamps, never by CPU cycles: under an
+// accelerator that changes speed inside the stream — a Zip Chip slows slot 2
+// at each $C0A8/$C0A9 access, a TransWarp's windows, a FASTChip — a CPU cycle
+// is worth 1/4 of a bus tick on one side and a whole one on the other, and no
+// single clock converts the stream. Back-to-back characters through four such
+// changes: one frame (320 bus ticks) apart on the bus-tick stamps every time,
+// while the CPU-cycle gaps are four times longer at 4x.
 void testBusTickStampsAcrossSpeedChanges()
 {
     const double bus = 1022727.0;
@@ -1213,12 +1205,12 @@ void testBusTickStampsAcrossSpeedChanges()
     std::printf("  ok: bytes stamped on the bus clock, one frame apart across 4x <-> 1x changes\n");
 }
 
-// 2026-12-01. The fan-out hands a card the paced clock, then the machine's
+// The fan-out hands a card the paced clock, then the machine's
 // (EmulationController::applyClockLocked), and this card feeds both to its
 // bus divider. With a 2x accelerator (a FASTChip at 2.00 MHz) under 50 %
-// slow motion, the paced clock IS the bus clock: the transient ratio 1
-// wiped the divider's carried half tick at every chunk, and the 6840 lost a
-// tick every other chunk — at that pacing and not at x1.
+// slow motion, the paced clock IS the bus clock: that transient ratio 1 must
+// not wipe the divider's carried half tick, or the 6840 loses a tick every
+// other chunk at that pacing and not at x1.
 void testPacedFanOutKeepsTheCarry()
 {
     const double bus = 1022727.0;

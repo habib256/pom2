@@ -16,13 +16,11 @@
 
 // SmartPort slot-ROM driver I/O-error regression test.
 //
-// The block driver streamed 512 bytes per ProDOS READ/WRITE_BLOCK and then
-// returned CLC ("success") unconditionally. So an out-of-range / failed
-// block transfer was reported to ProDOS as success — a READ returned a
-// garbage (0xFF) buffer with carry clear, and a WRITE silently dropped the
-// data, both with no error. The driver now latches an I/O-error status
-// ($C0n4 bit 0) when readBlock/writeBlock fails and the ROM read/write
-// routines test it, returning carry-set (ProDOS $27) on failure.
+// The block driver streams 512 bytes per ProDOS READ/WRITE_BLOCK whatever
+// happens, so a failed transfer must not end in CLC ("success"): a READ would
+// hand back a garbage (0xFF) buffer and a WRITE silently drop the data. The
+// card latches an I/O-error status ($C0n4 bit 0) when readBlock/writeBlock
+// fails, and the ROM routines test it and return carry-set (ProDOS $27).
 //
 // This drives the REAL firmware through a 6502: it JSRs $Cn50 with an
 // in-range block (expects carry clear) and an out-of-range block (expects
@@ -150,7 +148,7 @@ int main()
 
     // (E) FORMAT ($03) through the ProDOS driver (TN ProDOS #16): the page
     // advertises it in $CnFE bit 3 (the real Liron's $BF does too), so it
-    // must be answered, not refused with $27 as it was until 2026-10-20.
+    // must be answered, not refused with $27.
     assert((mem.memRead(static_cast<uint16_t>((romHi << 8) | 0xFE)) & 0x08) &&
            "$CnFE must advertise FORMAT");
     {
@@ -169,7 +167,7 @@ int main()
         };
         CallResult r = callUnit(0xD0, 0x03);
         // A drive with no disk is offline, $2F ([C] Liron ROM $CD93-$CDBE
-        // keeps the drive's $2F); $28 is for no device (bug hunt 2026-12-09).
+        // keeps the drive's $2F); $28 is for no device.
         assert(r.carry == 1 && r.a == 0x2F && "FORMAT on an empty drive: offline");
         uraw->setWriteBackEnabled(false);         // the notch: write-protected
         r = callUnit(0x50, 0x03);

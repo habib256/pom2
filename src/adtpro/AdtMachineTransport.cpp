@@ -21,18 +21,15 @@ namespace {
 // counted in the machine's cycles, and takes the answers back at the line's
 // rate (SerialMachinePeer, SuperSerialCard::serviceMachinePeer).
 //
-// Until 2026-12-08 this was a VSDrive server only; it is now the whole
-// ADTPro server (AdtEngine.h): VSDrive, the client's disk transfers and
-// Speediboot, on the same line. What it does on the CPU thread is memory
-// only: a VSDrive read or write answers from the volumes' memory copies at
-// once (the same exchange, to the cycle, at any pacing), and a write is
-// committed to its file by the engine's worker, in order, off the machine's
-// lock — a failed commit retried every second, a file another program
-// changed diverted to a `.guest-<timestamp>` copy (VsDriveProtocol::
-// commitBlock). The disk transfers read and write files on that worker too:
-// their answers arrive once the file work is done, a moment of host time
-// the guest sees as the server's latency — as with any real server, whose
-// disk is outside the machine.
+// The whole ADTPro server (AdtEngine.h) on one line: VSDrive, the client's
+// disk transfers, Speediboot. On the CPU thread it touches memory only:
+// a VSDrive read or write answers from the volumes' memory copies at once (the
+// same exchange, to the cycle, at any pacing); the engine's worker commits
+// the write, in order, off the machine's lock — retried every second on
+// failure, diverted to a `.guest-<timestamp>` copy when another program changed the file
+// (VsDriveProtocol::commitBlock). The disk transfers' file work is on that
+// worker too: the guest sees its host time as the server's latency, as with
+// any real server, whose disk is outside the machine.
 class AdtMachineTransport final : public SuperSerialTransport, public SerialMachinePeer
 {
 public:
@@ -58,9 +55,8 @@ public:
             // A restart (a refused session load stops every host worker and
             // starts them again): the guest goes on with the volume it was
             // WRITING, which is the `.guest-…` copy once a drive was
-            // diverted — not the file another program changed. Reopening
-            // the name first given served the guest a volume its ProDOS
-            // state did not come from (bug hunt 2026-12-08).
+            // diverted — not the name first given: another program changed
+            // that file, and the guest's ProDOS state does not come from it.
             for (std::size_t d = 0; d < config_.volumes.size(); ++d)
                 if (!config_.volumes[d].empty())
                     if (std::string now = engine_.vsDrivePath(d); !now.empty())

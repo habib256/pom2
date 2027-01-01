@@ -34,21 +34,18 @@
 // and the `is_80_column` term of the artifact decoder is Double = TRUE, i.e.
 // the demod's colour reference advances one sample — the same +1 DHGR gets.
 //
-// POM2 emitted `rotl4(aNib,1)` into the STREAM instead of the raw aux nibble
-// and left the phase term at 0. `rotl4` is the COLOUR that stream demodulates
-// to (MAME's square filter maps aNib[absX&3] onto rotl4(aNib,1) precisely
-// because is_80_column adds that +1), so the rotation was applied twice in the
-// signal domain and cancelled against the missing phase term. The visible
-// consequences were a one-dot right shift of the whole DLGR line under
-// MonoWhite / MonoGreen / MonoAmber, plus ~39 dots per line at the half-cell
-// boundaries that no shift accounts for.
+// The trap: `rotl4(aNib,1)` is the COLOUR the stream demodulates to (MAME's
+// square filter maps aNib[absX&3] onto it precisely because is_80_column adds
+// that +1), not the STREAM. Emitting it with a phase term of 0 cancels in
+// colour, but shifts the whole DLGR line one dot right in the mono modes and
+// leaves ~39 wrong dots per line at the half-cell boundaries.
 //
-// Three checks, none of which the old convention can pass:
+// Three checks, none of which that convention can pass:
 //   1. the composite signal, dot for dot, against the MAME words;
 //   2. the MonoWhite framebuffer, dot for dot, against the same;
 //   3. `signalPhaseOffset() == 1` for a DLGR frame (MAME's is_80_column).
 // Plus a regression guard: the RGB block colours (renderLoResDouble's colour
-// branch, which is NOT touched) stay rotl4(aux,1) / main.
+// branch) are rotl4(aux,1) / main.
 
 #include "Apple2Display.h"
 #include "Memory.h"
@@ -184,7 +181,7 @@ int main()
                "carries is_80_column = 1, same as DHGR");
     }
 
-    // ── 4. the RGB block colours are untouched (regression guard) ────────
+    // ── 4. the RGB block colours (regression guard) ──────────────────────
     // The 16 palette entries are read back from a 40-column lo-res render
     // (kLoResPalette is private), so this compares two POM2 painters rather
     // than hard-coding RGB.

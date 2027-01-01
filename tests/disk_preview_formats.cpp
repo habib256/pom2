@@ -84,8 +84,8 @@ void checkPreviewFormats(const std::string& dir)
                 png.rgba.back() == 0xffff8000,
             "PNG/BMP pixels");
     {
-        // A chunk before IHDR moves the size the guard reads: an iPhone's CgBI,
-        // whose CRC then passed for a height of 250 million.
+        // A chunk before IHDR moves the size the guard reads: the CRC of an
+        // iPhone's CgBI would pass for a height of 250 million.
         std::ifstream input(dir + "/colors.png", std::ios::binary);
         Bytes bytes((std::istreambuf_iterator<char>(input)), {});
         const unsigned char cgbi[] = {0, 0, 0, 4, 'C', 'g', 'B', 'I', 0x50, 0, 0x20, 2, 0x0E, 0xE6, 0xB2, 0x80};
@@ -121,12 +121,12 @@ void checkPreviewFormats(const std::string& dir)
     require(native(0x1a, 0, wordDocument).text == "A       B\nC\n", "AppleWorks saved lines and tab stops");
     {
         // [B] FTN $1A: a tab ($16) followed by tab fills ($17) to the stop;
-        // each byte one column. Before: every fill jumped a whole stop.
+        // each byte is one column, not a whole stop.
         Bytes filled(300);
         filled.insert(filled.end(), {11, 0, 0, 9, 'A', 0x16, 0x17, 0x17, 0x17, 0x17, 0x17, 0x17, 'B', 255, 255});
         require(native(0x1a, 0, filled).text == "A       B\n", "AppleWorks tab fill is one column");
-        // [B] FTN $1A: SFMinVers non-zero → the first two-byte record is
-        // invalid. Before: skipped only for 30, so 1 read 0x55 as a length.
+        // [B] FTN $1A: SFMinVers non-zero (any value, not only 30) → the
+        // first two-byte record is invalid: 0x55 here is no length.
         Bytes minVers(300);
         minVers[183] = 1;
         minVers.insert(minVers.end(), {0x55, 0x00, 3, 0, 0, 1, 'C', 255, 255});
@@ -229,9 +229,9 @@ void checkPreviewFormats(const std::string& dir)
     require(native(0xc0, 0x8005, dream).rgba == shr.rgba, "DreamGrafix literal codes and dictionary resets");
     {
         // [D] CiderPress II SuperHiRes_DreamGrafix.cs:45 @ v1.2.0: a 256-colour
-        // stream unpacks to 33 280 bytes. Real LZW strings (9-bit codes, a
-        // clear before the table reaches 500) where one string runs across
-        // offset 32 768. Before: refused, since the page stopped at 32 768.
+        // stream unpacks to 33 280 bytes, not 32 768. Real LZW strings (9-bit
+        // codes, a clear before the table reaches 500) where one string runs
+        // across offset 32 768.
         Bytes stream;
         uint32_t seed = 2026;
         const auto rnd = [&] {
@@ -314,7 +314,7 @@ void checkPreviewFormats(const std::string& dir)
     {
         // [D] CiderPress II SuperHiRes_APF.cs:395-399 @ v1.2.0: five dots in
         // 320 mode take three bytes; a line that unpacks to two repeats its
-        // last byte. Before: the picture was refused.
+        // last byte (the picture is not refused).
         Bytes odd{0, 0, 0, 0, 4, 'M', 'A', 'I', 'N', 0, 0, 5, 0, 1, 0};
         odd.resize(47);
         odd[18] = 15;

@@ -21,11 +21,9 @@
 // is kept as he draws it, and where POM2 differs, is tabled in DEV.md
 // § Memory heatmap and in MemoryHeatmap.h.
 
-// Memory Heatmap, what the map always tells: the status line under it (the
-// byte under the pointer or the selection — breadcrumb, bank, label, value,
-// where it shows on the screen, its last accesses), the minimap while
-// zoomed in, and French Touch's monitoring bars (CycleMonitor.h): under the
-// map as FT draws them, in figures in the side panel.
+// Memory Heatmap: the status line under the map, the minimap while zoomed in,
+// and French Touch's monitoring bars (CycleMonitor.h) — drawn under the map as
+// FT draws them, in figures in the side panel.
 
 #include "MemoryHeatmap_ImGui.h"
 

@@ -21,7 +21,7 @@
 //   - the highest-loaded address inside UTIL.SYSTEM ($2000-$8FFF)
 //   - Disk II soft-switch traffic (when POM2_DEBUG_DISK=1)
 //
-// Compiled but not registered as a CTest target — it's a debug aid.
+// Compiled, not registered as a CTest target.
 
 #include "ClockCard.h"
 #include "DiskIICard.h"
@@ -150,12 +150,10 @@ int main(int argc, char** argv)
     M6502 cpu(&mem);
     cpu.hardReset();
     mem.slotBus().reset();
-    // Honour the firmware reset vector. Our previous behaviour
-    // (`setProgramCounter(0xC600)`) bypassed the //e autoboot scan
-    // entirely, hiding any regression in firmware-driven slot selection.
-    // The Apple //e ROM at the reset vector ($FA62) does the
-    // SETKBD/SETVID init and then scans slots 7→1 for a boot device,
-    // JMPing to $C600 when it finds Disk II.
+    // Honour the firmware reset vector: setProgramCounter(0xC600) would bypass
+    // the //e autoboot scan and hide a regression in slot selection. The //e
+    // ROM at the reset vector ($FA62) does the SETKBD/SETVID init, then scans
+    // slots 7→1 for a boot device, JMPing to $C600 when it finds Disk II.
 
     constexpr int kSliceCycles = 100'000;
     const int kBudget = budgetSec * 1'022'727;
@@ -260,7 +258,6 @@ int main(int argc, char** argv)
     std::printf("buf+256: ");
     for (int i = 0; i < 16; ++i) std::printf("%02X ", mem.memRead(bufAddr + 256 + i));
     std::printf("\n");
-    // Last error register at $D358.
     std::printf("retry counter $D36B = $%02X\n", mem.memRead(0xD36B));
     std::printf("addr-found $D5A = $%02X (0=match, !=0=keep searching)\n",
                 mem.memRead(0xD5A));
@@ -331,13 +328,10 @@ int main(int argc, char** argv)
             diskRaw->getQuarterTrack(),
             diskRaw->isMotorOn() ? 1 : 0,
             static_cast<unsigned long long>(diskRaw->getWriteFlushCount()));
-        // Sample 32 successive nibbles WITHOUT advancing the CPU. Toggling
-        // the soft switches that read $C0EC has side effects on the LSS so
-        // we use the controller's read API once and then walk the nibble
-        // buffer directly via getQuarterTrack/getCurrentTrack — which only
-        // expose head position, not raw bytes. So just dump the latched
-        // dataLatch via a sequence of $C0EC reads through memRead. This
-        // changes byteReady but doesn't move the head.
+        // Dump the latched dataLatch through 32 $C0EC reads, WITHOUT advancing
+        // the CPU: this changes byteReady but does not move the head.
+        // (getQuarterTrack/getCurrentTrack expose the head position only, not
+        // raw bytes.)
         std::printf("nibble samples @ $C0EC (32 reads):");
         for (int i = 0; i < 32; ++i) {
             std::printf(" %02X", mem.memRead(0xC0EC));

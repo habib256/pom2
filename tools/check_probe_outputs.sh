@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 # check_probe_outputs.sh — a probe writes under pom2test::probeOutDir()
 # (tests/ProbeOutDir.h: --out, then $POM2_PROBE_OUT, then $TMPDIR/pom2_probes),
-# never into the cwd or a fixed /tmp path. Two probes did (bug hunt
-# 2026-11-01 round 3, CLI-3 / CLI-4): one wrote <base>.hgr1/2 into the repo
-# root it requires as its cwd, one hard-coded /tmp. This scan fails on an
-# fopen / fopenUtf8 / ofstream whose path IS a string literal — bare or
-# through pom2::fsPath(...), with ( or { — (its first argument, not a literal
-# inside a path built from --out), or on a "/tmp/" literal, in any probe
-# source. The UTF-8 spellings CLAUDE.md requires were invisible to it until
-# 2026-12-10, and a glob that matched nothing passed.
+# never into the cwd or a fixed /tmp path (CLI-3 / CLI-4, bug hunt 2026-11-01
+# round 3). This scan fails on an fopen / fopenUtf8 / ofstream whose path IS a
+# string literal — bare or through pom2::fsPath(...), with ( or { — (its first
+# argument, not a literal inside a path built from --out), or on a "/tmp/"
+# literal, in any probe source. A glob that matches nothing is a failure.
 #
 # Usage: tools/check_probe_outputs.sh [--self-test]
 set -euo pipefail

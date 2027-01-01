@@ -14,23 +14,22 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// //c+ cold boot + 5.25" write round-trip — pins the three 2026-07 fixes
-// that together took the //c+ from "hangs at $F0FC with no banner" to a
-// working DOS 3.3 SAVE/LOAD/RUN:
+// //c+ cold boot + 5.25" write round-trip (DOS 3.3 SAVE/LOAD/RUN). Three
+// behaviours it depends on:
 //
 //   1. IWM status with no selected drive reads SENSE HIGH (MAME
-//      `iwm.cpp:129 @ mame0289` `(!m_floppy || m_floppy->wpt_r()) ? 0x80 : 0`).
-//      POM2 answered with the 5.25" image's write-protect bit even at
-//      devsel=0, so the firmware's boot drive-scan waited forever.
+//      `iwm.cpp:129 @ mame0289` `(!m_floppy || m_floppy->wpt_r()) ? 0x80 : 0`),
+//      not the 5.25" image's write-protect bit: otherwise the firmware's boot
+//      drive-scan waits for ever at $F0FC, with no banner.
 //   2. Sony 3.5" sense registers: an EMPTY drive says "no disk" on
 //      register 8, and its EJECT latch (register 3) is low at power-on
 //      ([B] ERS 699-0452-A § 3.2.4.4). DIR init is 0 (`floppy.cpp:290 @
 //      mame0289`).
 //   3. $C0Ex reads are IWM-authoritative ONLY while the hub routes to a
 //      3.5" Sony; the 5.25" data path stays on DiskIICard's LSS. The
-//      IWM walker mis-framed RWTS enough that write-verify failed
-//      (SAVE → I/O ERROR), and its flux write-back double-wrote every
-//      sector the LSS also wrote.
+//      IWM walker mis-frames RWTS enough that write-verify fails
+//      (SAVE → I/O ERROR), and its flux write-back would double-write
+//      every sector the LSS also writes.
 //
 // Layout: unit checks on Sony35Drive sense polarities (no assets), then
 // the full-machine integration boot (skipped when the //c+ ROM or the
@@ -115,9 +114,8 @@ void testIwmSenseWithNoSelectedDrive()
 {
     // MAME iwm.cpp:129 @ mame0289 — with no selected floppy, the status register's
     // bit 7 (SENSE) reads HIGH regardless of any attached 5.25" image.
-    // Attach a WRITABLE image (WP bit low) so the assertion actually
-    // discriminates: the old code consulted it at devsel=0 and returned
-    // 0 forever — the $F0FC boot hang.
+    // Attach a WRITABLE image (WP bit low) so the assertion discriminates:
+    // consulting it at devsel=0 returns 0 — the $F0FC boot hang.
     pom2::IWMDevice iwm;
     iwm.reset();
     DiskImage img;
@@ -184,16 +182,14 @@ void testIicPlusBootAndWrite()
     cpu.setCpuMode(M6502::CpuMode::CMOS);
     cpu.hardReset();
 
-    // Phase 1: cold boot to the DOS 3.3 banner + ] prompt. Before the
-    // SENSE fixes the firmware never left $F0FC (blank screen, track 0).
+    // Phase 1: cold boot to the DOS 3.3 banner + ] prompt. A wrong SENSE
+    // leaves the firmware at $F0FC (blank screen, track 0).
     constexpr long kBootInstr = 40'000'000;
     for (long i = 0; i < kBootInstr; ++i) cpu.step();
     std::string page = scrapeTextPage(mem);
     assert(page.find("DOS VERSION 3.3") != std::string::npos);
 
-    // Phase 2: write round-trip through the //c+ $C0Ex routing. Before
-    // the routing fix SAVE ended in I/O ERROR (IWM walker mis-framed the
-    // RWTS verify) and the IWM double-wrote the LSS's flux.
+    // Phase 2: write round-trip through the //c+ $C0Ex routing (point 3).
     mem.pasteText("NEW\r10 PRINT \"POM2 WRITE OK\"\r"
                   "SAVE POMTEST\rNEW\rLOAD POMTEST\rRUN\r");
     constexpr long kRunInstr = 40'000'000;

@@ -25,7 +25,7 @@
 //   * a 6522 T1 free-running interrupt (Mockingboard, Phasor, Echo+) whose
 //     handler reads the counter, across every frame the replay crosses;
 //   * an SSI263 phoneme whose rate is re-timed twice inside one period with
-//     a frame between the writes (the rate anchors: bug hunt 2026-12-02);
+//     a frame between the writes (the rate anchors);
 //   * the three mice with the host pointer moved and the button pressed
 //     while running, then moved and released while stopped: the replay must
 //     poll the frame's input (appendReplayInput) and land, the landing must
@@ -156,11 +156,11 @@ inline void goBackWithTimerInterrupts(TimerCard which, VideoStandard standard)
                 what, standardName(standard));
 }
 
-// The scenario of the 2026-12-02 hunt: a phoneme starts, RATEINF is written
-// (the period re-timed: anchors set), a frame goes by, RATEINF again. The
-// anchors were not in the snapshot, so the restored chip re-cut the period
-// another way, and the SSI263 witness refused an exact replay. `base`: the
-// chip's registers ($C400 on the SSI263 card, $C440 on a Sound II).
+// A phoneme starts, RATEINF is written (the period re-timed: anchors set), a
+// frame goes by, RATEINF again. Without the anchors in the snapshot, the
+// restored chip re-cuts the period another way and the SSI263 witness refuses
+// an exact replay. `base`: the chip's registers ($C400 on the SSI263 card,
+// $C440 on a Sound II).
 inline bool ssiRateTwice(bool soundII, VideoStandard standard, uint8_t secondRate, uint8_t delayY,
                          uint8_t pad, bool& could)
 {
@@ -233,11 +233,9 @@ inline void goBackOverSsiRateAnchors()
 
 enum class MouseKind { Mame, AppleWin, IIcIou };
 
-// The host side of the mouse is moved and pressed while the machine runs,
-// moved again and released while it stands still. The replay must poll the
-// frame's input and land; the landing must hand the card the LIVE pointer
-// and button back (a release made while stopped was undone, and a drag went
-// on); the next Step Back must land too.
+// The mouse case of the file header. Without the LIVE pointer and button
+// handed back at the landing, a release made while stopped is undone and a
+// drag goes on.
 inline void goBackWithTheMouse(MouseKind kind, VideoStandard standard)
 {
     const char* what = kind == MouseKind::Mame ? "Mouse Interface (68705)"
@@ -308,7 +306,7 @@ inline void goBackWithTheMouse(MouseKind kind, VideoStandard standard)
 // A replay must not touch the host (HostIoEpoch.h, HostReplayMute): the two
 // NICs poll their backend while the machine runs, and a Step Back replays
 // thousands of cycles — polled then, a reply that had arrived while the
-// machine stood still went into a chip the restore after it threw away.
+// machine stood still goes into a chip the restore after it throws away.
 // The backend counts every call; the verb must make none.
 struct CountingBackend final : NetworkBackend {
     int calls = 0;
@@ -367,10 +365,10 @@ inline void goBackWithoutTouchingTheNetwork(bool uthernet2)
 
 // A raw socket (MACRAW / IPRAW) takes frames off the backend in poll(), with
 // no access of the guest's. The witness leaves the RX ring out (host-fed),
-// so a replay — which polls nothing — arrived on the present all the same,
-// and Run Back landed on the oldest frame's RX ring: the frame staged since
-// had been taken from the backend and was gone for good. A frame taken now
-// counts as an exchange, a replay barrier: back stops where it arrived.
+// so a replay — which polls nothing — cannot see the difference, and landing
+// on an older frame's RX ring would lose for good the frame staged since. A
+// frame taken therefore counts as an exchange, a replay barrier: back stops
+// where it arrived.
 struct OneFrameBackend final : NetworkBackend {
     bool armed = false;
     bool isValid() const override { return true; }
@@ -437,10 +435,10 @@ inline void goBackWithoutDroppingARawFrame()
 }
 
 // A replay that leaves the original's path may write a medium the ring does
-// not hold (a block image here; a 3.5" or a WOZ the same way). It is
-// abandoned, but the write used to stay in the image — the abandon restores
-// the machine, never the medium — and the autosave took it to the file. It
-// is counted and withheld now (Block512Backing.h, replayWithholdsMediaWrite).
+// not hold (a block image here; a 3.5" or a WOZ the same way). The abandon
+// restores the machine, never the medium, so a write made would stay in the
+// image and the autosave take it to the file: it is counted and withheld
+// (Block512Backing.h, replayWithholdsMediaWrite).
 inline void abandonedReplayWritesNoBlock()
 {
     struct BlockCard final : SlotPeripheral {
@@ -522,8 +520,8 @@ inline void abandonedReplayWritesNoBlock()
 // The //c IOU mouse banks host motion into its queued edge counts, machine
 // state in the frame's blob. A stop on a frame's stamp, motion while
 // stopped, then a Step Back given up: the present frame is reused and its
-// input taken again — the counts with it, or the abandon put them back to
-// the frame's and the guest cursor lost that motion.
+// input taken again — the counts with it, or the abandon puts them back to
+// the frame's and the guest cursor loses that motion.
 inline void abandonKeepsIicMotionBankedWhileStopped()
 {
     struct Diverges final : SlotPeripheral {

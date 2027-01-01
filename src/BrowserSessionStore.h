@@ -17,7 +17,7 @@ public:
     /// ITS setup: read the visitor's resume state without restoring it, and
     /// hold the checkpoints, so the saved machine is neither loaded over the
     /// link nor overwritten by it. "Retry" in the menu checkpoints the
-    /// current machine on purpose (bug hunt 2026-11-19, round 2).
+    /// current machine on purpose.
     void initializeWithoutRestore();
     bool setEnabled(EmulationController& controller, bool enabled);
     void checkpoint(EmulationController& controller, bool running);

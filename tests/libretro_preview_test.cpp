@@ -2,8 +2,8 @@
 //
 // libretro_preview — the Disk Library's hover thumbnail (LibretroPreview.h)
 // lets go of a download when its owner goes away. The window's destructor
-// waits for the job's future; before the cancel flag, quitting after a hover
-// on a slow network waited for curl's own time-out (6 s a download, two
+// waits for the job's future: without the cancel flag, quitting after a hover
+// on a slow network waits for curl's own time-out (6 s a download, two
 // downloads a disk). The slow network is a local proxy that takes the
 // connection and never answers: nothing leaves the machine.
 //

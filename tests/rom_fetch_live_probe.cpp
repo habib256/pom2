@@ -18,12 +18,11 @@
 // for real, against the network, from a tree that holds no ROM: once from the
 // POM2 archive on archive.org alone, once from RetroBIOS alone.
 //
-// `rom_fetch` (ctest) never touches the network, which is how the v1.0.0
-// release shipped a catalogue where 26 of 45 URLs answered 404 after
-// RetroBIOS reorganised `main` (2026-10-20/22). This probe is the check to
-// run before moving POM2_RETROBIOS_COMMIT: it downloads the WHOLE catalogue
-// through fetchMissingRoms() — the same size / CRC32 / SHA-256 gates the
-// button applies — and exits non-zero unless every entry was saved.
+// `rom_fetch` (ctest) never touches the network, so it cannot see a catalogue
+// whose URLs answer 404. This probe is the check to run before moving
+// POM2_RETROBIOS_COMMIT: it downloads the WHOLE catalogue through
+// fetchMissingRoms() — the same size / CRC32 / SHA-256 gates the button
+// applies — and exits non-zero unless every entry was saved.
 //
 // It changes the working directory and $HOME / %LOCALAPPDATA% to an empty
 // scratch tree under probeOutDir() first, so findResource() sees no ROM and

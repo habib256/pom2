@@ -233,8 +233,8 @@ double stripeSwing(const Shot& s, int y)
 // (BurstMonitor.h kTrapOutStripeContrast). AppleWin's Monitor and Idealized
 // sub-modes already keep part of fs/4 in their own luminance on every line:
 // the stripes added there are only the rest (Apple2Display_Burst.cpp
-// kAwMonitorKeep / kAwIdealizedKeep), two dots late like that luminance. Added whole and in the
-// dot stream's place, the two patterns mostly cancelled (0.13 for 0.39).
+// kAwMonitorKeep / kAwIdealizedKeep), two dots late like that luminance: added
+// whole and in the dot stream's place, the two patterns mostly cancel (0.13 for 0.39).
 void testAppleWinSubModeStripes()
 {
     const auto pal = VideoStandard::PAL;
@@ -247,9 +247,9 @@ void testAppleWinSubModeStripes()
         const double out = stripeSwing(shoot(pal, Mode::ColorAppleWin, 13, true, false, true, true), 100);
         std::printf("  AppleWin sub-mode %d: fs/4 swing %.3f untouched, %.3f trap out (OE demod %.3f)\n",
                     int(sub), own, out, oe);
-        // 0.7-1.2: whole and in the dot stream's place Monitor gave 0.33 of the OE
-        // demod's swing; measured 0.79-0.84 (the RGB clamp of AppleWin's more
-        // saturated colours eats the rest).
+        // Bounds 0.7-1.2 of the OE demod's swing: measured 0.79-0.84 (the RGB
+        // clamp of AppleWin's more saturated colours eats the rest); stripes
+        // added whole and in the dot stream's place give Monitor 0.33 of it.
         assert(out > 0.7 * oe && out < 1.2 * oe && "one stripe contrast in every pipeline");
     }
     gAwSub = Sub::Tv;
@@ -276,9 +276,8 @@ void testPal()
         // The monitor's A.C.C. (BurstMonitor.h): one-state bursts from above
         // the picture let its held peak leak, and the gain reaching the
         // pixels near the bottom is ~2 (x1.95 after the RGB clamp on these
-        // orange/blue lines in the PAL //e's colours at saturation 0.75,
-        // x1.28 in AppleWin's
-        // more saturated NTSC ones) where the full-burst control has 1.
+        // orange/blue lines in the PAL //e's colours at saturation 0.75, x1.28
+        // in AppleWin's more saturated NTSC ones); the full-burst control has 1.
         const float c0 = meanChroma(ctl, 180), c1 = meanChroma(none, 180);
         std::printf("  ok: PAL %s — A.C.C. chroma x%.2f at line 180\n", name,
                     c0 > 0.0f ? c1 / c0 : 0.0f);
@@ -289,9 +288,8 @@ void testPal()
         // the dot pattern stays in the luminance of a line that keeps its
         // colour. [A] photographs of 2026-12-04: such bars are 16-29 %
         // brighter in encoded values (BurstMonitor.h kTrapOutStripeContrast).
-        // Every colour pipeline draws the stripes (the LUT/MAME and AppleWin
-        // ones kept a flat colour there until 2026-12-04): as a gamma-2.2
-        // screen averages them, line 100 is brighter than the control's.
+        // Every colour pipeline draws the stripes: as a gamma-2.2 screen
+        // averages them, line 100 is brighter than the control's.
         const Shot three = shoot(pal, mode, 13, true, false, true, true);
         for (int y = 24; y < 192; ++y) assert(three.chroma[size_t(y)] == 0 && "3 states: colour");
         auto light = [](const Shot& s, int y) {      // mean linear light of a line
@@ -314,7 +312,7 @@ void testPal()
         assert(encoded > 1.03 && encoded < 1.35 && "the stripes brighten the line");
     }
 
-    // OE GPU: the shader cannot vary per line; the frame goes to the CPU twin.
+    // The shader cannot vary per line; the frame goes to the CPU twin.
     const Shot gpuCtl = shoot(pal, Mode::ColorCompositeOE, 14, false);
     const Shot gpu    = shoot(pal, Mode::ColorCompositeOE, 15, true);
     const Shot cpu    = shoot(pal, Mode::ColorCompositeOECpu, 15, true);
@@ -322,7 +320,6 @@ void testPal()
     assert(gpu.px == cpu.px && "routed GPU frame = OE CPU frame");
     std::printf("  ok: PAL OE GPU routes burst-less lines to its CPU twin\n");
 
-    // Monochrome: nothing changes.
     const Shot monoCtl = shoot(pal, Mode::MonoWhite, 15, false);
     const Shot mono    = shoot(pal, Mode::MonoWhite, 15, true);
     assert(monoCtl.px == mono.px);
@@ -331,9 +328,8 @@ void testPal()
 }
 
 // ── Frames set up by hand (no program): one soft-switch read at a beam
-// position. The cases a bug hunt found on 2026-12-05.
-// For the hand frames that follow: the text page's fill byte, and the OE
-// demod's own delay line ("PAL composite").
+// position. For the hand frames that follow: the text page's fill byte, and
+// the OE demod's own delay line ("PAL composite").
 int  gTextByte = 0xC1;
 bool gPalMode  = false;
 // PAGE2 on at the frame's start; text page 2 ($0800) is then filled with spaces,
@@ -429,7 +425,7 @@ void testTextDotsEveryPipeline()
     const auto pal = VideoStandard::PAL, ntsc = VideoStandard::NTSC;
     // TEXT above a graphics picture ($C050 at line 150, in HBL): text lines
     // carry no chroma out of a PAL //e, and none on an NTSC line the killer
-    // has cut. AppleWin demodulates every row and kept its fringes there.
+    // has cut. AppleWin demodulates every row: its fringes must go there too.
     for (Mode mode : {Mode::ColorNTSC, Mode::ColorCompositeOECpu, Mode::ColorCompositeOE,
                       Mode::ColorAppleWin, Mode::ChatMauveRGB}) {
         const Hand h = handFrame(mode, pal, true, false, 0xC050, 150, 2);
@@ -453,8 +449,8 @@ void testTextDotsEveryPipeline()
     std::printf("  ok: text lines above a picture carry no chroma (PAL), nor killed ones (NTSC)\n");
 
     // MIXED changed in the middle of a line of the band: the text half of
-    // that line is the crisp patched text. AppleWin repainted it from the
-    // dot stream, where the band is black.
+    // that line is the crisp patched text, not a repaint from the dot stream,
+    // where the band is black.
     for (Mode mode : {Mode::ColorNTSC, Mode::ColorCompositeOECpu, Mode::ColorCompositeOE,
                       Mode::ColorAppleWin}) {
         const Hand on = handFrame(mode, pal, false, false, 0xC053, 165, 45);
@@ -514,8 +510,8 @@ void testTextDotsEveryPipeline()
     }
 
     // OE GPU, Sharp text OFF, a MIXED-band frame that ends in TEXT: the band's
-    // text is there, as in its CPU twin (it was black: the gate named the
-    // CPU mode's flag).
+    // text is there, as in its CPU twin (black if the gate names the CPU
+    // mode's flag only).
     {
         const Hand g = handFrame(Mode::ColorCompositeOE, pal, false, true, 0xC051, 176, 2, false);
         const Hand c = handFrame(Mode::ColorCompositeOECpu, pal, false, true, 0xC051, 176, 2, false);
@@ -551,14 +547,11 @@ void testTextDotsEveryPipeline()
     }
 }
 
-// The two monitor settings reach the picture (they were pinned as getters and
-// setters only): the cross-colour amount scales the coloured texture of a
-// trap-out line, and the Philips monitor answers a burst the JVC does not.
 // One PAGE2 throw in vertical blanking, MIXED on, PAGE2 on at the frame's
 // start: with no beam-time RAM the one-way flip shows page 1 on the whole
-// picture, band included — in every pipeline. The composite ones drew their
-// band from page 2 (render()'s state leaves blanking throws out) under
-// graphics rows from page 1 (DISPLAY-016, a differential fuzz, 2026-12-05).
+// picture, band included — in every pipeline. Trap: render()'s state leaves
+// blanking throws out, so a band drawn from it comes from page 2 under
+// graphics rows from page 1 (DISPLAY-016).
 void testBandPageAfterBlankingFlip()
 {
     const auto pal = VideoStandard::PAL;
@@ -570,7 +563,7 @@ void testBandPageAfterBlankingFlip()
         std::printf("    %s: %d lit pixels on band row 170\n", Apple2Display::hiResModeName(mode), lit);
         assert(lit > 20 && "the band is text page 1's, as the graphics rows are page 1's");
     }
-    // The control: thrown in the picture, the same flip already agreed.
+    // The control: the same flip thrown in the picture.
     for (Mode mode : {Mode::MonoWhite, Mode::ColorCompositeOECpu, Mode::ColorAppleWin}) {
         const Hand h = handFrame(mode, pal, false, true, 0xC054, 100, 4);
         assert(handLit(h, 170, 0, 40) > 20);
@@ -579,6 +572,9 @@ void testBandPageAfterBlankingFlip()
     std::printf("  ok: a page flip in vertical blanking gives one band page in every pipeline\n");
 }
 
+// The two monitor settings reach the picture: the cross-colour amount scales
+// the coloured texture of a trap-out line, and the Philips monitor answers a
+// burst the JVC does not.
 void testMonitorSettingsReachThePicture()
 {
     const auto pal = VideoStandard::PAL;
@@ -607,7 +603,7 @@ void testMonitorSettingsReachThePicture()
         if (mode == Mode::ColorAppleWin) {
             // AppleWin's own artifact texture is three times the cross-colour's
             // and not in step with it: the amount moves the picture, not in
-            // one direction (39.4 / 38.8 / 44.6 when this was written).
+            // one direction (measured 39.4 / 38.8 / 44.6).
             assert(std::fabs(t1 - t0) > 1.0 && "the amount reaches the picture");
         } else {
             assert(t5 > t0 + 2.0 && t1 > t5 + 2.0 && "the amount reaches the picture, and more is more");
@@ -817,8 +813,8 @@ void testNtsc()
     const Shot ntscSharp = shoot(ntsc, Mode::ColorCompositeOECpu, 14, false, true, true);
     const Shot palBand   = shoot(VideoStandard::PAL, Mode::ColorCompositeOECpu, 14, false, true, false);
     assert(maxSpread(ntscBand, 160, 192) > 40 && "NTSC MIXED text keeps colour fringes");
-    // Sharp text is about full-screen TEXT: it no longer keeps the band crisp
-    // (it did until 2026-12-05, and it is the default).
+    // Sharp text (the default) is about full-screen TEXT: it does not keep the
+    // band crisp.
     assert(maxSpread(ntscSharp, 160, 192) > 40 && "NTSC MIXED text keeps its fringes with Sharp text on too");
     assert(maxSpread(palBand, 160, 192) == 0 && "PAL MIXED text: chroma cut");
     const Shot ntscGpu = shoot(ntsc, Mode::ColorCompositeOE, 14, false, true, false);
@@ -1110,7 +1106,7 @@ void testAppleWinDecoder()
 
     // 4. Full-screen TEXT, 40 and 80 columns: soft in TV (grey, levels
     //    between black and white, the text still there); the Monitor and the
-    //    saturated mode keep the painters' crisp picture, as before.
+    //    saturated mode keep the painters' crisp picture.
     for (bool eighty : {false, true}) {
         gStart80 = eighty;
         gAwSub = Sub::Tv;

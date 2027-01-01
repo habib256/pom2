@@ -110,7 +110,7 @@ int run(bool p6)
 }
 
 // The handshake with nothing to take a byte (drive 2 empty): "ready", and not in a
-// write. A plain //c waits at $C9B2 for bit 6 to fall and did not boot.
+// write. A plain //c waits at $C9B2 for bit 6 to fall: held high, it never boots.
 int card(int select)
 {
     const auto disk = pom2test::tempDir() / "pom2_iwm_handshake.po";

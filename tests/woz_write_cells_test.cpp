@@ -15,11 +15,12 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // A sector written to a WOZ bit track through the whole Disk II card, then
-// read back through it (bug hunt 2026-12-30):
-//   - at every cell width a WOZ may declare. Transitions 4 us apart were
-//     dropped on the track's own grid, so bits vanished or appeared;
-//   - with a flush in the middle of the burst, which left an old 1 in the
-//     cell it cut in two.
+// read back through it:
+//   - at every cell width a WOZ may declare. Transitions come 4 us apart
+//     whatever that width: placed one by one on the track's own grid, bits
+//     would vanish or appear;
+//   - with a flush in the middle of the burst, which must not leave an old 1
+//     in the cell it cuts in two.
 // The bits in the saved file are checked at every width, what the card reads
 // back up to 34: at 36, one eighth slow, the read sequencer itself loses its
 // place in an intact field.

@@ -15,17 +15,15 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Debugger_ImGui_Watch — the Watch window: addresses, and the values they
-// hold right now (French Touch's request, 2026-11-27; DebuggerWatchList.h).
+// hold right now (DebuggerWatchList.h).
 //
-// It LOOKS and never stops: no breakpoint is involved, so nothing here arms
-// the debugger or takes the CPU off its fast loop. One short lock per frame
-// reads each entry through the CPU's view (`Memory::peekCpuView`, which
-// throws no soft switch).
+// It never stops the machine, so nothing here arms the debugger or takes the
+// CPU off its fast loop. One short lock per frame reads each entry through the
+// CPU's view (`Memory::peekCpuView`, which throws no soft switch).
 //
-// A value is highlighted when it changed: while the machine runs, since the
-// previous frame of the interface; once it is stopped, since the stop BEFORE
-// this one — "break at A, Run, break at B" shows what moved between A and B,
-// and a step shows what that instruction changed.
+// Highlighted = changed: since the previous UI frame while the machine runs;
+// once stopped, since the stop BEFORE this one ("break at A, Run, break at B"
+// shows what moved between A and B; a step, what that instruction changed).
 
 #include "Debugger_ImGui.h"
 #include "DebuggerCommands.h"
@@ -57,10 +55,9 @@ void Debugger_ImGui::renderWatch(EmulationController& ctrl, bool* open)
     if (!watchWasOpen_) watchRefs_ = {};
     watchWasOpen_ = true;
 
-    // The values are read, and the stops recorded, BEFORE the window is
-    // begun: where it is a tab behind the Debugger its Begin() says "not
-    // visible", and a stop that went by unrecorded made the highlight
-    // compare with a stop of long ago.
+    // Read the values and record the stops BEFORE Begin(): as a tab behind the
+    // Debugger it says "not visible", and a stop missed there would make the
+    // highlight compare with a stop of long ago.
     const std::vector<WatchEntry>& entries = watches_.entries();
     const auto frame = debugger::captureWatches(ctrl, entries);
     const auto& now = frame.values;
@@ -79,24 +76,22 @@ void Debugger_ImGui::renderWatch(EmulationController& ctrl, bool* open)
     const std::vector<WatchSeen>& reference = running ? refs.frame : refs.before;
 
     ImGui::SetNextWindowSize(ImVec2(440, 300), ImGuiCond_FirstUseEver);
-    // A layout saved before this window existed has no place for it, and it
-    // would open floating over the screen. First use only (no saved
-    // settings for "Watch"): it joins the Debugger's dock node as a tab.
+    // First use only (no saved settings for "Watch"): join the Debugger's dock
+    // node as a tab instead of floating over the screen.
     if (const ImGuiWindow* debuggerWindow = ImGui::FindWindowByName("Debugger"))
         if (debuggerWindow->DockId != 0)
             ImGui::SetNextWindowDockID(debuggerWindow->DockId, ImGuiCond_FirstUseEver);
-    // Opened by "Watch $xxxx" from a menu elsewhere: it does not take the
-    // focus; the tab a dock node gives a new window all the same is handed
-    // back by the lines at the top of this function.
+    // Opened by "Watch $xxxx" from a menu elsewhere: it must not take the
+    // focus. What a dock node gives a new window all the same is handed back
+    // at the top of this function.
     if (byRequest) keepBehindFrames_ = 4;
     const bool shown = ImGui::Begin("Watch", open, byRequest ? ImGuiWindowFlags_NoFocusOnAppearing : 0);
-    // ...and before it is shown at all. A dock node selects a tab that
-    // appears in it (ImGuiTabBarFlags_AutoSelectNewTabs) by queuing it in
-    // NextSelectedTabId, applied the NEXT frame; the focus handed back then
-    // took it away again, so the Watch tab flashed over the Memory viewer
-    // where they share a node. The queue is emptied here, after this frame's
-    // tab bar ran and before the next one applies it — only where the node
-    // shows something else: alone in its node, Watch must be shown.
+    // A dock node selects a tab that appears in it
+    // (ImGuiTabBarFlags_AutoSelectNewTabs) by queuing it in NextSelectedTabId,
+    // applied the NEXT frame; the focus handed back then takes it away again,
+    // so Watch would flash over its neighbour. Empty the queue here, after this
+    // frame's tab bar ran and before the next applies it — unless Watch is
+    // alone in its node, where it must be shown.
     if (keepBehindFrames_ > 0) {
         --keepBehindFrames_;
         if (ImGuiDockNode* node = ImGui::GetWindowDockNode();
@@ -193,9 +188,9 @@ void Debugger_ImGui::renderWatch(EmulationController& ctrl, bool* open)
                 const auto arm = [&](Debugger::Access access) {
                     debugger::addStop(ctrl, e.at, access);
                 };
-                // An address that names no cell (an inverted spelling no
-                // access can have, or a bank with no cell there: main:E000,
-                // lc1:0800): nothing there could stop (Debugger::setWatchpoint).
+                // It names no cell (an inverted spelling no access can have, or a
+                // bank with no cell there: main:E000, lc1:0800): nothing could
+                // stop (Debugger::setWatchpoint).
                 const bool armable = namesCell(e.at);
                 if (ImGui::MenuItem("Break when it is written  (BPMW)", nullptr, false, armable)) arm(Debugger::Write);
                 if (!armable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))

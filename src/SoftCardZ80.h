@@ -14,8 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// SoftCardZ80 — Microsoft SoftCard (Z-80) slot card. Phase 2 of the
-// CP/M plan; the CPU core itself is the standalone pom2::Z80 (see Z80.h).
+// SoftCardZ80 — Microsoft SoftCard (Z-80) slot card; the CPU core is the
+// standalone pom2::Z80 (Z80.h). Arbitration, snapshots and CP/M boot:
+// docs/dev/card-softcard.md § Microsoft SoftCard (Z80, CP/M).
 //
 // Ported from [D] MAME src/devices/bus/a2bus/a2softcard.cpp @ mame0289
 // (f34f0250) (R. Belmont, BSD-3-Clause) — line references in the .cpp —
@@ -98,8 +99,7 @@
 // vol. 1, "Installation of the SoftCard", step 1 (printed pp. 1-5/1-6, PDF
 // pp. 33-34; asimov `hardware/processors/microsoft_softcard_vol_1_full_
 // version.pdf`, page images read) — "Make sure that all of these switches
-// are OFF ... This is the standard operating position for Apple CP/M." All
-// four off is what POM2 models.
+// are OFF ... This is the standard operating position for Apple CP/M."
 
 #ifndef POM2_SOFTCARD_Z80_H
 #define POM2_SOFTCARD_Z80_H
@@ -120,10 +120,9 @@ public:
     /// The bus the Z80 drives. Required before the first bus-master
     /// grant; MainWindow wires it at plug time.
     void setMemory(Memory* mem) { mem_ = mem; }
-    /// The 6502 to halt when the Z80 takes the bus. Optional but
-    /// strongly recommended: without it the 6502 finishes its current
-    /// run() chunk (up to 4096 cycles) before the controller notices
-    /// the hand-over.
+    /// The 6502 to halt when the Z80 takes the bus. Optional, but without it
+    /// the 6502 finishes its current run() chunk (up to 4096 cycles) before
+    /// the controller notices the hand-over.
     void setCpu(M6502* cpu) { cpu_ = cpu; }
 
     std::string_view name() const override { return "SoftCard Z80"; }
@@ -144,16 +143,13 @@ public:
     int  dmaRun(int cycles6502) override;
     int  dmaStepOne() override;
     double dmaPhase() const override;
-    /// The Z80 is clocked from the Apple bus (MAME a2softcard.cpp:42 @ mame0289,
-    /// 1021800 x 2; [B] manual p. 2-30), not by the 6502 accelerator: under a
-    /// Zip or TransWarp a bus cycle costs cpuHz / stockHz cycles of the
-    /// accelerated budget, and under a FASTChip set below 1 MHz less than one
-    /// (bug hunt 2026-12-04: the ratio was clamped at 1, so the Z80 slowed
-    /// down with the 6502).
+    /// The Z80 is clocked from the Apple bus (header), not by the 6502
+    /// accelerator: a bus cycle costs cpuHz / stockHz cycles of the CPU
+    /// budget, more than one under a Zip or TransWarp, less than one under a
+    /// FASTChip set below 1 MHz (do not clamp the ratio at 1).
     /// Refused outside [1e5, 1e9] Hz, the last clock kept, as on the other
-    /// Z80 cards (ApplicardCard::setCpuClock): a bus cycle costs
-    /// cpuHz / stockHz cycles, and a clock of 10 GHz made every one of the
-    /// Z80's bus cycles cost ten thousand of the 6502's.
+    /// Z80 cards (ApplicardCard::setCpuClock): at 10 GHz each bus cycle would
+    /// cost ten thousand of the 6502's.
     void setCpuClock(double hz) override { if (hz >= 1e5 && hz <= 1e9) { cpuHz_ = hz; } }
     // Menu pacing advances the whole machine; only hardware clocks divide Z80 work.
     void setMachineCpuClock(double hz) override { setCpuClock(hz); }

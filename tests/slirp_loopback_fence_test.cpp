@@ -244,11 +244,10 @@ void testGuestCannotReachHostLoopback()
 //
 // Through the GATEWAY ALIAS 10.0.2.2, which libslirp re-opens on 127.0.0.1
 // (`sotranslate_out`) only when `disable_host_loopback` is false — the route
-// a guest is meant to use to reach the host. Until 2026-11 this case dialled
-// 127.0.0.1 directly, but libslirp 4.9.6 (2026-10-25, "Reject martians")
-// drops a guest packet naming 127/8 or 0/8 itself, opt-in or not, so that
-// route no longer exists on a current library. The direct attempt is still
-// made and reported, not asserted: on libslirp < 4.9.6 it gets through.
+// a guest is meant to use to reach the host. libslirp 4.9.6 (2026-10-25,
+// "Reject martians") drops a guest packet naming 127/8 or 0/8 itself, opt-in
+// or not, so the direct attempt on 127.0.0.1 is made and reported, not
+// asserted: on libslirp < 4.9.6 it gets through.
 // The alias is also checked CLOSED by default, which is libslirp's half of
 // the fence (POM2's half is the direct-destination drop of cases 1-2).
 void testOptInStillReachesLoopback()
@@ -391,7 +390,7 @@ void testShortFramesArePadded()
 
 // 5 — the virtual DNS server: libslirp re-dials 10.0.2.3 on the host's
 //     resolver keeping the guest's port, and that resolver may be 127.0.0.1.
-//     Anything but port 53 is refused at the frame (bug hunt 2026-10-16).
+//     Anything but port 53 is refused at the frame.
 //     Counted on framesDropped(): the host's DNS setup decides whether an
 //     unfenced frame would reach a listener, so a reach test passes vacuously.
 void testVirtualDnsOnlyServesPort53()

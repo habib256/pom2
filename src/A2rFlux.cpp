@@ -465,11 +465,6 @@ int repairSectors(const Loop& base, const std::vector<Loop>& passes, int qt,
     return static_cast<int>(repairs.size());
 }
 
-// Transitions [a, b) as WOZ flux bytes, in 125 ns ticks rounded on the
-// running time so no error accumulates; two transitions closer than half a
-// tick become one.
-// Empty, and `tooLong`, when they need more than a track holds (DiskImage's
-// limit for a WOZ).
 uint64_t wozTicks(uint64_t ps) { return ps / kWozTickPs + (ps % kWozTickPs >= kWozTickPs / 2); }
 
 uint32_t seamPhase(uint64_t origin, uint64_t index, uint64_t period)
@@ -482,6 +477,10 @@ uint32_t seamPhase(uint64_t origin, uint64_t index, uint64_t period)
     return static_cast<uint32_t>(wozTicks(distance) % ticks);
 }
 
+// Transitions [a, b) as WOZ flux bytes, in 125 ns ticks rounded on the
+// running time so no error accumulates; two transitions closer than half a
+// tick become one. Empty, and `tooLong`, when they need more than a track
+// holds (DiskImage's limit for a WOZ).
 std::vector<uint8_t> encodeWoz(const std::vector<uint64_t>& t, std::size_t a, std::size_t b, uint64_t originPs,
                                bool& tooLong, uint64_t closingPeriodPs = 0)
 {
@@ -493,7 +492,7 @@ std::vector<uint8_t> encodeWoz(const std::vector<uint64_t>& t, std::size_t a, st
         uint64_t v = tick - previous;
         previous = tick;
         // A byte holds 255 ticks: one huge interval of a damaged or crafted
-        // file (the resolution is the file's own) made gigabytes of them.
+        // file (the resolution is the file's own) would make gigabytes.
         if (v / 255 + 1 > wozlimits::kMaxFluxTrackBytes - out.size()) {
             tooLong = true;
             return false;
@@ -642,7 +641,7 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
 
     // One capture a quarter track: a solved one, else the longest timing —
     // unless that one has a sector that does not check and another capture
-    // reads better (2026-12-12). [A] Accolade's Comics (archive.org
+    // reads better. [A] Accolade's Comics (archive.org
     // `A2CAN_0-E`, A2R 2, five captures a track): the longest of track 3 has
     // one damaged sector the four others read, and the disk did not boot.
     // If even the best pass has damaged standard fields, compare the others

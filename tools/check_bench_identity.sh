@@ -3,8 +3,7 @@
 #
 # Runs every workload in tests/bench_golden.txt and compares the cycle count
 # and RAM hash with the recorded ones (TODO G5-11). docs/PERFORMANCE.md makes
-# "the bench hashes do not move" the condition for every hot-path change; the
-# only automated check of it lived in the Raspberry Pi release job.
+# "the bench hashes do not move" the condition for every hot-path change.
 #
 # --update rewrites the golden values from this binary. Use it only for a
 # change that is meant to alter emulation, and say so in the commit.

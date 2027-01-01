@@ -26,13 +26,10 @@
 
 #include <atomic>
 
-/// Per-instruction debug hook. Deliberately an interface declared HERE rather
-/// than an include of Debugger.h: the CPU must not depend on the debugger, and
-/// this way the dependency runs one way only (Debugger implements this).
-///
+/// Per-instruction debug hook. An interface declared HERE rather than an
+/// include of Debugger.h: the CPU must not depend on the debugger.
 /// Costs nothing when unset — `M6502::run` picks between two loops once per
-/// call, so an un-armed hook is a branch per 4096-cycle chunk, not per
-/// instruction. See Debugger.h.
+/// call (a 4096-cycle chunk), not per instruction. See Debugger.h.
 class M6502;
 class M6502DebugHook
 {
@@ -51,8 +48,8 @@ public:
     /// Debugged loop only: the step ENTERED an interrupt (IRQ/NMI) instead of
     /// executing the instruction at `interruptedPc`, which runs after RTI.
     /// `cycles` is the 7-cycle entry; the CPU's PC is the handler's first.
-    /// Reported as a step it once was, the profiler counted a visit and 7
-    /// cycles to an instruction that had not run, and history logged it.
+    /// Never report it as a step: the profiler and the history would credit
+    /// an instruction that has not run.
     virtual void onInterruptEntered(const M6502&, uint16_t /*interruptedPc*/, int /*cycles*/) {}
     /// Debugged loop only. True while the steps offered are the 2-cycle IDLE
     /// steps of a halted CPU (KIL, STP, a WAI with no interrupt pending):
@@ -68,7 +65,7 @@ public:
 class M6502
 {
 public:
-    /// Bits du registre P (éviter #define N,C,I,… qui cassent les en-têtes Windows).
+    /// P register bits (no #define N, C, I…: they break the Windows headers).
     struct Status {
         static constexpr uint8_t N = 0x80;
         static constexpr uint8_t V = 0x40;
@@ -116,10 +113,9 @@ public:
     /// Wire-OR mask of currently asserted sources. Debug / test hook.
     uint32_t getIrqSourceMask() const { return irqSourceMask.load(std::memory_order_relaxed); }
 
-    /// Legacy entry — equivalent to `setIrqLine(IRQ_SRC_LEGACY, state!=0)`.
-    /// Kept so existing callers (and the Klaus harness, snapshot tools)
-    /// still compile. Prefer `setIrqLine` for new code so deassertions
-    /// don't drop other sources' IRQs.
+    /// Legacy entry — equivalent to `setIrqLine(IRQ_SRC_LEGACY, state!=0)`,
+    /// kept for existing callers (the Klaus harness, snapshot tools). New code
+    /// uses `setIrqLine`, so deassertions don't drop other sources' IRQs.
     void setIRQ(int state);
     /// One /NMI edge, `cyclesAgo` cycles before the end of the cycles being
     /// published to the cards (0 = in the last); between two steps, as a
@@ -153,6 +149,7 @@ public:
     /// $C072` ([C] ae_transwarp_1.4.bin $F146) decodes as SHY, so the boot never leaves the card's
     /// ROM. While set, dispatch is CMOS; clearing it restores the
     /// machine's own mode. `setCpuMode` keeps the substitute in force.
+    /// Which part it is: see ncrDispatch.
     void    setCmosSubstitute(bool on) { setSubstituteSource(cmosSubstitute_, on); }
     bool    cmosSubstitute() const { return cmosSubstitute_; }
     /// The second source of the same substitute, held apart from the card's
@@ -167,9 +164,9 @@ public:
     /// (1984), Appendix A, the NCR data sheet). It has neither the
     /// Rockwell bit instructions ($x7 RMB/SMB, $xF BBR/BBS) nor WDC's WAI /
     /// STP ($CB/$DB): "X3, X7, XB, XF: 1 byte, 1 cycle" — NOPs. [D] MAME (a plain
-    /// W65C02, dw65c02.lst @ mame0289) and AppleWin (@ d3c98bae) agree. Set on the Apple's
-    /// own CPU; card coprocessors keep the superset. A stray $DB used to
-    /// halt the machine, and a $07 executed as data ate two bytes.
+    /// W65C02, dw65c02.lst @ mame0289) and AppleWin (@ d3c98bae) agree. Set on
+    /// the Apple's own CPU; card coprocessors keep the superset. On the
+    /// superset a stray $DB halts the machine and a $07 eats two bytes.
     void    setNcr65C02(bool on) { ncr_ = on; applyDispatch(substituted() ? CpuMode::CMOS : ownCpuMode); }
     /// The core the program runs on right now — what a disassembler wants.
     CpuMode effectiveCpuMode() const { return cpuMode; }
@@ -192,7 +189,6 @@ public:
     uint16_t memReadAbsolute(uint16_t adr);
     uint16_t vectorRead(uint16_t adr);   // two bytes, one bus cycle each
     
-    // Nouvelles méthodes pour l'exécution et l'affichage
     /// Attach (or detach, with nullptr) the per-instruction debug hook. The
     /// CPU keeps a bare pointer and never owns it; the hook must outlive the
     /// CPU or be detached first. Set and cleared under `stateMutex`, like
@@ -200,33 +196,30 @@ public:
     void setDebugHook(M6502DebugHook* hook) { debugHook_ = hook; }
     M6502DebugHook* getDebugHook() const { return debugHook_; }
 
-    void step(void);  // Exécuter une instruction
+    void step(void);  // one instruction
     /// Run until at least `maxCycles` 6502 cycles have elapsed (or `stop()`
-    /// is called). Per-instruction granularity means we typically overshoot
-    /// by up to 22 cycles (one step() can be an IRQ entry, on a
-    /// 65C02 an NMI entry right after it, and the handler's first instruction); the actual cycle count is returned so callers pacing
-    /// against a wallclock budget can deduct what was really consumed
-    /// (otherwise the overshoot accumulates and the CPU runs faster than
-    /// the nominal POM2_CPU_CLOCK_HZ rate).
+    /// is called). Overshoots by up to 22 cycles (one step() can be an IRQ
+    /// entry, on a 65C02 an NMI entry right after it, and the handler's first
+    /// instruction). Returns the actual cycle count: a caller pacing against a
+    /// wallclock budget must deduct it, or the overshoot accumulates and the
+    /// CPU runs faster than POM2_CPU_CLOCK_HZ.
     int run(int maxCycles);
     bool isRunning(void) const { return running; }
     
-    // Accesseurs pour les registres (pour le débogueur)
     uint8_t getAccumulator(void) const { return accumulator; }
     uint8_t getXRegister(void) const { return xRegister; }
     uint8_t getYRegister(void) const { return yRegister; }
     uint8_t getStatusRegister(void) const { return statusRegister; }
     uint8_t getStackPointer(void) const { return stackPointer; }
     uint16_t getProgramCounter(void) const { return programCounter; }
-    /// Jump the PC to an arbitrary address without going through RESET.
-    /// Used by the debugger (Set PC), --run and program load, the AI server, the card CPUs, and the Klaus Dormann functional test harness (the test binary
-    /// sets its reset vector to an error trap and expects callers to jump
-    /// directly into $0400).
+    /// Jump the PC to an arbitrary address without going through RESET. Used
+    /// by the debugger (Set PC), --run and program load, the AI server, the
+    /// card CPUs, and the Klaus Dormann functional test harness (the test
+    /// binary sets its reset vector to an error trap and expects callers to
+    /// jump directly into $0400).
     void setProgramCounter(uint16_t pc) { programCounter = pc; }
 
-    /// Register setters — used by snapshot restore (and the debugger) to
-    /// reconstruct the exact CPU state. Without these the snapshot CPU
-    /// section could only restore PC, leaving A/X/Y/P/SP stale on load.
+    /// Register setters, for snapshot restore and the debugger.
     void setAccumulator(uint8_t v)    { accumulator    = v; }
     void setXRegister(uint8_t v)      { xRegister      = v; }
     void setYRegister(uint8_t v)      { yRegister      = v; }
@@ -241,9 +234,8 @@ public:
     bool stepDebugged();
     void setStackPointer(uint8_t v)   { stackPointer   = v; }
     /// STP ($DB, WDC 65C02) halt latch — guest-visible state that only
-    /// RESET clears, so snapshot/rewind must carry it: restoring a
-    /// pre-halt frame used to leave the machine frozen (live `halted`
-    /// kept), and restoring a halted snapshot woke STP without RESET.
+    /// RESET clears, so snapshot/rewind must carry it: else a pre-halt frame
+    /// restores frozen and a halted one wakes STP without RESET.
     bool isHalted() const   { return halted; }
     /// 0 running, 1 halted until RESET (STP, KIL), 2 waiting for an
     /// interrupt (WAI). What a snapshot saves: older readers see 2 as halted.
@@ -292,11 +284,10 @@ public:
     /// Absolute CPU cycle count right now, including in-flight sub-
     /// instruction cycles. Equivalent to `memory->getCycleCounter() +
     /// getCurrentInstructionCycles()` — exposed here so slot peripherals
-    /// can lazy-sync their timers on each MMIO access without taking a
-    /// Memory back-pointer. Used by Mockingboard's 6522 VIA to advance
-    /// T1/T2 up to "now" before a detection routine reads IFR. Implemented
-    /// out-of-line in M6502.cpp because the inline body would need a full
-    /// Memory definition (forward-declared here).
+    /// can lazy-sync their timers on each MMIO access without a Memory
+    /// back-pointer (the Mockingboard's 6522 VIA advances T1/T2 up to "now"
+    /// before a detection routine reads IFR). Out of line: Memory is only
+    /// forward-declared here.
     uint64_t getCycleCountNow() const;
 
 private:
@@ -311,19 +302,13 @@ private :
     int NMI = 0;
     /// OR'd contributions from every IRQ source registered via
     /// `setIrqLine()`. This IS the IRQ line: `step()` tests it directly.
+    /// Never mirror it in a derived flag: two stores are not one atomic
+    /// operation, and a deassert landing between them drops the line until
+    /// the next update — a hung card.
     ///
-    /// There used to be a derived `std::atomic<int> IRQ` mirroring
-    /// `(irqSourceMask != 0)`, stored right after the mask's RMW. Two stores
-    /// cannot be one atomic operation: an off-CPU-thread card (the SSC's TCP
-    /// worker, the FujiNet relay) deasserting between another thread's
-    /// fetch_or and its IRQ store published mask != 0 with IRQ == 0, and the
-    /// line stayed dropped until the next update — a hung card. Deriving the
-    /// line from the mask at the point of use removes the window entirely and
-    /// costs the same single relaxed load on the hot path.
-    ///
-    /// Atomic because those off-CPU-thread callers run concurrently with the
-    /// CPU thread's own setIrqLine() / per-step read. Relaxed makes the
-    /// read-modify-write race-free; on x86 the hot-path load is a plain mov.
+    /// Atomic because off-CPU-thread cards (the SSC's TCP worker, the FujiNet
+    /// relay) call setIrqLine() while the CPU thread does, and reads it per
+    /// step. Relaxed is enough; on x86 the hot-path load is a plain mov.
     std::atomic<uint32_t> irqSourceMask{0};
     uint16_t programCounter;
     uint16_t op;
@@ -424,10 +409,8 @@ private :
     void CLD(void);
     void SED(void);
     void NOP(void);
-    // 65C02 instruction set additions. The original 6502 dispatched all
-    // these opcodes to Unoff (no-op) or Hang (PC-- spin) — fine for clean
-    // 6502 code, but it bricks 65C02-targeted ProDOS software (most IIe
-    // Enhanced / IIc / IIc Plus games and shells).
+    // 65C02 instruction set additions, needed by 65C02-targeted ProDOS
+    // software (most IIe Enhanced / IIc / IIc Plus games and shells).
     void BRA(void);          // $80 — branch always
     void STZ(void);          // $64/$74/$9C/$9E — store zero
     void INA(void);          // $1A — increment A
@@ -445,7 +428,7 @@ private :
     // call them directly. RMB0=0x07, RMB1=0x17, ..., RMB7=0x77.
     // SMB0=0x87, SMB1=0x97, ..., SMB7=0xF7 — the low half of the $x7
     // column RESETS, the high half SETS, as kCmosTable and
-    // Disassembler6502 have it. (This comment had the two swapped.)
+    // Disassembler6502 have it.
     template <int N> void SMBn(void);
     template <int N> void RMBn(void);
 
@@ -461,7 +444,7 @@ private :
     // latch with `waiting_` set until NMI or an IRQ line is asserted
     // ([B] WDC W65C816S data sheet § 7.13 p. 52 for the I=1 case — see
     // M6502.cpp; [D] MAME ow65c02.lst:875-881 @ mame0289, `wai_imp`;
-    // MEMORY-004, 2026-10-24).
+    // MEMORY-004).
     // STP sets the sticky halted latch, ignoring IRQ/NMI until reset.
     void WAI(void);
     void STP(void);
@@ -506,11 +489,10 @@ private :
 
     /// Emit the intermediate RMW bus cycle between the initial read and
     /// the modified-value write: on NMOS a write of the *original* value, on
-    /// CMOS a dummy read ([A], [B]: M6502::ASL). Both dispatch through `softSwitchAccess`
-    /// when the address is in $C000-$C07F, which is what makes
-    /// `INC $C030` actually toggle the speaker twice on writes (vs
-    /// once before this fix). The reset-arm of $C070 paddle latch
-    /// similarly fires twice for `INC $C070`, etc.
+    /// CMOS a dummy read ([A], [B]: M6502::ASL). Both dispatch through
+    /// `softSwitchAccess` when the address is in $C000-$C07F, so `INC $C030`
+    /// toggles the speaker twice on writes and `INC $C070` arms the paddle
+    /// latch twice.
     void rmwSecondBusCycle(uint16_t addr, uint8_t origValue);
     /// NMOS indexed-access dummy READ at the un-fixed address (low byte
     /// indexed, high byte not yet corrected). See the definition.
@@ -557,10 +539,9 @@ private :
     /// `WAI` (with `waiting_`). While set, `step()` skips opcode dispatch; for
     /// STP and KIL it skips IRQ/NMI service too and only `softReset()` /
     /// `hardReset()` (or a restore, `setHaltCode`) clear it, while a WAI is
-    /// lifted by `step()` once NMI or an IRQ source is asserted. (STP as WDC and [D] MAME
-    /// `ow65c02.lst:784-787` @ mame0289 (stp_imp), where STP is a `for(;;)` loop that only
-    /// `reset_c` can exit). Previously POM2 parked PC and let NMI vector
-    /// out, which woke STP spuriously.
+    /// lifted by `step()` once NMI or an IRQ source is asserted. (STP as WDC
+    /// and [D] MAME `ow65c02.lst:784-787` @ mame0289 (stp_imp), where STP is
+    /// a `for(;;)` loop that only `reset_c` can exit: NMI must not wake it.)
     bool halted = false;
     bool waiting_ = false;   // WAI: `halted` until an interrupt line rises
 

@@ -112,14 +112,14 @@ public:
 
     /// `ACI1`, control, TDR, shift byte, RDR, flags, the time left on the
     /// character in 1/16 bus tick (u32) — then, flag bit 4 set, the bus
-    /// time and the character's end as IEEE doubles (16 bytes). The 1/16
-    /// remainder was the whole record until 2026-11-30, and it truncated: a
-    /// character whose end fell less than 1/16 tick past a whole tick (from
-    /// the 334th back-to-back MIDI byte on an NTSC machine) ended one tick
-    /// EARLY after a load. The two times, restored bit for bit, make the
-    /// restored chip the saved one. A record without them (bit 4 clear) loads
-    /// as it always did, and is written back in its own form until the next
-    /// character starts, so it stays canonical.
+    /// time and the character's end as IEEE doubles (16 bytes), restored bit
+    /// for bit so the restored chip is the saved one. The 1/16
+    /// remainder alone truncates: a character whose end falls less than 1/16
+    /// tick past a whole tick (from the 334th back-to-back MIDI byte on an
+    /// NTSC machine) would end one tick EARLY after a load. A record without
+    /// the two times (bit 4 clear, before 2026-11-30) still loads, and is
+    /// written back in its own form until the next character starts, so it
+    /// stays canonical.
     void appendState(std::vector<uint8_t>& out) const;
     bool loadState(const uint8_t* data, std::size_t len);
 

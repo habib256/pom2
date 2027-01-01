@@ -20,10 +20,9 @@
 // preview (source | result side by side, live sliders, crop, Apply).
 //
 // Both open at a size in font units, never larger than the screen, and lay
-// out to the width they get: the pictures scale down, a long folder or file
-// name is elided in its middle (whole in its tooltip), buttons take their
-// label's width, and the import preview's buttons stay at the bottom while
-// its body scrolls (tests/paint_ui_probe.cpp, 2026-11-28).
+// out to the width they get: pictures scale down, a long folder or file name is
+// elided in its middle (whole in its tooltip), and the import preview's buttons
+// stay at the bottom while its body scrolls (tests/paint_ui_probe.cpp).
 //
 // Portable (shared with POM1): std::filesystem, ImGui and the host seam.
 
@@ -75,8 +74,8 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         ImGui::EndPopup();
     }
 
-    // One popup, one identity (###hgrfilebrowser); its title says what it
-    // picks — "HGR File" over a font list was the issue #28 review's D11.
+    // One popup, one identity (###hgrfilebrowser); its title says what it picks
+    // (issue #28).
     const char* const browserTitle = browsingFonts() ? "Font File###hgrfilebrowser"
                                                      : "HGR File###hgrfilebrowser";
     if (browserOpen) { ImGui::OpenPopup(browserTitle); browserOpen = false; }
@@ -108,8 +107,6 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
     ImGui::Separator();
 
     // ── Directory + file listing ─────────────────────────────────────────────
-    // A name too long for the list is elided in its middle (whole in the
-    // tooltip); the size is right-aligned after it.
     const float footerRows = (!browserForSave && browserImport) ? 2.0f : 1.0f;
     ImGui::BeginChild("##fblist", ImVec2(0, -(ImGui::GetFrameHeightWithSpacing() * footerRows
                                                + ImGui::GetStyle().ItemSpacing.y)),
@@ -188,9 +185,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
     }
     ImGui::EndChild();
 
-    // (No import options here: picking a file opens the preview dialog, which
-    // exposes Stretch/Dither plus the full live controls — duplicating them in
-    // this browser only pre-seeded state the preview immediately supersedes.)
+    // No import options here: picking a file opens the preview, which has them all.
     if (!browserForSave && browserImport)
         layout::textFitted("Pick an image \xE2\x80\x94 crop + dither options open in the preview.",
                            ImGui::GetContentRegionAvail().x);
@@ -205,10 +200,8 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         ImGui::SameLine();
         if (ImGui::Button("Save") && browserSaveName[0]) {
             const std::string full = pom2::utf8(pom2::fsPath(shownDir) / pom2::fsPath(browserSaveName));
-            // Ask before destroying somebody's picture. A raw page save may
-            // retarget the basename to "NAME#06xxxx", so the file the user
-            // would lose is the one performFileAction will actually write —
-            // resolve the same name here rather than testing what was typed.
+            // Ask about the file really written: a raw page save may retarget the
+            // typed name to "NAME#06xxxx".
             std::error_code ec;
             const std::string target = resolvedSaveTarget(full);
             if (fs::exists(pom2::fsPath(target), ec)) {
@@ -275,19 +268,16 @@ void hgrpaint::HgrPaintEditor::openImportPreview(const std::string& path)
 
 void hgrpaint::HgrPaintEditor::renderImportPreview()
 {
-    // Free the (potentially tens-of-MB) decoded source + its full-res GPU texture
-    // once the dialog has closed — Apply / Cancel / Esc all land here next frame
-    // (popup not open, no pending re-open). swap() reclaims capacity, not just size.
+    // Once the dialog has closed (Apply, Cancel and Esc all land here next frame),
+    // free the decoded source (possibly tens of MB) and both GPU textures (the
+    // preview's, ~210 KB RGBA8, would stay resident for the rest of the session).
+    // swap() reclaims capacity, not just size.
     if (!importPreviewOpen && !importSrcRgba.empty() &&
         !ImGui::IsPopupOpen("Import preview##hgr")) {
         std::vector<uint8_t>().swap(importSrcRgba);
         std::vector<uint8_t>().swap(importPage);
         std::vector<uint32_t>().swap(importPreview);
         if (importSrcTex && host) { host->destroyTexture(importSrcTex); importSrcTex = nullptr; }
-        // The preview GPU texture also follows the popup's lifetime — until
-        // we destroy it here, the ~210 KB RGBA8 stays resident on the
-        // renderer for the rest of the session even though no widget
-        // references it. Pair it with importSrcTex so both go together.
         if (importPreviewTex && host) { host->destroyTexture(importPreviewTex); importPreviewTex = nullptr; }
         importSrcW = importSrcH = 0;
         importSrcTexDirty = true;
@@ -339,12 +329,10 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
     const float footerH = ImGui::GetFrameHeightWithSpacing() + st.ItemSpacing.y + 1.0f;
     ImGui::BeginChild("##importbody", ImVec2(0.0f, -footerH), ImGuiChildFlags_None);
 
-    // The two pictures side by side, at 2x (result 560 x 384, source capped
-    // at 360 wide) when there is room, scaled down to the dialog's width
-    // and to about 60 % of its height otherwise — never cut.
-    // Source-thumbnail dimensions (whole image): cap the long side, but also
-    // keep a minimum extent so a pathological aspect ratio (very tall/narrow
-    // or very wide source) can't collapse to a sub-pixel, undraggable strip.
+    // The two pictures side by side, at 2x (result 560 x 384, source capped at 360
+    // wide) when there is room, else scaled to the dialog's width and about 60 %
+    // of its height. The source keeps a minimum extent: an extreme aspect ratio
+    // must not collapse to an undraggable strip.
     float ph = kHiresHeight * 2.0f;             // result preview height (384 at 1:1)
     float sw = ph * (importSrcH ? static_cast<float>(importSrcW) / importSrcH : 1.0f), sh = ph;
     if (sw > 360.0f) { sw = 360.0f; sh = importSrcW ? sw * importSrcH / importSrcW : ph; }
@@ -360,10 +348,9 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
     sw = std::max(sw, 48.0f);
     sh = std::max(sh, 48.0f);
 
-    // Click-vs-crop discriminator measured in SCREEN pixels, not source pixels, so
-    // sensitivity doesn't scale with source resolution (a 1px jitter on a 4000px
-    // image no longer becomes an accidental crop). Shared by the reconvert gate,
-    // the release commit, and the dimming overlay so they always agree.
+    // Click or crop? Measured in SCREEN pixels, so a 1 px jitter on a 4000 px
+    // source is no crop. Shared by the reconvert gate, the release commit and the
+    // dimming overlay, so they always agree.
     auto cropUsable = [&]() {
         if (importSrcW <= 0 || importSrcH <= 0) return false;
         return (importCropX1 - importCropX0) * sw / importSrcW >= 5.0f &&
@@ -386,16 +373,15 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
         opt.chromaWeight = 6.0f - importColourNoise * 5.2f;   // 0→6 clean, 1→0.8 vivid
         opt.kernel = importKernel ? hgrpaint::DitherKernel::JarvisMod
                                   : hgrpaint::DitherKernel::FloydSteinberg;
-        // Apply the crop both when committed AND while dragging (importCropActive is
-        // only set on release), so the FIRST crop drag shows a live cropped preview
-        // instead of the uncropped page. A sub-minimum rect falls through to whole.
+        // While dragging too (importCropActive is only set on release), so the
+        // first crop drag previews live.
         if ((importCropActive || importCropDragging) && cropUsable()) {
             opt.cropX0 = importCropX0; opt.cropY0 = importCropY0;
             opt.cropX1 = importCropX1; opt.cropY1 = importCropY1;
         }
-        // GR (lo-res) and DHGR have no NTSC coupling in the block model — flat
-        // grids of 16-colour cells — so they use the simple CAM16-UCS block
-        // quantisers. 280-HIRES keeps the ii-pix analysis-by-synthesis path.
+        // The block models (GR, DLGR, DHGR 140 px) have no NTSC coupling: simple
+        // CAM16-UCS block quantisers. 280-HIRES takes ii-pix's
+        // analysis-by-synthesis path.
         importPage.assign(static_cast<size_t>(pageBytes()), 0);
         if (dhgrMode && model == 0)
             hgrpaint::imageToDhgrPage560(importSrcRgba.data(), importSrcW, importSrcH, opt, importPage.data());
@@ -418,9 +404,8 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
         if (host) {
             host->setCanvasPipeline(previewPipe);
             if (dhgrMode)
-                // The mono model previews through the mono pipeline — its
-                // dither patterns would read as artifact-colour confetti in
-                // colour.
+                // The mono model previews in mono: in colour its dither patterns
+                // are artifact-colour confetti.
                 host->renderDhgrPage(importPage.data(), importPage.data() + kHiresSize,
                                      importPreview.data(), model == 2);
             else if (dlgrMode)
@@ -478,16 +463,15 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
             const int ny0 = std::min(importCropAnchorY, my);
             const int nx1 = std::max(importCropAnchorX, mx);
             const int ny1 = std::max(importCropAnchorY, my);
-            // Reconvert (a full ii-pix pass, tens of ms) ONLY when the rect actually
-            // changes — holding the mouse still no longer re-runs the converter.
+            // Reconvert (a full ii-pix pass, tens of ms) ONLY when the rect changes.
             if (nx0 != importCropX0 || ny0 != importCropY0 ||
                 nx1 != importCropX1 || ny1 != importCropY1) {
                 importCropX0 = nx0; importCropY0 = ny0;
                 importCropX1 = nx1; importCropY1 = ny1;
                 importDirty = true;
             }
-            // Also when the button is simply no longer down: a release missed
-            // while the window had lost the focus left the drag running.
+            // Also when the button is simply no longer down: a window that lost the
+            // focus misses the release.
             if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) ||
                 !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
                 importCropDragging = false;
@@ -497,9 +481,8 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
             }
         }
 
-        // Draw the crop rectangle + dim the area outside it. Only dim once the rect
-        // is usable, so a not-yet-large-enough drag doesn't dim the whole image
-        // while the HGR result still previews uncropped (the two halves agreeing).
+        // Dim the outside only once the rect is usable: until then the result
+        // still previews uncropped.
         if (importCropActive || importCropDragging) {
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const ImVec2 a = toScreen(importCropX0, importCropY0);
@@ -598,10 +581,10 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
     layout::Flow opts;
     opts.next(layout::checkboxWidth("Dither"));
     importDirty |= ImGui::Checkbox("Dither", &importDither);
-    // Serpentine is deprecated for HGR (the converter ignores it): the NTSC
-    // half-dot carry + sliding window are physically left-to-right, so a
-    // right-to-left dither row would score against a fabricated left word. The
-    // refinement passes fix the diagonal smear it used to hide.
+    // Greyed out, and ignored by the HGR converter: the NTSC half-dot carry and
+    // sliding window run left to right, so a right-to-left dither row would score
+    // against a fabricated left word. The refinement passes fix the diagonal smear
+    // instead.
     opts.next(layout::checkboxWidth("Serpentine"));
     ImGui::BeginDisabled(true);
     ImGui::Checkbox("Serpentine", &importSerpentine);
@@ -628,10 +611,8 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
     ImGui::BeginDisabled(importDirty);
     if (ImGui::Button("Apply to page") && !importPage.empty()) {
         beginStroke(true);
-        // Bound by pageBytes(), not shadow.size(): in GR mode baseAddr() is $0400
-        // and the live page is only 0x400 bytes (the importer fills just those),
-        // so iterating the full 0x2000 shadow would poke zeros past the page — see
-        // the same guard on the save path.
+        // Bound by pageBytes(), not shadow.size(): a GR page is 0x400 bytes at
+        // $0400, and the full 0x2000 shadow would poke zeros past it (clearPage).
         const int limit = std::min({pageBytes(), static_cast<int>(shadow.size()),
                                     static_cast<int>(importPage.size())});
         for (int off = 0; off < limit; ++off) {

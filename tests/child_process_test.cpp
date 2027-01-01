@@ -384,16 +384,14 @@ void testFindOnPath()
 
 // ── 7b. A writable PATH entry cannot shadow /bin or /usr/bin ─────────────
 //
-// PATH used to be searched FIRST and every entry in it trusted, so anything
-// that could prepend a directory — a stale `~/.profile`, a compromised
-// launcher, a group-writable /usr/local/bin on Homebrew macOS — chose the
-// `curl`, `unzip` and `gs` POM2 executes. `gs` is the one that matters:
-// PostScriptRender passes `-dSAFER` precisely so a GUEST-authored PostScript
-// job cannot touch the host filesystem, and a substituted binary ignores it.
-//
-// Two rules now: the absolute system directories are searched before PATH,
-// and every candidate directory — wherever it came from — is skipped when
-// the group or the world can write to it.
+// Two rules: the absolute system directories are searched before PATH, and
+// every candidate directory — wherever it came from — is skipped when the
+// group or the world can write to it. Otherwise anything that can prepend a
+// directory (a stale `~/.profile`, a compromised launcher, a group-writable
+// /usr/local/bin on Homebrew macOS) chooses the `curl`, `unzip` and `gs` POM2
+// executes. `gs` matters most: PostScriptRender passes `-dSAFER` so a
+// GUEST-authored PostScript job cannot touch the host filesystem, and a
+// substituted binary ignores it.
 void testFindOnPathIgnoresWritableDirs()
 {
     namespace fs = std::filesystem;
@@ -430,8 +428,8 @@ void testFindOnPathIgnoresWritableDirs()
 
 // ── 7b'. Group-writable: refused, except by the admin group on macOS ──────
 // CARDS-011: Homebrew ships `/opt/homebrew/bin` as `drwxrwxr-x <user>:admin`,
-// and the writability rule hid every tool in it. A group-writable directory
-// is still refused for an ordinary group; on macOS, `admin` (gid 80) is
+// so a plain writability rule hides every tool in it. A group-writable
+// directory is refused for an ordinary group; on macOS, `admin` (gid 80) is
 // accepted — its members can already sudo.
 void testFindOnPathGroupWritable()
 {
@@ -472,13 +470,11 @@ void testFindOnPathGroupWritable()
 
 // ── 7c. The child does not inherit Ghostscript or loader overrides ─────────
 //
-// `execve()` would hand the child POM2's whole environment. Ghostscript reads
-// GS_OPTIONS as extra COMMAND LINE arguments, so a `-dNOSAFER` sitting in the
-// launching shell's environment cancelled the `-dSAFER` PostScriptRender
-// passes explicitly — the flag that keeps a guest-authored PostScript job off
-// the host filesystem. `execve` with a filtered environment is the fix; the
-// rest of the environment (PATH, HOME, locale) still has to arrive, or the
-// helpers break in ways nobody can diagnose.
+// Ghostscript reads GS_OPTIONS as extra COMMAND LINE arguments, so a
+// `-dNOSAFER` in the launching shell's environment would cancel the `-dSAFER`
+// PostScriptRender passes. Hence `execve` with a filtered environment; the
+// rest of it (PATH, HOME, locale) still has to arrive, or the helpers break
+// in ways nobody can diagnose.
 void testChildEnvironmentIsScrubbed()
 {
     ::setenv("GS_OPTIONS", "-dNOSAFER", 1);
@@ -519,8 +515,7 @@ void testChildEnvironmentIsScrubbed()
 // what it inherited keeps POM2's listeners BOUND: "Drop peer" then fails to
 // re-bind with EADDRINUSE, and a crash or a SIGKILL (no destructor runs, so the
 // helper is never stopped) leaves an orphan squatting the port for the next
-// session. Before the close loop in ChildProcess::start this failed on the
-// first rebind.
+// session. Guards the close loop in ChildProcess::start.
 void testChildDoesNotInheritListeners()
 {
     // A listener on an ephemeral port, so the test never collides with a real
@@ -556,7 +551,7 @@ void testChildDoesNotInheritListeners()
     assert(p.isRunning());
 
     // Give up OUR copy. If the child inherited one, the port stays in LISTEN
-    // and nothing can take it — which is exactly the wedge users saw.
+    // and nothing can take it.
     ::close(listenFd);
 
     const int again = bindListener(port);
@@ -572,8 +567,8 @@ void testChildDoesNotInheritListeners()
 // `stop()` polls for its whole grace period on purpose — a FujiNet flushing an
 // SD-card image deserves to finish. `~FujiNetCard` cannot afford that: it runs
 // inside `SlotBus::plug()`, which POM2 calls with the emulator's state mutex
-// held on every slot rebuild and every profile switch, so swapping a card out
-// froze the machine and the window together for two seconds.
+// held on every slot rebuild and every profile switch: waiting there freezes
+// the machine and the window together for two seconds.
 //
 // Two things are pinned. The RETURN is immediate even for a child that ignores
 // SIGTERM (the case that costs stop() the full grace). And the child still
@@ -611,8 +606,7 @@ void testStopDetachedDoesNotWait()
 // DETACHED thread, and a detached thread dies with the process. At quit that
 // is a race POM2 loses: `~FujiNetCard` asks for the teardown, main() returns
 // a few milliseconds later, and a helper that TRAPS SIGTERM survives POM2
-// still holding the loopback port — the exact regression the unconditional
-// group SIGKILL used to make impossible.
+// still holding the loopback port.
 //
 // `ChildProcess::drainDetached()` is main()'s one-line answer: it tells every
 // parked teardown to stop being polite and waits for the sweep. Pinned by the
@@ -630,7 +624,6 @@ void testDrainDetachedKillsTheGroup()
                    { "-c", "echo $$ > " + pidFile + "; trap '' TERM; sleep 60" },
                    "", err));
 
-    // Wait for the pid to land.
     const pid_t group = reportedGroup(pidFile);
     assert(group > 0 && "the stand-in helper never reported its pid");
     assert(::kill(-group, 0) == 0 && "the process group should exist");
@@ -657,12 +650,12 @@ void testDrainDetachedKillsTheGroup()
 
 // ── 11. A process forked DURING the SIGKILL sweep does not get away ───────
 //
-// The kill was sent to the group once. A child the shell was forking at that
-// moment could miss it and lived on, with the output pipe and the port
-// (testDrainDetachedKillsTheGroup, once on a macOS runner). Here the shell is
-// starting six jobs when the teardown begins, by both ways out; nothing waits
-// for those forks, which are the race. With one sweep a group survived about
-// one round in two on macOS 15.
+// One kill sent to the group is not enough: a child the shell is forking at
+// that moment can miss it and live on, with the output pipe and the port
+// (seen in testDrainDetachedKillsTheGroup, once on a macOS runner).
+// Here the shell is starting six jobs when the teardown begins, by both ways
+// out; nothing waits for those forks, which are the race. With a single sweep
+// a group survives about one round in two on macOS 15.
 void testForkDuringTheSweepIsKilled()
 {
     const std::string pidFile = "/tmp/pom2_child_process_fork." + std::to_string(::getpid()) + ".pid";

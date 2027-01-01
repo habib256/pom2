@@ -124,8 +124,8 @@ void testReadAcknowledgement()
 
     // Reads drive A/!R on bit 7 and leave bits 0-6 to the floating bus
     // (AppleWin SSI263::Read; PhasorCard merges the same way) — $FF here,
-    // the open bus of a standalone card. They used to be the chip byte raw,
-    // a constant $80. Reads do NOT clear A/!R — only writes to $00-$02 do.
+    // the open bus of a standalone card. Reads do NOT clear A/!R — only
+    // writes to $00-$02 do.
     assert(card.slotRomRead(0x0) == 0xFF);
     assert(card.slotRomRead(0x3) == 0xFF);
     assert(card.isIrqAsserted());
@@ -142,9 +142,8 @@ void testReadAcknowledgement()
 
 void testSnapshotRoundTrip()
 {
-    // The SSI263 carries rewindable state; the card was missing from the
-    // snapshot roster (Mockingboard SoundII captured its identical chip
-    // all along). Pin: registers + mode survive an append/reset/load.
+    // The SSI263 carries rewindable state: registers + mode survive an
+    // append/reset/load.
     EchoPlusCard card(4);
     card.slotRomWrite(0x03, 0x0F);   // CTTRAMP: CTL=0, amp=15
     card.slotRomWrite(0x02, 0xF0);   // RATEINF
@@ -203,8 +202,7 @@ void testLatchedIrqAndRepeat()
 
 // $C0nX is not decoded by this card: a read there is the FLOATING BUS, as
 // MAME's base `read_c0nx` (`a2bus.cpp`, `return get_open_bus();`) and an
-// empty slot give — not the $FF the SlotPeripheral default used to return
-// (bug hunt 2026-11-01). A counting source proves the bus was consulted.
+// empty slot give, not $FF. A counting source proves the bus was consulted.
 void testDevselFloatingBus()
 {
     SlotBus bus;
@@ -221,7 +219,7 @@ void testDevselFloatingBus()
 
 } // namespace
 
-// 2026-11-30. The phoneme timer counts the SSI263's XCK (phase 0) in the
+// The phoneme timer counts the SSI263's XCK (phase 0) in the
 // MACHINE clock, never the speed menu's pacing: a card handed the paced
 // clock (x2, slow motion) and then the machine clock times its phonemes —
 // A/!R and the slot IRQ — exactly as a card at the machine clock alone, and

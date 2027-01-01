@@ -126,8 +126,8 @@ CommandPalette_ImGui::Result CommandPalette_ImGui::render(const Palette& pal)
     ImGui::SetNextItemWidth(-FLT_MIN);
     // EnterReturnsTrue is NOT used: Enter is handled below alongside the arrow
     // keys so the selected row wins, not the raw text.
-    // A changed query ranks a new list: back to its best match, or Enter ran
-    // whatever had come to the row picked in the old one.
+    // A changed query ranks a new list: back to its best match, or Enter would
+    // run whatever came to the row picked in the old one.
     if (ImGui::InputTextWithHint("##palette_query", "Type a command...",
                                  query_, sizeof(query_)))
         selected_ = 0;

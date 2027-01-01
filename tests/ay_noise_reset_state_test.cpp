@@ -28,14 +28,12 @@
 // branch), and `ay8910_reset_ym` seeds `m_rng = 1` — so the noise output
 // is HIGH from the very first base tick after a reset.
 //
-// `ChipSynthState::noiseOut` is a cache of that bit, and it was seeded to
-// 0 and only written when the LFSR actually advances. The LFSR advances
-// every 2*NP base ticks (the prescaler halves the counter rate), so the
-// noise channel was pinned LOW for 2*NP-1 base ticks after every /RESET
-// strobe — up to 61 ticks = 477 us at NP=$1F — where MAME has it
-// HIGH. Music drivers strobe PB2 low at init and on every silence, so a
-// percussion hit fired right after that lost the front of its attack.
-// Bug hunt 16.
+// The trap: `ChipSynthState::noiseOut` caches that bit and is only written
+// when the LFSR advances, every 2*NP base ticks (the prescaler halves the
+// counter rate). Seeded to 0 it holds noise LOW for 2*NP-1 base ticks after
+// every /RESET strobe (up to 61 ticks = 477 us at NP=$1F) where MAME has it
+// HIGH; music drivers strobe PB2 low at init and on every silence, so a
+// percussion hit fired right after would lose the front of its attack.
 
 #include "AyPsgSynth.h"
 

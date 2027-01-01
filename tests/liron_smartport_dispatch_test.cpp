@@ -16,12 +16,12 @@
 
 // SmartPort-protocol dispatch ($Cn0D) + real-Liron identity test.
 //
-// Since 2026-07-12 the SmartPortCard implements the real SmartPort call
-// convention at $Cn0D (= ProDOS entry $Cn0A + 3, matching the real Liron's
-// $CnFF=$0A): `JSR $Cn0D / DFB cmd / DW paramList`, error code in A with
-// carry set on failure, execution resuming past the 3 inline bytes. The
-// 6502 handler lives in the card's $C800 bank and drives the C++ engine
-// through device-select registers (see SmartPortCard::buildC800).
+// The SmartPortCard implements the real SmartPort call convention at $Cn0D
+// (= ProDOS entry $Cn0A + 3, matching the real Liron's $CnFF=$0A):
+// `JSR $Cn0D / DFB cmd / DW paramList`, error code in A with carry set on
+// failure, execution resuming past the 3 inline bytes. The 6502 handler
+// lives in the card's $C800 bank and drives the C++ engine through
+// device-select registers (see SmartPortCard::buildC800).
 //
 // Silicon (roms/liron.rom $CC5B CPX #$0A, UniDisk 3.5 #5): DIB subtype $00,
 // cmd >= $0A → $01. $C0 is the Apple 3.5 Drive, not this card.
@@ -138,10 +138,10 @@ int main()
         pom2::SmartPort35Unit* uraw = unit.get();
 
         auto card = std::make_unique<pom2::SmartPortCard>(kSlot);
-        // Eight by default since 2026-09-11; this test's geometry is the
-        // two-unit card with one drive: bay 1 holds none, so it is not on the
-        // cable — unit 2 is $28 and STATUS unit 0 counts ONE device, as the
-        // Liron's INIT scan would find (SmartPortCard::chainLength).
+        // This test's geometry is the two-unit card with one drive: bay 1
+        // holds none, so it is not on the cable — unit 2 is $28 and STATUS
+        // unit 0 counts ONE device, as the Liron's INIT scan would find
+        // (SmartPortCard::chainLength).
         assert(card->unitCount() == pom2::SmartPortCard::kDefaultUnits);
         card->setUnitCount(2);
         if (useLiron) assert(card->loadLironRom(lironRom));
@@ -310,19 +310,16 @@ int main()
         setPlist(mem, {3, 1, kBuf & 0xFF, kBuf >> 8, 0x00});
         r = spCall(cpu, mem, 0x00);
         assert(!r.carry && (mem.memRead(kBuf) & 0x10) && "cancelled: online again");
-        // Unit 2 is a bay with NO UNIT OBJECT (see the setup above: "bay 1
-        // left EMPTY (no unit object) -> SmartPort unit 2 = $28"), and READ on
-        // it is asserted $28 further up. CONTROL used to answer $00 here —
-        // "an empty drive, nothing to eject" — which told a chain enumerator
-        // probing with CONTROL that the unit exists while every sibling
-        // command said it does not. It joins them: $28 NO DEVICE.
+        // Unit 2 is a bay with NO UNIT OBJECT (see the setup above): CONTROL
+        // answers $28 NO DEVICE like READ, not $00 — a chain enumerator
+        // probing with CONTROL would take $00 for a unit that exists.
         setPlist(mem, {3, 2, kBuf & 0xFF, kBuf >> 8, 0x04});
         r = spCall(cpu, mem, 0x04);
         assert(r.carry && r.a == 0x28 && "a bay with no unit is no device");
         assert(cardRaw->takeGuestEjectRequests().empty());
         // A code this card does not implement, on a unit that DOES exist,
-        // still answers BADCTL rather than NO DEVICE — the fix must not turn
-        // the whole command into a presence test.
+        // still answers BADCTL rather than NO DEVICE (last case below):
+        // CONTROL is not a presence test.
         setPlist(mem, {3, 2, kBuf & 0xFF, kBuf >> 8, 0x00});
         r = spCall(cpu, mem, 0x04);
         assert(r.carry && r.a == 0x28 && "code 0 on a bayless unit: still no device");
@@ -345,12 +342,11 @@ int main()
         // ── //e with INTC8ROM latched ────────────────────────────────────
         // The dispatch stub jumps into the card's $C800 bank. On a //e with
         // SLOTC3ROM off, any read in $C300-$C3FF latches INTC8ROM and points
-        // $C800-$CFFF at the MOTHERBOARD ROM — and the 80-column firmware
-        // reads $C3xx all the time, so this is the normal state of a running
-        // machine, not a corner. Without the `BIT $CFFF` that now precedes
-        // the JMP, $CE00 fetched internal ROM bytes and the SmartPort call
-        // ran whatever they happened to decode to. Same call as the very
-        // first STATUS above; the only difference is the MMU state.
+        // $C800-$CFFF at the MOTHERBOARD ROM — the normal state of a running
+        // machine, since the 80-column firmware reads $C3xx all the time.
+        // Without the `BIT $CFFF` before the stub's JMP, $CE00 would fetch
+        // internal ROM bytes. Same call as the unit 1 STATUS above; the only
+        // difference is the MMU state.
         mem.setIIEMode(true);
         (void)mem.memRead(0xC300);           // latch INTC8ROM
         setPlist(mem, {3, 1, kBuf & 0xFF, kBuf >> 8, 0x00});

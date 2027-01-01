@@ -99,29 +99,22 @@ constexpr size_t snapshotSize = 4 + coreSize + pom2::Via6522::kSnapshotBytes + 2
 }
 void EchoPlusTMS5220Card::appendSessionState(std::vector<uint8_t>& out) const {
     std::lock_guard<std::mutex> lock(mtx_);
-    // A SESSION holds the machine: the TMS5220, the 6522, the AY registers,
-    // the phases counted in machine cycles. The PSG synthesisers' generator
-    // state, the host-sample phase and the DC blockers' history are HOST side
-    // — advanced once per host sample, so a function of the speed menu's
-    // pacing (pacing_invisible, 2026-11-30: the same machine at x2 saved
-    // another record from byte 269, the first synthesiser's tickPhase). Here
-    // they are written NEUTRAL — a fresh synthesiser, phase 0, a clean filter
-    // — in the same layout, which every reader already takes: the session
-    // depends on the machine alone, and a loaded session starts its PSG
-    // waveform afresh: the tones' phase, inaudible, and the envelope, which a
-    // load puts where a holding shape ends (settleRestoredEnvelope). The rewind ring keeps
+    // A SESSION depends on the machine alone. The PSG synthesisers, the
+    // host-sample phase and the DC blockers' history are HOST side — advanced
+    // once per host sample, so a function of the speed menu's pacing (pinned
+    // by pacing_invisible) — and are written NEUTRAL in the same layout, which
+    // every reader already takes. A loaded session starts its PSG waveform
+    // afresh: the tones' phase, inaudible, and the envelope, which a load puts
+    // where a holding shape ends (settleRestoredEnvelope). The rewind ring keeps
     // the full form (appendSnapshotState): one process, one host, continuity.
     //
-    // The sample-rate words (the prefix's and the tail's) are host side too:
-    // the output device's rate, so the same machine saved different bytes on
-    // a 44.1 kHz and a 48 kHz host. The layout keeps them (every reader takes
-    // it, and the session loader reads the last word as a rate); they hold
-    // kAudioSampleRate, a constant. Nothing a load does depends on the value:
-    // with the phase and the filter written neutral, a matching rate restores
-    // the same neutral state a mismatch resets to, and the live device's rate
-    // is applied after the load (wireAdditionalSessionCard). An older record
-    // with the host's rate in it still loads (SessionCards.cpp falls back to
-    // the full form, whose bytes it then equals).
+    // The two sample-rate words (prefix and tail) are host side too, so they
+    // hold the constant kAudioSampleRate; the session loader reads the last
+    // word as a rate. No load depends on the value: the neutral state is what
+    // a rate mismatch resets to, and the live device's rate is applied after
+    // the load (wireAdditionalSessionCard). An older record with the host's
+    // rate still loads (SessionCards.cpp falls back to the full form, whose
+    // bytes it then equals).
     const Synth neutral[2] = {};
     pack(out, speech_, via_, ay_, neutral, viaPhase_, speechPhase_, 0.0, lastSpeech_, lastWrite_,
          kAudioSampleRate);
@@ -135,9 +128,9 @@ void EchoPlusTMS5220Card::appendSnapshotState(std::vector<uint8_t>& out) const {
     pack(out, speech_, via_, ay_, synth_, viaPhase_, speechPhase_, samplePhase_, lastSpeech_, lastWrite_, rate_);
     // Extension tail (the loader reads the versioned prefix only, so older
     // builds ignore it): the two PSG DC blockers' history, so a restore
-    // continues the same AC-coupled waveform (bug hunt 2026-11-01). It ENDS
-    // on the sample rate again, so the blob's last word stays the rate the
-    // session loader (SessionCards.cpp) reads from the end.
+    // continues the same AC-coupled waveform. It ENDS on the sample rate
+    // again, so the blob's last word stays the rate the session loader
+    // (SessionCards.cpp) reads from the end.
     out.insert(out.end(), {'D', 'C'});
     for (const auto& dc : psgDc_) {
         const auto h = dc.history();
@@ -208,8 +201,8 @@ void EchoPlusTMS5220Card::loadSnapshotState(const uint8_t* data, size_t size) {
     lastSpeech_ = lastSpeech; lastWrite_ = lastWrite;
     pcm_.clear();
     // The boundary, not getCycleCountNow(): that still counts the live
-    // machine's last instruction, and the VIA then ran 2-7 cycles late for
-    // good (the 2026-11-17 fix reached resetCard, not this path).
+    // machine's last instruction, and the VIA would run 2-7 cycles late for
+    // good (as resetCard).
     lastCycle_ = cpu_ ? boundaryNow() : 0;
     // The PSG DC blockers: their history from the 'DC' tail when present and
     // sane, a clean filter otherwise (a pre-2026-11-01 blob has no tail).

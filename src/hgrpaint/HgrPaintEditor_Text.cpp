@@ -159,14 +159,11 @@ void hgrpaint::HgrPaintEditor::stampText(const char* text, HgrColor c)
 {
     if (!textToolUsable()) return;   // lo-res blocks are too coarse for glyphs
     if (!textPlaced || !text || !*text) return;
-    // EVERY lit point of the glyphs is plotted; in a chromatic HGR colour the
+    // EVERY lit point of the glyphs is plotted: in a chromatic HGR colour the
     // model's column snap (plotPage) moves a point on the other parity to the
-    // colour's column. Until 2026-12-05 the points on the other parity were
-    // skipped instead — deliberately, to avoid double-stamping snapped
-    // columns — and a stroke one point wide there vanished ("l", "i", "!"
-    // in violet). Plotting them only adds points where strokes would vanish
-    // (issue #28 review; pinned by paint_font). DHGR has no parity: glyphs
-    // stamp as fat 140-px colour pixels. One undo step per stamp.
+    // colour's column. Skipping those points makes a stroke one point wide vanish
+    // ("l", "i", "!" in violet; issue #28, pinned by paint_font). DHGR has no
+    // parity: glyphs stamp as fat 140-px colour pixels. One undo step per stamp.
     beginStroke(true);
     const int nextY = layoutText(textFont, text, textX, textY, textHomeX,
                                  logicalW(), kHiresHeight, [&](int px, int py) {
@@ -227,7 +224,7 @@ void hgrpaint::HgrPaintEditor::renderTextOptions()
     const bool usable = textToolUsable();
     if (!usable) {
         // The canvas click is ignored on a lo-res page: say so, and grey out
-        // what would act on nothing (issue #28 review).
+        // what would act on nothing (issue #28).
         ImGui::TextWrapped("Text needs an HGR or DHGR page.");
         ImGui::BeginDisabled();
     } else {

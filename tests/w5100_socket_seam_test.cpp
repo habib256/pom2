@@ -19,11 +19,8 @@
 // Pins that W5100Device drives its host socket through the W5100Socket
 // interface, so device behaviour can be exercised with NO host socket opened:
 // no bind, no connect, no port, nothing for a sandboxed or parallel CI run to
-// collide with.
-//
-// The two cases below are the ones that were previously unreachable without a
-// real peer on the far end, and both are behaviours the chip is expected to
-// get right rather than incidental plumbing.
+// collide with, and no real peer needed on the far end. (One case,
+// testFinishSendsAFinPastUnreadData, does use a real loopback pair.)
 
 #include "SocketCompat.h"
 #include "SocketUtil.h"
@@ -192,15 +189,13 @@ void testOpenUsesInjectedFactory()
 
     openTcpSocket(device, 0);
 
-    // One host socket, of the kind the guest asked for in SnMR. Nothing was
-    // opened on the real stack: with the inline ::socket() call this test
-    // could not have existed without binding something.
+    // One host socket, of the kind the guest asked for in SnMR, and nothing
+    // opened on the real stack.
     assert(fake->openCount == 1);
     assert(fake->lastKind == W5100SocketKind::Tcp);
     assert(device.socketInfo(0).hasHostSocket);
 
-    // CLOSE releases the handle, which is what closes the host socket now —
-    // the owning handle replaced a raw fd plus a manual closeHostSocket().
+    // CLOSE releases the owning handle, which is what closes the host socket.
     device.writeValueAt(socketReg(0, kW5100SnCr), kW5100SnCrClose);
     assert(!device.socketInfo(0).hasHostSocket);
 
@@ -209,9 +204,8 @@ void testOpenUsesInjectedFactory()
 
 // ── Case 2: a non-blocking connect parks in SYN_SENT until it completes ───
 //
-// This is the case the inline implementation could only reach against a real
-// unreachable host, timing-dependent. The guest polls SN_SR for $13 (SYN_SENT)
-// and must see $17 (ESTABLISHED) only once the connection actually completes.
+// The guest polls SN_SR for $13 (SYN_SENT) and must see $17 (ESTABLISHED)
+// only once the connection actually completes.
 void testConnectInProgressParksInSynSent()
 {
     W5100Device device;
@@ -291,10 +285,10 @@ void testResetWhileReceivingRaisesDiscon()
 //
 // Sn_TX_RD/WR are free-running counters in the datasheet, but a driver that
 // writes them back reduced to the ring (`wr = (wr + len) & (size - 1)`) is
-// tolerated ([E]: no driver known). The first wrap then makes the unmasked difference
-// meaningless — rd = $07C0, wr = $0064 differ by $F8A4 — and clamping that to
-// the ring size sent the WHOLE 2 KB buffer: 164 staged bytes followed by 1884
-// bytes of stale ring, after which Sn_TX_FSR read 0 and the guest stalled.
+// tolerated ([E]: no driver known). The first wrap then makes the unmasked
+// difference meaningless — rd = $07C0, wr = $0064 differ by $F8A4. Clamping
+// that to the ring size would send the WHOLE 2 KB buffer, 164 staged bytes
+// then 1884 of stale ring, leave Sn_TX_FSR at 0 and stall the guest.
 void testMaskedTxPointersSendOnlyTheStagedBytes()
 {
     W5100Device device;
@@ -366,10 +360,10 @@ void testMaskedTxPointersSendOnlyTheStagedBytes()
 
 // ── Case 5: the guest may not reach the host's own loopback services ───────
 //
-// TCP/UDP run on HOST sockets, so 127.0.0.1 was a CONNECT away — and POM2's AI
-// control server sits there answering a loopback client with no Origin as if
-// it were native. The chip's own failure for an unreachable destination is
-// SOCK_CLOSED + TIMEOUT, which is what a driver is written to see.
+// TCP/UDP run on HOST sockets, so unfenced 127.0.0.1 is a CONNECT away — and
+// POM2's AI control server sits there answering a loopback client with no
+// Origin as if it were native. The chip's own failure for an unreachable
+// destination is SOCK_CLOSED + TIMEOUT, which is what a driver expects.
 void testLoopbackDestinationIsRefused()
 {
     W5100Device device;
@@ -382,8 +376,8 @@ void testLoopbackDestinationIsRefused()
     connectTo(device, 0, 0x7F000001u, 6503);      // 127.0.0.1, the AI server
 
     // NOT fake->lastSocket->connectCount: the refusal path closes the socket,
-    // so that pointer dangles by the time we get here (ASan caught it on the
-    // nightly). The factory's tally outlives every socket it made.
+    // so that pointer dangles by the time we get here. The factory's tally
+    // outlives every socket it made.
     assert(fake->connectAttempts == 0);           // never even attempted
     assert(device.socketInfo(0).status == kW5100SnSrClosed);
     assert(!device.socketInfo(0).hasHostSocket);
@@ -409,11 +403,9 @@ void testLoopbackDestinationIsRefused()
     std::printf("  loopback / link-local / multicast destinations refused: OK\n");
 }
 
-// The UDP path is the OTHER half of the same escape: a datagram needs no
-// CONNECT to reach 127.0.0.1:6503.
 // DISCON is graceful: the FIN follows the data SEND_OK already reported.
 // With a tail still owed to a slow peer, the socket waits in FIN_WAIT until
-// poll() has flushed it, then closes; it used to drop the tail at once.
+// poll() has flushed it, then closes.
 void testDisconFlushesThePendingTail()
 {
     W5100Device device;
@@ -443,7 +435,7 @@ void testDisconFlushesThePendingTail()
            "the tail reached the peer");
     assert(device.socketInfo(0).status == kW5100SnSrClosed);
     // [B] W5100 datasheet v1.1.6 § 5.2.1.1 "First method": the driver waits
-    // on Sn_IR DISCON after its DISCON. The deferred close raised nothing.
+    // on Sn_IR DISCON after its DISCON, so the deferred close raises it too.
     assert(device.readValueAt(socketReg(0, kW5100SnIr)) & kW5100SnIrDiscon &&
            "the deferred close raises DISCON like the immediate one");
     assert(fake->finishes == 1 && "the deferred close sends a FIN");
@@ -454,10 +446,9 @@ void testDisconFlushesThePendingTail()
     std::printf("  DISCON sends the pending tail before closing: OK\n");
 }
 
-// NET-1 (bug hunt 2026-11-01 round 2): the same from CLOSE_WAIT. The peer
-// half-closed; the guest SENDs its answer (HTTP/1.0, IRC), the host takes
-// part of it, SEND_OK is raised, and DISCON used to take the `else` arm and
-// drop the tail with the fd. Now the socket waits in LAST_ACK for the drain.
+// NET-1: the same from CLOSE_WAIT. The peer half-closed; the guest SENDs its
+// answer (HTTP/1.0, IRC), the host takes part of it, SEND_OK is raised, and
+// DISCON waits in LAST_ACK for the drain instead of dropping the tail.
 void testDisconFromCloseWaitFlushesThePendingTail()
 {
     W5100Device device;
@@ -499,8 +490,9 @@ void testDisconFromCloseWaitFlushesThePendingTail()
     std::printf("  DISCON from CLOSE_WAIT sends the pending tail first: OK\n");
 }
 
-// NET-4: LISTEN outside SOCK_INIT is not a LISTEN. It fell into the
-// refusal path and tore down a live ESTABLISHED connection, raising TIMEOUT.
+// NET-4: LISTEN outside SOCK_INIT is not a LISTEN: it must not reach the
+// refusal path, which would tear down a live ESTABLISHED connection and raise
+// TIMEOUT.
 void testListenOnALiveSocketIsIgnored()
 {
     W5100Device device;
@@ -546,8 +538,8 @@ void testDisconTailFailureRaisesTimeout()
 }
 
 // The same with no DISCON: a TCP send that fails, at once or from the kept
-// tail, closes the socket and says TIMEOUT ([B] data sheet v1.2.8 p. 29).
-// Until 2026-12-23 Sn_IR read 0 there, and ioLibrary's send() looks at it.
+// tail, closes the socket and says TIMEOUT ([B] data sheet v1.2.8 p. 29) in
+// Sn_IR, which ioLibrary's send() looks at.
 void testFailedTcpSendRaisesTimeout()
 {
     for (const bool fromTail : {false, true}) {
@@ -608,7 +600,7 @@ void testStalledPeerRaisesTimeout()
 
 // The chip receives on its own: a peer's FIN moves Sn_SR to CLOSE_WAIT and
 // raises DISCON with the guest never reading Sn_RX_RSR, and data raises
-// RECV. A driver waiting on Sn_SR or Sn_IR used to wait for ever.
+// RECV. A driver waiting on Sn_SR or Sn_IR would otherwise wait for ever.
 void testReceiveWithoutReadingRsr()
 {
     W5100Device device;
@@ -635,6 +627,8 @@ void testReceiveWithoutReadingRsr()
     std::printf("  data and the peer's FIN arrive without an RSR read: OK\n");
 }
 
+// The UDP path is the OTHER half of the loopback escape (Case 5): a datagram
+// needs no CONNECT to reach 127.0.0.1:6503.
 void testLoopbackDatagramIsRefused()
 {
     W5100Device device;
@@ -661,8 +655,8 @@ void testLoopbackDatagramIsRefused()
     assert(fake->sendAttempts == 0 &&
            "a loopback datagram must never reach a host socket");
     // ONE datagram, not the socket (the chip's answer to an undeliverable
-    // datagram): TIMEOUT, no SEND_OK, and Sn_SR still SOCK_UDP — closing it
-    // made the next SEND a no-op that an ioLibrary sendto() waited on for ever.
+    // datagram): TIMEOUT, no SEND_OK, and Sn_SR still SOCK_UDP — closed, the
+    // next SEND is a no-op that an ioLibrary sendto() waits on for ever.
     assert(device.socketInfo(0).status == kW5100SnSrUdp);
     const uint8_t ir = device.readValueAt(socketReg(0, kW5100SnIr));
     assert((ir & kW5100SnIrTimeout) && !(ir & kW5100SnIrSendOk));
@@ -710,7 +704,7 @@ void testLargeUdpSendIsCut()
 
 // ── Case 5b: a discarded datagram is one datagram, not the socket ─────────
 //
-// Bug hunt #8. sendto() reports ENETUNREACH / EHOSTUNREACH (host off the
+// sendto() reports ENETUNREACH / EHOSTUNREACH (host off the
 // network) through the same channel as a genuine fault; only the fault may
 // close the socket, or a UDP client that loops SEND/RECV goes silent for good.
 // [B] W5100 data sheet v1.2.8 p. 55 (page image): "Timeout occurs if remote
@@ -750,7 +744,7 @@ void testDiscardedDatagramKeepsTheSocket()
             assert(device.socketInfo(0).status == kW5100SnSrClosed &&
                    "a genuine socket fault must still close the socket");
             // …and say so: ioLibrary's sendto() polls Sn_IR for SEND_OK or
-            // TIMEOUT only, and the close had zeroed it (bug hunt 2026-10-23).
+            // TIMEOUT only, so the close must not leave it zero.
             assert((device.readValueAt(socketReg(0, kW5100SnIr)) & kW5100SnIrTimeout) &&
                    "a UDP send fault left sendto() nothing to end its wait");
         } else {
@@ -854,7 +848,7 @@ void listenLoop(W5100Device& device)
 //
 // LISTEN cannot be honoured (there is no inbound path), and the honest answer
 // is the chip's own SOCK_CLOSED + TIMEOUT — which makes the driver's server
-// loop go round again. Every lap used to cost an unbuffered stderr write on
+// loop go round again. A line per lap would be an unbuffered stderr write on
 // the CPU thread with the emulator's state mutex held.
 void testListenWarnsOncePerSocket()
 {
@@ -955,10 +949,10 @@ void testListenAcceptAndPolicy()
 // ── Case 8: raw guest bytes never reach the host resolver ─────────────────
 //
 // The virtual-DNS name lives at socket offset $2A-$FF and is whatever the
-// guest wrote there. It used to go straight to getaddrinfo() — every lookup is
-// a query the host resolver puts on the wire, so an arbitrary name is an
-// exfiltration channel — and, on failure, straight into a log line a human
-// reads in a terminal, control bytes and all.
+// guest wrote there. It must not go raw to getaddrinfo() — every lookup is a
+// query the host resolver puts on the wire, so an arbitrary name is an
+// exfiltration channel — nor, control bytes and all, into a log line a human
+// reads in a terminal.
 class RecordingResolver final : public W5100Resolver
 {
 public:
@@ -1026,10 +1020,10 @@ void testVirtualDnsNamesAreValidated()
 //
 // CONNECT to a fenced address, SEND a datagram to one, OPEN over a name that
 // is not a hostname: each is refused on the CPU thread under stateMutex, and
-// a guest that retries in a loop used to write one log line per lap — tens of
-// thousands a second. The ANSWER is unchanged on every lap; only the line is
-// said once per operation and reason, a power cycle re-arms it, and the
-// guest's own MR RST does not.
+// a guest that retries in a loop would write tens of thousands of log lines a
+// second. The ANSWER is the same on every lap; only the line is said once per
+// operation and reason, a power cycle re-arms it, and the guest's own MR RST
+// does not.
 void refusalLoop(W5100Device& device)
 {
     for (int lap = 0; lap < 16; ++lap) {
@@ -1138,9 +1132,9 @@ void testRefusalsWarnOncePerCause()
         device);
     assert(countLines(both, ": CONNECT to 0.0.0.0 ") == 1);
 
-    // Three per-OPEN lines bypassed the rule until 2026-12-22: no resolver
-    // (a restricted card), virtual DNS switched off, and the WASM build's
-    // "no sockets" (not compiled here). A guest retrying OPEN flooded them.
+    // The per-OPEN lines follow the same rule: no resolver (a restricted
+    // card), virtual DNS switched off, and the WASM build's "no sockets"
+    // (not compiled here).
     W5100Device bare;
     bare.setSocketFactory(std::make_unique<test::FakeW5100SocketFactory>());
     bare.reset(true);
@@ -1169,8 +1163,8 @@ void testRefusalsWarnOncePerCause()
 
 } // namespace
 
-// DISCON with peer data still unread: the host's plain close sent a reset, not
-// the chip's FIN (bug hunt 2026-12-30). On a real loopback pair.
+// DISCON with peer data still unread: a plain host close would send a reset,
+// not the chip's FIN. On a real loopback pair.
 void testFinishSendsAFinPastUnreadData()
 {
 #if POM2_HAS_SOCKETS

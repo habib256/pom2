@@ -32,9 +32,7 @@
 //                          short settling period, in COMMAND-LINE ORDER — so
 //                          a `--snapshot-load x --run 300` does the restore
 //                          first because it was typed first, not because of
-//                          any phase split. (This comment used to place
-//                          --snapshot-load in Phase A; the parser has always
-//                          pushed it as a deferred action like the others.)
+//                          any phase split.
 //                          --step queues work; the runner does not wait for
 //                          its completion before submitting the next action.
 //                          From the first --session-load / --snapshot-load /
@@ -85,16 +83,15 @@ enum class CliDisplayMode {
 /// Phase A boot.
 enum class CliPreset {
     Default,
-    AppleII,            // → pom2::SystemProfile::AppleII
-    AppleIIPlus,        // → pom2::SystemProfile::AppleIIPlus
-    AppleIIeUnenhanced, // → pom2::SystemProfile::AppleIIeUnenhanced (1983 NMOS)
-    AppleIIe,           // → pom2::SystemProfile::AppleIIe
-    AppleIIc,       // → pom2::SystemProfile::AppleIIc
-    AppleIIcPlus,   // → pom2::SystemProfile::AppleIIcPlus
-    AppleIIePAL,    // → pom2::SystemProfile::AppleIIePAL (50 Hz)
-    AppleIIcPAL,    // → pom2::SystemProfile::AppleIIcPAL (Le Chat Mauve)
-    AppleIIeUnenhancedPAL, // → SystemProfile::AppleIIeUnenhancedPAL
-                           //   (NMOS 6502 + 50 Hz — the French Touch machine)
+    AppleII,
+    AppleIIPlus,
+    AppleIIeUnenhanced, // 1983, NMOS 6502
+    AppleIIe,
+    AppleIIc,
+    AppleIIcPlus,
+    AppleIIePAL,    // 50 Hz
+    AppleIIcPAL,    // Le Chat Mauve
+    AppleIIeUnenhancedPAL, // NMOS 6502 + 50 Hz — the French Touch machine
 };
 
 /// One deferred action consumed in Phase C, in CLI order.
@@ -178,21 +175,19 @@ struct CliPlan {
     /// `--fujinet[=PORT]` / `--fujinet-serial[=DEVICE]` / `--fujinet-slot N`.
     /// Plug a FujiNet relay card and arm its link before the machine boots,
     /// so an autostart scan can find a FujiNet on the first try. `fujiNetSlot`
-    /// defaults to 7 — the slot the //e scans before the Disk II in slot 6,
-    /// which is what makes a machine with a FujiNet attached boot straight
-    /// into its CONFIG.
+    /// defaults to 7: the //e scans it before the Disk II in slot 6, so the
+    /// machine boots straight into the FujiNet's CONFIG.
     ///
     /// The serial form's DEVICE may be omitted, meaning "auto": take the only
     /// candidate if there is exactly one, and otherwise stay idle rather than
     /// guessing — opening the wrong device drives DTR/RTS at whatever else is
     /// plugged in.
+    ///
     /// `fujiNetSlot` is only a PREFERENCE unless the user typed
-    /// `--fujinet-slot`. Slot 7's first-run default card is the Le Chat Mauve,
-    /// so a bare `--fujinet` on a stock configuration would otherwise always
-    /// be refused for a slot the user never asked for. When the preference is
-    /// taken, POM2 falls back to the first free slot (7→1) instead — the
-    /// behaviour docs/fujinet_plan.md §"CLI" specifies. An EXPLICIT
-    /// `--fujinet-slot N` that is occupied stays a hard error.
+    /// `--fujinet-slot`: slot 7's first-run card is the Le Chat Mauve, so a
+    /// taken preference falls back to the first free slot (7→1), as
+    /// docs/archive/fujinet_plan.md §"CLI" specifies. An EXPLICIT
+    /// `--fujinet-slot N` that is occupied is a hard error.
     enum class FujiNetTransport { None, Tcp, Serial };
     FujiNetTransport                fujiNet = FujiNetTransport::None;
     int                             fujiNetPort = 1985;
@@ -240,16 +235,14 @@ struct CliPlan {
     /// the format writes the fields onto virgin surface
     /// (`DiskImage::eraseSurface`).
     ///
-    /// `<path>` is CREATED and the flag is REFUSED if it already exists: a
-    /// blank disk landing on a name the user already has is how somebody's
-    /// only copy becomes 143 KB of zeros. It is also where write-back lands
+    /// `<path>` is CREATED and the flag is REFUSED if it already exists, so
+    /// it can never overwrite somebody's only copy. Write-back lands there
     /// once the guest has formatted the disk.
     ///
     /// The unformatted state is NOT persistable — a .dsk cannot say "no
-    /// address field here" — so a session that ends before the guest
-    /// formats the disk comes back with an ordinary formatted-to-zeros
-    /// image in the drive. Pass the flag again (on a new name) to get a
-    /// virgin surface back.
+    /// address field here": a session that ends before the guest formats the
+    /// disk comes back with a formatted-to-zeros image in the drive. Pass the
+    /// flag again (on a new name) to get a virgin surface back.
     std::string                     blankDiskPath;
     /// 0 = drive 1, 1 = drive 2 (the default).
     int                             blankDiskDrive = 1;
@@ -290,11 +283,11 @@ struct CliPlan {
 /// usage was printed and the caller should exit 0 without continuing.
 std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut);
 
-/// Anchor the plan's relative file paths to the launch directory. Called
-/// before glfwInit: inside a macOS .app bundle GLFW chdirs to
-/// Contents/Resources (the resource search relies on it), after which
-/// `POM2.app/Contents/MacOS/POM2 game.dsk` was "not found" and
-/// `--snapshot-save x.snap` wrote into the bundle.
+/// Anchor the plan's relative file paths to the launch directory. Must be
+/// called before glfwInit: inside a macOS .app bundle GLFW chdirs to
+/// Contents/Resources (the resource search relies on it), after which a
+/// relative disk is not found and `--snapshot-save x.snap` writes into the
+/// bundle.
 void absolutizeCliPaths(CliPlan& plan);
 
 /// Run every Phase-C action in `plan.deferredActions`, in order. Errors

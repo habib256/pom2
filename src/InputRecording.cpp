@@ -21,10 +21,9 @@ namespace {
 
 constexpr char kMagic[8] = {'P', 'O', 'M', '2', 'I', 'N', 'P', 'T'};
 // One format, no older reading path: a file of another version is refused.
-// 2 (2026-11-29) is the first that left the machine — the Start entry always
-// carries its game port and keyboard levels and the mouse baseline. (1 was
-// the same layout without them, never in users' hands.) The Wiring kind
-// joined version 2 on 2026-12-04: every version-2 file still reads.
+// In version 2 the Start entry always carries its game port and keyboard
+// levels and the mouse baseline (1, without them, was never in users' hands).
+// The Wiring kind was added without a bump: older version-2 files still read.
 constexpr uint32_t kVersion = 2;
 constexpr uint32_t kMaxEntries = kMaxRecordedEntries;
 constexpr uint32_t kMaxText = 1u << 20;
@@ -92,8 +91,8 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
     r.at += sessionLen;
     const uint32_t count = r.u32();
     // An entry is at least kMinEntryBytes on disk, so the file's own length
-    // bounds the count: a corrupt count field used to reserve gigabytes (and
-    // threw length_error on a 32-bit build, from a drop callback).
+    // bounds the count: a corrupt one must not reserve gigabytes (length_error
+    // on a 32-bit build, from a drop callback).
     constexpr std::size_t kMinEntryBytes = 73;   // 8+1+3*4+4*8+8+8+4, text empty
     if (!r.ok || count > kMaxEntries || count > (bytes.size() - r.at) / kMinEntryBytes) {
         error = "truncated recording (entries)"; return false;
@@ -141,8 +140,8 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
 
 bool startInputRecording(EmulationController& controller, std::string& error)
 {
-    // `error` is the failure signal below: one left by an earlier call (a
-    // refusal) discarded a recording that had started.
+    // `error` is the failure signal below: one left by an earlier call would
+    // discard a recording that has started.
     error.clear();
     SessionArchive captured;
     {
@@ -240,10 +239,9 @@ bool playInputRecording(EmulationController& controller, const std::string& path
     }
     // The worker stays parked from the session load to the playback's start:
     // the load releases the state lock before beginInputPlaybackLocked takes
-    // it again, and a worker still Running ran a slice in between — the
-    // machine then no longer stood on the recording's first cycle, and the
-    // playback was refused (or, had it been accepted, would have started
-    // late). Not under the lock: the load does file and UI work of its own.
+    // it again, and a slice run in between would move the machine off the
+    // recording's first cycle (playback refused). Not under the lock: the
+    // load does file and UI work of its own.
     const bool wasRunning = controller.getMode() == EmulationController::Mode::Running;
     controller.stop();
     auto refuse = [&] {

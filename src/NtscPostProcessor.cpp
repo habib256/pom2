@@ -28,9 +28,7 @@
 #elif defined(__APPLE__)
 #else
 
-// Lazily-loaded GL 2.0+ entry points (Linux/Windows path). We use the
-// same dynamic-loader strategy as OpenGLShader.cpp — see the comment
-// there for the rationale.
+// Lazily-loaded GL 2.0+ entry points (Linux/Windows); why: OpenGLShader.cpp.
 namespace {
 PFNGLGENFRAMEBUFFERSPROC        glGenFramebuffers_        = nullptr;
 PFNGLBINDFRAMEBUFFERPROC        glBindFramebuffer_        = nullptr;
@@ -132,13 +130,10 @@ void main() {
 }
 )GLSL";
 
-// Fragment shader: NTSC composite DEMODULATION only (Phase 4 final).
-//
-// This pass now recovers colour from the composite signal and nothing
-// else — barrel geometry, brightness/contrast/saturation, phosphor
-// persistence, scanlines and the shadow mask all moved to the shared
-// CrtEffectStack so OE and every other colour mode go through ONE effects
-// implementation. MainWindow chains this demod into CrtEffectStack.
+// Fragment shader: NTSC composite DEMODULATION only. Barrel geometry,
+// brightness/contrast/saturation, persistence, scanlines and the shadow mask
+// live in CrtEffectStack, the ONE effects implementation every colour mode
+// goes through; MainWindow chains this demod into it.
 //
 // Pipeline per output fragment:
 //   1. Sample N taps around the current column of the signal texture.
@@ -426,16 +421,12 @@ unsigned int NtscPostProcessor::process(const uint8_t* signal,
 {
     if (!ready) return 0;
 
-    // Save the caller's framebuffer BEFORE the allocate/resize block below:
-    // it binds our own FBO to check completeness and used to hand the binding
-    // back as 0, so on a resize frame — and on either early `return 0` inside
-    // it — the caller's render target was silently replaced by the default
-    // framebuffer.
+    // Save the caller's framebuffer BEFORE the allocate/resize block below,
+    // which binds our own FBO to check completeness: every path out of it,
+    // the early `return 0`s included, must hand the caller's target back.
     int prevFbo = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
 
-    // Lazy texture creation: we need the signal dimensions before we
-    // can allocate the FBOs, so the first call sizes everything up.
     if (signalTex == 0) {
         if (!createTextures(sw, sh)) {
             pom2::log().warn("NTSC",
@@ -447,12 +438,8 @@ unsigned int NtscPostProcessor::process(const uint8_t* signal,
             return 0;
         }
     } else if (clampTexDim(sw) != signalW || clampTexDim(sh) != signalH) {
-        // Reallocate on dimension change (e.g. someone wired this up
-        // for a hypothetical 80-col-only Apple II). Cheap; not on the
-        // per-frame path in practice. Clamped and re-checked for the same
-        // reason createTextures clamps: a resize past the driver's limit
-        // leaves the attachment invalid, and demodulating into a broken FBO
-        // shows as a black screen with nothing in the log.
+        // Clamped and re-checked as in createTextures: demodulating into a
+        // broken FBO shows as a black screen with nothing in the log.
         signalW = clampTexDim(sw);
         signalH = clampTexDim(sh);
         outW = signalW;
@@ -481,9 +468,8 @@ unsigned int NtscPostProcessor::process(const uint8_t* signal,
     sw = signalW;
     sh = signalH;
 
-    // Upload the new signal frame. GL_UNPACK_ALIGNMENT is context-global and
-    // ImGui's own uploads assume the default 4 — leaving it at 1 made every
-    // later texture upload in the frame use a stride this pass chose.
+    // GL_UNPACK_ALIGNMENT is context-global and ImGui's own uploads assume the
+    // default 4: restore it.
     GLint prevAlign = 4;
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevAlign);
     glBindTexture(GL_TEXTURE_2D, signalTex);
@@ -511,7 +497,6 @@ unsigned int NtscPostProcessor::process(const uint8_t* signal,
     glBindTexture(GL_TEXTURE_2D, signalTex);
     glUniform1i(uSignal, 0);
 
-    // Demod-only uniforms (CRT glass lives in CrtEffectStack now).
     if (uSignalSize >= 0) glUniform2f(uSignalSize, float(sw), float(sh));
     if (uHue        >= 0) glUniform1f(uHue,       params.hue);
     if (uSharpness  >= 0) glUniform1f(uSharpness, params.sharpness);
@@ -529,7 +514,6 @@ unsigned int NtscPostProcessor::process(const uint8_t* signal,
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
 
-    // Restore previous FBO + viewport + enables.
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned int>(prevFbo));
     glViewport(prevViewport[0], prevViewport[1],
                prevViewport[2], prevViewport[3]);

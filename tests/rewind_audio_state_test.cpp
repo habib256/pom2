@@ -16,9 +16,9 @@
 
 // Rewind audio-chip state test (Phase 4, audio).
 //
-// Mockingboard / Phasor sound chips (6522 VIAs + AY-3-8910s) now serialize
-// their register/timer state via SlotPeripheral::append/loadSnapshotState, so
-// a rewind during music restores the chips instead of leaving them droning on
+// Mockingboard / Phasor sound chips (6522 VIAs + AY-3-8910s) serialize their
+// register/timer state via SlotPeripheral::append/loadSnapshotState, so a
+// rewind during music restores the chips instead of leaving them droning on
 // stale registers. This pins:
 //   1. a driven Mockingboard's chip state is captured (driven blob ≠ fresh)
 //      and round-trips through a full-machine snapshot bit-for-bit;

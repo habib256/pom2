@@ -27,24 +27,20 @@
 // Three claims, in the order a user meets them:
 //   1. a blank surface is unreadable — CATALOG,D2 answers I/O ERROR,
 //      because there is no address field for RWTS to find. It must ANSWER,
-//      not hang: a drive that never returns is a worse lie than a wrong
-//      answer, and it is what the bug below did;
+//      not hang;
 //   2. INIT formats it anyway: the write path lays the address and data
 //      fields down on virgin surface (DiskImage::writeFlux), not over an
 //      existing layout;
 //   3. the result is a real disk — CATALOG lists the greeting program and
 //      a SAVE round-trips through it.
 //
-// Run twice, once per READ GATE. POM2 ships `roms/diskii_p6.rom`, so a real
-// machine always takes the bit-level LSS path — and that one has served
-// read-amplifier noise over flux-less surface since 2026-09-07
-// (`DiskImage::blankTrackPulse`, plus the weak-zone train in `getNextTransition`). A
-// harness that loads only the boot PROM gets the LEGACY 32-cycle nibble
-// gate, which had no such rule: an erased slot is `$00`, no legal GCR byte
-// is, so `LDA $C08C,X / BPL -3` waited for a bit 7 that never came, RWTS
-// never reached its retry counter, and a blank disk FROZE the guest instead
-// of answering I/O ERROR. Reported by a2filecmd against
-// `bench/mini33_format`, which loads the boot PROM and no P6 (2026-09-16).
+// Run twice, once per READ GATE. With `roms/diskii_p6.rom`, which POM2 ships,
+// the bit-level LSS serves read-amplifier noise over flux-less surface
+// (`DiskImage::blankTrackPulse`, plus the weak-zone train in
+// `getNextTransition`). A harness that loads only the boot PROM
+// (a2filecmd's `bench/mini33_format` does) gets the LEGACY 32-cycle nibble
+// gate, which needs its own rule: an erased slot is `$00`, no legal GCR byte is, so `LDA $C08C,X / BPL -3` would wait for a
+// bit 7 that never comes and RWTS would never reach its retry counter.
 //
 // Skips (77) without apple2.rom / disk2.rom / diskii_p6.rom / the DOS 3.3
 // master image.
@@ -113,12 +109,8 @@ bool typeUntil(Machine& m, const char* text, const char* want, int slices) {
 // Type a command and run until `want` shows up BELOW its echo — i.e. until
 // DOS has answered it. `typeUntil` alone is satisfied by anything already on
 // the screen, the echo included: `SAVE POM2,D2` contains "POM2" and a `]`
-// sits on every line above it, so the two waits that followed the SAVE each
-// returned after one slice and the write-back ran two emulated seconds into
-// the SAVE — a race the old save lost quietly (a sector caught half written
-// kept the file's previous bytes) and the whole-track rule refuses out loud.
-// It surfaced on 2026-11-05, when carrying the angle across a head step moved
-// the SAVE's rotational waits by a revolution.
+// sits on every line above it. The write-back would then run in the middle
+// of the SAVE, which the whole-track rule refuses.
 bool typeUntilAnswered(Machine& m, const char* text, const char* want, int slices) {
     std::string echo(text);
     while (!echo.empty() && (echo.back() == '\r' || echo.back() == '\n')) echo.pop_back();
@@ -163,9 +155,8 @@ int runScenario(const std::string& romPath, const std::string& promPath,
     // Built the way SlotCardFactory builds it for a machine WITH slots — the
     // ][+ here, and the default //e Enhanced PAL: no IWM hooks. A hand-built
     // card defaults them ON (DiskIICard.h), and the //c's $C0nE status hook
-    // answered the write-protect sense that the plain Disk II path got wrong
-    // over a blank track — so this test passed while INIT of a blank disk
-    // failed on the default machine (bug hunt 2026-09-16).
+    // then answers the write-protect sense, hiding a plain Disk II path that
+    // gets it wrong over a blank track.
     card->setIwmHost(false);
     if (!card->loadBootRom(promPath)) { std::fprintf(stderr, "PROM load failed\n"); return 1; }
     // The only difference between the two passes.
@@ -203,8 +194,8 @@ int runScenario(const std::string& romPath, const std::string& promPath,
     if (!booted) return fail(m, gate, "the DOS 3.3 master never booted");
 
     // 1. No address fields — nothing to read, and RWTS must SAY SO. The
-    //    budget is deliberately generous: the bug this pins did not answer
-    //    late, it never answered at all.
+    //    budget is deliberately generous: the failure is no answer at all,
+    //    not a late one.
     if (!typeUntil(m, "CATALOG,D2\r", "I/O ERROR", 400))
         return fail(m, gate,
                     "an unformatted diskette did not answer I/O ERROR "
@@ -213,9 +204,9 @@ int runScenario(const std::string& romPath, const std::string& promPath,
     // 2. Format it. Every address and data field here is written onto virgin
     //    surface through writeFlux — there is no previous layout to overwrite.
     //    POLL for the prompt rather than burning a fixed budget: 35 tracks
-    //    cost a few hundred million cycles, and spending 1.5 G regardless ran
-    //    this test into the 300 s ctest timeout under llvm-cov instrumentation
-    //    (CI, 2026-09-16) while passing in 14 s uninstrumented.
+    //    cost a few hundred million cycles, and spending 1.5 G regardless runs
+    //    into the 300 s ctest timeout under llvm-cov instrumentation (CI;
+    //    14 s uninstrumented).
     m.mem.pasteRawKeys("INIT HELLO,D2\r", 14);
     {
         std::string s;
@@ -390,10 +381,9 @@ int main()
     }
 
     // ── A blank that is never formatted must still leave the drive ───
-    // The first eraseSurface marked all 35 tracks dirty; an unformatted
-    // track decodes to nothing, saveDirty refused the lot, and with it every
-    // eject, swap and flush — a New Blank diskette was stuck in the drive
-    // until the guest had formatted all of it (bug hunt 2026-09-16).
+    // eraseSurface must not mark the tracks dirty: an unformatted track
+    // decodes to nothing, saveDirty would refuse the lot, and with it every
+    // eject, swap and flush until the guest had formatted all of it.
     {
         const fs::path stuck = scratch / "stuck.dsk";
         const fs::path other = scratch / "other.dsk";
@@ -433,8 +423,7 @@ int main()
     // ── An aborted format keeps what it formatted ────────────────────
     // Tracks 0-16 formatted (with the DOS master's contents, so the bytes are
     // recognisable), 17-34 never reached — an INIT that stopped half way.
-    // The formatted half must reach the file; the first version refused the
-    // save outright because the untouched tracks were dirty.
+    // The formatted half must reach the file.
     {
         const fs::path half = scratch / "half.dsk";
         fs::remove(half, ec);
@@ -472,8 +461,8 @@ int main()
     }
 
     // A rewind to before an INIT restores the unformatted surface. Those
-    // tracks owe the file nothing (eraseSurface's rule); dirtying them left
-    // the disk impossible to save, eject or swap (bug hunt 2026-09-29).
+    // tracks owe the file nothing (eraseSurface's rule); dirtying them leaves
+    // the disk impossible to save, eject or swap.
     {
         const std::string blank = (scratch / "rewind_blank.dsk").string();
         const std::string fmtd  = (scratch / "rewind_ref.dsk").string();

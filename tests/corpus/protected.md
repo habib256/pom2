@@ -27,7 +27,7 @@ weak-bit case, or test Prince side B and later levels.
 | Balance of Power | [AppleWin #1022 attachment](https://github.com/AppleWin/AppleWin/issues/1022) (bit timing 32) | enhanced //e | Input question at 40 s, 2, "new or saved game" at 80 s |
 | Accolade's Comics | [A2R capture](https://archive.org/details/A2CAN_0-E), side A, converted by POM2 | enhanced //e | Title at 40 s, SPACE, the play menu at 95 s past both checks, RETURN, the bedroom at 135 s |
 
-Mr. Do, Lady Tut and Cyclod come from the [three-way round of 2026-11-23](../../docs/audits/protected-woz-three-way-2026-11-23.md):
+Mr. Do, Lady Tut and Cyclod come from the [three-way round of 2026-11-23](../../docs/archive/protected-woz-three-way-2026-11-23.md):
 Mr. Do boots since the bit-timing fix there, Lady Tut is the protection 4am
 calls "ridiculously aggressive", and Cyclod is a FLUX image AppleWin cannot read.
 Glutton boots since the platter's speed drifts (STORAGE-018).
@@ -75,7 +75,7 @@ WOZ2 INFO v3, a 160-byte FLUX chunk at offset 831488, and 19 mapped
 quarter-track positions (6, 10, …, 78). Its title at 30 s and game at 50 s
 (after SPACE) are checked on an unenhanced NTSC //e. A separate instruction
 probe observed Disk II data-register reads at all 19 positions during boot;
-see [the consolidation audit](../../docs/audits/core-consolidation-2026-11-09.md).
+see [the consolidation audit](../../docs/archive/core-consolidation-2026-11-09.md).
 This adds one real-FLUX title, not a general claim about every FLUX capture.
 
 **Border Zone r9** uses both original WOZ files. On face B, Applesauce

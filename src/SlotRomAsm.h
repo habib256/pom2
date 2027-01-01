@@ -18,40 +18,17 @@
 
 // SlotRomAsm — a two-pass assembler for POM2's hand-written slot ROMs.
 //
-// Every $Cn00 page POM2 writes itself is assembled here (the list is in DEV §
-// Hand-written slot ROMs). Until 2026-08-28 the six cards of the time —
-// SmartPortCard, ProDOSHardDiskCard, FujiNetCard, PrinterCard, SuperSerialCard
-// and GrapplerCard's fallback stub — all
-// wrote the page the same way — a byte list, with every ADDRESS in it computed
-// by hand:
+// Every $Cn00 page POM2 writes itself is assembled here (the list, and the
+// hand-counted mistakes this replaces: docs/dev/slot-rom-asm.md § Hand-written slot ROMs (`SlotRomAsm`)).
 //
-//     0xF0, 0x37,              // BEQ write   (+55 -> $Cn91)
-//     0x4C, 0xC0, kSlotRomHi,  // JMP $CnC0
-//     rom[0xFF] = 0x50;        // ProDOS driver entry offset
+// An address is never typed: it is a LABEL, and the assembler computes the
+// byte. A branch that cannot reach its target, a reference to a label nobody
+// defined, two regions claiming the same bytes, and a region that runs past
+// its limit are all errors with a message that names the region. They surface
+// through `failed()`, which every card publishes and every card's test asserts.
 //
-// Three separate ways to be wrong, and all three have fired:
-//
-//   * A region outgrew its budget and overwrote its neighbour. SmartPortCard's
-//     write routine ate its own ProDOS STATUS, which then answered $27 on a
-//     healthy bay for weeks (2026-08-27).
-//   * A region SHRANK and left a hand-computed displacement pointing past the
-//     routine it names. Changes no byte a hexdump would flag.
-//   * A displacement was simply mistyped. `BEQ +55` carried a comment
-//     recording that somebody had already re-counted it once.
-//
-// The previous bounded builder (SlotRom.h, since removed) detected the first two. This removes the cause
-// of all three: an address is never typed, it is a LABEL, and the assembler
-// computes the byte. A branch that cannot reach its target, a reference to a
-// label nobody defined, two regions claiming the same bytes, and a region that
-// runs past its limit are all errors with a message that names the region.
-//
-// NOT constexpr, and the reason is worth stating because the plan asked for it
-// (TODO P1-1). A slot ROM is parameterised by the slot it is plugged into —
-// every absolute reference carries $Cn — and the slot comes from settings at
-// runtime. There is no constant to fold. What the plan actually wanted is
-// here: symbolic labels, declared and bounded regions, branches resolved
-// automatically, and a listing you can diff. Failures surface through
-// `failed()`, which every card publishes and every card's test asserts.
+// NOT constexpr (TODO P1-1 asked for it): every absolute reference carries
+// $Cn, and the slot comes from settings at runtime — no constant to fold.
 //
 // Usage:
 //
@@ -83,12 +60,9 @@ inline constexpr std::size_t kSlotRomBytes = 256;
 
 class SlotRomAsm {
 public:
-    /// `slot` fixes the high byte of every absolute reference ($C0 + slot), so
-    /// no card computes it by hand and no card can get it wrong for one
-    /// reference while getting it right for the others.
-    /// `name` is the card, and appears in the listing. Pass it: a dump that
-    /// does not say which page it is loses most of its value when six cards
-    /// print theirs one after another.
+    /// `slot` fixes the high byte of every absolute reference ($C0 + slot).
+    /// `name` is the card, and appears in the listing. Pass it: a dump prints
+    /// every card's page one after another.
     SlotRomAsm(std::array<uint8_t, kSlotRomBytes>& rom, int slot,
                std::string_view name = {})
         : rom_(rom), pageHi_(static_cast<uint8_t>(0xC0 + slot)),
@@ -187,13 +161,10 @@ public:
     ///
     /// Resolve first, WRITE second, and only when nothing failed. `put()`
     /// refuses to write past `limit_` but does NOT advance `pc_`, so a
-    /// `branch()` / `jmp()` / `byteOf()` emitted at an overflow recorded its
-    /// operand at `at == limit_` — the neighbour's first byte, which the
-    /// fixup pass then overwrote *after* the overflow had already been
-    /// reported, and index 256 of a 256-byte `std::array` when the region
-    /// ends the page. A page that failed anywhere is not going to be used
-    /// (every card publishes `romLayoutError()`), so patching it buys
-    /// nothing and costs the neighbour.
+    /// `branch()` / `jmp()` / `byteOf()` emitted at an overflow records its
+    /// operand at `at == limit_`: the neighbour's first byte, or index 256 of
+    /// a 256-byte `std::array` when the region ends the page. A failed page is
+    /// never used (every card publishes `romLayoutError()`).
     bool finish()
     {
         std::vector<Write> writes;
@@ -229,11 +200,9 @@ public:
         fixups_.clear();
         if (!failed_)
             for (const Write& w : writes) rom_[w.at] = w.value;
-        // The listing exists to be diffed across a change, so it has to be
-        // obtainable from a running build and not only from a debugger:
+        // Every card prints its page as it is built: one file per build,
+        // diffable against the last one.
         //     POM2_DUMP_SLOT_ROM=1 ./POM2 2>slotroms.txt
-        // Every card prints its page as it is built, which is the form you
-        // want — one file per build, diffable against the last one.
         if (dumpRequested()) std::fputs(listing().c_str(), stderr);
         return !failed_;
     }

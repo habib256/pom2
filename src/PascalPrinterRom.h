@@ -19,11 +19,10 @@
 //
 // A page that publishes the Pascal 1.1 signature ($Cn05=$38, $Cn07=$18,
 // $Cn0B=$01) promises the four entry offsets at $Cn0D-$Cn10: a caller that
-// trusts the signature forms $Cn00|offset and jumps. Both pages used to
-// publish the signature with the NOP fill there, so PINIT ran a sled at
-// $CnEA off the end of the page, and $Cn0C said class 0 ("reserved")
-// where a printer is class 1 (docs/printer-detection.md; the real Grappler
-// reads $14). Bug hunt 2026-09-29.
+// trusts the signature forms $Cn00|offset and jumps. NOP fill left there
+// sends PINIT to $CnEA and off the end of the page. $Cn0C must say class 1,
+// a printer; class 0 is "reserved" (docs/printer-detection.md; the real
+// Grappler reads $14).
 //
 // Calling convention (Apple II Pascal 1.1 firmware protocol, same as the
 // SSC page's): X = error code on return (0 = OK, 3 = illegal operation);

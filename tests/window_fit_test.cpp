@@ -73,8 +73,8 @@ void testLaptopDefault()
 
 void testSavedOnBiggerScreen()
 {
-    // The defect: 1568x850 at (100,100) saved on 1920x1080, reopened on a
-    // 1366x768 screen. Clamped to the VIDEO MODE, it overflowed both ways.
+    // 1568x850 at (100,100) saved on 1920x1080, reopened on a 1366x768
+    // screen. Clamped to the VIDEO MODE, it would overflow both ways.
     const WindowRect got = pom2::fitWindowRect({100, 100, 1568, 850}, {kLaptop}, kWin);
     check(frameInside(got, kLaptop, kWin),
           "saved 1568x850@(100,100) reopens inside a 1366x768 work area: " + str(got));
@@ -142,7 +142,7 @@ void testLargestOverlap()
 void testKioskExitDefault()
 {
     // Leaving kiosk on a machine that never ran windowed: 1280x850 centred.
-    // The old form centred on the video mode from (0,0) with no frame:
+    // Centring on the video mode with no frame would give
     // y = (768 - 850) / 2 = -41, the title bar above the screen.
     const WindowRect got = pom2::centredWindowRect(1280, 850, {kLaptop}, kWin);
     check(frameInside(got, kLaptop, kWin),

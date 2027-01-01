@@ -76,7 +76,7 @@ Report: docs/audits/sources-research-2026-12-10/adtcassette_report.md. I checked
   - 40-block buffer: [D] + [C] sr.asm:171-178, :407, prodosvars.asm:45.
   - Loader pacing: [D] + [B] bootstrap.apt:232 ("150ms pacing"), so POM2's 250/500 ms is conservative.
 - **AdtGuestUdpBackend.h:37**: the comment was **wrong** ("libslirp's .4 is its SMB alias"). It now says the .4 SMB server is QEMU's `-netdev user,smb=` feature, not libslirp's. Added [B] QEMU docs (host .2, dns .3, DHCP .15-.31). .65 stays [F] POM2's choice.
-- **DEV.md § Cassette**: the stale, unsourced "`RDBIT`'s 720-2244 window" (from the 11-cycle assumption) → [C] RD2's long-half window, ~497-2162 cycles. One line added on the decoder's new 0/1 boundary.
+- **docs/dev/audio-cassette.md § Cassette deck and tape files**: the stale, unsourced "`RDBIT`'s 720-2244 window" (from the 11-cycle assumption) → [C] RD2's long-half window, ~497-2162 cycles. One line added on the decoder's new 0/1 boundary.
 - **docs/adt_server_plan.md**:
   - § 2 Speediboot: [D] → [B] bootstrap.apt:69-81 @ v_2_1_0.
   - § Cassette bare metal: [D] → [B], + the 2000G/2003G note.
@@ -104,18 +104,3 @@ Report: docs/audits/sources-research-2026-12-10/adtcassette_report.md. I checked
 - Gayler page numbers: the transcription only gives "pp. 93-96" for the whole section. The report's p. 94/95/96 split cannot be checked from it, so I cited pp. 93-96 everywhere. A scan of the book would settle it.
 - The //c's nB code table: the IIc TRM OCR is garbled, so it stays [F]. Settled by that page's image.
 - `kShortMaxUs` (375 µs) differs from the ROM's sync limit (~487 µs). It is left as POM2's [F] split, because changing it would move the header/data segmentation of the decoder, which the report did not ask for.
-
-### Outside my files (for the coordinator)
-- **DEV.md:11221** (Super Serial Card section, not mine) gives the firmware's `status & $70 == $10` wait as "`$CAF5`". In the SSC manual listing, `LDA STREG,Y` sits at $CAF7, with `AND #$70` at $CAFA, `CMP #$10` at $CAFC and `RTS` at $CAFE (OCR p. 43 shows `CAFE:60 RTS`). $CAF5 may be the routine's entry. Whoever owns the SSC section should check the page image and write $CAF7-$CAFE if that is the instruction meant.
-
-## Tests run
-- Built (lock held; `--parallel 2`): test_cassette_records, test_adt_audio_codec, test_adt_engine, test_adt_server, test_cassette_hostile, test_cassette_wav_tail, test_cassette_stream_rate, test_adt_cassette, test_adt_audio, test_adt_speediboot.
-- ctest: cassette_records, adt_audio_codec, adt_engine, adt_server, cassette_hostile, cassette_wav_tail, cassette_stream_rate, adt_cassette (16 s), adt_audio, adt_speediboot — **10/10 passed**.
-- Negative control: cassette_records against the old 750 µs boundary fails at the new check (expected).
-- Not run: pom2_libretro_* (it needs the whole libretro module rebuilt). Its Applesoft tape is nominal (0.5 ms and 1.0 ms cycles), so the boundary change cannot affect it.
-
-## Guards
-- `tools/check_file_sizes.sh`: none of my files is over budget. It FAILs on DiskImage.cpp, ImageWriter.cpp, ProDOSVolume.cpp and Scc8530Device.cpp (other agents' files; Scc8530Device.cpp showed 824 920 lines, probably mid-edit by another agent).
-- `tools/check_includes.sh`: clean.
-- `tools/check_doc_refs.sh`: passed (0 errors).
-- Headers touched (comments only): AdtAudioCodec.h, AdtAudioLink.h, AdtAudioBootstrap.h, AdtAutoStart.h, AdtEngine.h, AdtServer.h, AdtProServer_ImGui.h, AdtGuestUdpBackend.h. None is widely included outside src/adtpro.

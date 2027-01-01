@@ -20,10 +20,6 @@ constexpr uint8_t  kIdentify        = 0x80;
 } // namespace
 
 
-//
-//  AttachTarget
-//
-
 void ScsiBus::AttachTarget (IScsiTarget * target)
 {
     int  id = 0;
@@ -40,10 +36,6 @@ void ScsiBus::AttachTarget (IScsiTarget * target)
         m_targets[(size_t) id] = target;
     }
 }
-
-//
-//  DetachTargets
-//
 
 void ScsiBus::DetachTargets()
 {
@@ -114,10 +106,6 @@ void ScsiBus::SetInitiatorLines (const ScsiInitiatorLines & lines)
     }
 }
 
-//
-//  GetData
-//
-
 uint8_t ScsiBus::GetData() const
 {
     // The chip's outputs are off while I/O is asserted ([B] NCR SP-1051
@@ -129,10 +117,6 @@ uint8_t ScsiBus::GetData() const
 
     return (uint8_t) (initiator | target);
 }
-
-//
-//  IsReq
-//
 
 bool ScsiBus::IsReq() const
 {
@@ -594,10 +578,6 @@ void ScsiBus::RunCommand()
         EnterPhase (ScsiPhase::Status, result.delayCycles);
     }
 }
-
-//
-//  FinishDataOut
-//
 
 void ScsiBus::FinishDataOut()
 {

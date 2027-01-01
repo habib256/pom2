@@ -16,23 +16,13 @@
 
 // The //c+ boots an 800K 3.5" disk with its OWN firmware.
 //
-// Not through POM2's host-served SmartPort block device at slot 5 — that
-// substitute has worked for a year and is what `iic_onboard_smartport_smoke`
-// pins. This is the real path, the one TODO § Storage called "the largest
-// remaining fidelity gap in the storage stack": the //c+ ROM drives the MIG
-// gate array, the MIG selects the drive, the IWM walks the bit cells, and the
-// Sony 3.5" drive turns its motor and steps its head, all of it firmware-
-// driven, with nothing in the machine but the disk in the internal bay.
-//
-// It did not work until 2026-09-01, and the failure was not in the firmware
-// or the MIG: the IWM's bit-cell walker could not recover a sector (see
-// `sony35_iwm_read_path` and the CHANGELOG entries for that day). Fixing the
-// controller's time base and its flux query turned this exact test from
-//
-//     UNABLE TO FIND A BOOTABLE DISK ONLINE.
-//
-// into ProDOS 8 booting off the Sony drive. Both halves were run on the same
-// harness against the same image; the diff between them was the controller.
+// Not through POM2's host-served SmartPort block device at slot 5 (pinned by
+// `iic_onboard_smartport_smoke`). This is the real path: the //c+ ROM drives
+// the MIG gate array, the MIG selects the drive, the IWM walks the bit cells,
+// and the Sony 3.5" drive turns its motor and steps its head, all of it
+// firmware-driven, with nothing in the machine but the disk in the internal
+// bay. If the IWM cannot recover a sector the ROM prints "UNABLE TO FIND A
+// BOOTABLE DISK ONLINE."; `sony35_iwm_read_path` isolates that layer.
 //
 // What is asserted, and why each one:
 //   * ProDOS's boot banner reaches the text page — the machine did not merely
@@ -85,11 +75,10 @@ std::string scrapeTextPage(const uint8_t* ram)
 
 // `writable`: mount a scratch copy with write-back ON, which is what makes
 // the medium NOT write-protected: only a writable medium passes the ROM's
-// $E974 gate and reaches its /READY waits ($E4C7). Bug hunt #9 (2026-09-08)
-// found the writable boot hung and dropped the motor term from /READY;
-// on 2026-12-10 the term came back (Apple's 800K drive ERS § 3.2.4.12: motor
-// at speed AND a diskette) and both boots below still pass — the ROM strobes
-// MotorOn ($E9C5) before it waits.
+// $E974 gate and reaches its /READY waits ($E4C7). /READY includes the motor
+// (Apple's 800K drive ERS § 3.2.4.12: motor at speed AND a diskette); the
+// boot does not hang on it because the ROM strobes MotorOn ($E9C5) before it
+// waits.
 int bootOnce(bool writable)
 {
     const std::string rom  = pom2::findResource("roms/apple2cp.rom");
@@ -126,7 +115,7 @@ int bootOnce(bool writable)
     // 3.5" Sony is selected and falls through to this card otherwise. With no
     // card the fall-through returns the floating bus — $FF, whose bit 5 reads
     // as "drive enabled" — and the firmware takes a branch the real machine
-    // never takes. (That cost an hour of reading the wrong loop.)
+    // never takes.
     auto diskII = std::make_unique<DiskIICard>(6);
     DiskIICard* shadow = diskII.get();
     // Match the application wiring: its Disk II shadow shares this IWM.
@@ -215,9 +204,9 @@ int bootOnce(bool writable)
     // The write path is proved by sectors the drive ACCEPTED back out of the
     // cells it wrote, not by the image going dirty. ProDOS 8's boot-time
     // write here is idempotent — it rewrites blocks with the bytes already
-    // there — so a correct emulator leaves the medium clean, and asserting
-    // `hasUnsavedChanges()` reported "the write path never ran" about a write
-    // path that had just fed six complete 717-byte sectors (2026-09-12).
+    // there — so a correct emulator leaves the medium clean, and
+    // `hasUnsavedChanges()` would stay false after six complete 717-byte
+    // sectors.
     if (writable && drvInt.sectorsDecoded() == 0)
         fail("the boot off a writable medium never completed a sector — the "
              "write path did not run (feed, splice, frame and decode)");
@@ -229,8 +218,8 @@ int bootOnce(bool writable)
              "check in the write path is gone");
 
     // The drive-enable switch belongs to the MIG-selected Sony. Forwarding
-    // it to Disk II also selected its drive 2, and DATA writes could reach a
-    // different medium. Check read AND write switches with the real wiring.
+    // it to Disk II would also select its drive 2, and DATA writes could reach
+    // a different medium. Check read AND write switches with the real wiring.
     shadow->onReset();
     hub.setMigIntDrive(true);
     iwm.read(0x9);
@@ -260,24 +249,19 @@ int bootOnce(bool writable)
 }
 
 // The disk keeps turning while the firmware looks away. The //c Plus ROM
-// deselects its drive after every block; the angle used to restart at cell
-// 0 on every reselect (IWMDevice::setSony35), so a READ cost the same
-// whatever the interleave. Now the angle is the disk's
-// (Sony35Drive::revolutionAnchor), and two consecutive blocks on one track
-// are as far apart as the format puts them: [C] the ROM denibblises a sector
-// into the caller's buffer after it has passed (bank 1 $EB97, ~22 000
-// cycles), which misses the next sector of a 2:1 track (one slot later) and
-// catches it on a 4:1 one (three slots later). So a block costs about 4
-// sector times at 4:1 and a revolution plus 2 at 2:1 — before 2026-12-22.
-// Since then the drive's motor latch is preset off when the ROM drops /ENBL
-// at the end of every call ([B] Apple 699-0452-A ERS § 3.2.4.3; [C] bank 1
-// $E4A7 under mode $0F), so every call takes the ROM's MotorOn path
-// ($E9C5-$EA02): the strobe, then 16 × $EE2D, about 80 000 cycles — 6.5
-// sector times at 1 MHz, which misses the next 4:1 sector too. A block now
-// costs a turn (12.23 sector times) plus about 4.3 at 4:1 (16.57), and still
-// a turn plus 2 at 2:1 (14.34). The angle still survives the deselect: a
-// drive that restarted at cell 0 on every select would read the same at both
-// interleaves.
+// deselects its drive after every block; the angle is the disk's
+// (Sony35Drive::revolutionAnchor), so two consecutive blocks on one track
+// are as far apart as the format puts them. A drive that restarted at cell 0
+// on every select would read the same at both interleaves.
+// [C] The ROM denibblises a sector into the caller's buffer after it has
+// passed (bank 1 $EB97, ~22 000 cycles), which misses the next sector of a
+// 2:1 track (one slot later) and would catch it on a 4:1 one (three slots).
+// But the drive's motor latch is preset off when the ROM drops /ENBL at the
+// end of every call ([B] Apple 699-0452-A ERS § 3.2.4.3; [C] bank 1 $E4A7
+// under mode $0F), so every call takes the ROM's MotorOn path ($E9C5-$EA02):
+// the strobe, then 16 × $EE2D, about 80 000 cycles — 6.5 sector times at
+// 1 MHz, which misses the next 4:1 sector too. A block costs a turn (12.23
+// sector times) plus about 4.3 at 4:1 (16.57), a turn plus 2 at 2:1 (14.34).
 //
 // The disk is a scratch copy of the 800K fixture whose block 0 is a boot
 // block of our own: the ROM boots it and it calls the ROM's block driver
@@ -374,9 +358,9 @@ int main()
     }
     // A turn (12.23 sector times on zone 0) plus 4.3 at 4:1, a turn plus 2
     // at 2:1 (plus the index gap once): 16.57 and 14.34 over blocks 1-11,
-    // measured 2026-12-25 (16.78 and 14.52 with MAME's longer sectors). Before the /ENBL preset: 4.38 and
-    // 14.52; before the disk kept turning, both read 9.78 (DEV § SmartPort
-    // 3.5" stack).
+    // measured 2026-12-25 (16.78 and 14.52 with MAME's longer sectors).
+    // Signatures of a regression: 4.38 at 4:1 (14.52 at 2:1) = no /ENBL
+    // preset; 9.78 at both = the angle restarts on select. See docs/dev/storage-sony35-drive.md § Sony 3.5" mechanism (`Sony35Drive`, `SmartPortHub`).
     if (at41 < 16.3 || at41 > 16.9 || at21 < 14.1 || at21 > 14.6) {
         std::printf("FAIL iicplus_boot35: %.2f sector times a block at 4:1, %.2f at 2:1 "
                     "(want 16.57 and 14.34: the disk must keep turning across a deselect, "

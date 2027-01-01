@@ -14,14 +14,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// hdv_register_contract — DEV.md § ProDOSHardDiskCard ▸ Register-level
+// hdv_register_contract — docs/dev/storage-hdv-card.md § ProDOS hard disk card (HDV, synthetic block model) ▸ Register-level
 // contract, clause by clause.
 //
 // `ProDOSHardDiskCard` is POM2's own invention: no MAME file, no datasheet.
-// So the written contract IS the reference, and a contract with no test is a
-// contract that drifts. This pins the clauses a reimplementation would get
-// wrong — above all the NEGATIVE ones, which is the part of the spec that
-// nothing else would ever exercise:
+// So the written contract IS the reference. This pins the clauses a
+// reimplementation would get wrong, above all the NEGATIVE ones, which nothing
+// else exercises:
 //
 //   * a write to $0/$1 resets the byte cursor EVEN WHEN the selected block
 //     does not change;
@@ -325,9 +324,9 @@ void testSwapInTheMiddleOfABlock()
     }
 }
 
-// A block goes to the medium whole or not at all: RESET, a new command and an
-// eject inside the driver's 512-byte loop used to leave a mixture, and the
-// autosave took it to the user's file (bug hunt 2026-12-30).
+// A block goes to the medium whole or not at all: RESET, a new command or an
+// eject inside the driver's 512-byte loop must not leave a mixture, which the
+// autosave would take to the user's file.
 void testABlockCutShortIsNotWritten()
 {
     for (int how = 0; how < 3; ++how) {

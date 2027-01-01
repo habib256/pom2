@@ -38,19 +38,12 @@ void EmulationController::setVideoStandard(VideoStandard s)
     videoStandard_.store(s);
     const VideoTiming& vt = pom2VideoTiming(s);
     frameIntervalNs.store(pom2FrameIntervalNs(vt));
-    // The standard's nominal clock is NOT what the machine runs at when a
-    // profile solders an accelerator into its budget: the //c+ carried
-    // defaultCyclesPerFrame = 68180 (4 090 908 cycles per emulated second)
-    // until 2026-10-21, when its 4× became the ZipChip it really is and
-    // reaches this fan-out through applyAcceleratorClock instead. Handing 1 022 727 to the emuCycles consumers made each of them
-    // read a //c+ cycle stamp as four times the time it is — a 4 kHz speaker
-    // tone rendered at 1 kHz while producing four seconds of audio per
-    // second of wall clock. Scale by the profile's own budget, which
-    // applyProfile has already committed (step 10 sets it before calling
-    // here). On every 1× machine the ratio is exactly 1 (17030/17030,
-    // 20280/20280) so not one constant moves. Both ways: a speed below 1×
-    // (`--speed`, AI `/speed`) burns fewer cycles a second, and handing the
-    // stock clock to the queues then starved them.
+    // Scale the standard's nominal clock by the base budget, which
+    // applyProfile has committed before calling here (exactly 1 at x1:
+    // 17030/17030, 20280/20280). An emuCycles consumer left on the stock
+    // clock misreads every stamp above 1×, and starves below it (`--speed`,
+    // AI `/speed`). An accelerator, the //c+'s 4× included, reaches this
+    // fan-out through applyAcceleratorClock.
     // The UI/CLI/API MAX bucket is the 1,000,000-cycle work budget. It
     // fast-forwards emulated time; interpreting it as a 60 MHz oscillator
     // makes the Disk II boot ROM miss every nibble on its fixed bus clock.
@@ -70,19 +63,18 @@ void EmulationController::setVideoStandard(VideoStandard s)
     fastChip_.setStockClockHz(static_cast<double>(vt.cpuClockHz));
     iicPlusZip_.setStockClockHz(static_cast<double>(vt.cpuClockHz));
     // Retune the 1-bit speaker's cycle→sample reconstruction to the standard's
-    // actual CPU clock (PAL ≈ 1.0156 MHz vs NTSC ≈ 1.0227 MHz). Without this
-    // the audio path assumed NTSC under PAL and starved the reconstructor,
-    // glitching continuous speaker music. (The cards' AY / 6522 clocks follow the
-    // standard too: setStandardClock in the slot loop below, SlotBusClock.h.)
+    // actual CPU clock (PAL ≈ 1.0156 MHz vs NTSC ≈ 1.0227 MHz): NTSC under PAL
+    // starves the reconstructor and glitches continuous speaker music. (The
+    // cards' AY / 6522 clocks follow the standard too: setStandardClock in
+    // the slot loop below, SlotBusClock.h.)
     if (spk) spk->setCpuClock(hz);
     // Same starvation applies to the cassette's realtime pulse monitor (its
     // tape-FILE timebase intentionally stays NTSC-nominal — format spec).
     if (tape) tape->setCpuClock(hz);
     if (tape) tape->setStandardClock(static_cast<double>(vt.cpuClockHz));   // CassetteDevice.h
     // The floppy sound banks classify head-step cadence from emuCycles deltas
-    // (drainCommands), so they divide by the same clock. 0.7 % is not audible
-    // on its own, but leaving one cycle-stamped consumer on the compile-time
-    // NTSC constant is how the speaker/cassette bugs started.
+    // (drainCommands), so they divide by the same clock: no cycle-stamped
+    // consumer may stay on the compile-time NTSC constant.
     if (floppy525) floppy525->setCpuClock(
         hz);
     if (floppy35) floppy35->setCpuClock(
@@ -100,11 +92,11 @@ void EmulationController::setVideoStandard(VideoStandard s)
     // outruns a PAL producer and collapses every write to the buffer edge.
     // Reached through the slot bus — the card is owned there, and a profile
     // switch re-plugs it, so this is re-applied on every standard change.
-    // Virtual hook rather than a dynamic_cast per card type: casting made
-    // EmulationController link-depend on every card it named, breaking
+    // Virtual hook rather than a dynamic_cast per card type: casting would
+    // make EmulationController link-depend on every card it names, breaking
     // tests that link the controller without them.
     // Slot 0 included: it is the //e aux slot, where the Premium SoftCard
-    // //e times its own 6 MHz Z80 against this clock (bug hunt 2026-10-31).
+    // //e times its own 6 MHz Z80 against this clock.
     for (int slot = 0; slot < SlotBus::kSlotCount; ++slot) {
         if (SlotPeripheral* card = mem.slotBus().peripheral(slot)) {
             card->setCpuClock(hz);
@@ -134,7 +126,7 @@ EmulationController::EmulationController(AudioDevice::OutputMode audioMode)
     audioDev = std::make_unique<AudioDevice>(audioMode);
     tape     = std::make_unique<CassetteDevice>();
     tape->setAudioOutputSampleRate(audioDev->getActualSampleRate());
-    tape->setAudioAvailable(true);   // not isAvailable(): an output opened LATER (AudioDeviceWatch) left the tape monitor mute for the session; the queue is bounded
+    tape->setAudioAvailable(true);   // not isAvailable(): an output may open LATER (AudioDeviceWatch); the queue is bounded
     // A host device that failed to open still takes its sources: the output
     // may appear later and be opened then (AudioDeviceWatch.h), and a source
     // left out here would stay silent after that. An offline device never
@@ -169,13 +161,12 @@ EmulationController::EmulationController(AudioDevice::OutputMode audioMode)
     // with the slot-6 DiskIICard's shadow; elsewhere it is never consulted.
     iwmDev = std::make_unique<pom2::IWMDevice>();
     // Routes $C0E0-$C0EF *reads* through the IWM on the //c Plus. ON by
-    // default (`Memory.h iwmAuthoritative = true`), but
-    // since 2026-07-29 "authoritative" is scoped to the one device the
-    // IWM owns: IIcClassProfile::ioReadIWM returns the IWM's byte only
-    // while the SmartPortHub routes to a 3.5" Sony; 5.25" data always
-    // comes from DiskIICard's LSS (the IWM walker mis-framed RWTS
-    // enough that a //c+ DOS 3.3 SAVE failed its write-verify). Set
-    // `POM2_IWM_AUTHORITATIVE=0` to force full shadow mode.
+    // default (`Memory.h iwmAuthoritative = true`), but only for the device
+    // the IWM owns: IIcClassProfile::ioReadIWM returns the IWM's byte only
+    // while the SmartPortHub routes to a 3.5" Sony; 5.25" data always comes
+    // from DiskIICard's LSS (the IWM walker mis-frames RWTS: a //c+ DOS 3.3
+    // SAVE fails its write-verify). `POM2_IWM_AUTHORITATIVE=0` forces full
+    // shadow mode.
     if (const char* env = std::getenv("POM2_IWM_AUTHORITATIVE")) {
         mem.setIWMAuthoritative(env[0] != '0');
     }
@@ -197,14 +188,10 @@ EmulationController::EmulationController(AudioDevice::OutputMode audioMode)
     drive35Int->setImage(image35Int.get());
     drive35Ext->setImage(image35Ext.get());
     drive35Ext2->setImage(image35Ext2.get());
-    // Mechanical-sound source: dedicated 3.5" `FloppySoundDevice`
-    // instance, loaded with the `35_*.wav` Sony sample set. Step cadence
-    // + motor on/off are driven from `Sony35Drive::strobeWriteRegister`
-    // cases 0x1 / 0x2 / 0x3, stamped with the IWM's last-tick CPU cycle
-    // so the audio thread can measure cadence in emulated time (matches
-    // the comment block on FloppySoundSink::step). Samples are loaded
-    // later by MainWindow from roms/floppy_samples/ — until then the
-    // 3.5" channel stays silent.
+    // Mechanical sound (`35_*.wav` Sony samples): step cadence + motor on/off
+    // come from `Sony35Drive::strobeWriteRegister` cases 0x1 / 0x2 / 0x3,
+    // stamped with the IWM's last-tick CPU cycle so the audio thread measures
+    // cadence in emulated time (FloppySoundSink::step).
     drive35Int->setFloppySound(floppy35.get());
     drive35Ext->setFloppySound(floppy35.get());
     drive35Ext2->setFloppySound(floppy35.get());
@@ -327,13 +314,10 @@ bool EmulationController::loadTape(const std::string& path)
     // Phase 1 decodes into a detached `DecodedTape` with no lock held: the
     // decoder is static and cannot reach the deck. Phase 2 is the commit
     // under the lock — the durations swap and the transport reset, memory
-    // only. The deck used to be unhooked from the bus instead while the
-    // loader wrote straight into it unlocked, and a session save on the AI
-    // thread (`appendSessionState`, under the lock) iterated `loadedDurations`
-    // while the loader move-assigned it: a use-after-free, or a record mixing
-    // the old tape's position with the new tape's pulses. The deck now stays
-    // on the bus throughout, so a running program is not blind to $C060
-    // during the decode either.
+    // only. The deck must never be written unlocked: a session save on the AI
+    // thread (`appendSessionState`, under the lock) iterates
+    // `loadedDurations`. It stays on the bus throughout, so a running program
+    // is not blind to $C060 during the decode.
     CassetteDevice::DecodedTape decoded;
     std::string error;
     const bool ok = CassetteDevice::decodeTapeFile(path, decoded, error);
@@ -405,32 +389,24 @@ bool EmulationController::mount35(int idx, const std::string& path, bool click)
     // The OUTGOING disk is saved first, unlocked, as the Disk II mount does
     // (StorageCoordinator::mountDiskII): phase 2 below flushes a dirty
     // medium inline — 800 KB and an fsync under `stateMtx` — and the floppy
-    // autosave keeps `dirty_` set while its own commit is in flight, so that
-    // ran after any write in the last second (bug hunt 2026-10-23). The
+    // autosave keeps `dirty_` set while its own commit is in flight. The
     // inline flush stays the fallback.
     { std::string ignored; (void)syncFloppyMedia(ignored); }
 
-    // Two-phase, for the reason in MediaMount.h: `stateMtx` is held by the CPU
-    // worker every 4096-cycle chunk and by the UI thread on every frame, so
-    // reading and GCR-decoding an 800K image inside it froze the machine and
-    // the window together. Phase 1 is that read, with no lock held; phase 2
-    // below is a move.
+    // Two-phase, for the reason in MediaMount.h: reading and GCR-decoding an
+    // 800K image under `stateMtx` freezes the machine and the window. Phase 1
+    // is that read, with no lock held; phase 2 below is a move.
     //
-    // Phase 1 needs one thing from the object — the write-back flag — plus a
-    // hint about whether the read is worth doing at all: re-inserting the file
-    // the guest has unsaved writes to would capture pre-flush bytes, and
-    // installing those rolls the writes back.
+    // Phase 1 takes the write-back flag and a hint about whether the read is
+    // worth doing. Only a hint: the guest can dirty the medium between the two
+    // locks, so the decision that MATTERS is re-taken below, under the same
+    // lock as the flush, and a wasted read is discarded.
+    // (`DiskIICard::installDisk`'s caller holds one lock across both steps.)
     //
-    // The hint is only a hint. It is read under one lock and acted on under
-    // another, so the guest can dirty the medium in between; the decision that
-    // MATTERS is re-taken below, under the same lock as the flush, and a
-    // wasted phase-1 read is simply discarded. `DiskIICard::installDisk` does
-    // not need this dance because its caller holds one lock across both steps.
-    // A firmware eject whose commit is still queued owns this medium's
-    // writes (Sony35Drive::ejectPending_). Mounting over it lost them when
-    // that commit then failed, and a mount of the SAME file read the
-    // pre-commit bytes and was then ejected by the completion (bug hunt
-    // 2026-09-17). Let it finish first, unlocked — eject35 does the same.
+    // A firmware eject whose commit is still queued owns this medium's writes
+    // (Sony35Drive::ejectPending_): mounting over it loses them if that commit
+    // fails, and a mount of the SAME file would read pre-commit bytes, then be
+    // ejected by the completion. Let it finish first, unlocked, as eject35.
     const auto ejectPending = [this, idx] {
         std::lock_guard<pom2::StateMutex> lk(stateMtx);
         const pom2::Sony35Drive* d = &sony35(idx);
@@ -441,13 +417,12 @@ bool EmulationController::mount35(int idx, const std::string& path, bool click)
     // Re-inserting the disk that is already in the bay — under ANY spelling
     // of its path: the Disk Library uses relative paths, a file dialog
     // absolute ones, and /tmp is /private/tmp on macOS — is decided by
-    // `Block512Backing::sameFile`, the way DiskIICard::installDisk and
-    // Block512Backing::adoptImage already do. A string compare let a dirty
-    // image be flushed and then REPLACED by the pre-flush bytes phase 1 had
-    // read under the other spelling, and the next autosave wrote that stale
-    // copy back over the file (bug hunt 2026-10-06). Phase 1 skips the read
-    // whenever it is the same file, dirty or not: phase 2 re-reads it after
-    // the flush, under the lock, where nothing can land in between.
+    // `Block512Backing::sameFile`, as in DiskIICard::installDisk and
+    // Block512Backing::adoptImage. A string compare would let a dirty image be
+    // flushed, then REPLACED by the pre-flush bytes phase 1 read under the
+    // other spelling, which the next autosave writes over the file. Phase 1
+    // skips the read whenever it is the same file, dirty or not: phase 2
+    // re-reads it after the flush, under the lock.
     bool writeBack = false;
     bool skipRead  = false;
     {
@@ -615,7 +590,7 @@ void EmulationController::WriteBackQueue::run()
         std::string error;
         bool ok = false;
         // Caught here, as runMediaCommit does: escaping to the thread guard it
-        // left busy_ set, so drain() and quit waited for ever (2026-11-07).
+        // would leave busy_ set, and drain() and quit would wait for ever.
         try {
             ok = pom2::Disk35Image::commitWriteBack(std::move(item.pending), error);
         } catch (const std::exception& e) {
@@ -647,27 +622,20 @@ void EmulationController::WriteBackQueue::drain()
 
 void EmulationController::start()
 {
-    // "Start" means "make the machine run": resume execution AND, on the
-    // first call, spawn the worker thread. Re-arming the mode here is the
-    // load-bearing part — applyProfile() and restartEmulationFromSettings()
-    // both do stop()…rebuild cards…start() while the worker is ALREADY
-    // live, so start() can't re-spawn the thread (worker.joinable() short-
-    // circuits below). Without setting Running here the machine would stay
-    // Stopped after a profile/slot switch and sit frozen on a garbage
-    // (HOME-never-ran) text page — the "doesn't boot on launch" bug, since
-    // a saved non-default profile auto-applies on startup. Keeps stop()/
-    // start() symmetric: stop() parks the mode, start() un-parks it.
-    // End the scrub setMode() would have: stop() leaves one standing, and
-    // a profile switch then ran on "scrubbing" — no floppy autosave for the
-    // session (bug hunt round five).
+    // Resume execution AND, on the first call, spawn the worker thread.
+    // Setting Running here is the load-bearing part: applyProfile() and
+    // restartEmulationFromSettings() do stop()…rebuild cards…start() while
+    // the worker is ALREADY live, and the machine would otherwise stay
+    // Stopped on a garbage (HOME-never-ran) text page.
+    // End the scrub, as setMode() does: stop() leaves one standing, and while
+    // "scrubbing" there is no floppy autosave.
     scrubCycle_.store(kNoScrubCycle);
     rewindCutCycle_.store(kNoScrubCycle);
     bool owed = false;
     {
         // A MachineHold engaged (holdMachine): the sequence that holds the
-        // machine must find it parked — a profile switch's start() used to
-        // run the worker under an AI /program/load's hold, whose store then
-        // landed on a running machine. The run is owed to the hold instead.
+        // machine (an AI /program/load) must find it parked, so the run is
+        // owed to the hold instead.
         // Leaf lock, as in setMode: only atomics and the audio flag below.
         std::lock_guard<std::mutex> gate(rebuildMtx_);
         if (machineHolds_ > 0) {
@@ -711,34 +679,20 @@ void EmulationController::tickFrame()
         mode.store(Mode::Stopped);
         return;
     }
-    // Mode::Running — same chunking as workerLoop (4 KiB cycles per
-    // lock-hold) so any host code that grabs stateMtx between frames
-    // still gets fair access mid-budget. On WASM there's only one
-    // thread, but the lock is cheap and keeps the lock-discipline
-    // contract identical to the threaded path. The chunk size is
-    // chunkCyclesLocked's (kClockSampleCycles, ending on that grid).
-    // WALL-CLOCK PACING. This path is driven by the browser's rAF
-    // (`emscripten_set_main_loop_arg(..., fps = 0, ...)`), i.e. once per
-    // DISPLAY refresh — which has nothing to do with the emulated
-    // machine's refresh. Burning a full `cyclesPerFrame` budget per call
-    // ran a PAL profile at 20313 × 60 = 1.22 MHz on a standard 60 Hz
-    // panel: 20 % over-clocked, guest VBL at 60.1 Hz instead of 50.08.
-    // (NTSC had the same hazard on 120/144 Hz panels.) Scale the budget
-    // by how much wall time actually elapsed, in units of the machine's
-    // own frame interval, so the emulated clock tracks real time on any
-    // display. The threaded path doesn't need this — workerLoop sleeps to
-    // an absolute deadline.
+    // Mode::Running — same chunking and locking as workerLoop
+    // (chunkCyclesLocked: kClockSampleCycles, ending on that grid). The lock
+    // is cheap on single-threaded WASM and keeps one lock discipline.
     // Base cycles; the multiplier is sampled — and the clock fanned out —
     // per chunk under the lock, as in workerLoop.
     int64_t budget = cyclesPerFrame.load();
-    // WASM ONLY. The browser is the only caller that drives this off a
-    // display refresh; every other caller is a HEADLESS TEST, where "one
-    // call = one full frame budget" is the contract. Scaling there would
-    // collapse the budget to ~1 cycle (test loops complete in
-    // microseconds), so a test expecting CPU progress would silently get
-    // none — a trap for any future test, and two existing ones survive
-    // only by accident (one calls tickFrame exactly once, the other
-    // measures per-call rewind captures rather than cycles).
+    // WALL-CLOCK PACING, WASM ONLY. The browser's rAF calls once per DISPLAY
+    // refresh: a full budget per call would run a PAL profile 20 % fast on a
+    // 60 Hz panel (1.22 MHz, guest VBL at 60 Hz instead of 50.08), and NTSC on
+    // 120/144 Hz. Scale it by the wall time elapsed,
+    // in units of the machine's own frame interval. workerLoop sleeps to an
+    // absolute deadline instead. Every other caller is a HEADLESS TEST, where
+    // "one call = one full frame budget" is the contract: scaling there would
+    // collapse the budget to ~1 cycle (test loops complete in microseconds).
 #ifdef __EMSCRIPTEN__
     {
         const auto now = std::chrono::steady_clock::now();
@@ -763,13 +717,8 @@ void EmulationController::tickFrame()
     for (double doneBase = 0.0; doneBase < static_cast<double>(budget); ) {
         std::lock_guard<pom2::StateMutex> lk(stateMtx);
         if (mode.load() != Mode::Running) break;
-        // Read at the slice's start; every change of speed ends a slice
-        // where it happens, so this is exact at any pacing
-        // (chunkMultiplierLocked, the host-pacing law).
+        // As in workerLoop: see chunkMultiplierLocked, applyAcceleratorClock.
         const double mul = chunkMultiplierLocked();
-        // Keep the clock the emuCycles consumers are told on the SAME
-        // granularity as the speed the chunk is actually run at — see
-        // applyAcceleratorClock. One double compare when nothing moved.
         applyAcceleratorClock(mul);
         const double remainCpu =
             std::ceil((static_cast<double>(budget) - doneBase) * mul);
@@ -804,16 +753,13 @@ void EmulationController::stopForRebuild()
 
 void EmulationController::waitUntilParkedHard()
 {
-    // Block until the worker has ACTUALLY parked — this is a hard
-    // guarantee, not best-effort. stop()'s callers — applyProfile /
-    // restartEmulationFromSettings / ~MainWindow — proceed to tear down
-    // slot cards, reload ROMs and re-plug the SlotBus in several separate
-    // stateMutex scopes (ProfileSwitch.cpp); if this returned with the worker still in flight (as
-    // the earlier bounded 200 ms poll could on a loaded host or behind a
-    // long-held stateMutex), the CPU would run on a half-built
-    // machine between two of them. waitUntilParked()'s bounded poll is
-    // kept for the rewind scrub path, where overrunning is recoverable
-    // and UI responsiveness wins.
+    // Block until the worker has ACTUALLY parked — a hard guarantee.
+    // stop()'s callers — applyProfile / restartEmulationFromSettings /
+    // ~MainWindow — then tear down slot cards, reload ROMs and re-plug the
+    // SlotBus in several separate stateMutex scopes (ProfileSwitch.cpp): a
+    // worker still in flight would run on a half-built machine between two of
+    // them. waitUntilParked()'s bounded poll is for the rewind scrub path
+    // only, where overrunning is recoverable and UI responsiveness wins.
     //
     // Termination: the worker re-checks `mode` between 4096-cycle chunks
     // (see workerLoop) and the per-frame budget is capped (CLI --speed
@@ -826,9 +772,8 @@ void EmulationController::waitUntilParkedHard()
     // current chunk.
     //
     // A worker that DIED counts as parked: it runs nothing and will never
-    // set the flag. A Play pressed after the death used to clear the flag
-    // (setModeGated) for a thread that could no longer set it, and this loop
-    // then spun for ever — Quit included (bug hunt 2026-12-22, round 3).
+    // set the flag again, so waiting for it would spin for ever, Quit
+    // included.
     if (!workerThreadStarted()) return;
     int waitedMs = 0;
     while (!workerParked_.load() && workerAlive_.load()) {
@@ -863,8 +808,9 @@ bool EmulationController::bootFromSlot(int slot)
     lastBootSlot_.store(0);
     // Explicit GUI/CLI boot — arm the //c-class on-board SmartPort so its
     // $C500 firmware stub becomes visible for the signature check + boot
-    // below (every reset/cold-boot disarms it again). See Memory::
-    // setIicSmartPortArmed + project_iic_smartport_boot. No-op off //c-class.
+    // below (every reset/cold-boot disarms it again). No-op off //c-class.
+    // See Memory.h (setIicSmartPortArmed) and
+    // docs/dev/storage-smartport-iic.md § //c-class on-board SmartPort (3.5" and HDV boot).
     // ONLY when booting slot 5 itself: arming during e.g. a slot-6 5.25"
     // Library boot on a //c with SmartPort media mounted re-creates the
     // dual-device confusion the gate exists to prevent (booted ProDOS may
@@ -876,14 +822,13 @@ bool EmulationController::bootFromSlot(int slot)
     if (spk)    spk->reset();
     if (iwmDev) iwmDev->reset();
     if (hub)    hub->reset();
+    // bootFromSlot is coldBoot() inlined: a step added there belongs here too.
     // Same CPU-side cassette wipe coldBoot() does: the output flip-flop
     // (a //e's /POC) and the cycle timebase go at power-on, the
     // tape position and recording buffer are not (a real deck does not
-    // rewind because the computer was reset). bootFromSlot is documented as
-    // "coldBoot-equivalent, inlined" (CLAUDE.md § Reset architecture) and
-    // this was the one line the inlining dropped — a boot from the Library
-    // left `lastOutputToggleCycle` in the future of a rebased `currentCycle`,
-    // so the first $C020 toggle after it recorded a wrapped, huge pulse.
+    // rewind because the computer was reset). Without it
+    // `lastOutputToggleCycle` stays in the future of a rebased
+    // `currentCycle`, and the first $C020 toggle records a huge wrapped pulse.
     if (tape)   tape->resetCpuSide();
     // Any step-over / run-to-cursor transient belongs to the machine that
     // just went away, and so does the latched hit — see hardReset().
@@ -895,10 +840,10 @@ bool EmulationController::bootFromSlot(int slot)
     // the user to select a card independently of the ROM's slot scan.
     // II+/unenhanced IIe autostart also requires $Cn07=$3C; Enhanced IIe
     // checks only the trio. Both scan from slot 7 down to slot 1; display
-    // order does not set boot priority. The HDV card now signs $3C like
+    // order does not set boot priority. The HDV card signs $3C like
     // AppleWin's, but a SmartPort-class card ($Cn07=$00) and the //c-class
-    // block stub ($01) do not, so requiring $3C here would still reject an
-    // explicit boot the user asked for.
+    // block stub ($01) do not: requiring $3C here would reject an explicit
+    // boot the user asked for.
     const uint16_t cnxx = static_cast<uint16_t>(0xC000 + slot * 0x100);
     const uint8_t b1 = mem.memRead(static_cast<uint16_t>(cnxx + 1));
     const uint8_t b3 = mem.memRead(static_cast<uint16_t>(cnxx + 3));
@@ -909,7 +854,7 @@ bool EmulationController::bootFromSlot(int slot)
     // carries a valid signature but, entered here rather than from reset,
     // never scans the port — it reports UNABLE TO FIND A BOOTABLE DISK.
     // Its reset-time scan ($F223) does find the device and boots it, so an
-    // explicit boot of slot 5 is a reset there (bug hunt 3). The plain //c's
+    // explicit boot of slot 5 is a reset there. The plain //c's
     // $C500 boots when entered directly and keeps this path.
     if (slot == 5 && mem.iicPlusBootsSlot5ByReset()) {
         pom2::log().info("Emul",
@@ -934,24 +879,19 @@ bool EmulationController::bootFromSlot(int slot)
         runAfterBoot();
         return false;   // the machine is running, but NOT off this card
     }
-    // Prime text page 1 with $A0 (space + high bit set) — what the Monitor
-    // ROM's HOME routine would write. We force PC into the slot ROM here
-    // instead of going through the Monitor cold-boot (which would scan
-    // slots and pick slot 6 if a floppy is mounted there), so the user
-    // would otherwise see freshly-zeroed RAM render as a screen full of
-    // `@`-tile garbage for several seconds while the booting card loads.
+    // Prime text page 1 with $A0 (space + high bit set), as the Monitor ROM's
+    // HOME would: the PC is forced into the slot ROM below, skipping the
+    // Monitor cold-boot (it would scan the slots and may pick slot 6), and
+    // zeroed RAM renders as a screen of `@` tiles while the card loads.
     if (debugger_) debugger_->setOwnWrites(true);   // priming, not the guest: no pass, no stop
     for (uint16_t a = 0x0400; a <= 0x07FF; ++a) {
         mem.memWrite(a, 0xA0);
     }
-    // Replicate the F8 Autostart Monitor's text + I/O zero-page setup. The
-    // normal boot reaches the slot ROM via the Monitor cold-start (SETNORM/
-    // INIT/SETTXT/VTAB), which initialises the text-window and I/O-hook
-    // zero page; bootFromSlot jumps straight to $Cn00 and skips it. Without
-    // this, a boot's RWTS that calls Monitor screen routines hits garbage:
-    // e.g. CLREOP ($FCA0) loops on `CPY WNDWDTH($21)` — with $21 left at 0
-    // it overruns the line and clobbers the boot loader in $0800, hanging
-    // the Mr. Robot 4am crack (and any timing/screen-sensitive loader).
+    // Replicate the text-window + I/O-hook zero page the F8 Autostart Monitor
+    // (SETNORM/INIT/SETTXT/VTAB) sets before a slot ROM runs: a loader that
+    // calls Monitor screen routines needs it. E.g. CLREOP ($FCA0) loops on
+    // `CPY WNDWDTH($21)`: with $21 = 0 it overruns the line and clobbers the
+    // boot loader in $0800 (the Mr. Robot 4am crack hangs).
     // Values verified against a clean autostart-to-BASIC dump.
     mem.memWrite(0x0020, 0x00);   // WNDLFT  = 0
     mem.memWrite(0x0021, 0x28);   // WNDWDTH = 40
@@ -1069,68 +1009,53 @@ bool EmulationController::setModeGated(Mode m, bool refuseRun, bool keepDeferred
         lastTickWall_ = {};
 #endif
     // Clear the parked flag the instant we leave Stopped, on the *setter*
-    // thread — not later on the worker. Otherwise a resume→rescrub burst
-    // (rewindEndAndResume → rewindBeginScrub) could read a stale `true` left
-    // over from the previous park, before the worker has observed the new
-    // Running mode and cleared it itself, and waitUntilParked() would return
-    // while a Running frame is still about to run. Only the worker ever sets
-    // it back to true, and only once it genuinely re-enters the Stopped wait.
+    // thread: a resume→rescrub burst (rewindEndAndResume → rewindBeginScrub)
+    // could otherwise read the previous park's stale `true`, and
+    // waitUntilParked() return with a Running frame about to run. Only the
+    // worker sets it back to true, on re-entering the Stopped wait.
     if (m != Mode::Stopped) workerParked_.store(false);
     // Leaving Stopped ends any scrub, whoever asked. `rewindEndAndResume` is
     // only ONE of the ways the machine resumes — the toolbar Play button,
     // Machine > Run, the `machine.run` palette command and the kiosk menu all
-    // land here instead, and they used to leave the scrub flagged as live.
+    // land here instead.
     // Queue the cut: rewindEndAndResume or the worker's debugger stop may hold stateMtx.
     // The next locked history operation applies it, even if the machine stops first.
     if (m != Mode::Stopped) {
         const uint64_t cycle = scrubCycle_.exchange(kNoScrubCycle);
         if (cycle != kNoScrubCycle) rewindCutCycle_.store(cycle);
     }
-    // Stop disarms any step-over / run-to-cursor transient. The user asked the
-    // machine to halt, so a breakpoint they never placed must not survive to
-    // halt it again minutes later, at an address that belonged to a step they
-    // abandoned. `Debugger::clearTransient()` is the ONE method of that class
-    // callable without `stateMutex`, for exactly this site: setMode is reached
-    // by callers that already hold the lock (rewindEndAndResume, a playback that leaves its recording)
-    // and by the CPU worker itself through `noteDebuggerStop`, and the lock is
-    // not recursive — so `transientArmed_` is an atomic instead.
+    // Stop disarms any step-over / run-to-cursor transient: a breakpoint the
+    // user never placed must not halt the machine again later.
+    // `Debugger::clearTransient()` is the ONE method of that class callable
+    // without `stateMutex` (`transientArmed_` is atomic), for this site:
+    // setMode is reached by callers that already hold the non-recursive lock
+    // (rewindEndAndResume, a playback that leaves its recording) and by the
+    // CPU worker through `noteDebuggerStop`.
     //
-    // The hook is deliberately NOT re-synced here (that needs the lock): if
-    // this was the only thing armed, the CPU keeps its debugged loop until the
-    // next syncDebugHook, which costs a predictable branch per instruction on
-    // a machine that is stopped anyway.
+    // The hook is deliberately NOT re-synced here (that needs the lock):
+    // runCpuSlice reconciles it.
     if (m == Mode::Stopped && debugger_) debugger_->clearTransient();
     if (m == Mode::Stopped && mode.load() != Mode::Stopped) hostIoAtStop_.store(pom2::hostIoEpoch().load(std::memory_order_relaxed));
     if (m == Mode::Running && mode.load() == Mode::Stopped) resumedFromStop_.store(true);
-    // A Stop also CANCELS the queued single-steps. `stepsPending` is a plain
-    // counter that no reset verb ever cleared, so a `--step 20000` (or a burst
-    // of Step clicks) interrupted by Stop — the toolbar, a profile switch, a
-    // slot rebuild, a snapshot load, all of which call `stop()` —
-    // left its remainder queued for the rest of the session. The user's next
-    // single Step press then ran the whole stale backlog in one go. Cancelling
-    // at the one funnel every Stop path goes through costs one relaxed store;
-    // the worker retires its OWN Step by storing `mode` directly, so it does
-    // not come through here and cannot cancel a step it is mid-way through.
-    // Running abandons them too: the machine is free-running, and a backlog
-    // left behind (`--step N --run ADDR`) ran on the next debugger Step.
+    // Stop and Running CANCEL the queued single-steps, or the rest of an
+    // interrupted `--step 20000` (or of `--step N --run ADDR`) would run on
+    // the user's next single Step. The worker retires its OWN Step by
+    // storing `mode` directly, so it cannot cancel a step it is mid-way
+    // through.
     if (m != Mode::Step) stepsPending.store(0);
-    // Silence the host bus unless the CPU is actually running. The audio
-    // device keeps calling its sources ~200×/s regardless of `mode`, so a
-    // paused machine used to keep the AY generators and the floppy motor
-    // loop droning on their last register set for as long as the pause
-    // lasted (a breakpoint at 3 a.m. is a tone until you notice).
+    // Silence the host bus unless the CPU is actually running: the audio
+    // device calls its sources ~200×/s regardless of `mode`, and a paused
+    // machine's AY generators and floppy motor loop would drone on.
     // Step counts as NOT running on purpose: the worker leaves Step by
-    // storing Stopped directly (see workerLoop), so tying the flag to
-    // "Running only" means a single-step burst never flips it — no click
-    // per instruction — and one instruction of speaker toggle is not a
-    // signal anybody wants smeared over a 5 ms buffer anyway.
+    // storing Stopped directly (see workerLoop), so a single-step burst never
+    // flips the flag — no click per instruction.
     if (audioDev) audioDev->setSuspended(m != Mode::Running);
     mode.store(m);
     wakeCv.notify_all();
     gate.unlock();
     // Play after the worker DIED (the barrier caught a throw): reap it and
-    // spawn a replacement. Every UI resume lands here, not in start(); the
-    // flag cleared above was otherwise set by nobody (bug hunt 2026-12-22).
+    // spawn a replacement. Every UI resume lands here, not in start(); nobody
+    // else would set again the flag cleared above.
     if (m != Mode::Stopped) ensureWorkerThread(/*spawnFirst=*/false);
     return true;
 }
@@ -1152,12 +1077,10 @@ bool EmulationController::rewindBeginScrub()
 {
     if (!rewind_.enabled()) return false;
     const Mode before = mode.load();
-    // Phase 1: decide WITHOUT touching the run state. Parking first and only
-    // then discovering the ring is empty left the worker stopped for ever:
-    // the caller (Rewind_ImGui::beginScrubIfNeeded) never sets `scrubbing_`
-    // on a false return, so `releaseHold` has nothing to resume, and the ring
-    // only fills while Running — so the machine could not refill it either.
-    // Reproducible by holding F6 within one frame of ticking Record on.
+    // Phase 1: decide WITHOUT touching the run state. Parking first and then
+    // finding the ring empty would leave the worker stopped for ever: on a
+    // false return the caller (Rewind_ImGui::beginScrubIfNeeded) has nothing
+    // to resume, and the ring fills only while Running. Case: F6 held within one frame of ticking Record on.
     {
         std::lock_guard<pom2::StateMutex> lk(stateMtx);
         // Media writes that landed while the machine was STOPPED (a printed
@@ -1194,8 +1117,8 @@ size_t EmulationController::rewindSeek(size_t index)
     // is capturing while the worker is parked, and `rewindBeginScrub` only
     // looked on the way IN. A UI-thread eject or flush, a printed page, or the
     // deferred 3.5" write-back thread can all bump the epoch between two drags
-    // of the timeline slider — and the seek then rolled RAM back behind a file
-    // that keeps the write (bug hunt #8).
+    // of the timeline slider — and the seek would roll RAM back behind a file
+    // that keeps the write.
     noteMediaWrite();
     applyPendingRewindCutLocked();
     if (rewind_.empty()) return pom2::RewindBuffer::kNoFrame;
@@ -1269,10 +1192,10 @@ void EmulationController::noteMediaWrite()
     // with `stateMtx` held, right before the frame is appended: clearing here
     // means the frame we are about to record becomes the new keyframe and the
     // history starts AFTER the write, so no scrub can span it.
-    // Acquire, pairing with the release in `pom2::noteMediaWrite` — the bump
-    // no longer always comes from this thread (deferred 3.5" write-back
-    // thread, UI-side media swaps), so the counter has to order the write
-    // that caused it against the frame we are about to capture.
+    // Acquire, pairing with the release in `pom2::noteMediaWrite`: the bump
+    // may come from another thread (deferred 3.5" write-back thread, UI-side
+    // media swaps), so the counter has to order the write that caused it
+    // against the frame we are about to capture.
     const uint64_t now = pom2::mediaWriteEpoch().load(std::memory_order_acquire);
     if (now == rewindMediaEpoch_) return;
     rewindMediaEpoch_ = now;
@@ -1304,7 +1227,7 @@ void EmulationController::noteTimeJump(bool keepDebuggerMeasurements)
     //    purges older-stamped toggles as stale, so without a reset audio
     //    stays dead until the counter re-passes its pre-jump value.
     //  * File snapshots omit cassette state, a rewind frame keeps its recording mark (sessions restore it
-    //    separately). Its unsigned stamp comparisons wrapped on a jump (see
+    //    separately). Its unsigned stamp comparisons wrap on a jump (see
     //    CassetteDevice::resetForTimeJump). It keeps its tape and cursor.
     //
     // Mockingboard / Phasor serialize their VIA + AY + SSI263 state through
@@ -1370,12 +1293,12 @@ int EmulationController::runCpuSlice(int chunk)
         ~AdvanceDevice()
         {
             // The IWM's drive-disable timer ([D] MAME `iwm.cpp:83-97`
-            // `update_timer_tick` @ mame0289) drains only when the IWM is synced. It is pulsed on the machine's own
-            // 4096-cycle grid — the first instruction boundary at or after
-            // each grid point, where a chunk always ends — and no longer at
-            // the end of every worker tick: where a tick ends is the host's
-            // pacing, and the moment the drive's motor stopped would have
-            // moved with it (the host-pacing law). Cheap when idle.
+            // `update_timer_tick` @ mame0289) drains only when the IWM is
+            // synced. Pulsed on the machine's own 4096-cycle grid — the first
+            // instruction boundary at or after each grid point, where a chunk
+            // always ends — never at the end of a worker tick: that is the
+            // host's pacing, and the moment the drive's motor stops would
+            // move with it (the host-pacing law). Cheap when idle.
             const uint64_t k = static_cast<uint64_t>(kClockSampleCycles);
             if (self.iwmDev && self.mem.getCycleCounter() / k != startCell)
                 self.iwmDev->tick(self.mem.getCycleCounter());
@@ -1398,21 +1321,17 @@ int EmulationController::runCpuSlice(int chunk)
         ~PublishNow() { if (self.spk) self.spk->noteProducerNow(self.mem.getCycleCounter()); }
     } publishNow{*this};
     int dmaSpent = 0;
-    // A DMA card's processor runs a whole budget per `dmaRun`, and nothing in
-    // it looks at the debugger: a watch its Z80 hit was only seen when the
-    // call returned, up to 4096 6502 cycles — thousands of Z80 instructions —
-    // later, the watched byte rewritten meanwhile and the bus perhaps handed
-    // back (bug hunt 2026-11-17). With a watch armed, run it in the smallest
-    // slices it takes (`dmaRun(1)` runs at least one instruction) and stop at
-    // the first boundary after a hit, as the 6502 does. No watch: unchanged.
-    // An accelerator's change of speed made while the card holds the bus (a
-    // slot access by its Z80 opening a TransWarp window) must end the slice
-    // there, as it does for the 6502 (Memory::requestSliceEnd): the card's
-    // CPU-cycle conversion and its 60 Hz deadline follow the new clock from
-    // that instruction, not from wherever the host's pacing cut the tick
-    // (`pacing_invisible`: the ALS card under a TransWarp diverged at 10 %).
-    // So while a speed can change, the card runs in its smallest slices too,
-    // the same cadence at any pacing.
+    // A DMA card's processor runs a whole budget per `dmaRun` and never looks
+    // at the debugger. With a watch armed, run it in the smallest slices it
+    // takes (`dmaRun(1)` runs at least one instruction) and stop at the first
+    // boundary after a hit, as the 6502 does; in one call the hit would show
+    // up to 4096 6502 cycles late, the byte perhaps rewritten.
+    // While an accelerator's speed can change, smallest slices too: a change
+    // made by the card (a slot access by its Z80 opening a TransWarp window)
+    // must end the slice there, as for the 6502 (Memory::requestSliceEnd), so
+    // the card's CPU-cycle conversion and its 60 Hz deadline follow the new
+    // clock from that instruction at any pacing (`pacing_invisible`: in
+    // larger slices the ALS card under a TransWarp diverges at 10 % speed).
     const bool speedMayChange = mem.speedMayChange();
     bool speedChanged = false;
     auto runDma = [&](SlotPeripheral* dma, int budget) -> int {
@@ -1451,28 +1370,20 @@ int EmulationController::runCpuSlice(int chunk)
     // derives from (Mockingboard/Phasor T1, the Disk II LSS, the video beam;
     // pinned by mockingboard_t1_irq_phase / via_t1_rearm_chain).
     //
-    // A step-over or run-to-cursor attaches the hook, and the transient that
-    // armed it is dropped by `setMode(Mode::Stopped)` — which deliberately
-    // does not re-sync (it must not take the lock). So after ONE step-over
-    // plus Run the machine kept a debugged CPU for the rest of the session,
-    // with nothing armed and the interrupt phase perturbed. Reconciling here
-    // rather than in setMode costs two relaxed loads per 4096-cycle chunk,
-    // runs exactly once per transition (afterwards the hook IS null), and
-    // covers every resume path — toolbar Play, Machine ▸ Run, the palette,
-    // the kiosk menu — instead of only the debugger panel's.
-    // The caller holds `stateMutex`, which is what syncDebugHook needs.
+    // A step-over or run-to-cursor attaches the hook, and its transient is
+    // dropped by `setMode(Mode::Stopped)`, which cannot re-sync (it must not
+    // take the lock): without this the next Run keeps a debugged CPU, its
+    // interrupt phase perturbed, with nothing armed. Reconciling here costs two relaxed loads per chunk and
+    // covers every resume path. The caller holds `stateMutex`, which is what
+    // syncDebugHook needs.
     if (debugger_ && processor.getDebugHook() != nullptr && !debugger_->armed())
         syncDebugHook();
     // …and the LATCHED HIT, consumed at the top. `Debugger::onInstruction`
     // returns true on its first call while `hit_` is still valid, so a machine
     // resumed with a stale hit executes ZERO cycles and re-parks for ever.
-    // Only `debugResume()` (the Debugger panel's Run) and `clearForTimeJump()`
-    // cleared it — every OTHER resume path calls a bare `setMode(Running)`:
-    // the toolbar Play button, Machine ▸ Run, the command palette, the kiosk
-    // toggle, the Rewind panel's Play/"resume here", `bootFromSlot`, and the
-    // CLI runner. No reset cleared it either, so the machine was wedged until
-    // the user found the Debugger panel. Consuming it in this funnel both CPU
-    // drivers go through covers every one of them, present and future.
+    // Most resume paths are a bare `setMode(Running)` that does not clear it
+    // (toolbar Play, Machine ▸ Run, the palette, the kiosk, `bootFromSlot`,
+    // the CLI runner), so it is consumed in this funnel both CPU drivers use.
     // Gated on Running: `noteDebuggerStop()` parks by storing Stopped, and a
     // later chunk of the same tick must not eat the stop it just produced.
     const int spent = processor.run(chunk);
@@ -1543,9 +1454,9 @@ void EmulationController::debugResume()
     // A PC breakpoint — and a step-over, step-out or run-to-cursor stop,
     // which land the same way — has stopped BEFORE this instruction. A
     // watchpoint stopped AFTER its instruction, and must not suppress a
-    // different breakpoint on the next instruction. The transients used to
-    // get no amnesty, so a breakpoint on the address they stopped at fired
-    // at once on the next Run, executing nothing (bug hunt 2026-10-23).
+    // different breakpoint on the next instruction. Without the amnesty a
+    // breakpoint on the address a transient stopped at fires at once on the
+    // next Run, executing nothing.
     using Reason = pom2::Debugger::Reason;
     const auto hit = debugger_->lastHit();
     const bool stoppedBefore =
@@ -1579,18 +1490,13 @@ void EmulationController::debugStepOver()
         // Everything else — including JMP, which does not come back — is an
         // ordinary single step, because there is nothing to step over.
         //
-        // peekCpuView, not memRead and not peekMainRam. Not memRead because a
-        // debugger must never perturb the machine it inspects and memRead on a
-        // $C0xx address FLIPS SOFT SWITCHES; not peekMainRam because that is
-        // the flat MAIN-BANK mirror, and the CPU is very often fetching from
-        // somewhere else — Language-Card RAM (ProDOS, Pascal, most //e code),
-        // aux under RAMRD, a RamWorks bank. Deciding "is this a JSR" from the
-        // mirror failed BOTH ways: a real JSR in LC RAM stepped INTO the call,
-        // and a $20 that only exists in the ROM mirror armed a transient at an
-        // address the machine never reaches, so Step Over became an unbounded
-        // Run (bug hunt #9). peekCpuView resolves the same paging memRead
-        // resolves with no side effect (Memory.h), and it is the view the
-        // Disasm panel already lists from (snapshotCpuView) — the two agree.
+        // peekCpuView: memRead's paging with no side effect (Memory.h), and
+        // the view the Disasm panel lists from (snapshotCpuView). Not memRead:
+        // on a $C0xx address it FLIPS SOFT SWITCHES. Not peekMainRam: that is
+        // the flat MAIN-BANK mirror, and the CPU often fetches from elsewhere
+        // — Language-Card RAM (ProDOS, Pascal, most //e code), aux under
+        // RAMRD, a RamWorks bank. A JSR missed there steps INTO the call; one
+        // seen only in the mirror turns Step Over into an unbounded Run.
         //
         // Track the actual outer RTS: ProDOS/SmartPort callees adjust the
         // stacked return address to skip inline parameters. PC+3 is not a
@@ -1781,7 +1687,7 @@ void EmulationController::workerLoop()
             // between steps (so the UI thread isn't starved during a long
             // `--step N`), and stay in Step mode until the queue empties.
             // The step is CLAIMED before it runs: decremented afterwards, a Stop
-            // during the step followed by a new Step ate that new request.
+            // during the step followed by a new Step would eat that request.
             int queued = stepsPending.load();
             bool claimed = false;
             while (queued > 0 &&
@@ -1791,27 +1697,20 @@ void EmulationController::workerLoop()
                 {
                     std::lock_guard<pom2::StateMutex> lk(stateMtx);
                     stepBusMaster();
-                    // M6502::step() already calls memory->advanceCycles(cycles)
-                    // with the *current instruction's* cycle count — per-step
-                    // accounting is canonical so cassette + speaker + slot
-                    // peripherals stay cycle-aligned. Calling it again here
-                    // would double-count (which is exactly the bug that made
-                    // the speaker tone freeze: cycleCounter drifted ahead of
-                    // wallclock, the audio cursor lagged 200 ms+, the catch-up
-                    // logic dropped events in a loop, and the synth got stuck
-                    // on whatever level survived the drop).
+                    // No advanceCycles here: M6502::step() already calls
+                    // memory->advanceCycles() with the instruction's cycles.
+                    // Counting twice drifts cycleCounter ahead of wallclock
+                    // and freezes the speaker tone: the audio cursor lags
+                    // 200 ms+ and the catch-up drops events in a loop.
                 }
             }
             if (stepsPending.load() <= 0) {
-                // Retire ONLY the Step we were dispatched on. A plain store
-                // also overwrote a Running that the UI set between the
-                // dispatch above and here (toolbar Play / Machine > Run
-                // pressed right after a single step): the machine went back
-                // to Stopped with nobody to un-stop it, and — because the
-                // store bypasses setMode() — with the audio bus left
-                // UN-suspended, so the AY/floppy drone kept playing over a
-                // frozen machine. compare_exchange makes the retirement lose
-                // the race instead of winning it.
+                // Retire ONLY the Step we were dispatched on: a plain store
+                // would overwrite a Running the UI set since the dispatch
+                // (Play pressed right after a single step), and — bypassing
+                // setMode() — leave the audio bus un-suspended over a frozen
+                // machine. compare_exchange makes the retirement lose the
+                // race. Pinned by controller_mode_races.
                 Mode expect = Mode::Step;
                 if (mode.compare_exchange_strong(expect, Mode::Stopped)) {
                     // A requestStep() on the UI/CLI thread can race the CAS
@@ -1836,60 +1735,35 @@ void EmulationController::workerLoop()
         //
         // The beam-racing video-event log is NOT bracketed here: recording
         // is continuous and Memory::advanceCycles publishes the completed
-        // frame at each video-frame boundary (65 × 262/312 cycles). The old
-        // per-tick bracket let the 60 Hz UI steal a half-recorded tick and
-        // drop the rest — fatal for PAL (50 Hz worker) mid-scanline demos.
+        // frame at each video-frame boundary (65 × 262/312 cycles). A per-tick
+        // bracket would let the 60 Hz UI steal a half-recorded tick — fatal
+        // for PAL (50 Hz worker) mid-scanline demos.
         //
-        // We chunk the budget into small pieces and release `stateMtx`
-        // between each — the UI thread takes that mutex many times per
-        // render pass (display snapshot, every panel's state read,
-        // every menu click handler), and even one ~25 ms hold under
-        // turbo (cyclesPerFrame = 1M with the heavier IIe firmware
-        // dispatch) was enough to drop the GUI to a few fps. A 4096-
-        // cycle chunk is < 0.1 ms wall on Apple Silicon, so the UI
-        // gets the lock between chunks within a frame's UI budget —
-        // ~250 chunks per emulated turbo frame, ~50 µs of pure
-        // lock/unlock overhead per frame, which is invisible.
+        // The budget is cut into chunks (kClockSampleCycles = 4096, ending on
+        // that grid: chunkCyclesLocked) and `stateMtx` released between them:
+        // the UI takes it many times per render pass, and one ~25 ms hold
+        // under turbo (1M cycles a frame) drops the GUI to a few fps. Tuned by hand: a chunk is
+        // < 0.1 ms on Apple Silicon (~250 per turbo frame, ~50 µs of locking);
+        // 16K leaves the UI laggy during long disk reads, smaller ones only
+        // add contention.
         //
-        // Smaller chunks would mostly amortise into wasted contention;
-        // larger chunks (we tried 16K first) leave the UI noticeably
-        // laggy during long disk reads. (kClockSampleCycles, and the chunks
-        // end on that grid: chunkCyclesLocked.)
-        // A double accumulator in BASE cycles (each chunk divided by the
-        // multiplier). cyclesPerFrame is capped at POM2_MAX_CYCLES_PER_FRAME
-        // (2 000 000, CpuClock.h) by the CLI --speed and the AI /speed, and
-        // processor.run() may overshoot `chunk` by one instruction.
-        // An accelerator card (TransWarp) multiplies the frame's cycle
-        // budget: on this machine "running the 6502 faster" IS giving it
-        // more cycles per video frame, which is why POM2 keeps the Apple's
-        // own CPU where MAME has to substitute a second one. The clock
-        // fan-out happens per chunk, UNDER the lock, below. A frame-level
-        // refreshAcceleratorClock() used to run here too, before the lock:
-        // it walked every slot card's cpuSpeedMultiplier() and could call
-        // setCpuClock() on all of them while the UI replugged the bus — a
-        // virtual call on a card being destroyed when a CLI FujiNet whose
-        // transport failed was unplugged after start() (bug hunt
-        // 2026-09-29). The first chunk's locked sample made it redundant.
-        // The frame is budgeted in BASE cycles (the 1 MHz clock's) and the
-        // accelerator's multiplier is read at every slice start, and every
-        // change of speed ends the slice where it happens (2026-11-30; per
-        // 4096-cycle chunk from 2026-09-09, per frame before): a TransWarp's
-        // slow window that opens mid-frame
-        // — a program that starts hammering a slot — used to leave the whole
-        // frame at 3.5× because the multiplier had been read at the frame's
-        // start; the slices after it run at 1× now. Off the bus hot path
+        // The frame is budgeted in BASE cycles (the 1 MHz clock's; a double
+        // accumulator, each chunk divided by the multiplier). cyclesPerFrame
+        // is capped at POM2_MAX_CYCLES_PER_FRAME (2 000 000, CpuClock.h) by
+        // the CLI --speed and the AI /speed, and processor.run() may overshoot
+        // `chunk` by one instruction.
+        // An accelerator gives the Apple's own 6502 more cycles per video
+        // frame (MAME substitutes a second CPU). Its multiplier is read, and
+        // the clock fanned out, at every slice start and only UNDER the lock:
+        // that is a virtual call on cards the UI may be replugging
         // (TranswarpCard.h § When the speed is read).
         const int64_t baseBudget = alignedTickBudget();   // ends ON a frame boundary
         bool interrupted = false;
         for (double doneBase = 0.0; doneBase < static_cast<double>(baseBudget); ) {
             // Re-check the mode between chunks so a stop()/park request
             // (profile switch, rewind scrub, shutdown) interrupts the frame
-            // within ~one chunk instead of after the full budget — under a
-            // turbo budget (up to 2M cycles via --speed / the AI /speed
-            // endpoint) finishing the frame first kept the requester
-            // waiting for whole seconds, and the old stop() contract let
-            // teardown proceed while this loop was still mutating
-            // CPU/Memory.
+            // within ~one chunk: a turbo budget (up to 2M cycles) could keep
+            // the requester waiting for whole seconds.
             if (exitRequested.load() || mode.load() != Mode::Running) {
                 interrupted = true;
                 break;
@@ -1923,9 +1797,7 @@ void EmulationController::workerLoop()
             // in waitUntilParked() until we reach the Stopped branch.
             continue;
         }
-        // The IWM's drive-disable timer is pulsed on the machine's own
-        // 4096-cycle grid inside runCpuSlice, not here: where a tick ends
-        // is the host's pacing (2026-11-30).
+        // (The IWM's drive-disable timer is pulsed in runCpuSlice, not here.)
 
         // Rewind: capture a full machine snapshot at this quiescent frame
         // boundary (CPU budget spent — nothing else mutates
@@ -1941,10 +1813,9 @@ void EmulationController::workerLoop()
         // last ~3 s sits inside a small window, the CPU is stuck in a wait
         // loop — dump it once. Skipped entirely while a DMA claimant
         // (SoftCard Z80) owns the bus: the 6502 PC is then legitimately
-        // parked for minutes and every sample would be identical — a
-        // guaranteed false "HANG DETECTED" on a healthy CP/M session
-        // (2026-07-12 bug hunt). The ring is reset so stale pre-DMA
-        // samples don't blend with post-hand-back ones.
+        // parked for minutes — a guaranteed false "HANG DETECTED" on a
+        // healthy CP/M session. The ring is reset so stale pre-DMA samples
+        // don't blend with post-hand-back ones.
         if (uint16_t hangPc = 0; hangTrace && hangSample(hangPc)) {   // sampled under the lock
             pcRingCount = 0;
             hangDumped = false;

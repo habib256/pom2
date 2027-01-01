@@ -136,10 +136,6 @@ int main(int argc, char** argv)
     // box and "Make the Apple II wait".
     scenes.push_back({ "deselected_settings", scenes[4].setup });
     scenes.push_back({ "waiting_settings", scenes[5].setup });
-    // The paper apart from the form (ImageWriter_Paper.cpp): one-inch
-    // labels with their tops of form; a reverse feed across a perforation
-    // onto the sheet still attached; cut sheets out of paper, with the
-    // settings open on the paper kind and Load paper.
     // The remaining states the status line names, so the bar below it is
     // seen saying the same thing: power off, Select off with work queued,
     // the hex dump.
@@ -154,6 +150,10 @@ int main(int argc, char** argv)
         iw.powerOn(IW::PowerOnHold::Select);
         send(iw, "\x1B" "cHELLO\r");
     } });
+    // The paper apart from the form (ImageWriter_Paper.cpp): one-inch
+    // labels with their tops of form; a reverse feed across a perforation
+    // onto the sheet still attached; cut sheets out of paper, with the
+    // settings open on the paper kind and Load paper.
     scenes.push_back({ "labels", [](IW& iw) {
         iw.setAutoFeedMode(IW::AutoFeed::Off);
         send(iw, "\x1B" "H0144");

@@ -2,21 +2,13 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-Reorganised 2026-10-05. Priorities are inherited from the original TODO;
-older reports are **To verify**, not confirmed defects on current main.
-Before implementation, reproduce the described behavior on current main and
-record the result. If already resolved, remove the active entry and link its
-resolution in the changelog. Frozen work requires a named software need or
-an explicit request before scheduling.
-
-<a id="historical-findings"></a>
+States, the recheck before acting and the rule for frozen work: [README.md](README.md#task-lifecycle).
 
 ## Task index
 
 | Task | Priority | State | Subject |
 |---|---|---|---|
 | [INPUT-008](#input-008) | 🟢 | Ready | //e and //c keyboard encoder ROMs as the reference for the key map |
-
 
 Every other entry below is implemented (the last on 2026-11-06) and kept only
 so incoming links still resolve.

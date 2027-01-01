@@ -4,9 +4,9 @@
 # archive.org.
 #
 # The repository carries no copyrighted firmware and no third-party disk
-# image (2026-10-29): roms/ keeps only the MAME floppy samples and the ImageWriter II recordings (printer_samples/), the disk
-# folders keep the author's own GPL software and French Touch's DIX (the
-# demos left disks_5.4/).
+# image (2026-10-29): roms/ keeps only the MAME floppy samples and the
+# ImageWriter II recordings (printer_samples/), the disk folders keep the
+# author's own GPL software and French Touch's DIX.
 # Everything else ctest opens lives in one zip, listed file by file in
 # tools/test_media.sha256 — a path the list does not name is never written,
 # and a file whose SHA-256 differs from the list is refused.
@@ -50,10 +50,9 @@ import urllib.request
 import zipfile
 import zlib
 
-# Item pom2_media_20261119_1827 since 2026-11-19 (the corrected ][+ dump,
-# RELEASE-012); pom2_media_20261119 just before it (deater's demos and the
-# repaired Service Disk), pom2_media_202611 before that, pom2_testmedia_20261029
-# first (dark since 2026-10-31).
+# Each update of the media is a NEW archive.org item: this address moves in the
+# same commit as the manifest's lines. This item carries the corrected ][+ dump
+# (RELEASE-012); the first one, pom2_testmedia_20261029, is dark since 2026-10-31.
 DEFAULT_URL = ("https://archive.org/download/pom2_media_20261119_1827/"
                "pom2_media.zip")
 
@@ -106,9 +105,9 @@ def read_manifest(path):
 
 def download(url):
     last = None
-    # Six tries, 5 s more between each: ~2 minutes of patience. The outages
-    # seen on 2026-11-01 lasted about a minute and the other jobs of the same
-    # run downloaded fine seconds later — four tries (50 s) sat inside them.
+    # Six tries, 5 s more between each: ~2 minutes of patience. The archive.org
+    # outages seen on 2026-11-01 lasted about a minute: four tries (50 s) are
+    # too few.
     for attempt in range(1, 7):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "pom2-ci"})
@@ -243,12 +242,10 @@ def fetch(args, want, fetcher=download):
             store_cache(args.cache, blob)
 
     written, kept, problems = extract(blob, want, args.root)
-    # A cached zip is trusted no further than a download (PKG-4, bug hunt
-    # 2026-11-01): one that fails the manifest — a truncated-but-valid zip,
-    # a member that will not inflate — used to be restored by every later
-    # job, all failing alike, while the log said "using the cached archive".
-    # Download once more and replace it. A file the archive really lacks
-    # fails again after the download, as it should.
+    # A cached zip is trusted no further than a download (PKG-4): one that
+    # fails the manifest — a truncated-but-valid zip, a member that will not
+    # inflate — would fail every later job alike. Download once more and
+    # replace it; a file the archive really lacks fails again, as it should.
     if from_cache and archive_problems(problems):
         print(f"fetch_test_media: the cached archive fails the manifest "
               f"({archive_problems(problems)[0]}) — downloading again",

@@ -14,8 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Apple2Display_ChatMauve.cpp — the Le Chat Mauve / Video-7 painters, split
-// out of Apple2Display.cpp (file-size ratchet): the LCM HGR rule and the
+// Apple2Display_ChatMauve.cpp — the Le Chat Mauve / Video-7 painters: the LCM HGR rule and the
 // Eve's SPEC variants, the Video-7's own HGR rule, the fg/bg HGR of the
 // Video-7 (F/B) and the Eve (CP280), the Eve's COL280A/B, and the TXTGREEN pass. The DHGR paths
 // (COL140 / BW560 / mixed / 160) stay in renderDhgr, which owns the 560-dot
@@ -35,45 +34,20 @@
 
 using namespace pom2::a2disp;
 
-// Le Chat Mauve (the Video-7 has renderHiResVideo7) — 6-color HGR palette, applied
-// per-pixel-pair with the byte's MSB selecting the bank. ABGR-in-uint32
-// (R lowest byte) to match `kLoResPalette`.
+// Single HGR under a Le Chat Mauve card (the Video-7 has renderHiResVideo7)
+// — docs/chatmauve_plan.md § 3.2. The card reads the motherboard's digital
+// video before the NTSC modulator. [B] The Féline and the Eve take it from
+// the aux slot (they plug into slot 3 and the aux slot at once: Féline manual
+// p. 8; Apple IIe TRM Table 7-21), the //c adapter from the DB-15 (Apple IIc
+// TRM Table 11-17); only the RVB Graph is a plain slot card.
 //
-// On STANDARD HGR (no DHGR), real Chat Mauve hardware reads the
-// motherboard's digital pre-modulation video signals and decodes them
-// directly into RGB — bypassing the NTSC modulator entirely. [B] The
-// Féline and the Eve take them from the aux slot (they plug into slot 3
-// and the aux slot at once: Féline manual p. 8; Apple IIe TRM Table 7-21),
-// the //c adapter from the DB-15 (Apple IIc TRM Table 11-17); only the RVB
-// Graph is a plain slot card. What this means concretely ([A] fenarinarsa,
-// //c adapter and a Féline, AppleWin #764 and PR #837; [D] AppleWin
-// RGBMonitor.cpp @ 7fd7fd7c):
+// So a byte's bit 7 is a palette bank flag, NOT a half-dot delay, and a cell
+// of two dots gives the colour:
+//      bit 7 = 0:  01→VIOLET  10→GREEN        bit 7 = 1:  01→BLUE  10→ORANGE
+// $5 / $A are greys only as 4-bit codes (lo-res, DHGR: renderDhgr with
+// chatMauvePalette()); on single HGR alternating dots are coloured, as on
+// composite.
 //
-//   - The MSB ("high bit") of each byte is a **palette bank flag**, NOT
-//     a half-dot delay. Real Chat Mauve does NOT shift pixels by ½ dot;
-//     that shift is purely an NTSC artefact mechanism Wozniak co-opted
-//     to access the orange/blue half of the wheel via composite phase.
-//   - A clean RGB decoder doesn't double bits to 14 sub-pixels per byte
-//     either — it processes the raw 7-bit-per-byte stream directly.
-//   - Color comes from **pairs of consecutive bits**. With the byte's
-//     MSB selecting the bank:
-//          MSB=0:  00→black  01→VIOLET  10→GREEN   11→white
-//          MSB=1:  00→black  01→BLUE    10→ORANGE  11→white
-//     6 distinct colours total — same as NTSC HGR on a colour TV, but
-//     emitted cleanly with no inter-byte fringing and crisp edges
-//     because the MSB transition is instantaneous, not phase-encoded.
-//
-// The 16-color palette with two distinct grays (the famous Chat Mauve /
-// French Touch trademark) ONLY applies in DHGR mode (4-bit windows over
-// the aux+main interleaved stream) — that path IS modelled, in renderDhgr()
-// (the rmode 0/1/2/3 Video-7 decode against the card's palette, chatMauvePalette():
-// kChatMauveDacPalette or kChatMauveLoResPalette, ChatMauvePalette.h); this
-// HGR table is the standard-HGR (non-DHGR) 6-colour decode only.
-// $5 / $A are greys only as 4-bit codes (lo-res, DHGR). On standard HGR
-// alternating dots are VIOLET / GREEN (or BLUE / ORANGE with MSB=1), under
-// Chat Mauve as on composite.
-//
-// Single HGR under a Le Chat Mauve card — docs/chatmauve_plan.md § 3.2.
 // [A] fenarinarsa, every bit combination on the //c adapter
 // (AppleWin #764, 2020-02-24) and a Féline (PR #837); [D] pixel for pixel
 // AppleWin `RGBMonitor.cpp` `UpdateHiResRGBCell` @ 7fd7fd7c (pinned by
@@ -299,10 +273,8 @@ void Apple2Display::renderHiResRvbGraph(Memory& mem, const Memory::DisplayState&
             } else if (!dotted && px[i - 1] && px[i + 1]) {
                 // [B] FR 2 509 560 Fig. 2 (gate N2, chip 5's skipped load):
                 // a single 0 before a lit dot repeats the LEFT neighbour's
-                // sample, column phase included, even when it closes a run
-                // (11011 → B B C B B). The bank is not held (chip 8): the
-                // falling edge latches the 0's own byte's. Two 0s or more
-                // stay black; S1 (dotted) turns the fill off.
+                // sample, column phase included. The bank is not held (chip
+                // 8): the falling edge latches the 0's own byte's.
                 rgb = cRgb[(np[i] & 2) | (np[i - 1] & 1)];
             }
             outRow[i * 2 + 0] = rgb;
@@ -354,9 +326,8 @@ void Apple2Display::renderHgrDuochrome(Memory& mem,
 // order). [C] Read off Purplesoft's `& PLOT` (rev B): `& COLOR= 9` (orange)
 // writes (main $2A, aux $55) — the stream 1,0,1,0… = code 1 in every cell;
 // `12` (green) writes ($55, $2A) = code 2; `15` writes ($7F, $7F) = code 3;
-// in COL280B the same three codes come out of `& COLOR= 7`, `11`, `13`. Not
-// "one bit from each bank per dot", which was the plan's assumption. Each
-// cell = 2 frame80 dots.
+// in COL280B the same three codes come out of `& COLOR= 7`, `11`, `13`. Not one
+// bit from each bank per dot. Each cell = 2 frame80 dots.
 void Apple2Display::renderDhgrCol280(Memory& mem, const Memory::DisplayState& state,
                                      int firstScanline, int lastScanline, bool paletteB)
 {

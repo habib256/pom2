@@ -24,9 +24,7 @@
 //
 // The oracle here is a SECOND, INDEPENDENT encoder, written against MAME
 // `flopimg.cpp:2019 @ mame0289 build_mac_track_gcr` rather than reusing POM2's: a test
-// that shared the decoder's tables could not catch a bad table, and the
-// table is exactly the sort of thing that is transcribed wrong once and
-// believed forever.
+// that shared the decoder's tables could not catch a mistranscribed table.
 //
 // Pinned:
 //   1. Round trip — blocks encoded into a synthetic WOZ2 come back byte
@@ -55,10 +53,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// The synthetic Sony 800K GCR encoder and the WOZ2 container writer now live
-// in `Woz35Fixture.h`, shared with `storage_coordinator_test` since the
-// commercial 3.5" WOZ images left the repository (TODO.md § G1). It is still a
-// SECOND, INDEPENDENT encoder — see that header's note before touching it.
+// The synthetic Sony 800K GCR encoder and the WOZ2 container writer live in
+// `Woz35Fixture.h`, shared with `storage_coordinator_test`: the repository
+// holds no commercial 3.5" WOZ image (docs/backlog/release.md § G1). Read that
+// header's note before touching the encoder: it must stay independent of POM2's
+// tables.
 
 using pom2::test::blockIndex;
 using pom2::test::buildWoz;
@@ -158,8 +157,8 @@ void testConvertToPo()
     const fs::path p = writeTemp("pom2_woz35_convert.woz", buildWoz(tracks));
     const fs::path out = pom2test::tempDir() / "pom2_woz35_convert.po";
     std::error_code ec; fs::remove(out, ec);
-    // An export's temporary must be unique to this call. A file left at the
-    // old fixed name belongs to another attempt and must remain untouched.
+    // An export's temporary must be unique to this call. A file at the fixed
+    // name `<out>.pom2tmp` belongs to another attempt: leave it untouched.
     const fs::path legacyTmp = out.string() + ".pom2tmp";
     { std::ofstream f(legacyTmp, std::ios::binary | std::ios::trunc); f << "keep"; }
 
@@ -210,12 +209,10 @@ void testConvertToPo()
 //
 // WOZ's Disk Type (INFO+1) says only "1 = 5.25, 2 = 3.5"; sidedness is INFO+37
 // "Disk Sides" — "A 3.5 disk can be 1 or 2" (applesaucefdc.com/woz/reference2/).
-// POM2 derived `singleSide` from the MOOF rule (`moof && diskType == 1`), which
-// is never true for a WOZ, so a 400K capture came up as 1600 blocks with
-// `headCount() == 2` and `blockIndexFor` doubled every track's base. Track 0
-// is unaffected, so the ProDOS volume directory and bitmap read fine and the
-// volume mounted with its real name — while track 1 sector 0 landed at block
-// 24 instead of 12. Silent read corruption on a healthy-looking image.
+// The MOOF rule (`moof && diskType == 1`) is never true for a WOZ. Taking a
+// 400K capture for two-sided doubles every track's base: track 0 (directory,
+// bitmap) still reads, so the volume mounts under its real name, while track 1
+// sector 0 lands at block 24 instead of 12 — silent read corruption.
 void testWozSingleSided400k()
 {
     const int kTracks[] = { 0, 1, 16 };
@@ -256,7 +253,7 @@ void testWozSingleSided400k()
                "a single-sided track must decode at its un-doubled block index");
     }
     // The telling one: track 1 sector 0 is block 12 (zone 0 has 12 sectors),
-    // which is where the doubled index put nothing at all.
+    // where a doubled index puts nothing at all.
     uint8_t got[512], want[512];
     fillBlock(want, 12);
     assert(img.readBlock(12, got) && std::memcmp(got, want, 512) == 0);
@@ -289,7 +286,7 @@ void testRefusals()
 
     // The header CRC32 (bytes 8-11, over 12..EOF; 0 = not computed) is
     // checked as the 5.25" loader and the MOOF path check it: a corrupt 3.5"
-    // WOZ used to mount silently.
+    // WOZ must not mount silently.
     {
         auto woz = buildWoz(tracks, 2);
         uint32_t crc = 0xFFFFFFFFu;
@@ -314,7 +311,7 @@ void testRefusals()
 }
 
 // INFO+39 "Optimal Bit Timing" out of the range MOOF is held to ([8,64]) is
-// ignored, as the 5.25" loader ignores its own: a 1 or a 255 made every
+// ignored, as the 5.25" loader ignores its own: a 1 or a 255 would put every
 // track period up to 16x off. The 3.5" nominal is 16 (2 us).
 void testWozBitTimingRange()
 {

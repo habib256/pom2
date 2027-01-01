@@ -202,10 +202,9 @@ void DnsProxy::pump(uint64_t nowMs, const Emit& emit)
 {
     pumpRaw(nowMs, emit);
     if (!resolver_) return;
-    // Every pump, not only while a query waits: an answer that came back
-    // after its query was answered SERVFAIL sat in the mailbox until some
-    // other name's query happened along, possibly hours later, and was then
-    // folded in as if it were new.
+    // Every pump, not only while a query waits: an answer that comes back
+    // after its query was answered SERVFAIL would otherwise sit in the mailbox
+    // until another name's query, and be folded in as if it were new.
     resolver_->poll();
     if (pending_.empty()) return;
     for (std::size_t i = 0; i < pending_.size();) {

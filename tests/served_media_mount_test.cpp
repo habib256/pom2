@@ -14,11 +14,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// served_media_mount — one image, one writer (2026-12-04). A file the Real
-// hardware window's ADT server serves to a real Apple II is in no drive, so
-// "one image, one drive" did not see it, and any mount path put it in a
-// drive while the real Apple wrote into it. The server's claim
-// (ServedMediaFiles.h, taken by AdtServer::claim) is now read by that rule:
+// served_media_mount — one image, one writer. A file the Real hardware
+// window's ADT server serves to a real Apple II is in no drive, yet no mount
+// path may put it in one while the real Apple writes into it. The "one image,
+// one drive" rule therefore reads the server's claim (ServedMediaFiles.h,
+// taken by AdtServer::claim):
 //
 //   1. a slot drive that took a served file back at a restore is emptied
 //      again (`dropDuplicateMounts`), with a warning naming the server;
@@ -194,9 +194,9 @@ int main()
     // 5b. Served by another POM2 that took its lock on the image's canonical
     //     form (ServedMediaFileHold::hold does, beside the name it was
     //     given): a mount through a link, or in another case on a
-    //     case-insensitive volume, is the same file (bug hunt 2026-12-22 —
-    //     the lock name "x.pom2-served" is no file, so canonicalising it
-    //     never resolved the link or the case).
+    //     case-insensitive volume, is the same file. The lock name
+    //     "x.pom2-served" is no file: canonicalising IT resolves neither the
+    //     link nor the case.
     {
         const std::string other = writeImage("pom2_served_mount_canon.hdv", 8u * 512u, 0x7C);
         std::error_code ec2;

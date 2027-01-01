@@ -20,15 +20,14 @@
 // medium write-protect, dirty-block tracking, policy-controlled host-file write-back,
 // and host-folder synth volumes.
 //
-// Consumers (DEV.md § ProDOSHardDiskCard / § CffaCard / § SmartPortCard):
+// Consumers (docs/dev/storage-hdv-card.md § ProDOS hard disk card (HDV, synthetic block model) / § CffaCard / § SmartPortCard):
 //   - ProDOSHardDiskCard  — synthetic streaming port → byte-level access.
 //   - AtaBlockDevice / CffaCard — MAME-faithful ATA → block-level access.
 //   - SmartPortHdvUnit — hard-disk units behind SmartPort wrappers.
 //
-// Extracted verbatim from ProDOSHardDiskCard (2026-05-24, P1 § Cartes de
-// stockage MAME-fidèles) so behaviour — and the hdv_* pin tests — are
-// unchanged. eject() does NOT auto-save; the owning card decides whether to
-// flush first (it has the policy context, e.g. save-on-eject).
+// Pinned by the hdv_* tests. eject() does NOT auto-save; the owning card
+// decides whether to flush first (it has the policy context, e.g.
+// save-on-eject).
 
 #ifndef POM2_BLOCK512_BACKING_H
 #define POM2_BLOCK512_BACKING_H
@@ -57,30 +56,20 @@ struct HostNameMap;   // ProDOSVolume.h
 // ── Media-write epoch ────────────────────────────────────────────────────
 //
 // The rewind ring captures CPU + RAM + slot-card state, never the MEDIA of a
-// block device (an HDV is up to 32 MiB, a 3.5" image 800 KB — capturing one
-// per rewind frame is not an option). That left a real corruption path: RAM
-// rolls back over a ProDOS SAVE but the volume does not, so the restored
-// directory and the restored bitmap disagree with the blocks on the disk and
-// the next allocation cross-links them.
+// block device (an HDV is up to 32 MiB, a 3.5" image 800 KB). RAM rolled back
+// over a ProDOS SAVE with the volume left as it is would disagree with the
+// blocks on the disk, and the next allocation would cross-link them.
 //
-// The chosen policy is the safe minimum: a rewind may never CROSS a media
-// write. Every path that mutates a block device / 3.5" medium / writable WOZ
-// bumps this counter; `EmulationController` compares it at its capture point
-// and clears the ring when it moved, so the history restarts after the write
-// instead of spanning it. It is process-wide (a leaf storage class has no
-// controller handle).
+// So a rewind may never CROSS a media write. Every path that mutates a block
+// device / 3.5" medium / writable WOZ bumps this counter;
+// `EmulationController` compares it at its capture point and clears the ring
+// when it moved. Process-wide: a leaf storage class has no controller handle.
 //
-// Release/acquire, not relaxed. The original rationale — "the compare happens
-// on the CPU worker, which is also where every guest write originates" — has
-// not been true since the deferred 3.5" write-back moved commits onto their
-// own thread and the UI gained host-side media swaps: the bump can now come
-// from a thread the worker never synchronises with. Under relaxed on both
-// sides nothing orders the counter against the bytes the write put on the
-// medium, so the worker may capture one or two rewind frames that already
-// span the write and still read the old epoch — which is precisely the state
-// the epoch exists to make impossible. The release on the bump and the
-// acquire on the compare cost nothing measurable (one counter, read once per
-// captured frame) and make the ordering the policy already assumed.
+// Release on the bump, acquire on the compare, not relaxed: the bump can come
+// from a thread the CPU worker never synchronises with (the deferred 3.5"
+// write-back, a host-side media swap), and unordered the worker could capture
+// frames that span the write while still reading the old epoch.
+// The cost is not measurable: one counter, read once per captured frame.
 inline std::atomic<uint64_t>& mediaWriteEpoch()
 {
     static std::atomic<uint64_t> epoch{0};
@@ -95,12 +84,11 @@ inline void noteMediaWrite()
 /// hold (a block image, a 3.5" image, a writable WOZ). True inside a Step
 /// Back / Run Back replay (HostReplayMute, HostIoEpoch.h): the change is
 /// counted and NOT made, and the caller leaves the medium as it is. An exact
-/// replay never gets here — the original run's write emptied the ring, so no
-/// replay starts before it — so this replay left the original's path and is
-/// abandoned. Made, its bytes stayed in the in-memory image (the abandon
-/// restores the machine, never the medium) and the autosave took them to the
-/// file: blocks of a timeline the machine never ran. Disk II nibble images
-/// are not this: the ring captures them, and an exact replay rewrites them.
+/// replay never gets here (the original run's write emptied the ring), so
+/// this one left the original's path and is abandoned. The abandon restores
+/// the machine, never the medium: a change made here would be autosaved to
+/// the file. Disk II nibble images are not this: the ring captures them, and
+/// an exact replay rewrites them.
 inline bool replayWithholdsMediaWrite()
 {
     if (!HostReplayMute::active()) return false;
@@ -114,27 +102,23 @@ public:
     ~Block512Backing();
 
     static constexpr size_t kBlockBytes = 512;
-    // ProDOS block NUMBERS are 16-bit, so the highest addressable block index is
-    // $FFFF — which means a volume can hold up to 65536 blocks (indices
-    // 0..$FFFF) = exactly 32 MiB. The HDV card's uint16_t selectedBlock reaches
-    // every one of them. Many real 32 MiB raw .hdv dumps (e.g. A2DeskTop) are
-    // exactly 65536 blocks; only 65537+ (index $10000, unreachable) is rejected.
+    // ProDOS block NUMBERS are 16-bit: up to 65536 blocks = exactly 32 MiB, the
+    // size of many real raw .hdv dumps (e.g. A2DeskTop). 65537+ is rejected.
     static constexpr size_t kMaxBlocks  = 0x10000;  // 65536 blocks (indices 0..$FFFF)
 
     /// Load a raw .hdv or 2IMG/.2mg image. Parses + strips the 2IMG header,
     /// validates ProDOS block order, 512-byte multiple, and ≤65536 blocks.
     /// On failure the medium already mounted stays; sets lastError().
     ///
-    /// Reads the file INLINE, so a caller holding `stateMutex` holds it across
-    /// the whole read — up to 32 MiB, the largest single stall in the tree.
-    /// UI callers want the two-phase pair below; this stays for the
-    /// single-threaded callers (CLI, tests, the profile-switch remount).
+    /// Reads the file INLINE (up to 32 MiB): for the single-threaded callers
+    /// (CLI, tests, the profile-switch remount). A caller holding
+    /// `stateMutex` wants the two-phase pair below.
     bool loadImage(const std::string& path);
 
     /// ── Two-phase mount ─────────────────────────────────────────────────
-    /// What phase 1 hands to phase 2. Just bytes and the two facts about the
-    /// FILE that phase 2 would otherwise have to go back to the filesystem
-    /// for — so phase 2 makes no syscalls at all.
+    /// What phase 1 hands to phase 2: the bytes and every fact about the FILE
+    /// phase 2 needs, so it makes no syscalls (but see adoptImage's same-file
+    /// case).
     struct PreparedImage {
         std::vector<uint8_t> bytes;
         std::string          path;
@@ -156,10 +140,9 @@ public:
 
     /// Two host paths name the same file or folder: equal strings, or
     /// `std::filesystem::equivalent` (a trailing '/', a relative path, a
-    /// symlink, /tmp vs /private/tmp). Every "re-read the same medium"
-    /// guard uses this — a string compare alone missed the other spellings.
-    /// Inline so a binary that links DiskIICard without this class still
-    /// links.
+    /// symlink, /tmp vs /private/tmp). Every "re-read the same medium" guard
+    /// uses this. Inline so a binary that links DiskIICard without this class
+    /// still links.
     static bool sameFile(const std::string& a, const std::string& b)
     {
         if (a.empty() || b.empty()) return false;
@@ -171,30 +154,25 @@ public:
 
     /// Phase 1, to be called WITHOUT `stateMutex`: read `path` whole, with the
     /// same size and emptiness gates loadImage() applies, and take the
-    /// file's claim (`PreparedImage::hold`). Touches no object state — it is
-    /// static for exactly that reason.
+    /// file's claim (`PreparedImage::hold`). Touches no object state.
     static bool readImageFile(const std::string& path, PreparedImage& out,
                               std::string& error);
 
     /// Phase 2, to be called WITH `stateMutex` held: flush the outgoing
-    /// medium, then parse and adopt what phase 1 read. All the 2IMG decoding
-    /// and validation lives here, so nothing is skipped relative to
-    /// loadImage() — this is the same code, reached from the other side.
+    /// medium, then parse, validate and adopt what phase 1 read, as
+    /// loadImage() does.
     ///
     /// Re-reads under the lock in one case, deliberately: when the outgoing
-    /// medium is the SAME file, the prepared bytes
-    /// predate the flush and installing them would roll the guest's writes
-    /// back. This exception requires only the same FILE (`sameFile`), dirty
-    /// or not: the block autosave can clear the dirty set between the phases;
-    /// preserving those writes takes precedence over mount latency.
+    /// medium is the SAME file (`sameFile`), the prepared bytes predate the
+    /// flush and installing them would roll the guest's writes back. Dirty or
+    /// not: the block autosave can clear the dirty set between the phases.
     bool adoptImage(PreparedImage&& prepared);
     bool reloadCleanImage(PreparedImage&& prepared);
     bool canReloadCleanImage() const;
 
 private:
-    /// The parse-and-adopt half both entry points share. Performs NO file
-    /// I/O — everything it needs is already in `prepared`, the file's claim
-    /// included — so it is the part that is cheap to run under the lock.
+    /// The parse-and-adopt half both entry points share. NO file I/O:
+    /// everything, the file's claim included, is already in `prepared`.
     bool adoptPrepared(PreparedImage&& prepared);
     /// `readImageFile` without the claim: the same-file re-read in
     /// `adoptImage` keeps the one phase 1 took.
@@ -220,11 +198,10 @@ public:
     /// `isMediumLocked`) is set, or nothing is dirty — the notch does not stop
     /// a save of blocks already written.
     ///
-    /// Does its file work INLINE, so a caller holding `stateMutex` freezes the
-    /// machine for the whole read-modify-write + rename. That is the eject
-    /// path's problem, and `takeWriteBack` + `commitWriteBack` below are the
-    /// split that solves it; this stays for single-threaded callers and for
-    /// the deliberate flush-before-destroy in `adoptImage`.
+    /// Does its file work INLINE: for single-threaded callers and the
+    /// deliberate flush-before-destroy in `adoptImage`. A caller holding
+    /// `stateMutex` uses `takeWriteBack` + `commitWriteBack` below, or it
+    /// freezes the machine for the whole read-modify-write + rename.
     bool saveDirty();
     bool saveDirtyOnce();   ///< one take + one commit (saveDirty tries twice, see there)
     /// For the medium's LAST owner, after its final save (MediaRescue.h):
@@ -301,30 +278,26 @@ public:
     /// Phase 1, to be called WITH `stateMutex` held: MOVE out exactly what
     /// `saveDirty()` would write. Memcpy only — no syscalls — so it is cheap
     /// under the lock. CLEARS the dirty flags it captured, atomically with
-    /// the capture: the medium stays mounted and writable while phase 2
-    /// commits with the lock released, so a block the guest dirties (or
-    /// re-dirties) during that window must keep its flag — it is NOT in this
-    /// pending payload and still needs a later flush. A blanket phase-3
-    /// clear instead silently dropped exactly those writes. A failed commit
+    /// the capture, never in a later phase: the medium stays mounted and
+    /// writable while phase 2 commits, so a block the guest dirties (or
+    /// re-dirties) in that window must keep its flag. A failed commit
     /// calls `restoreDirty(pending.dirtyIndices)` so a retry re-captures.
     ///
-    /// `scratch` is the buffer the dirty bytes land in when it is large
-    /// enough — handed in by a caller that sized and TOUCHED it with no lock
-    /// held (`pom2::prefaultCaptureBuffer`, MediaMount.h). The cost of a
-    /// capture is not the memcpy but the page faults of a fresh allocation:
-    /// 30 MiB of them, for a volume copy that dirtied most of a 32 MiB HDV,
-    /// were 3-5 ms of `stateMutex` on a desktop and 33 ms on a CI virtual
-    /// machine (storage_lock_budget, 2026-11-01). Too small, it is grown —
-    /// the old cost, for the rare case; empty, it is the old behaviour.
+    /// `scratch` is the buffer the dirty bytes land in, sized and TOUCHED by
+    /// the caller with no lock held (`pom2::prefaultCaptureBuffer`,
+    /// MediaMount.h): the cost of a capture is not the memcpy but the page
+    /// faults of a fresh allocation — 30 MiB were 3-5 ms of `stateMutex` on a
+    /// desktop and 33 ms on a CI virtual machine (storage_lock_budget,
+    /// 2026-11-01). Too small or empty, it is grown at that cost.
     PendingWriteBack takeWriteBack(std::vector<uint8_t> scratch = {});
 
     /// `takeWriteBack` for an explicit EJECT, which retires the flags for
     /// good: the backing then refuses to adopt or load another image for as
-    /// long as the returned payload lives. A mount that landed while phase 2
-    /// ran (the AI control server mounts from its own thread) left a failed
-    /// commit nothing to hand its blocks back to, and the caller then dropped
-    /// the only copy of the guest's writes (bug hunt 2026-09-16). The
-    /// autosave needs no such thing: it keeps the flags until the file lands.
+    /// long as the returned payload lives. A mount landing while phase 2 runs
+    /// (the AI control server mounts from its own thread) would leave a failed
+    /// commit nothing to hand its blocks back to, and the only copy of the
+    /// guest's writes would be lost. The autosave needs no such thing: it
+    /// keeps the flags until the file lands.
     PendingWriteBack takeDetachWriteBack(std::vector<uint8_t> scratch = {});
 
     struct WriteBackResult { bool ok = true; std::string error; };
@@ -367,12 +340,11 @@ public:
     ///
     /// `newMountTime` (optional, host-folder case only): whenever the decode
     /// walk ran (success or partial failure; untouched when it stopped before
-    /// writing anything), receives
-    /// the stamp the STILL-MOUNTED volume must adopt as its mount time. The
-    /// decode has just written files whose mtime is now later than the old
-    /// stamp; without this, the very next flush classifies POM2's own output
-    /// as a host-side edit and preserves the guest's second round of changes
-    /// away. An ejecting caller has nothing left to update and passes null.
+    /// writing anything), receives the stamp the STILL-MOUNTED volume must
+    /// adopt as its mount time: the files just written are later than the old
+    /// stamp, and the next flush would take POM2's own output for a host-side
+    /// edit and preserve the guest's second round of changes away. An ejecting
+    /// caller passes null.
     static bool commitWriteBack(PendingWriteBack&& pending,
                                 std::string& error,
                                 std::filesystem::file_time_type* newMountTime
@@ -404,25 +376,17 @@ public:
 
     bool isWriteProtected()   const { return wpHeader_ || hostReadOnly_; }
     /// The medium's OWN lock: the 2IMG header's locked bit, and nothing
-    /// else. Distinct from `isWriteProtected()`, which also carries the
-    /// NOTCH — the host file's read-only bit, which
-    /// `StorageCoordinator::setMediaNotch` can flip while the image is
-    /// mounted. That is the difference that matters to the write-back:
+    /// else. `isWriteProtected()` also carries the NOTCH — the host file's
+    /// read-only bit, which `StorageCoordinator::setMediaNotch` can flip while
+    /// the image is mounted.
     ///
-    ///   guest writes block 2 → dirty → user ticks "Write-protected" →
-    ///   `takeWriteBack()` refuses (`isWriteProtected()`), `saveDirty()`
-    ///   returns SUCCESS with `hasUnsavedChanges()` still true, the card's
-    ///   eject guard (`!isWriteProtected()`) skips the flush, and `eject()`
-    ///   drops the only copy of the write. Silently.
-    ///
-    /// There was never a reason to refuse: the commit writes a temp sibling
-    /// and renames it, which a chmod-read-only file accepts (the rename
-    /// needs the DIRECTORY, and `syncFileContents` opens O_RDONLY for
-    /// exactly this reason — see AtomicFileReplace.h). And a medium that
-    /// was already protected at mount can hold no dirty block at all:
-    /// `writeBlock`/`writeByte` refuse from the first access. So gating the
-    /// FLUSH on the header lock alone changes exactly one case — the one
-    /// above — and leaves "a locked disk mounts read-only" untouched.
+    /// Gate a FLUSH on this one, never on `isWriteProtected()`: a guest write
+    /// followed by the user ticking "Write-protected" would otherwise never be
+    /// saved, and `eject()` would silently drop its only copy. The commit
+    /// works on a chmod-read-only file: it renames a temp sibling, which needs
+    /// the DIRECTORY (AtomicFileReplace.h; `syncFileContents` opens O_RDONLY
+    /// for this). A medium protected since its mount has no dirty block:
+    /// writeBlock / writeByte refuse from the first access.
     bool isMediumLocked()     const { return wpHeader_; }
     /// The notch (MediaNotch.h) on a mounted image — see Disk35Image.
     void setHostWriteProtected(bool on) { hostReadOnly_ = on; }
@@ -487,7 +451,7 @@ public:
     /// notch (`hostReadOnly_`) is not asked again, the medium's own lock still
     /// is. The HDV card's ROM decides write-protect once per block, so a notch
     /// flipped mid-loop must not lose the block it already promised
-    /// (ProDOSHardDiskCard::writeDataByte, bug hunt 2026-11-01).
+    /// (ProDOSHardDiskCard::writeDataByte).
     bool    writeBlockLatched(uint32_t blk, const uint8_t* src512);
 
     /// Auto-turbo busy signal — any access bumps it; the UI bleeds it off one

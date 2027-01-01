@@ -20,22 +20,18 @@
 // and the verbs that matter — Run/Stop, Step, Step Over, Step Out, Step Back,
 // Run Back as icons, then Run To Cursor — on ONE command row that opens with
 // the run state and ends with Go to. The listing takes every line the
-// sections under it leave.
-// The stop banner says WHY the machine is stopped, because "it stopped" and
-// "it stopped because you asked it to break at $C600" are different facts and
-// only one of them is useful.
+// sections under it leave. The stop banner says WHY the machine is stopped.
 //
-// Everything lives here. `MainWindow` owns the object and calls `render()`;
-// it holds no debugger state and makes no debugger decisions, which is the
-// rule the file-size ratchet (tools/check_file_sizes.sh) exists to keep.
+// `MainWindow` owns the object and calls `render()`; it holds no debugger
+// state and makes no debugger decisions (tools/check_file_sizes.sh).
 //
 // ── Locking ──────────────────────────────────────────────────────────────
 // The panel runs on the UI thread and every emulator read or write it makes
 // goes through `stateMutex` — the debugger's bitmaps are consulted by the CPU
-// worker inside that same lock (Debugger.h § Threading). The snapshot pattern
-// is the one the rest of POM2's panels use: take a VALUE copy of everything
-// under the lock, release it, then draw. Holding it across ImGui calls would
-// freeze the machine for the length of a repaint.
+// worker inside that same lock (Debugger.h § Threading). As in every POM2
+// panel: take a VALUE copy of everything under the lock, release it, then
+// draw. Holding it across ImGui calls would freeze the machine for the
+// length of a repaint.
 
 #ifndef POM2_DEBUGGER_IMGUI_H
 #define POM2_DEBUGGER_IMGUI_H
@@ -182,9 +178,8 @@ public:
 
 private:
     /// A value snapshot of everything the panel draws, taken under the lock
-    /// in one go. Nothing below is a pointer into live emulator state — that
-    /// was the 2026-08-02 disk-path race, and it applies here for the same
-    /// reason (see tests/disk_path_snapshot_test.cpp).
+    /// in one go. Nothing below may point into live emulator state: that is a
+    /// race (see tests/disk_path_snapshot_test.cpp).
     struct Snapshot {
         uint8_t  a = 0, x = 0, y = 0, p = 0, sp = 0;
         uint16_t pc = 0;
@@ -336,8 +331,7 @@ private:
     /// Everything under the listing shares ONE tab strip — the breakpoint
     /// list first, then the rarely used tools (Assemble, Symbols, Source,
     /// Profiler, OS calls): at most one is open, none by default, and
-    /// clicking the open one folds it. One row under the listing, where the
-    /// breakpoints' own header used to take a second. `shown` is the tab as
+    /// clicking the open one folds it. `shown` is the tab as
     /// it stood when the frame began — the listing was sized for it, so a
     /// click takes effect on the next frame instead of overflowing this one.
     enum { kToolCount = 6, kBreakpointsTab = 0, kAssembleTab = 1 };

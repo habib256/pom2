@@ -98,10 +98,9 @@ inline std::string applyRomErrata(std::uint8_t* mem) { return applyRomErrataF8(m
 
 /// The same errata on a snapshot's or a session's ENV section, which stores
 /// $D000-$FFFF as (RAM flag, byte) pairs from byte 8
-/// (Memory::appendSnapshotEnvironment). Without it every ][+ .pom2snap or
-/// session saved before the erratum was refused as "firmware differs" — the
-/// live ROM had changed under it — and a session reconstructed from its own
-/// ENV brought $FF59 back (bug hunt 2026-11-07). Both sides are normalised:
+/// (Memory::appendSnapshotEnvironment). Without it a ][+ .pom2snap or session
+/// saved before the erratum is refused as "firmware differs", and a session
+/// reconstructed from its own ENV brings $FF59 back. Both sides are normalised:
 /// MachineSnapshot compares the corrected ENV, installSessionEnvironment
 /// installs the corrected page. A page holding RAM is never touched.
 inline void applyRomErrataToEnvironment(std::vector<std::uint8_t>& env)

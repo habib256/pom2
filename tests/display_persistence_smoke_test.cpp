@@ -16,27 +16,16 @@
 
 // Display persistence + Chat Mauve 560-wide smoke test.
 //
-// Pins two recent fixes that were marked 🟡 in TODO.md §4 (Display):
-//
-//   (1) DHGR mono afterglow buffer
-//       Before: `persistenceL` was sized for HGR (280×192), so the DHGR
-//       mono path wrote a 560-wide framebuffer against a 280-wide
-//       history → no per-pixel decay, MonoAmber DHGR looked identical
-//       to MonoWhite. Fix: parallel `persistenceL80` buffer (560×192).
-//       This test renders an all-bytes-set frame in MonoAmber DHGR,
-//       then an all-bytes-cleared frame, and asserts that bright pixels
-//       remain (afterglow active) — and that switching modes drops the
-//       afterglow on the next frame (history reset hook).
-//
-//   (2) HGR + Le Chat Mauve at native 560-dot resolution
-//       Before: the Chat Mauve HGR branch of renderHiRes wrote into
-//       `frame` at 280-wide; the framebuffer therefore claimed the
-//       card's lower-resolution output, throwing away the very 14 MHz
-//       fidelity the card exists to provide. Fix: new
-//       `renderHiResChatMauve80` writes into `frame80`, dispatched from
-//       `render()` before the legacy 280-wide path. This test confirms
-//       `width()==560` when HGR + Chat Mauve mode is active and checks
-//       a known dot pattern lands at the expected 560-dot positions.
+//   (1) DHGR mono afterglow: the 560-wide path needs its own history,
+//       `persistenceL80` (560×192) beside the 280-wide `persistenceL`, and a
+//       mode switch drops it. Against the 280-wide one there is no per-pixel
+//       decay: MonoAmber DHGR looks identical to MonoWhite.
+//   (2) HGR + Le Chat Mauve is drawn at the card's native 560 dots
+//       (`renderHiResChatMauve80` into `frame80`), not 280: the 14 MHz
+//       fidelity is what the card exists to provide.
+//   (3) The phosphor history: decays per EMULATED frame, fades everywhere
+//       whatever the screen shows, and is cleared when the clock goes back.
+//   (4) AppleWin Tv's first frame, and the paused-machine switch override.
 
 #include "Apple2Display.h"
 #include "LeChatMauveCard.h"
@@ -174,9 +163,8 @@ void testHgrChatMauve560()
     LeChatMauveCard chatMauve;
     disp.setChatMauveCard(&chatMauve);
 
-    // HGR, NOT DHGR — exactly the Chat Mauve HGR case the new dispatch
-    // is meant to catch. We deliberately leave 80COL off so we go
-    // through the non-IIe-80col branch of the new code path.
+    // HGR, NOT DHGR; 80COL deliberately off, to take the
+    // dispatch's non-IIe-80col branch.
     mem.memRead(CLR_TEXT);
     mem.memRead(SET_HIRES);
     mem.memRead(DHIRES_OFF);
@@ -263,9 +251,7 @@ void testHgrChatMauve560()
     std::puts("  hgr_chat_mauve_560: OK");
 }
 
-// Plain HGR (no Chat Mauve card / not in Chat Mauve mode) must still
-// render at 280-wide. The new dispatch must not accidentally upgrade
-// every HGR frame to 560.
+// Plain HGR (no Chat Mauve card / not in Chat Mauve mode) stays 280-wide.
 void testNonChatMauveHgrStays280()
 {
     Memory mem;
@@ -283,11 +269,9 @@ void testNonChatMauveHgrStays280()
 //
 // The Tv sub-mode is the AppleWin family's persistence: 50 % of the previous
 // frame mixed into this one. `appleWinPrev80` is CLEARED (to opaque black) at
-// construction and on every mode / sub-mode switch — and then blended in
-// anyway, so the first frame after a boot or a mode change came out at half
-// brightness and faded up over the following frames. (Worse: the stash is
-// refreshed from frame80 before the blend, so on a switch INTO this mode it
-// captured the outgoing mode's picture and ghosted that in instead.)
+// construction and on every mode / sub-mode switch, so blending it in would
+// give a half-bright first frame; and as the stash is refreshed from frame80
+// before the blend, a switch INTO this mode could ghost the outgoing picture.
 //
 // The property: on a STATIC picture the very first frame must already be the
 // settled one — blend(raw, raw) == raw — so frame 1 and frame 2 are equal.
@@ -330,10 +314,9 @@ void testAppleWinTvFirstFrameIsNotHalfBlack()
 //
 // A stopped machine publishes no video frame, so `render()` folds the soft
 // switches poked host-side (debugger, AI server, paint editor) onto the
-// frozen published snapshot. That override used to be gated on the CYCLE
-// counter standing still — and a single Step moves it by 2-7 cycles while
-// publishing nothing, so the poked mode reverted for a whole frame's worth
-// of renders. The gate is the publication index now, not the cycle count.
+// frozen published snapshot. The gate is the publication index, not the
+// CYCLE counter: a single Step moves that by 2-7 cycles while publishing
+// nothing, which would revert the poked mode for a frame's worth of renders.
 void testIdleOverrideSurvivesStep()
 {
     Memory mem;
@@ -378,12 +361,10 @@ void testIdleOverrideSurvivesStep()
 // Phosphor decay is a property of the EMULATED frame, not of the host's
 // render() call. The UI paints at the monitor's refresh (120/144 Hz panels
 // exist) and repaints the same emulated frame while the machine is PAUSED or
-// single-stepping — so a decay applied once per render() faded a paused
-// lo-res / DLGR / DHGR screen to black in about two seconds, and ran the
-// afterglow 2-2.4x too fast on a fast panel. The rule is
+// single-stepping: a decay per render() would fade a paused screen to black in
+// about two seconds and run 2-2.4x too fast on a fast panel. The rule is
 // decayPhosphor()'s: the same emulated frame means "no time passed, do not
-// decay"; this pins the observable consequence in the three
-// painters that used to multiply unconditionally.
+// decay". Pinned in the lo-res, DLGR and DHGR painters.
 //
 // Shape of each case: light the screen, advance one emulated frame; blank it,
 // advance one emulated frame and render (that frame carries the afterglow);
@@ -475,12 +456,12 @@ void testSameFrameRendersIdentically()
                            /*hires=*/true);
 }
 
-// ─── The whole history fades, whatever the screen shows (2026-12-23) ─────
+// ─── The whole history fades, whatever the screen shows ──────────────────
 //
-// Each graphics painter used to fade only the rows it painted. Rows showing
-// text (TEXT, or MIXED's bottom four lines) and a window that was not painted
-// kept their history, and the old picture came back at 85-96 % when graphics
-// returned.
+// If each graphics painter faded only the rows it paints, rows showing text
+// (TEXT, or MIXED's bottom four lines) and an unpainted window would keep
+// their history, and the old picture would come back at 85-96 % when graphics
+// return.
 
 int maxLum(const Apple2Display& d, int y0, int y1, int x0, int x1)
 {

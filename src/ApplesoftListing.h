@@ -28,9 +28,9 @@
 //     $D574 while a DATA statement is open ($D5DC sets the flag on token $83,
 //     $D5DA clears it on ':'), and $D5E2-$D5F7 copies the rest of a REM line
 //     verbatim.
-// So a space written after REM or DATA is STORED by the next tokenise, and a
-// program listed and typed back grew by one space per REM and per DATA, every
-// trip. The payload of both is therefore written exactly as stored — which
+// So a space added after REM or DATA is STORED by the next tokenise, and a
+// program listed and typed back would grow by one space per REM and per DATA,
+// every trip. The payload of both is therefore written exactly as stored — which
 // includes the space the user typed, if they typed one — and a trailing space
 // is only removed when this listing put it there.
 //

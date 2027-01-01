@@ -252,10 +252,10 @@ void testGrappler1981Firmware(const std::string& rom,
 }
 
 // A byte strobed into an offline printer is held; its ACK latch is in the
-// snapshot, so the byte must be too (bug hunt 2026-09-29). Without it a rewind
-// across a Ctrl-Reset left the firmware waiting on an ACK nothing would give
-// (HANG), and a rewind to before the strobe printed a byte the restored
-// timeline never sent (PHANTOM). All three parallel cards.
+// snapshot, so the byte must be too. Without it a rewind across a Ctrl-Reset
+// leaves the firmware waiting on an ACK nothing will give (HANG), and a rewind
+// to before the strobe prints a byte the restored timeline never sent
+// (PHANTOM). All three parallel cards.
 void testPendingByteInSnapshot()
 {
     using Blob = std::vector<uint8_t>;

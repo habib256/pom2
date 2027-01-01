@@ -132,8 +132,8 @@ using files::endsWithAux;
 using files::PagePair;
 // The two halves a SAVE writes, from the name picked: re-tagged with the
 // page's address. An 80-column page is TWO 1 KB BIN files (NAME#06AAAA main,
-// NAME.AUX#06AAAA aux): one 2 KB file under a BIN tag would have BLOADed
-// over $0800-$0BFF (bug hunt r5 textedit 5).
+// NAME.AUX#06AAAA aux): one 2 KB file under a BIN tag would BLOAD over
+// $0800-$0BFF (r5 textedit 5).
 PagePair pairOf(const std::string& path, uint16_t base)
 {
     const std::filesystem::path p(pom2::fsPath(path));
@@ -142,8 +142,8 @@ PagePair pairOf(const std::string& path, uint16_t base)
              pom2::utf8(p.parent_path() / pom2::fsPath(n.aux)) };
 }
 // The two halves a LOAD reads: the one picked and the one beside it, under
-// the picked file's own tag — not the current page's, which loaded another
-// pair of the same stem, or none (bug hunt round 6).
+// the picked file's own tag — not the current page's, which would load another
+// pair of the same stem, or none.
 PagePair loadPairOf(const std::string& path)
 {
     const std::filesystem::path p(pom2::fsPath(path));
@@ -237,7 +237,7 @@ bool readExactly(const std::string& path, std::size_t want, std::vector<uint8_t>
 }
 
 // Why a file is not a 1 KB page, by its real size: readExactly stops one
-// byte past the page, so its count said "1025 bytes" of any longer file.
+// byte past the page, so its count says 1025 of any longer file.
 std::string notAPage(const std::string& path)
 {
     std::error_code ec;
@@ -357,11 +357,9 @@ void TextEditor::renderTopBar()
 
 // A page or width button: edit that page, and open on it from now on. It
 // writes no soft switch — the screen, and the switches the program reads
-// back, stay the program's; the top bar says when the page edited is not the
-// one shown. Until 2026-12-22 every pick wrote TEXT, MIXED, PAGE2 (80STORE off
-// for page 2) and 80COL on the live machine, and a program that sets its
-// mode once kept the editor's (Grouik, 2026-12-22). Keep on screen is the
-// one way to show it; armed, its next step shows the new pick.
+// back, stay the program's: a program that sets its mode only once would be
+// left in the editor's. Keep on screen is the one way to show the page; armed,
+// its next step shows the new pick.
 void TextEditor::pickPage(bool p2, bool c80)
 {
     pickedByHand = true;        // the window opens on this pick from now on
@@ -390,12 +388,9 @@ void TextEditor::noteWindowHidden()
 
 // And, not held, a line whenever the page edited is not the one on the
 // Apple II's screen (another page, the other width, graphics): typing there
-// changes nothing visible, which read as a broken editor. From the live
-// switches every frame — not only after a pick from this window — but shown
-// only once the page has been off the screen for kOffScreenNoteFrames UI
-// frames (half a second at a 60 Hz UI, longer at a lower rate): a program
-// that flips pages every frame shows it half the time, and a note that
-// blinked with every flip was removed on 2026-12-03.
+// changes nothing visible, which reads as a broken editor. From the live
+// switches every frame, but only after kOffScreenNoteFrames UI frames off the
+// screen, so a program that flips pages every frame does not blink it.
 void TextEditor::renderHoldStatus(Flow& row)
 {
     if (!liveKnown) { offScreenFrames = 0; return; }

@@ -16,19 +16,15 @@
 
 // 6522 Timer 1 continuous-mode period — must be latch + 2, not latch + 3.
 //
-// Why this test exists
-// --------------------
 // T1 free-run is the Apple II demoscene's frame clock: arm it with one
 // video frame's worth of cycles and every IRQ lands on the same beam
-// position. The period is therefore not a detail — it is the whole point.
-// One cycle too long and the sync DRIFTS a cycle per frame, which is
-// inaudible in a music tick (the usual Mockingboard use) but destroys any
+// position. One cycle too long and the sync DRIFTS a cycle per frame:
+// inaudible in a music tick (the usual Mockingboard use), fatal to a
 // beam-raced effect once the accumulated slip crosses a scanline.
 //
-// POM2 used to reload with `latch + 3`, borrowed from MAME's
-// `TIMER1_VALUE + IFR_DELAY`. IFR_DELAY models the one-off underflow→IFR
-// latency; it is not part of the recurring period, and folding it in
-// stretched every frame.
+// Do not reload with MAME's `TIMER1_VALUE + IFR_DELAY` (latch + 3):
+// IFR_DELAY models the one-off underflow→IFR latency; it is not part of the
+// recurring period.
 //
 // The contract, stated by French Touch's "MAD EFFECT" while computing its
 // own latch (`Sources/main.a`, GPLv3, shipped in disks_5.4/demo/madef/):
@@ -38,9 +34,9 @@
 //     ; -2 (6522 takes 2 cycles to generate INT)
 //     ; = 20278 = $4F36
 //
-// i.e. a latch of N yields a period of N + 2. The demo's 192-line drawing
-// loop slid one cycle per frame under +3 until whole scanlines of the
-// picture fell into VBL and were dropped by the renderer.
+// i.e. a latch of N yields a period of N + 2. Under +3 the demo's 192-line
+// drawing loop slides one cycle per frame until whole scanlines of the
+// picture fall into VBL and are dropped by the renderer.
 
 #include "Via6522.h"
 
@@ -143,8 +139,8 @@ int main()
         assert(((v.read(pom2::Via6522::VIA_ORB) & 0x80) != 0) != before);
 
         // A latch of ZERO: the period is 2 cycles and PB7 toggles every 2.
-        // POM2 froze it until 2026-12-03 (MAME's old `TIMER1_VALUE > 0`
-        // guard); no 6522 data sheet makes the exception (Via6522.h).
+        // MAME's old `TIMER1_VALUE > 0` guard froze it; no 6522 data sheet
+        // makes the exception (Via6522.h).
         pom2::Via6522 z;
         z.write(pom2::Via6522::VIA_ACR, 0xC0);    // T1 continuous + PB7
         z.write(pom2::Via6522::VIA_T1CL, 0);
@@ -228,10 +224,9 @@ int main()
     }
 
     // ── advance(n) == n × advance(1) ─────────────────────────────────────
-    // Bug hunt #8: the continuous-mode reload collapse counted underflows
-    // with floor+1, so a slice that ended exactly ON an underflow swallowed a
-    // whole period (the next interrupt a period late) and inverted PB7. The
-    // lazy sync and the batched disk-turbo path both rest on this identity.
+    // The lazy sync and the batched disk-turbo path both rest on this
+    // identity. The trap is a slice that ends exactly ON an underflow:
+    // counting floor+1 there swallows a whole period and inverts PB7.
     {
         struct Case { uint8_t acr; int latch; int total; };
         const Case cases[] = {
@@ -286,9 +281,9 @@ int main()
     //
     // R6522 datasheet: RES clears every register except T1/T2 latches and
     // counters and SR. MAME device_reset (`6522via.cpp:415-449`) never
-    // touches them; AppleWin keeps them on Ctrl-RESET. A driver that arms
-    // the latch once and later restarts T1 with a lone T1CH write got
-    // period $FFxx after F12.
+    // touches them; AppleWin keeps them on Ctrl-RESET. Otherwise a driver
+    // that arms the latch once and later restarts T1 with a lone T1CH write
+    // gets period $FFxx after F12.
     {
         pom2::Via6522 v;
         v.write(pom2::Via6522::VIA_T1LL, 0x34);

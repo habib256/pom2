@@ -16,25 +16,19 @@
 
 // Printer sound test — pins src/PrinterSoundDevice.cpp.
 //
-// The device has no samples to compare against and the test has no ears, so
-// what is asserted is the STRUCTURE of the grain scheduler — which is where
-// the bugs that matter live:
+// The synthesiser has no samples to compare against, so what is asserted is the
+// STRUCTURE of the grain scheduler:
 //
 //   1. THE CURSOR CAP IS LOAD-BEARING. Grains are spaced along the audio
-//      timeline so they overlap into a buzz instead of collapsing onto one
-//      instant. Without a ceiling on how far ahead the cursor may run, a
-//      dense burst — a full-black screen dump is tens of thousands of pin
-//      strikes in a fraction of a second — queues MINUTES of buzz, and the
-//      printer then keeps rattling long after the page is done. The cap makes
-//      the burst thin instead. This test fires 20 000 strikes and asserts the
-//      noise stops in well under a second.
-//   2. DENSE PRINT SUSTAINS, A LONE CHARACTER TICKS. That is the whole point
-//      of grains-with-spacing over one-shot-per-event, and it is the
-//      difference between "sounds like a printer" and "sounds like a
-//      typewriter".
-//   3. POWER OFF IS IMMEDIATE. The front-panel switch kills the mechanism; a
-//      printer that keeps buzzing after you switch it off is worse than one
-//      with no sound at all.
+//      timeline so they overlap into a buzz. Without a ceiling on the cursor's
+//      lead, a dense burst (a full-black screen dump: tens of thousands of pin
+//      strikes in a fraction of a second) queues MINUTES of buzz; the cap makes
+//      it thin instead.
+//   2. DENSE PRINT SUSTAINS, A LONE CHARACTER TICKS: the whole point of
+//      grains-with-spacing over one-shot-per-event.
+//   3. POWER OFF IS IMMEDIATE: the front-panel switch kills the mechanism.
+//
+// Section 11 covers the recorded ImageWriter II bank.
 
 #include "PrinterSoundDevice.h"
 
@@ -264,15 +258,11 @@ void testSampleRateChange()
 
 // ── 10. A grain DECAYS; it is not a flat-top burst ───────────────────────
 //
-// The envelope is documented as "attack to the peak, then exponential decay
-// to the floor", but the phase used to be inferred from `env < peak` with no
-// flag. Every grain shape here has an attack step larger than one decay step
-// (a char grain gains 0.0198 per frame and loses 0.0136), so the comparison
-// flipped straight back to attack the instant a decay step lowered `env`: the
-// envelope locked into a two-frame oscillation just under the peak and the
-// voice was cut off dead at `end`. Nothing else in this file could see it —
-// the grain still stops, still scales with pin count, still sustains — so it
-// takes a shape assertion.
+// The envelope attacks to the peak, then decays exponentially to the floor. The
+// phase needs its own flag: inferred from `env < peak`, it flips back to attack
+// after one decay step (a char grain gains 0.0198 per frame and loses 0.0136)
+// and the envelope oscillates under the peak until the voice is cut at `end`.
+// Nothing else in this file sees that, hence a shape assertion.
 void testGrainDecays()
 {
     PrinterSoundDevice d;
@@ -292,8 +282,8 @@ void testGrainDecays()
     }
     assert(rms.size() >= 8 && "the grain should span several buffers");
 
-    // The last quarter must be a small fraction of the first quarter. With the
-    // plateau this ratio sat at ~1.0; with a real decay it is well under 0.5.
+    // The last quarter must be a small fraction of the first quarter: ~1.0 on
+    // a plateau, well under 0.5 with a real decay.
     const size_t q = rms.size() / 4;
     double head = 0.0, tail = 0.0;
     for (size_t i = 0; i < q; ++i)                 head += rms[i];

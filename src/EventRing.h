@@ -1,13 +1,13 @@
 // POM2 — GPL-3.0-or-later
 #pragma once
 // A FIFO of timestamped events for an audio-thread consumer that may hand
-// back the tail it did not reach (`push_front`) — the std::deque it replaces
-// could allocate a block there, inside the realtime callback (libstdc++
-// frees a node on every emptying pop_front). Here only the PRODUCER ever
-// allocates: `push_back` keeps the capacity at least twice the size, so a
-// consumer that pops k events and pushes back j <= k of them always finds
-// room, whatever the producer added in between (bug hunt 2026-11-07).
-// Not thread-safe: both sides hold the owner's lock, as they did.
+// back the tail it did not reach (`push_front`). Not a std::deque: that can
+// allocate a block there, inside the realtime callback (libstdc++ frees a
+// node on every emptying pop_front). Here only the PRODUCER ever allocates:
+// `push_back` keeps the capacity at least twice the size, so a consumer that
+// pops k events and pushes back j <= k of them always finds room, whatever
+// the producer added in between.
+// Not thread-safe: both sides hold the owner's lock.
 
 #include <cstddef>
 #include <utility>

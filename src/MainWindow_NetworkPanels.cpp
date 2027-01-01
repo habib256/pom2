@@ -29,18 +29,15 @@
 #include <memory>
 #include <string>
 
-// Ethernet (Uthernet I / II). Snapshot-under-lock → render → dispatch
-// actions under the lock again, the LeChatMauve_ImGui pattern. The card
-// pointers are non-owning (SlotBus owns the cards) and are nulled on
-// every re-plug, so they are only ever dereferenced inside the lock.
+// Ethernet (Uthernet I / II): snapshot under the lock → render → dispatch
+// actions under the lock again. SlotBus owns the cards and a re-plug destroys
+// them, so a card pointer is only ever dereferenced inside the lock.
 void MainWindow::renderEthernetPanelWindow()
 {
     if (!show(pom2::PanelId::Ethernet)) return;
     if (!ethernetPanel) ethernetPanel = std::make_unique<pom2::Uthernet_ImGui>();
 
-    // Snapshot both NICs under one lock with the cards resolved inside it,
-    // then apply whatever the frame asked for in a second one. The backend
-    // choice and the slirp availability are host-side and need no lock.
+    // The backend choice and the slirp availability are host-side: no lock.
     auto snap = devicePanelCoordinator_->captureEthernet();
     snap.slirpCompiledIn = pom2::slirpAvailable();
     snap.backendChoice   = settings->getString("ethernet_backend", "slirp");
@@ -90,16 +87,13 @@ void MainWindow::renderAiControlPanelWindow()
         if (ImGui::InputText("Auth token (empty = open)", tokenBuf, sizeof(tokenBuf)))
             aiTokenInput = tokenBuf;
         // To the running server only once the edit is done (focus left the
-        // field): every keystroke used to be the live token, and the frame
-        // the field was empty opened the server (bug hunt 2026-12-10).
+        // field): an empty field mid-edit would open the server.
         if (ImGui::IsItemDeactivatedAfterEdit())
             aiServer->setAuthToken(aiTokenInput);
     }
-    // The field used to be the whole story: an empty box meant OPEN, and a
-    // token short enough to type by hand was short enough to guess. Offer a
-    // real one in one click, and say so when the typed one is too short —
-    // the server's five-failures-in-five-seconds backoff slows a grind, it
-    // does not survive a four-character secret.
+    // A token short enough to type by hand is short enough to guess: offer a
+    // real one in one click. The server's five-failures-in-five-seconds
+    // backoff slows a grind; it does not save a four-character secret.
     if (aiEnvToken_.empty()) {
         ImGui::SameLine();
         if (ImGui::Button("Generate")) {
@@ -123,7 +117,7 @@ void MainWindow::renderAiControlPanelWindow()
                 tapeStatusMessage = "AI Control: bind failed (port busy?)";
                 tapeStatusUntil   = lastFrameTime + 4.0;
             } else {
-                // The guest may not LISTEN on the port the server took (bug hunt 2026-12-09).
+                // The guest may not LISTEN on the port the server took.
                 auto st = controller->lockState();
                 pom2::reserveOwnListenerPort(st.memory().slotBus(), pom2::AiControlServer::lastListenPort().load());
             }
@@ -131,8 +125,8 @@ void MainWindow::renderAiControlPanelWindow()
     } else {
         if (ImGui::Button("Stop")) {
             aiControlFromCliOnly_ = false;
-            // A /session/load waits for THIS thread's next frame; joining
-            // the server's worker first deadlocked the window for good.
+            // A /session/load waits for THIS thread's next frame: suspend it
+            // before joining the server's worker, or the window deadlocks.
             auto queue = controller->sessionLoadQueue();
             if (queue) queue->suspendRemote(true);
             aiServer->stop();

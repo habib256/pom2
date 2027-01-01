@@ -70,7 +70,7 @@ std::string makeSyntheticNib() {
     // start that any LSS startup transient has settled by the time the
     // head reaches it.
     constexpr int kProloguePos = 64;
-    // A data byte before the prologue: since STORAGE-010 a .nib's
+    // A data byte before the prologue: a .nib's (STORAGE-010)
     // "FF … FF D5" run is self-sync (MAME a2_nib_format, 10 cells per $FF),
     // and this carrier's geometry is the 8-cell-per-byte one the positions
     // below are computed on.
@@ -266,7 +266,7 @@ bool testLssWrite() {
 
     // Run the controller for a while with the motor OFF, so the
     // spin-up below anchors the revolution at a NON-zero lssCycle —
-    // the unanchored-write regression is invisible at revStart = 0.
+    // an unanchored write is invisible at revStart = 0.
     card.advanceCycles(1024);     // cpuCycleTotal = 1024 → revStart = 2048
     card.deviceSelectRead(0x9);   // motor on (lssStart: revStart = 2048)
     card.deviceSelectRead(0xE);   // Q7L
@@ -322,7 +322,7 @@ bool testLssWrite() {
     // the nibble grid), so the pin is the FIRST nibble that differs
     // from the original image: the leading two $FF pattern bytes are
     // no-ops over the $FF background, so the first visible change is a
-    // few nibbles past 32 — far from the unanchored bug's landing spot
+    // few nibbles past 32 — far from an unanchored write's landing spot
     // (4096 / 8 / 8 = nibble 64, right on top of the prologue).
     card.ejectDisk(0);
     std::ifstream f(nibPath, std::ios::binary);
@@ -403,20 +403,11 @@ bool testLegacyFallback() {
 // LSS catches up to the precise sub-cycle of the access (mirroring
 // MAME's per-cycle state machine in `m6502.cpp`).
 //
-// We can't drive M6502::cycles to a non-zero value from outside (no
-// public setter — it's owned by the per-instruction dispatcher). What
-// we CAN pin: with a default-constructed M6502 (cycles=0), wiring up
-// `setCpu(&cpu)` must be a no-op vs the unwired path. If the
-// SubInstructionScope ever starts adding cycles when `cpu->cycles` is
-// 0 — e.g. through a refactor that mistakenly adds something else — the
-// recovered byte stream will diverge from the unwired path and this
-// test will catch it.
-//
-// (For the stronger invariant — that nonzero cpu->cycles actually
-// shifts the LSS read window — we'd need cycle-accurate end-to-end
-// scenarios driving an actual 6502 program at $C0EC, which is the job
-// of `disk_boot_smoke` / `dos33_save_smoke`. Those tests exercise the
-// real `M6502::step` → `cycles=4` → MMIO access at sub-cycle 3 path.)
+// M6502::cycles has no public setter, so this pins the zero case only: with
+// a default-constructed M6502, wiring `setCpu(&cpu)` must be a no-op vs the
+// unwired path. That nonzero cpu->cycles shifts the LSS read window is the
+// job of `disk_boot_smoke` / `dos33_save_smoke`, which run the real
+// `M6502::step` → `cycles=4` → MMIO access at sub-cycle 3 path.
 bool testSubInstructionCycleAccuracyNoOpWithZero() {
     const std::string lssPath = findFirst({
         "../roms/diskii_p6.rom", "roms/diskii_p6.rom",
@@ -465,34 +456,22 @@ bool testSubInstructionCycleAccuracyNoOpWithZero() {
 }
 
 // Test 6: end-to-end LSS recovers the FULL byte stream (not just the
-// prologue) without dropping cells. Pin against the off-by-one bug in
-// `lss_sync` where `getNextTransition(lssCycle - 1)` returned the
-// previous (already-processed) flux event whenever lss_sync re-entered
-// at exactly `prev_nextFluxDown`, causing the inner loop to skip every
-// flux event in (prev_event, cyclesLimit] and silently corrupt sustained
-// reads. The bug is invisible to `testAddressMarkRecovery` because that
-// test only requires D5 AA 96 to surface *somewhere* in a 5-revolution
-// scan — D5 AA 96 has wide enough margin that re-finding it on the next
-// revolution masks the lost cells.
+// prologue) without dropping cells. The trap is an off-by-one in
+// `lss_sync`: `getNextTransition(lssCycle - 1)` returns the previous
+// (already-processed) flux event when lss_sync re-enters at exactly
+// `prev_nextFluxDown`, and the inner loop then skips every flux event in
+// (prev_event, cyclesLimit]. `testAddressMarkRecovery` cannot see it: it
+// re-finds D5 AA 96 on the next revolution.
 //
-// CRITICAL — the bug triggers only when lssCycle lands at exactly
-// `prev_event_cycle + 1` at lss_sync entry. For our flux placement at
-// `cell*8 + 4`, that's lssCycle ≡ 5 (mod 8). With the canonical RWTS
-// spin loop `LDA $C0EC ; BPL loop` (4 + 2 = 6 CPU cycles per iter), the
-// LSS-cycle stride is 12, and post-`advanceCycles(4)` lssCycles land at
-// `12k + 1` ≡ {1, 5} alternating, hitting the trigger every other LDA.
-// The 8-cycle stride spin used by the previous tests lands at lssCycle
-// ≡ 1 (mod 8) only, NEVER touching 5 (mod 8) — which is precisely why
-// the existing diskii_lss_smoke and dos33_save / prodos_save tests miss
-// the bug despite being end-to-end disk-read tests.
+// CRITICAL — it triggers only when lssCycle is `prev_event_cycle + 1` at
+// lss_sync entry: for flux at `cell*8 + 4`, lssCycle ≡ 5 (mod 8). The
+// canonical RWTS loop `LDA $C0EC ; BPL loop` (4 + 2 = 6 CPU cycles) strides
+// 12 LSS cycles and lands at `12k + 1` ≡ {1, 5} alternating, so every other
+// LDA hits it. The 8-cycle spin of the other tests lands at ≡ 1 (mod 8)
+// only, and dos33_save / prodos_save miss it too.
 //
-// This test pins the EXACT byte sequence the synthetic track encodes:
-// D5 AA 96 EB followed by sync $FF runs, all repeating after one
-// revolution. We deliberately use 6 CPU cycles per read (RWTS pacing)
-// so the bug condition fires every other iteration. With the off-by-one
-// fix, every D5 occurrence in the recovered stream must be followed by
-// AA 96 EB. With the bug, the pattern desyncs and follow-on bytes are
-// garbage.
+// Hence 6 CPU cycles per read here, and every D5 in the recovered stream
+// must be followed by AA 96 EB.
 bool testFullSectorReadback() {
     const std::string lssPath = findFirst({
         "../roms/diskii_p6.rom", "roms/diskii_p6.rom",
@@ -513,10 +492,8 @@ bool testFullSectorReadback() {
         return false;
     }
 
-    // 6 CPU cycles per read = RWTS-canonical `LDA $C0EC ; BPL loop`
-    // pacing. This forces the bug condition (lssCycle ≡ 5 mod 8 at
-    // lss_sync entry) to fire on every other LDA. Spin for ~5
-    // revolutions; 256 unique-transition bytes spans many prologues.
+    // Spin for ~5 revolutions; 256 unique-transition bytes spans many
+    // prologues.
     const auto bytes = spinAndCollect(card, 2'000'000, 256, /*cyclesPerRead=*/6);
 
     // Find the FIRST valid prologue. Before that point, the LSS may be
@@ -536,8 +513,7 @@ bool testFullSectorReadback() {
     }
 
     // From the first valid prologue forward, EVERY D5 must be followed
-    // by AA 96 EB. With the lss_sync off-by-one bug, reads desync after
-    // the first prologue and subsequent D5s are followed by garbage.
+    // by AA 96 EB.
     int prologuesSeen = 0;
     int prologuesValid = 0;
     for (size_t i = firstValid; i + 3 < bytes.size(); ++i) {
@@ -574,9 +550,9 @@ bool testFullSectorReadback() {
 }  // namespace
 
 // Test: motor spin-down must complete even when the selected drive is empty.
-// Bug (round 9 #4): advanceCycles early-returned on !isLoaded BEFORE ticking
-// the spin-down delay, so motor-off on an empty selected drive left motorOn /
-// active stuck on forever (drive LED never clears, no spin-down sound).
+// advanceCycles must tick the spin-down delay BEFORE any early return on
+// !isLoaded, or motorOn / active stick on forever (drive LED never clears,
+// no spin-down sound).
 bool testSpinDownNoDisk() {
     const std::string lssPath = findFirst({
         "../roms/diskii_p6.rom", "roms/diskii_p6.rom",
@@ -589,7 +565,7 @@ bool testSpinDownNoDisk() {
     DiskIICard card;
     if (!card.loadLssRom(lssPath)) { std::printf("FAIL: loadLssRom\n"); return false; }
     // Insert then eject so the LSS path is latched active (useBitLss) but the
-    // selected drive (0) is now EMPTY — the exact bug condition.
+    // selected drive (0) is now EMPTY.
     const std::string nibPath = makeSyntheticNib();
     if (!card.insertDisk(nibPath)) {
         std::printf("FAIL: insertDisk: %s\n", card.getLastError().c_str());
@@ -610,8 +586,8 @@ bool testSpinDownNoDisk() {
         return false;
     }
 
-    // Round 9 #7: out-of-range drive indices must return safe defaults, not
-    // index images[]/headQuarterTrack[]/trackPos[] out of bounds.
+    // Out-of-range drive indices must return safe defaults, not index
+    // images[]/headQuarterTrack[]/trackPos[] out of bounds.
     assert(!card.isDiskLoaded(99));
     assert(card.getCurrentTrack(99) == 0);
     assert(card.getQuarterTrack(-1) == 0);
@@ -624,13 +600,11 @@ bool testSpinDownNoDisk() {
 }
 
 // Test: snapshot restore keeps the card's write-back flag and the
-// per-drive DiskImages in lock-step. loadSnapshotState used to restore
-// the raw `writeBackEnabled` member WITHOUT the setWriteBackEnabled
-// fan-out, so the images kept their pre-restore setting: a snapshot
-// taken with write-back ON restored into a session that started with
-// it OFF left every image's isWriteProtected() true (RWTS saw a WP
-// disk) and saveDirty() refusing to persist. Pin via save-on-eject:
-// after the restore, a legacy-gate write must reach the host file.
+// per-drive DiskImages in lock-step. loadSnapshotState must go through the
+// setWriteBackEnabled fan-out: restoring the raw member alone leaves every
+// image's isWriteProtected() true (RWTS sees a WP disk) and saveDirty()
+// refusing to persist. Pin via save-on-eject: after the restore, a
+// legacy-gate write must reach the host file.
 bool testSnapshotWriteBackPropagation() {
     // Source card: disk + write-back ON → snapshot.
     DiskIICard cardA;
@@ -666,8 +640,7 @@ bool testSnapshotWriteBackPropagation() {
         return false;
     }
     // …and eject: save-on-eject goes through DiskImage::saveDirty, which
-    // gates on the IMAGE's writeBackEnabled — the flag the restore used
-    // to leave stale.
+    // gates on the IMAGE's writeBackEnabled, not the card's.
     cardB.ejectDisk(0);
     std::ifstream f(nibPath, std::ios::binary);
     std::vector<uint8_t> track0(DiskImage::kNibblesPerTrack);
@@ -711,13 +684,11 @@ std::string makeBlankTrackNib(const char* name, uint8_t fill) {
 // Test: `LDA $C08C,X / BPL` on a LOADED disk parked over a track with no flux
 // must terminate.
 //
-// `getNextTransition` answers kFluxNever for exactly that track, so PULSE
-// never fired, the sequencer shifted in nothing but zeros, bit 7 of the data
-// register never came up, and the universal wait-for-a-nibble loop spun
-// forever — with the machine and the UI frozen. Identical in shape to the
-// empty-drive hang (Ultima V $D407); this
-// is the same wire one step further in, with media actually present. MAME
-// gets here from the other end: `cache_weakness_setup` (floppy.cpp:1176 @ 7870bf4b4a)
+// `getNextTransition` answers kFluxNever for exactly that track. Without
+// amplifier noise PULSE never fires, bit 7 of the data register never comes
+// up, and the universal wait-for-a-nibble loop spins forever, as with an
+// empty drive (diskii_empty_drive). MAME gets here from the other end:
+// `cache_weakness_setup` (floppy.cpp:1176 @ 7870bf4b4a)
 // marks a cell buffer of one entry or less weak and serves noise.
 bool testBlankTrackDoesNotHang() {
     const std::string lssPath = findFirst({
@@ -740,8 +711,8 @@ bool testBlankTrackDoesNotHang() {
     // Two emulated seconds of `LDA $C0EC / BPL`, exactly as the guest writes
     // it. RWTS does not read one byte and stop — it reads a whole sector's
     // worth before its retry counter drains, so the bar is a STREAM: sixteen
-    // successive byte-ready events, not one. (Before the fix the sequencer
-    // managed exactly one, from its power-up latch, and then never again.)
+    // successive byte-ready events, not one (the power-up latch alone can
+    // give one).
     constexpr size_t kWant = 16;
     const std::vector<uint8_t> got = spinAndCollect(card, 2'000'000, kWant);
     if (got.size() < kWant) {
@@ -790,8 +761,8 @@ bool testBlankTrackDoesNotHang() {
 // the one blip a revolution are MAME's.
 // A read amplifier with nothing to lock onto follows its own noise, and MAME
 // models that as one hash-drawn blip per weak zone per REVOLUTION. Without
-// it, a long erased run read back byte-identical on every pass, so weak-bit
-// protections stopped being a coin toss and became a constant. The check is
+// it a long erased run reads back byte-identical on every pass, and a
+// weak-bit protection becomes a constant instead of a coin toss. The check is
 // at the flux level (deterministic, no ROM needed): the angular position of
 // the reported transition inside one weak zone must move from revolution to
 // revolution — and a normal GCR track must NOT move, or every ordinary read

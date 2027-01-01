@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// POM2's own TCP listener ports, as configured — ONE list for the two
-// fences that keep the guest off them (CLAUDE.md, "The guest is inside the
-// loopback perimeter"): the Uthernet II may not LISTEN on one
+// POM2's own listener ports, as configured — ONE list, so that the two
+// fences that keep the guest off them cannot drift (CLAUDE.md, "The guest is
+// inside the loopback perimeter"): the Uthernet II may not LISTEN on one
 // (W5100Device::setOwnListenerPorts, NetworkCardSettings.cpp), and the Super
 // Serial Card's Hayes modem may not DIAL one on loopback
 // (SuperSerialTcpTransport.cpp, HayesDialFence; the list is built here, on
 // the front end that holds the settings, and handed to it). Each port is listed under
 // its default AND its configured value, so a moved AI port is still fenced.
-// Moved here from configureUthernetII on 2026-12-16 so the two cannot drift.
 #pragma once
 
 #include "AiControlServer.h"
@@ -22,9 +21,8 @@
 namespace pom2 {
 
 /// A listener port read from the settings, or `fallback` when it is no TCP
-/// port. Every reader goes through here: a cast turned 70000 into 4464, and
-/// the card listened on a port the list below, which skipped such a value,
-/// did not name.
+/// port. Every reader goes through here: a bare cast turns 70000 into 4464, a
+/// port the card would listen on and the list below would not name.
 inline uint16_t listenerPortOr(int port, uint16_t fallback)
 {
     return port > 0 && port <= 0xFFFF ? static_cast<uint16_t>(port) : fallback;
@@ -46,8 +44,8 @@ inline std::vector<uint16_t> ownListenerPorts(const Settings& settings)
         add("ssc_port_slot" + std::to_string(s), SuperSerialCard::kDefaultPort);
         add("fujinet_port_slot" + std::to_string(s), SpTcpTransport::kDefaultPort);
     }
-    // The ADTPro Server's UDP socket (adtudp::kPort): moved off 6502, a guest
-    // that bound it first took the server's port.
+    // The ADTPro Server's UDP socket (default adtudp::kPort), at its configured
+    // port: a guest that bound it first would take the server's port.
     add("adtpro_udp_port", 6502);
     return own;
 }

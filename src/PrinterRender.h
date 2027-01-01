@@ -16,11 +16,9 @@
 
 // PrinterRender — a printer's byte stream to files, with no GUI.
 //
-// The ImageWriter panel prints live; a test bench wants the same result from
-// a captured stream: the raw bytes on disk (to diff against a real printer's
-// capture) and the pages rendered as PNG. This drives a private, offline
-// `ImageWriter` — any of its models, the ImageWriter II and the Epson FX-80
-// among them — over the whole stream at once and writes each finished page.
+// For a test bench: from a captured stream, the raw bytes on disk (to diff
+// against a real printer's capture) and the pages as PNG. It drives a private,
+// offline `ImageWriter` (any model) over the whole stream at once.
 // Both writes go through the atomic, durable commit (AtomicFileReplace.h).
 //
 // Where the bytes come from is the caller's business: a card's spool

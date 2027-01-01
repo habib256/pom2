@@ -14,35 +14,32 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Cassette hostile-input + I/O-fence regression test (2026-09-09 tape hunt).
+// Cassette hostile-input + I/O-fence regression test. What it pins (the later
+// sections carry their own comment):
 //
-// Four defects, all found with the SAME waveform driven four ways:
+//  1. WAVE_FORMAT_EXTENSIBLE ($FFFE) loads. It is what ffmpeg / Audacity /
+//     every Windows capture app emit for float32, for more than two channels,
+//     and whenever a channel mask is written; the real encoding lives in the
+//     first two bytes of the SubFormat GUID.
 //
-//  1. WAVE_FORMAT_EXTENSIBLE ($FFFE) was refused outright. It is what
-//     ffmpeg / Audacity / every Windows capture app emit for float32, for
-//     more than two channels, and whenever a channel mask is written; the
-//     real encoding lives in the first two bytes of the SubFormat GUID.
+//  2. A `data` header claiming more bytes than the file holds loads what is
+//     there: it is the shape of BOTH a truncated recording and every WAV
+//     streamed to a pipe, whose size field is a placeholder the writer never
+//     seeks back to patch.
 //
-//  2. A `data` header claiming more bytes than the file holds — the shape of
-//     BOTH a truncated recording and every WAV streamed to a pipe, whose
-//     size field is a placeholder the writer never seeks back to patch — was
-//     rejected as "missing format or data chunks" with a perfectly readable
-//     waveform sitting right there.
+//  3. A DC-biased capture decodes. Line-in rides on the sound card's DC bias,
+//     and once |bias| exceeds the signal amplitude a sign-only comparator
+//     finds NO crossings: the load succeeds with one transition and the tape
+//     plays silence.
 //
-//  3. The zero-crossing detector compared against a hard 0. A line-in
-//     capture rides on the sound card's DC bias, and once |bias| exceeds the
-//     signal amplitude a sign-only comparator finds NO crossings: loadTape
-//     returned TRUE with one transition and the tape played silence.
+//  4. A capture that auto-starts on the first $C020 access is in phase with
+//     the same waveform captured after REC (armRecording):
+//     `recordedInitialLevel` names the level of durations[0], the POST-toggle
+//     value on the auto-start path.
 //
-//  4. A capture that auto-starts on the first $C020 access came out 180° out
-//     of phase with the same waveform captured after REC (armRecording):
-//     `recordedInitialLevel` names the level of durations[0], and the
-//     auto-start path left it at the PRE-toggle value.
-//
-//  5. $C020 is fenced off the //c (it is ROMBANK there, and a //c has no
-//     cassette port) — but $C060 was not. On a //c that address is the
-//     40/80-column switch, and reading it called into the deck: with a tape
-//     loaded and PLAY armed it consumed the arm and STARTED the transport.
+//  5. Neither $C020 (ROMBANK on a //c) nor $C060 (its 40/80-column switch)
+//     reaches the deck on a //c, which has no cassette port: a $C060 read
+//     there must not consume an armed PLAY and START the transport.
 
 #include "TestTempPath.h"
 #include "TestTimeScale.h"
@@ -159,7 +156,7 @@ std::vector<uint8_t> buildWav(bool extensible, int32_t forcedDataSize,
 }
 
 // The same square wave as integer PCM of any width (CASSETTE-002: 24- and
-// 32-bit were refused).
+// 32-bit must load).
 std::vector<uint8_t> buildWavPcm(int bits)
 {
     const int bytes = bits / 8;
@@ -248,10 +245,10 @@ void testWavVariants()
            " transitions (expected 40) " + err);
 }
 
-// ── 6: tape hiss is not a signal (bug hunt 2026-11-07) ──────────────────
-// A bare sign comparator made every wobble of a real rip's hiss a transition
-// (~17 k/s), so a minute of quiet spent the 1 M-transition budget and the
-// tape was refused. The Schmitt band ignores noise that never leaves it.
+// ── 6: tape hiss is not a signal ────────────────────────────────────────
+// A bare sign comparator makes every wobble of a real rip's hiss a transition
+// (~17 k/s), so a minute of quiet spends the 1 M-transition budget and the
+// tape is refused. The Schmitt band ignores noise that never leaves it.
 void testHissIsNotTransitions()
 {
     std::vector<float> v;
@@ -355,8 +352,8 @@ void testRecordingPolarity()
 }
 
 // A PAL deck counts the PAL crystal's cycles, a tape file the NTSC-nominal
-// timebase: a capture is saved in the file's (bug hunt 2026-12-09: a PAL
-// SAVE exported 0.69 % fast). 500 PAL cycles = 503.5 file cycles.
+// timebase: a capture is saved in the file's, or a PAL SAVE exports 0.69 %
+// fast. 500 PAL cycles = 503.5 file cycles.
 void testPalCaptureTimebase()
 {
     CassetteDevice pal;
@@ -375,9 +372,9 @@ void testPalCaptureTimebase()
 }
 
 // ── 6: the recording follows a rewind (CASSETTE-002, option B) ──────────
-// A rewind used to keep the abandoned future's half of a SAVE on the tape
-// and append the new one after it. Mark A sits 300 cycles into a silence
-// after two durations; the abandoned future adds 1000 and 4000.
+// A rewind takes the abandoned future's half of a SAVE off the tape before
+// the new one is recorded. Mark A sits 300 cycles into a silence after two
+// durations; the abandoned future adds 1000 and 4000.
 void testRecordingFollowsRewind()
 {
     CassetteDevice deck;
@@ -489,9 +486,9 @@ void testIicC060IsNotTheDeck()
 // The comparator reaches D7 through the read decode only: MAME maps the ][+
 // $C060-$C067 (mirror 8) `.nopw()` (apple2.cpp:657), and the //e c000_w sends
 // $C060/$C068 to do_io, whose only case is the IIgs STATE `break`
-// (apple2e.cpp:2039). POM2 ran the read for stores too, and
-// CassetteDevice::readTapeInput is what starts an armed PLAY — so `STA $C068`
-// (the STATE register ProDOS touches) started the tape before the LOAD.
+// (apple2e.cpp:2039). CassetteDevice::readTapeInput starts an armed PLAY, so
+// running the read for stores would let `STA $C068` (the STATE register ProDOS
+// touches) start the tape before the LOAD.
 void testWritesDoNotReachTheComparator()
 {
     CassetteDevice rec;
@@ -520,10 +517,9 @@ void testWritesDoNotReachTheComparator()
 }
 
 // ── 7: the deck's counter follows the tape, not the frame time ──────────
-// The counter and reels added each UI frame's seconds while PLAY was down:
-// they turned with the machine paused and at x1 under the speed menu's x4
-// (bug hunt 2026-12-22). They now read the tape position, which moves on the
-// machine's cycles only.
+// The counter and reels read the tape position, which moves on the machine's
+// cycles only: still when the machine is paused, x4 under the speed menu's x4.
+// Adding up UI frame seconds gets both wrong.
 void testDeckCounterFollowsTheTape()
 {
     namespace dc = pom2::deckcounter;
@@ -575,12 +571,10 @@ void testDeckCounterFollowsTheTape()
 }
 
 // ── 8: STOP then PLAY carries on from where the tape stopped ──────────────
-// PLAY restarted the program tape from its start (`resetPlaybackState`), so
-// the second program of a multi-program tape could be reached only with
-// PAUSE (bug hunt 2026-12-22). A deck's PLAY engages where the tape stands.
-// The input must also keep its phase across the stop: STOP zeroed the
-// countdown of the half-cycle under the head, and a resumed tape would have
-// played the rest inverted; a REW let go part-way left it inverted too.
+// A deck's PLAY engages where the tape stands, or the second program of a
+// multi-program tape can be reached only with PAUSE. The input must also keep
+// its phase across a STOP (losing the countdown of the half-cycle under the
+// head plays the rest inverted) and across a REW let go part-way.
 namespace stopplay {
 const std::vector<uint32_t> kDurations{700, 1300, 900, 1100, 5000, 800, 600, 1000, 750, 1250};
 
@@ -692,13 +686,13 @@ void testStopThenPlayResumes()
 }
 
 // A crafted Ogg Vorbis file whose first codebook declares an entries x
-// dimensions product that overflowed stb_vorbis 1.22's `int` multiplicand
-// allocation: start_decoder then wrote past the buffer (ASan: heap-buffer-
-// overflow WRITE at stb_vorbis.c:3889; a plain build took SIGSEGV). A tape
-// may be any .ogg the user opens, routed through miniaudio to the vendored
-// stb_vorbis (AudioDevice.cpp). stb_vorbis 1.25 (2026-11-19) caps the
-// product and refuses the file. This boots the deck on it and expects a
-// clean refusal, bounded in time — on 1.22 the process never returns here.
+// dimensions product that overflows stb_vorbis 1.22's `int` multiplicand
+// allocation: start_decoder then writes past the buffer (ASan: heap-buffer-
+// overflow WRITE at stb_vorbis.c:3889; SIGSEGV in a plain build). A tape may
+// be any .ogg the user opens, routed through miniaudio to the vendored
+// stb_vorbis (AudioDevice.cpp); 1.25 caps the product and refuses the file.
+// Expects a clean refusal, bounded in time — on 1.22 the process never
+// returns here.
 void testMaliciousOggIsRefused()
 {
     // 196 bytes: an Ogg page carrying a valid identification header, then a
@@ -734,9 +728,9 @@ void testMaliciousOggIsRefused()
 }
 
 // miniaudio tries every decoder whatever the extension, so WAV bytes named .ogg
-// reach its WAV reader. A chunk size below what the reader subtracts wrapped to
-// 2^64, and a file seek past the end succeeds: the load looped for billions of
-// seeks (CVE-2026-150624; the RF64 case hangs upstream 0.11.26 too).
+// reach its WAV reader. Unguarded, a chunk size below what the reader subtracts
+// wraps to 2^64, and a file seek past the end succeeds: the load loops for
+// billions of seeks (CVE-2026-150624; the RF64 case hangs upstream 0.11.26 too).
 void testUndersizedWavChunksReturn()
 {
     const auto le64 = [](std::vector<uint8_t>& v, uint64_t n) {

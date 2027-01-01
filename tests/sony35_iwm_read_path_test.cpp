@@ -16,38 +16,21 @@
 
 // The 3.5" GCR read path, end to end, with no firmware in the picture.
 //
-// TODO.md § Storage asks for exactly this, and asks for it FIRST: "find out
-// where the GCR read path diverges … either the firmware never gets a clean
-// address field, or it does and the fault is further up. That answer decides
-// everything below, and building a card first would only produce a card that
-// does not boot." Three features are queued behind that one question (//c+
-// on-board boot, a Liron card, the plain //c), so the question is worth a
-// test rather than a session of poking at a boot ROM.
-//
-// What this drives, and in which direction:
-//
 //   Disk35Image blocks → Sony35Drive's zoned GCR encoder → flux transitions
 //   → IWMDevice's bit-cell window walker → $C0EC reads → nibble stream →
 //   sony35::decodeSectors → blocks again.
 //
-// Every stage is already pinned individually. The encoder has
-// `smartport_35_smoke`, the decoder has the WOZ loader, the IWM has
-// `iwm_device_smoke` — and NONE of them crosses the boundary between the
-// encoder and the walker, which is where a bit-cell rate disagreement lives.
-// A test that reads the drive through `debugCellStream()` (as the encoder's
-// own test does) cannot see that class of fault at all: it is the IWM's
-// sampling window that has to agree with the drive's cell period, and only
-// this path exercises both.
+// Each stage has its own test (encoder `smartport_35_smoke`, decoder the WOZ
+// loader, IWM `iwm_device_smoke`), but only this one crosses from the encoder
+// to the walker, where a bit-cell rate disagreement lives: the IWM's sampling
+// window has to agree with the drive's cell period, and a test reading through
+// `debugCellStream()` cannot see that.
 //
-// It also answers the question in the form the backlog asked it. The IWM's
-// window size comes from mode bits 3-4, and the harness sweeps ALL FOUR
-// settings and reports what each one decodes (set `POM2_DUMP_GCR=1` to see
-// the table, plus per-track nibble and address-field counts). If a future
-// firmware boot fails, this table says whether to look at the firmware's
-// mode byte or below it.
-//
-// Deliberately NOT here: the //c+ firmware, the MIG, SmartPort dispatch. The
-// whole point is to remove them from the picture.
+// The window size comes from mode bits 3-4; the harness sweeps ALL FOUR
+// settings (`POM2_DUMP_GCR=1` prints the table, plus per-track nibble and
+// address-field counts). If a firmware boot fails, the table says whether to
+// look at the firmware's mode byte or below it. The //c+ firmware, the MIG and
+// SmartPort dispatch are deliberately NOT here.
 
 #include "TestTempPath.h"
 #include "Disk35Image.h"
@@ -109,8 +92,8 @@ bool seekTo(pom2::Sony35Drive& drive, int track)
     // Head select FIRST, and to side 0: `regSelect()` is
     // { HDSEL, CA2, CA1, CA0 }, so stepping while side 1 is selected
     // addresses registers 8-F — "step" (1) becomes "MFM mode on" (9), the
-    // head never moves, and a `while (track() < n)` loop never ends. Cost
-    // an afternoon the first time; hence the bound below as well.
+    // head never moves, and a `while (track() < n)` loop never ends; hence
+    // the bound below as well.
     drive.ssW(false);
     strobe(drive, 0x0);                       // DirNext — toward track 79
     int guard = 0;
@@ -172,8 +155,7 @@ bool powerUp(pom2::IWMDevice& iwm, pom2::Sony35Drive& drive,
     iwm.tick(now);
     // MotorOn is a command, not /ENBL — and register 2 only while side 0 is
     // selected: the previous read may have left side 1 on, which makes this
-    // strobe register $A. Until 2026-12-22 it did, every other track, and the
-    // bench read a stopped platter that still served flux.
+    // strobe register $A and leaves the motor stopped.
     drive.ssW(false);
     strobe(drive, 0x2);
     if (!drive.isMotorOn()) {
@@ -313,17 +295,15 @@ int main()
     pom2::IWMDevice iwm;
 
     int failures = 0;
-    // Both halves run by default since 2026-09-01, the day the IWM half
-    // started passing. POM2_GCR_CONTROL_ONLY=1 keeps just the encoder→decoder
-    // control, which is the thing to reach for when the IWM half fails and
-    // you need to know whether the format or the controller broke.
+    // Both halves run by default. POM2_GCR_CONTROL_ONLY=1 keeps just the
+    // encoder→decoder control, to tell whether the format or the controller
+    // broke when the IWM half fails.
     const bool iwmPass = std::getenv("POM2_GCR_CONTROL_ONLY") == nullptr;
 
     // ── Part 1, the regression: encoder → decoder, every zone, both heads ─
-    // This passes today, so it is what ctest runs. It is not a formality:
-    // it is the only test that walks all five speed zones AND both heads
-    // through `blockIndexFor`, which is the mapping most likely to be off by
-    // a zone, and it is the control the IWM pass below is measured against.
+    // The only test that walks all five speed zones AND both heads through
+    // `blockIndexFor`, the mapping most likely to be off by a zone, and the
+    // control the IWM pass below is measured against.
     for (int track : { 0, 15, 16, 31, 32, 47, 48, 63, 64, 79 }) {
         for (bool side1 : { false, true }) {
             const int want = pom2::sony35::sectorsForTrack(track);
@@ -352,31 +332,24 @@ int main()
     }
 
     // ── Part 2: the same read THROUGH the IWM ───────────────────────────
-    // This is what the harness was built to answer, and for one afternoon it
-    // read 4 address fields per revolution and zero sectors while part 1 read
-    // the same track perfectly. Two causes, both fixed the same day:
+    // Two traps, with their symptom when part 1 reads the track perfectly:
     //
-    //  1. The IWM state machine was clocked in whole CPU cycles — two samples
-    //     per 2.02-cycle Sony cell, so a window edge could not be placed
-    //     inside a cell. It now runs on IWM ticks (7 per CPU cycle,
-    //     `POM2_IWM_TICKS_PER_CPU_CYCLE`), where a cell is 14.62 units wide
-    //     and MAME's window constants (28/14/36/18) are usable verbatim.
-    //     That alone took address-field recovery from 4 to 17 of 24 — and
-    //     still zero sectors, because of:
-    //  2. `nextTransition(lastSync_ + 1)` where MAME asks from `lastSync_`.
-    //     The extra tick dropped any flux landing exactly one tick after the
-    //     last sync point, which is where a poll boundary parks it routinely:
-    //     a 1 bit read as 0, about once every 35 bytes. Enough to pass a
-    //     short address field and never a 700-byte data field, which is
-    //     exactly the shape the numbers had.
+    //  1. The IWM state machine must run on IWM ticks (7 per CPU cycle,
+    //     `POM2_IWM_TICKS_PER_CPU_CYCLE`), where a Sony cell is 14.62 units
+    //     wide. In whole CPU cycles (2.02 per cell) a window edge cannot be
+    //     placed inside a cell: 4 of 24 address fields found, no sector.
+    //  2. Ask `nextTransition(lastSync_)`, as MAME does, not `lastSync_ + 1`:
+    //     the extra tick drops any flux one tick after the last sync point,
+    //     where a poll boundary routinely parks it. A 1 reads as 0 about once
+    //     every 35 bytes: 17 of 24 address fields pass, a 700-byte data
+    //     field never.
     //
     // Two modes work, and which two is the point: $0A is the 14-tick window
     // against a 14.62-tick Sony cell, and $1A's 16 ticks ([D] MAME
-    // iwm.cpp window_size, the row POM2 once carried as 18) still resyncs on
-    // every transition before GCR's longest run of two zeros drifts out of
-    // it. $02 and $12 (28 and 36 ticks) are the 4 µs 5.25" settings and
-    // read nothing. Until 2026-11-16 this said "only $0A" — true while the
-    // $1A row was the 18-tick slip, and never checked: the test counted.
+    // iwm.cpp window_size) still resyncs on every transition before GCR's
+    // longest run of two zeros drifts out of it (at 18 ticks it slips and
+    // only $0A works). $02 and $12 (28 and 36 ticks) are the 4 µs 5.25"
+    // settings and read nothing.
     if (!iwmPass) {
         std::printf("sony35_gcr_zones: OK — encoder→decoder round-trips all "
                     "five zones on both heads (control only)\n");
@@ -412,10 +385,9 @@ int main()
             workingMask |= 1u << mi;
         }
     }
-    // WHICH modes, not how many (bug hunt 2026-11-01 round 2, test quality
-    // item 6): counting let a permuted window table leave the wrong modes
-    // working with the test green. The answer is {$0A, $1A}, for the reason
-    // given above the sweep.
+    // WHICH modes, not how many: a count would let a permuted window table
+    // leave the wrong modes working with the test green. {$0A, $1A}, for the
+    // reason given above the sweep.
     constexpr unsigned kExpectedMask = (1u << 1) | (1u << 3);   // $0A, $1A
     if (workingModes != 0 && workingMask != kExpectedMask) {
         std::printf("FAIL: the IWM modes that read a full track are not "
@@ -464,8 +436,7 @@ int main()
     // ── Part 3: a stopped platter passes no flux ─────────────────────────
     // [D] MAME floppy.cpp:1177-1178 @ mame0289 (`m_mon` set: no transition).
     // The same read with MotorOff strobed must decode nothing; the IWM only
-    // shifts its noise. POM2 served the disk with the motor stopped until
-    // 2026-12-22.
+    // shifts its noise.
     {
         const TrackResult r =
             readTrack(iwm, drive, payload, 0, false, bestMode, now, true);

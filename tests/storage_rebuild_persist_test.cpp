@@ -22,10 +22,6 @@
 // a key the capture forgets to write is a key the restore reads STALE — and
 // the user gets back a disk they ejected, or loses a write-back opt-in that
 // decides whether their session reaches the file at all.
-//
-// StorageCoordinator was 1640 lines with no test of any kind when this was
-// written; these are its first. The HDV assertions below both failed on the
-// code as found.
 
 #include "TestTempPath.h"
 #include "Block512Backing.h"
@@ -106,9 +102,9 @@ int main()
     }
 
     // ── The write-back opt-in must survive a rebuild ─────────────────────
-    // Disk II and CFFA both persist theirs here; the HDV did not, so a
-    // rebuild handed the restore a stale key. With write-back off a block
-    // device still reports itself writable to ProDOS (deliberately — see
+    // Disk II, CFFA and the HDV all persist theirs here, or a rebuild hands
+    // the restore a stale key. With write-back off a block device still
+    // reports itself writable to ProDOS (deliberately — see
     // ProDOSHardDiskCard::writeDataByte), so the guest's save appears to
     // succeed and is dropped at quit. Losing this flag loses data silently.
     {
@@ -130,8 +126,8 @@ int main()
     }
 
     // (The host-folder guard on the COMMAND path — `mountBlockBytes` /
-    // `setMediaBayWriteBack` leave `hdv_path` alone — moved to
-    // storage_coordinator, which links the controller those commands need.
+    // `setMediaBayWriteBack` leave `hdv_path` alone — is pinned by
+    // storage_bay_settings, which links the controller those commands need.
     // This file tests the pure half only: TODO G5-4.)
 
     std::error_code ec;

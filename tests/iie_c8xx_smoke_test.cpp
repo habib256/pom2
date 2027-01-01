@@ -143,9 +143,8 @@ void testIntcxromOnStillArmsIntC8Rom()
     poison(mem);
     // INTC8ROM latches on $C3xx access regardless of INTCXROM (UTAIIe
     // 5-28; MAME: the $C300 page of the INTCXROM-on view still runs
-    // c300_int_r, whose only condition is !m_slotc3rom). Sequence that
-    // used to break: read $C3xx with INTCXROM on, drop INTCXROM, then
-    // read $C8xx — must still be internal ROM, not slot bus.
+    // c300_int_r, whose only condition is !m_slotc3rom): read $C3xx with
+    // INTCXROM on, drop INTCXROM, and $C8xx must still be internal ROM.
     mem.memWrite(0xC007, 0);          // INTCXROM on
     (void)mem.memRead(0xC300);
     mem.memWrite(0xC006, 0);          // INTCXROM off
@@ -174,10 +173,9 @@ void testWritePathMirrorsReadSide()
            "CFFF WRITE must clear INTC8ROM (address decides, not direction)");
 }
 
-// Bug hunt #8: the WRITE path's INTCXROM branch returned before the $C3xx
-// case, so `STA $C3xx` with INTCXROM on left INTC8ROM clear where the read
-// path (and the flip-flop, UTAIIe 5-28) latch it. The only read/write
-// asymmetry in the whole $C100-$CFFF window.
+// `STA $C3xx` with INTCXROM on latches INTC8ROM as the read does (the
+// flip-flop, UTAIIe 5-28): the WRITE path's INTCXROM branch must not return
+// before the $C3xx case.
 void testWriteToC3xxUnderIntcxromArmsIntC8Rom()
 {
     Memory mem;
@@ -192,12 +190,12 @@ void testWriteToC3xxUnderIntcxromArmsIntC8Rom()
 
 }  // namespace
 
-// Bug hunt 2026-11-17: under the internal ROM the //e does not assert I/O
-// STROBE, so a slot card neither sees a $CFFF access nor loses its claim
-// ([D] MAME master c800_int_r / c800_w @ 4033598f20; [B] Sather UTAIIe
-// p. 7-21 as it cites). POM2 followed mame0287: the card got the write and
-// was released, and a driver returning from //e ROM code to its own $C800
-// page read the floating bus.
+// Under the internal ROM the //e does not assert I/O STROBE, so a slot card
+// neither sees a $CFFF access nor loses its claim ([D] MAME master
+// c800_int_r / c800_w @ 4033598f20; [B] Sather UTAIIe p. 7-21 as it cites).
+// mame0287 differs (the card gets the write and is released): a driver
+// returning from //e ROM code to its own $C800 page then reads the floating
+// bus.
 struct ClaimingCard final : SlotPeripheral {
     int writes = 0;
     std::string_view name() const override { return "C800 claim test"; }

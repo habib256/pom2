@@ -18,12 +18,12 @@
 
 // DiskIIBootRom — POM2's own 16-sector Disk II boot PROM.
 //
-// Apple's 341-0027-A is copyrighted and no longer ships with POM2
-// (2026-10-29). This page is written from the BOOT PROTOCOL — what boot
-// sectors and the Autostart ROM rely on — not from Apple's bytes, so a card
-// with no roms/disk2.rom still boots DOS 3.3 and ProDOS disks. Apple's dump,
-// when present, is preferred (DiskIICard::loadBootRom): a copy protection
-// that leans on its exact internals only works with the real thing.
+// Apple's 341-0027-A is copyrighted and does not ship with POM2. This page is
+// written from the BOOT PROTOCOL — what boot sectors and the Autostart ROM
+// rely on — not from Apple's bytes, so a card with no roms/disk2.rom still
+// boots DOS 3.3 and ProDOS disks. Apple's dump, when present, is preferred
+// (DiskIICard::loadBootRom): a copy protection that leans on its exact
+// internals only works with the real thing.
 //
 // A disk it cannot boot — unformatted (read noise), or whose track-0 address
 // fields name another track — keeps the read routine looking for ever, the
@@ -52,13 +52,12 @@
 // loop, stores $AC at $D4, and appends LDX $2B / CLC / RTS at $EB. So the
 // read routine sits on that grid — a branch before each rewritten operand,
 // a harmless immediate under $D4, the sector done at $EB, X = slot*16 on
-// every way out. An earlier block 0 also replaces $63-$70 whole, with its own
-// D5 AA test (LSR A / CMP #$6A / BNE / LDA $C08C,X / BPL / CMP #$AA / BNE), and
-// runs on at $71: the third nibble's LDA has to start there ([C] u1boot.dsk, an
-// Ultima I boot disk; it printed ERR until 2026-12-12, when the LDA was at
-// $70) — and buildDiskIIBootRom() refuses to produce a page that
-// is off it. The grid is ProDOS's interface; the 6-and-2 decode inside it is
-// this file's own (below).
+// every way out — and buildDiskIIBootRom() refuses to produce a page that is
+// off it. An earlier block 0 also replaces $63-$70 whole, with its own D5 AA
+// test (LSR A / CMP #$6A / BNE / LDA $C08C,X / BPL / CMP #$AA / BNE), and runs
+// on at $71: the third nibble's LDA has to start there, or the boot prints ERR
+// ([C] u1boot.dsk, an Ultima I boot disk). The grid is ProDOS's interface; the
+// 6-and-2 decode inside it is this file's own (below).
 //
 // How it fits in a page: the page is generated for its slot (as POM2's other
 // hand-written slot ROMs are), so the data register is `$C0nC` absolute and
@@ -144,8 +143,8 @@ inline DiskIIBootRomBuild buildDiskIIBootRom(int slot)
         // held for a monitor WAIT with A=$56, before reading sector zero.
         // The phase before goes off as the next comes on, so phase 0 is still
         // ON at the hand-over, and a loader that steps without checking where
-        // it is counts on that: Mabel's Mansion's head ran four half tracks
-        // ahead while this loop switched each phase off itself (2026-12-12).
+        // it is counts on that: with each phase switched off here, Mabel's
+        // Mansion's head runs four half tracks ahead.
         .label("recal")
         .emit({ 0xBD, 0x80, 0xC0,    // LDA $C080,X    the last phase off
                 0x98,                // TYA
@@ -160,12 +159,9 @@ inline DiskIIBootRomBuild buildDiskIIBootRom(int slot)
         .branch(0x10, "recal")       // BPL
         .emit({ 0xEA });             // NOP            on into $Cn5C
 
-    // $Cn5C-$CnEA is laid out on ProDOS's grid (see the header): ProDOS
-    // copies $63-$EA, enters at $63 with a nibble in A and the mode on the
-    // stack, rewrites the branch operands at $66 $7C $82 $9D $A3 $A5 to leave
-    // into its own retry loop, writes $AC at $D4, and appends its return at
-    // $EB. Every exit to ProDOS leaves X = slot*16. The regions pin the grid;
-    // the check at the end of buildDiskIIBootRom() proves it.
+    // $Cn5C-$CnEA is laid out on ProDOS's grid (see the top of this file):
+    // the operands it rewrites are marked below. The regions pin the grid; the
+    // check at the end of buildDiskIIBootRom() proves it.
     a.region("read", 0x5C, 0x83)     // defines the label "read"
         .emit({ 0x18 })              // CLC            looking for an address
         .label("seek")

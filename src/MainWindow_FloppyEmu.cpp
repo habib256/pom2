@@ -107,17 +107,13 @@ void MainWindow::renderFloppyEmuWindow()
     };
     auto mountImage = [&](const std::string& path, Mode m) {
         std::string err;
-        // Selecting an image BOOTS it, like a left-click in the Disk Library
-        // ("left-click = insert + boot"). Mounting alone left the user
-        // staring at whatever was already on screen with a status line
-        // telling them to go and reboot the machine themselves — the image
-        // was in the drive and nothing had happened, which reads as "the
-        // click did nothing". Routing stays MODE-driven, not
-        // extension-driven: the Floppy Emu emulates the device its mode
-        // says, so a .2mg selected in Smartport mode must boot from the
-        // SmartPort slot even though insertAndBootImage would classify the
-        // same file by its extension. -1 = mount succeeded but no explicit
-        // boot slot (cold-boot instead); -2 = nothing mounted.
+        // Selecting an image BOOTS it, like a left-click in the Disk Library.
+        // Routing stays MODE-driven, not extension-driven: the Floppy Emu
+        // emulates the device its mode says, so a .2mg selected in Smartport
+        // mode must boot from the SmartPort slot even though
+        // insertAndBootImage would classify the same file by its extension.
+        // -1 = mounted with no explicit boot slot (cold-boot instead);
+        // -2 = nothing mounted.
         constexpr int kNoMount   = -2;
         constexpr int kColdBoot  = -1;
         int bootTarget = kNoMount;
@@ -170,14 +166,12 @@ void MainWindow::renderFloppyEmuWindow()
         std::string err;
         switch (m) {
             case Mode::Disk525: {
-                // Through the coordinator, like the 3.5" cases below: the
-                // direct `ejectDisk()` this replaces cleared no settings key,
-                // so the ejected image came back on the next launch. Note the
-                // default argument was drive 1 only, which is the drive this
-                // button means.
+                // Through the coordinator, like the 3.5" cases below: it clears
+                // the settings key, without which the ejected image can come
+                // back on the next launch. Drive 1 is the one this button means.
                 if (auto* d2 = primaryDiskII()) {
                     // A session's disk with no file: refused, as the other
-                    // panels do (bug hunt 2026-12-09).
+                    // panels do.
                     std::string current;
                     {
                         auto st = controller->lockState();
@@ -227,10 +221,9 @@ void MainWindow::renderFloppyEmuWindow()
     }
     // The folder and favdisks.txt, read at most every two seconds
     // or when the folder or mode changes — not every frame (a directory walk
-    // and two canonicalisations per favourite, 60 times a second) — and the
-    // ONE listing that both the rows and SELECT use: SELECT re-listed, and a
-    // file copied in meanwhile booted another image than the one highlighted
-    // (bug hunt 2026-12-09).
+    // and two canonicalisations per favourite, 60 times a second). The rows
+    // and SELECT must use this ONE listing: if SELECT re-listed, a file copied
+    // in meanwhile would boot another image than the one highlighted.
     const auto& feCache = floppyBrowser_.read(*floppyEmu, lastFrameTime);
     const auto& fav = feCache.fav;
     snap.favoritesAvailable = fav.present;

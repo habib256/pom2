@@ -6,16 +6,13 @@
 // the machine — it prints k times faster at xk, slows in slow motion, stops
 // while the machine is paused, and is unchanged by an accelerator").
 //
-// Until then the UI's frame loop ticked the ImageWriter by ImGui's DeltaTime
-// ("the guest can be paused, turbo'd or rewound — the paper still moves at
-// 250 cps"). The paper is not all the guest sees: with the real handshake on
+// Never tick it from the UI's frame: with the real handshake on
 // (`imagewriter_backpressure`) the printer's full input buffer holds the
-// Grappler+'s ACK and the PIC's / 1981 Grappler's BUSY, and a program polling
-// them saw the printer drain twice as fast in its own time at x2, or freeze
-// while the machine ran under a paused UI. And a printer driven from the
-// GUI's frame had no time at all without a GUI.
+// Grappler+'s ACK and the PIC's / 1981 Grappler's BUSY, so a program polling
+// them would see host time: a drain at the wrong speed off x1, a freeze when
+// only the UI stops, and no time at all without a GUI.
 //
-// Here the mechanism is a MachineTimeDevice (MachineTimeDevice.h): the CPU
+// The mechanism is a MachineTimeDevice (MachineTimeDevice.h): the CPU
 // thread advances it from every slice, by the BEAM's cycles (the crystal:
 // `Memory::videoNow`, which neither the speed menu nor an accelerator moves),
 // with `ImageWriter::advance` — associative, so where a tick was cut changes

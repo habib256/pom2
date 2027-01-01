@@ -154,11 +154,10 @@ int main()
 
     card.stopListening();
 
-    // ── One image, one writer (bug hunt 2026-12-08) ─────────────────────
+    // ── One image, one writer ───────────────────────────────────────────
     // The emulated machine's server claims its volumes as the real Apple's
-    // does. It used to claim nothing: the same volume could be served to
-    // both targets, or sit on both drives, and inside one process neither
-    // writer diverts.
+    // does: one volume is never served to both targets nor on both drives,
+    // because inside one process neither writer diverts.
     {
         const std::string work = (dir / "WORK.PO").string();
         {

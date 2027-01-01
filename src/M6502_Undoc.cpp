@@ -2,10 +2,8 @@
 //
 // The undocumented NMOS 6502 opcodes, with their results.
 //
-// They used to be length- and cycle-correct NOPs that never computed
-// anything (and whose writes never reached the bus) — but the //e
-// Unenhanced PAL profile is the French Touch corpus machine, and that code
-// uses LAX / SAX / SLO for real. Semantics and bus cycles follow [D] MAME
+// Real software needs them: the French Touch corpus (//e Unenhanced PAL
+// profile) uses LAX / SAX / SLO. Semantics and bus cycles follow [D] MAME
 // `src/devices/cpu/m6502/om6502.lst` @ mame0289 (slo_*, rla_*, sre_*, rra_*, sax_*,
 // lax_*, dcp_*, isb_*, anc_imm, asr_imm, arr_imm, sbx_imm,
 // sbc_imm, sha_*, shx_*, shy_*, shs_*, las_*) and are pinned against
@@ -27,14 +25,14 @@
 //     replaced by that value ([D] the same vectors). [A] SHX and TAS without
 //     a page cross: both charts above.
 //
-// Cycle totals are the ones the placeholders already carried (Tom Harte);
-// `cycles` is seeded with 1 for the opcode fetch. Each handler advances it to
-// the data access's bus cycle, exactly as the documented addressing mode
-// does (Abs → 3, ZeroX → 3, IndZeroX → 5, …), and adds the rest after, so a
-// device reading the in-flight cycle sees `LAX $C404` at the instant
-// `LDA $C404` would be (an RMW, like ASL, puts its read, write-back and write
-// on three successive cycles). Adding the whole cost first used to put every undocumented access
-// one cycle late, and the RMW ones three (bug hunt 2026-10-27).
+// Cycle totals are Tom Harte's; `cycles` is seeded with 1 for the opcode
+// fetch. Each handler advances it to the data access's bus cycle, as the
+// documented addressing mode does (Abs → 3, ZeroX → 3, IndZeroX → 5, …), and
+// adds the rest AFTER, so a device reading the in-flight cycle sees
+// `LAX $C404` at the instant `LDA $C404` would be (an RMW, like ASL, puts its
+// read, write-back and write on three successive cycles).
+// Adding the whole cost first puts every undocumented access one cycle late,
+// and the RMW ones three.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -306,10 +304,9 @@ void M6502::Unoff3(void)
     cycles += 4;
 }
 
-// Cycle-accurate undocumented-NOP variants (cycles seeded to 1 for the fetch
-// in executeOpcode, so these add total-1). The byte counts were already
-// correct via Unoff2/Unoff3; these only fix the cycle totals for the few
-// undoc opcodes whose timing differs from the generic 2-byte-3 / 3-byte-5.
+// Undocumented-NOP variants whose timing differs from the generic Unoff2 (2
+// bytes, 3 cycles) / Unoff3 (3 bytes, 5). `cycles` is 1 after the fetch, so
+// these add total-1.
 void M6502::UnoffImm(void)   // 2 bytes, 2 cycles: NOP #imm, on both parts
 {
     dropRead(*memory, programCounter);
@@ -322,19 +319,13 @@ void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
     programCounter++;
     cycles += 3;
 }
-// An undocumented opcode whose addressing mode ends in a data READ really
-// does perform that read on silicon — the "NOP" is only in the RESULT. On an
-// Apple II the effective address can be a soft switch, so `NOP $C030` ($0C)
-// clicks the speaker, `LAX $C0EC` ($AF) advances the Disk II data latch and
-// `NOP $C083,X` touches the Language Card, exactly like their documented
-// siblings. POM2 modelled these as length- and cycle-correct NOPs that never
-// touched the bus at all, which is a bigger hole than the missing indexed
-// dummy read fixed in bug hunt #8 (that one lost a SECOND access; this one
-// loses the only one). Same rule, same witness: cycle counts do not move, the
-// soft-switch side effect does. The LAX/SAX/RMW/store forms now live in
-// M6502_Undoc.cpp with their real results. MAME `om6502.lst` nop_aba /
-// nop_abx / lax_*, `ow65c02.lst` nop_c_abx ($DC/$FC; it reads base+X, POM2
-// the base). [A] hoglet67/6502Decoder, dormann_d65c11, Rockwell R65C02P2:
+// An undocumented opcode whose addressing mode ends in a data READ performs
+// that read on silicon — the "NOP" is only in the RESULT. On an Apple II the
+// address can be a soft switch: `NOP $C030` ($0C) clicks the speaker,
+// `LAX $C0EC` ($AF) advances the Disk II data latch and `NOP $C083,X` touches
+// the Language Card. Pinned by `cpu_undoc_bus_access`.
+// MAME `om6502.lst` nop_aba / nop_abx / lax_*, `ow65c02.lst` nop_c_abx
+// ($DC/$FC; it reads base+X, POM2 the base). [A] hoglet67/6502Decoder, dormann_d65c11, Rockwell R65C02P2:
 // DC C8 C8 with X=1 reads $60, the byte of BBC OS 1.20 at $C8C8; $C8C9 holds
 // $D0. So X is not added, and the operand ($C8) is not re-read. [A] J. Laughton,
 // "KimKlone: Op-Code Mapping" (part not named): "2 op-codes for LDD Absolute (DC FC)"; Clark/
@@ -351,11 +342,8 @@ void M6502::UnoffAbs4(void)  // 3 bytes, 4 cycles: NOP abs ($0C on NMOS, $DC/$FC
 }
 void M6502::UnoffAbsX(void)  // 3 bytes, 4+p cycles: NOP abs,X (NMOS TOP)
 {
-    // MAME om6502 nop_abx: the undocumented NOP abs,X still performs the
-    // indexed read, so it pays the +1 page-cross penalty like every other
-    // abs,X read. POM2 charged a flat 4 for $1C/$3C/$5C/$7C/$DC/$FC,
-    // drifting one cycle whenever the index crossed a page — the same
-    // drift class as the Mr. Robot RWTS bug.
+    // MAME om6502 nop_abx: $1C/$3C/$5C/$7C/$DC/$FC perform the indexed read,
+    // so they pay the +1 page-cross penalty like every other abs,X read.
     const uint16_t base = vectorRead(programCounter);
     programCounter += 2;
     const uint16_t ea = static_cast<uint16_t>(base + xRegister);

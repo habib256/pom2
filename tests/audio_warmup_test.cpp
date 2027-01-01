@@ -15,8 +15,8 @@
 //  3. the speaker, real-time: in a silence, a lead (the CPU's now minus the
 //     cursor) that eroded is set back to the target; one too long is trimmed
 //  4. lowering the lead while a sound plays purges nothing of it
-//  5. a tune of notes and short rests keeps its tempo to the millisecond —
-//     the first upkeep slowed and jumped Micro Sokoban's music
+//  5. a tune of notes and short rests (Micro Sokoban's music) keeps its tempo
+//     to the millisecond
 //  6. the invariant, swept over rests of 5-300 ms and device buffers of
 //     256-2048 frames with a worker that makes a frame at once: once the
 //     lead is set, no cursor move, no toggle dropped, an exact tempo
@@ -275,11 +275,11 @@ void speaker()
 
     // 5. Micro Sokoban's shape: notes with 60 ms rests, a healthy 100 ms
     //    lead. The rests are silences longer than kIdleSecs, and the first
-    //    toggle of each note is then only a few ms ahead of the cursor: the
-    //    first upkeep read that as a lead of a few ms, pushed every note
-    //    back 95 ms, and purged the backlog in a lump every few notes — the
-    //    tempo slowed, then jumped. Here every note starts 140 ms after the
-    //    last, and nothing is purged.
+    //    toggle of each note is then only a few ms ahead of the cursor. An
+    //    upkeep that reads that as a lead of a few ms pushes every note back
+    //    95 ms, then purges the backlog in a lump: the tempo slows, then
+    //    jumps. Here every note starts 140 ms after the last, and nothing is
+    //    purged.
     {
         SpeakerDevice s;
         s.setSampleRate(kRate);

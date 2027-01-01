@@ -12,8 +12,7 @@
 // entry (tests/CMakeLists.txt): dozens of tests and probes boot the TRACKED
 // images under disks_5.4/, disks_3.5/ and hdv/, and `DiskIICard`,
 // `SmartPort35Unit` and `SmartPortHdvUnit` commit dirty media in their
-// destructors — under a writable default the first full run rewrote
-// disks_3.5/A2DeskTop-1.5-en_800k.2mg with a ProDOS boot's block updates.
+// destructors: a mere ProDOS boot would rewrite a tracked image.
 // `media_write_default` clears the variable and pins the production default.
 #pragma once
 
@@ -53,9 +52,9 @@ inline bool mediaWritableByDefault()
 /// `false` there is the legacy opt-out that the next launch migrates into a
 /// notch on the disk file (StorageCoordinator::migrateLegacyWriteBack). A
 /// process protected by DEFAULT (POM2_MEDIA_WRITE_DEFAULT=protected) has every
-/// flag off without the user opting out of anything, and used to save those
-/// `false`s: the next normal launch then chmod'ed every mounted image
-/// read-only. Such a process records the default, never an opt-out.
+/// flag off without the user opting out of anything: it records the default,
+/// never an opt-out, or the next normal launch would chmod every mounted
+/// image read-only.
 inline bool persistedWriteBack(bool live)
 {
     return live || !mediaWritableByDefault();

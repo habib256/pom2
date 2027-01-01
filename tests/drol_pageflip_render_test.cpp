@@ -22,12 +22,11 @@
 // 23/31 inside the visible band). Replaying such a flip at its raster
 // position paints the band above it from the page the game has ALREADY
 // started redrawing (we read RAM at render time, the real beam read it
-// pristine) → half-erased sprites flicker. The fix: a frame whose PAGE2
-// events all go one direction applies the FINAL page frame-wide. Frames
-// that flip both directions (DIX MODPAGE beam racing) keep the exact
-// replay — pinned separately by dix_modpage_split.
+// pristine) → half-erased sprites flicker. So a frame whose PAGE2 events all
+// go one direction applies the FINAL page frame-wide; one that flips both
+// ways (DIX MODPAGE beam racing) keeps the exact replay (dix_modpage_split).
 //
-// That shortcut is now the fallback only: once the video write log
+// That shortcut is the fallback only: once the video write log
 // (Memory.h § Video write log) is armed, the band above a flip is painted
 // from the RAM the beam fetched, which is pinned at the end of main().
 
@@ -148,10 +147,10 @@ int main()
                            W * sizeof(uint32_t)) == 0;
     };
 
-    // DIRTBIKE (pom2games, 2026-10-21): flip 1 -> 2 at line 100, then start
-    // redrawing page 1, now hidden. The band above the flip was fetched
-    // from page 1 BEFORE the redraw: a real Apple II shows it intact (and
-    // page 2 below — the tear), where POM2 painted the half-erased page.
+    // DIRTBIKE (pom2games): flip 1 -> 2 at line 100, then start redrawing
+    // page 1, now hidden. The band above the flip was fetched from page 1
+    // BEFORE the redraw: a real Apple II shows it intact, and page 2 below
+    // (the tear), not the half-erased page.
     {
         Memory mem; populate(mem); hgrMode(mem); mem.memRead(SET_PAGE1);
         mem.setCycleCounter(0);
@@ -197,11 +196,10 @@ int main()
         assert(!row(f, fP1, 150) && "a line still ahead of the beam shows the write");
     }
 
-    // The write's own line, byte by byte (bug hunt 2026-11-01). The scanner
-    // fetches column c in phi1 of hpos 25+c, before the CPU's phi2: a store
-    // AT 25+c misses column c, exactly as a soft switch on that cycle does
-    // (Apple2Display::frameCycleToPos, the measured hpos-24 rule). The log
-    // used to show it, one cycle earlier than a switch.
+    // The write's own line, byte by byte. The scanner fetches column c in
+    // phi1 of hpos 25+c, before the CPU's phi2: a store AT 25+c misses column
+    // c, exactly as a soft switch on that cycle does
+    // (Apple2Display::frameCycleToPos, the measured hpos-24 rule).
     {
         Memory mem; populate(mem); hgrMode(mem); mem.memRead(SET_PAGE1);
         mem.setCycleCounter(0);
@@ -266,8 +264,8 @@ int main()
     }
 
     // Stopped machine: a debugger poke (or a stepped store) is stamped after
-    // the published frame. Rewound away, it stayed invisible until the
-    // machine ran a whole frame again (bug hunt 2026-10-23).
+    // the published frame. It must show at once, not be rewound away until
+    // the machine runs a whole frame again.
     {
         Memory mem; populate(mem); hgrMode(mem); mem.memRead(SET_PAGE1);
         mem.setCycleCounter(0);
@@ -295,7 +293,7 @@ int main()
     // A RUNNING machine between two worker bursts: the counter has not moved
     // since the last render, but the machine is not stopped. The repaint must
     // stay on beam-time RAM, not show RAM the worker wrote past the published
-    // frame (bug hunt 2026-11-07: the idle inference flickered at 60 Hz).
+    // frame (inferring "idle" from the counter flickers at 60 Hz).
     {
         Memory mem; populate(mem); hgrMode(mem); mem.memRead(SET_PAGE1);
         mem.setCycleCounter(0);
@@ -315,10 +313,10 @@ int main()
     }
 
     // A clock jump (rewind, snapshot load) under an armed log. The old
-    // timeline's entries carry future cycles; left in the log they blocked
-    // its trim, an entry from the frame BEFORE the published one survived,
-    // its cut underflowed to "after the picture", and the paint's final
-    // re-apply left that older byte in live RAM (bug hunt 2026-10-23).
+    // timeline's entries carry future cycles; left in the log they block its
+    // trim, an entry from the frame BEFORE the published one survives, its cut
+    // underflows to "after the picture", and the paint's final re-apply leaves
+    // that older byte in live RAM.
     {
         Memory mem; populate(mem); hgrMode(mem); mem.memRead(SET_PAGE1);
         mem.setCycleCounter(0);
@@ -339,7 +337,7 @@ int main()
 
     // RamWorks: an aux entry describes bank 0, which lives in the backing
     // store while another bank is selected. Checked against the selected
-    // bank instead, the whole log was declared stale and dropped.
+    // bank instead, the whole log would be declared stale and dropped.
     {
         Memory mem; mem.setIIEMode(true); mem.setRamWorksBanks(2);
         hgrMode(mem); mem.memRead(SET_PAGE1);
@@ -364,8 +362,8 @@ int main()
 
     // AN2 picks the font of a dual-bank 8 KB character generator. It is a
     // display switch like ALTCHAR: painted per beam segment from the frame's
-    // own events, not read live at paint time (bug hunt 2026-11-07). A font
-    // switched on at line 48 and off at line 144 shows bank 1 between them.
+    // own events, not read live at paint time. A font switched on at line 48
+    // and off at line 144 shows bank 1 between them.
     {
         const std::string romPath = (pom2test::tempDir() /
                                      "pom2_an2_dual_bank.rom").string();

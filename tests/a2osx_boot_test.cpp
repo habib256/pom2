@@ -26,8 +26,8 @@
 // What it pins:
 //   * the boot reaches the shell on both machines;
 //   * `lsdev` sizes the SmartPort bay from STATUS — 1600 blocks for the
-//     800K disk, $28 for the empty bay (the synthetic slot page used to
-//     leave NOP fill at $CnFC-$CnFD, read as 60 138 blocks);
+//     800K disk, $28 for the empty bay (NOP fill left at $CnFC-$CnFD of the
+//     synthetic slot page would read as 60 138 blocks);
 //   * ten drivers find their card: Grappler, Grappler+, Parallel Interface,
 //     SSC polled and interrupt-driven, Uthernet I, Uthernet II and its
 //     ARP/IP-offload variant, the Mouse Card, the Mockingboard — and the
@@ -165,8 +165,8 @@ int main()
     // ── A ThunderClock as the kernel's tick ────────────────────────────────
     // A2osX enables the card's interrupts with `$60` and no STB, relying on
     // the battery-backed uPD1990AC already pulsing TP at 64 Hz (its power-up
-    // REGISTER_HOLD rate). With TP stopped the kernel's tick never moved and
-    // nothing that sleeps woke: no getty, no shell.
+    // REGISTER_HOLD rate). With TP stopped the kernel's tick never moves and
+    // nothing that sleeps wakes: no getty, no shell.
     {
         pom2test::A2osxMachine m(false, "pom2_a2osx_clock.po");
         m.plug(4, "clock");

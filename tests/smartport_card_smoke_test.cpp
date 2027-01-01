@@ -22,18 +22,8 @@
 //   $C0n3 read  = streaming data byte from the active drive
 //   $C0n3 write = streaming data byte into the active drive
 //   $C0n4 read  = status (bit7=no disk, bit6=write-protected)
-//
-// Test plan:
-//   1. Plug the card with two synthetic Disk35Image objects pre-populated
-//      with distinguishable block payloads.
-//   2. Read block 5 of drive 1 — verify all 512 bytes match.
-//   3. Switch to drive 2, read block 7 — verify it does NOT match drive 1
-//      (drive selector actually picks the right image).
-//   4. Read status with no disk → bit7 set; with disk → bit7 clear.
-//   5. Enable write-back, write a 512 B pattern to drive 1 block 10,
-//      eject + remount the image, read back — verifies the write path
-//      reached Disk35Image and survived the disk-image internals (dirty
-//      tracking, write commit on block-boundary).
+// then the unit-level contracts (geometry, LED, two-phase mount, snapshot),
+// each described at its test.
 
 #include "TestTempPath.h"
 #include "Block512Backing.h"
@@ -270,9 +260,8 @@ bool testWriteBackRoundtrip()
         }
     }
 
-    // Unit-level read should agree too — verifies the card's write
-    // actually reached the underlying Disk35Image (via the unit), not
-    // just an internal cache invisible to the rest of the emulator.
+    // The unit-level read must agree: the write reached the Disk35Image, not
+    // just a cache inside the card.
     uint8_t direct[kBlockBytes];
     if (!u0raw->readBlock(10, direct)) {
         std::printf("FAIL: unit readBlock(10)\n"); return false;
@@ -365,13 +354,10 @@ bool testRomSignature()
     return true;
 }
 
-// Per-unit access LED. Three properties, each of which was broken or
-// absent before: the light comes on for the unit that was actually read
-// (not card-wide), it does so with NO FloppySoundDevice attached (the
-// bump used to sit behind `noteAccess`'s `sound_` early-out), and it
-// bleeds off on its own so it cannot latch on forever — which is what
-// would have happened had the SmartPort simply reported the
-// `Block512Backing` counter nothing decays for it.
+// Per-unit access LED: it lights for the unit that was read (not card-wide),
+// with NO FloppySoundDevice attached (the bump must not sit behind
+// `noteAccess`'s `sound_` early-out), and it bleeds off on its own. The
+// `Block512Backing` counter cannot serve: nothing decays it for SmartPort.
 bool testAccessLed()
 {
     pom2::SmartPortCard card(5);          // no sound sink attached
@@ -501,8 +487,8 @@ bool testShrinkHidesSelectedUnit()
 
 // A two-phase mount of a 3.5" unit: the file read happens in phase 1, off
 // the machine lock (Block512Backing::readImageFile), and phase 2 only parses.
-// SmartPort35Unit used to answer "unsupported" and the caller fell back to
-// loadImage — 800 KB read with stateMutex held.
+// An "unsupported" answer makes the caller fall back to loadImage — 800 KB
+// read with stateMutex held.
 bool testUnitAdoptsPreparedImage()
 {
     const std::string p = writeSyntheticPo("adopt", 0x5A);
@@ -531,7 +517,7 @@ bool testUnitAdoptsPreparedImage()
 
 // The 3.5" unit's two-phase mount carries phase 1's claim on the file
 // (MediaAutosave.h) into the Disk35Image instead of taking one under the
-// lock, and hands the outgoing disk's back to the caller (2026-12-02).
+// lock, and hands the outgoing disk's back to the caller.
 bool testUnitAdoptCarriesPhaseOneClaim()
 {
     const std::string a = writeSyntheticPo("claim_a", 0x11);
@@ -563,12 +549,11 @@ bool testUnitAdoptCarriesPhaseOneClaim()
     return true;
 }
 
-// Bug hunt 2026-11-01 #1. Re-mounting the image ALREADY in a 3.5" unit
-// through the two-phase path: phase 1 read the file before the guest's
-// unsaved blocks reached it, phase 2 flushed them and then installed the
-// stale copy — RAM behind the file, and the next autosave wrote that copy
-// back. Block512Backing::adoptImage, DiskIICard::installDisk and mount35
-// re-read the file after the flush; Disk35Image::loadPrepared did not.
+// Re-mounting the image ALREADY in a 3.5" unit through the two-phase path:
+// phase 1 reads the file before the guest's unsaved blocks reach it, so
+// phase 2 must re-read the file after its flush. Installing the stale copy
+// leaves RAM behind the file, and the next autosave writes that copy back.
+// Same rule in Block512Backing::adoptImage, DiskIICard::installDisk, mount35.
 bool testUnitAdoptSameFileKeepsGuestWrites()
 {
     const std::string p = writeSyntheticPo("same", 0x5A);
@@ -610,12 +595,11 @@ bool testUnitAdoptSameFileKeepsGuestWrites()
     return true;
 }
 
-// Bug hunt 2026-11-01 #2. A mount in a bay while a 512-byte write stream is
-// half-way through it: the primed buffer (pre-filled from the OUTGOING disk)
-// was committed into the INCOMING one at the old block number when the
-// stream wrapped. ProDOSHardDiskCard::mediumChanged and CffaCard::adoptImage
-// reset their transfer state on a media change; this card only did it in
-// setUnit() and in its snapshot loader.
+// A mount in a bay while a 512-byte write stream is half-way through it must
+// reset the transfer state, as ProDOSHardDiskCard::mediumChanged and
+// CffaCard::adoptImage do. Otherwise the primed buffer (pre-filled from the
+// OUTGOING disk) is committed into the INCOMING one at the old block number
+// when the stream wraps.
 bool testMountMidWriteDoesNotTouchNewDisk()
 {
     const std::string a = writeSyntheticPo("midA", 0x10);
@@ -660,9 +644,9 @@ bool testMountMidWriteDoesNotTouchNewDisk()
     return true;
 }
 
-// Bug hunt 2026-11-17: a guest that selected a chain position with no drive
-// and hit its error latch, captured there, came back selecting BAY 0 — status
-// $C0 instead of $C1, and the next $C0n1-$C0n3 reached drive 1's volume.
+// A guest that selected a chain position with no drive and hit its error
+// latch, captured there, must not come back selecting BAY 0 (status $C0
+// instead of $C1): the next $C0n1-$C0n3 would reach drive 1's volume.
 bool testAbsentSelectionSurvivesSnapshot()
 {
     pom2::SmartPortCard card(5);
@@ -694,9 +678,9 @@ bool testAbsentSelectionSurvivesSnapshot()
     return true;
 }
 
-// Bug hunt 2026-12-23: a transfer failed over (a session whose disk was
-// swapped mid-block) and never finished left its abort armed, and the next
-// SmartPort WRITE BLOCK lost its 512 bytes with an I/O error.
+// A transfer failed over (a session whose disk was swapped mid-block) and
+// never finished must not leave its abort armed: the next SmartPort WRITE
+// BLOCK would lose its 512 bytes with an I/O error.
 bool testWriteBlockAfterFailedTransfer()
 {
     const std::string path = writeSyntheticPo("after_abort", 0x40);

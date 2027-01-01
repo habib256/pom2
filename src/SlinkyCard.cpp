@@ -51,9 +51,9 @@ bool SlinkyCard::loadRom(const std::vector<uint8_t>& bytes)
 // when you write it, but it will always be "F" when you read it"; [B] Apple
 // IIc Memory Expansion Card Reference Manual (1988) ch. 2: $C0C2 is the "high
 // nibble (D3 to D0) of the address register" — bits 4-7 do not exist. MAME's
-// `memset(m_regs, 0, …)` read them back as $00 until the pointer first
-// moved (audit parite-a2memexp-2026-11-01 constat 2). Whether the counter
-// itself clears on RESET is in no source [F]; MAME's zero is kept.
+// `memset(m_regs, 0, …)` reads them back as $00 until the pointer first moves:
+// not followed (audit parite-a2memexp-2026-11-01 constat 2). [F] Whether the
+// counter itself clears on RESET is in no source; MAME's zero is kept.
 void SlinkyCard::onReset()
 {
     regs_.fill(0);
@@ -68,14 +68,13 @@ void SlinkyCard::onReset()
 // the DRAM is refreshed by the gate array every 4 ms, which a powered-off
 // card cannot do. The //e card's own manual says the same: [B] Apple II
 // Memory Expansion Card User's Manual (1985) p. 4 (page image): "when the
-// power is turned off, the information on it disappears." A
-// POWER cycle (coldBoot → SlotBus::reset(true)) therefore forgets the
-// megabyte, as EzColorCard's DRAM and Memory::clearRam do; the default
-// onPowerCycle() = onReset() kept it (audit constat 3). The fill:
-// [A] (by report) one Apple card, with a refresh fault, starts as 00 00 FF FF
-// repeating (applefritter comment 102939, 2023); [F] in general.
-// Here [D] MAME's device_start $FF (:147), which is
-// also what the sparse snapshot treats as an untouched page.
+// power is turned off, the information on it disappears." A POWER cycle
+// (coldBoot → SlotBus::reset(true)) therefore forgets the megabyte; the
+// default onPowerCycle() = onReset() would keep it (audit constat 3).
+// The fill: [A] (by report) one Apple card, with a refresh fault, starts as
+// 00 00 FF FF repeating (applefritter comment 102939, 2023); [F] in general.
+// Here [D] MAME's device_start $FF (:147), which is also what the sparse
+// snapshot treats as an untouched page.
 void SlinkyCard::onPowerCycle()
 {
     std::fill(ram_.begin(), ram_.end(), 0xFF);
@@ -114,9 +113,10 @@ uint8_t SlinkyCard::deviceSelectRead(uint8_t low4)
 // address pointer". [B] RamFactor User's Manual v1.5 p. 45: load all three
 // bytes "Unless, of course, you are sure of the previous contents" — advice
 // that only means something if an address byte left unwritten keeps its
-// CURRENT value. MAME's `m_wptr` latch (present since 2012) reloaded the
+// CURRENT value. MAME's `m_wptr` latch (present since 2012) reloads the
 // other two bytes from the START of the last transfer instead (audit
-// parite-a2memexp-2026-11-01 constat 1). NOT modelled, [F] for the 670-0024:
+// parite-a2memexp-2026-11-01 constat 1).
+// NOT modelled, [F] for the 670-0024:
 // the RamFactor manual's ripple carry on an address WRITE whose bit 7 falls
 // ("Whenever the lower or middle address byte changes from a value with
 // bit 7 = 1 to one with bit 7 = 0, the next higher byte is automatically
@@ -187,8 +187,8 @@ bool SlinkyCard::peekExpansionRom(uint16_t offset, uint8_t& out) const
 }
 
 // [D] MAME save_item list (a2memexp.cpp:149-152 @ mame0289): regs, ram, wptr, liveptr.
-// The `wptr` slot is kept in the blob for format stability; since the latch
-// is gone it carries the pointer itself and is ignored on load.
+// The `wptr` slot is kept in the blob for format stability: it carries the
+// pointer itself and is ignored on load.
 // The RAM is written SPARSELY — only the 256-byte pages that differ from
 // the power-on $FF fill — so an idle card costs ~30 bytes per rewind frame
 // and a busy 1 MB RAM disk at most 1 MB + 2 bytes a page.

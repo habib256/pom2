@@ -106,8 +106,8 @@ int main()
     // emitted RAW (MAME lores_update<Double>: aux = (nib*0x111)&0x7f, so
     // dot absX = aNib[absX & 3]; main = (nib*0x0880)&0x3f80, so dot absX =
     // mNib[(absX+1) & 3]). The rotl4 that the COLOUR path applies to the aux
-    // nibble is the hue that raw stream demodulates to — pre-rotating the bit
-    // stream applied it twice (bug hunt #15, `dlgr_mame_phase`).
+    // nibble is the hue that raw stream demodulates to: pre-rotating the bit
+    // stream would apply it twice (`dlgr_mame_phase`).
     // NOTE: a naive sig[i] != sig[7+i] comparison is NOT a valid pin; only
     // the absolute-phase sample identities below are.
     for (int x = 0; x < 7; ++x) {
@@ -125,9 +125,8 @@ int main()
     // sample counter, like paintLoRes40's `(nibble >> (absX & 3))` — NOT
     // restarted per 7-dot half-cell. With a uniform fill (main = aux =
     // nibble 1 everywhere) every sample must equal the absolute-phase
-    // reference; the old per-half-cell `dx & 3` indexing rotated the hue by
-    // (2·col) mod 4 per column (14 ≡ 2 mod 4), i.e. the pattern phase
-    // alternated column to column.
+    // reference; a per-half-cell `dx & 3` index would rotate the hue by
+    // (2·col) mod 4 per column (14 ≡ 2 mod 4).
     {
         Memory uni;
         uni.setIIEMode(true);
@@ -163,7 +162,7 @@ int main()
 
         // And the OE CPU demod of that signal must be column-uniform: same
         // RGBA at x and x+28 (the signal's exact period, lcm(14,4)) across
-        // the interior. The phase bug made the colour alternate per column.
+        // the interior.
         Apple2Display oe;
         oe.setAuxMemory(uni.auxData());
         oe.setHiResMode(Apple2Display::HiResMode::ColorCompositeOECpu);

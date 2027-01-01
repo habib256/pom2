@@ -17,10 +17,9 @@
 // Sn76489Synth — the audio-thread half of an SN76489 (`Sn76489.h` is the
 // register half): three tone counters, the noise counter and its shift
 // register, the attenuators, and the band-limiting that turns their 1-bit
-// outputs into samples. Same shape and same reasons as `AyPsgSynth.h` —
-// read its header for the box-integration argument (point-sampling a 1-bit
-// generator folds everything above Nyquist back into the audible band) —
-// and it reuses that header's DC blocker rather than carrying a second one.
+// outputs into samples. Same shape as `AyPsgSynth.h`, whose DC blocker it
+// reuses: read its header for the box-integration argument (point-sampling a
+// 1-bit generator folds everything above Nyquist back into the audible band).
 //
 // ─── Rate model ──────────────────────────────────────────────────────────
 //
@@ -114,10 +113,9 @@ struct ChipSynth {
         if (regs.write(data)) {
             // An R6 write resets the noise shift register AND the noise
             // output: the output is the register's last stage, not a latch,
-            // so it drops at the write. Until 2026-12-03 POM2 held the old
-            // level to the next shift (up to one noise period: 16 ms at
-            // NF = 11, divider 0). The seeded 1 reaches bit 0 fourteen
-            // shifts later.
+            // so it drops at the write, not at the next shift (up to one
+            // noise period later: 16 ms at NF = 11, divider 0). The seeded 1
+            // reaches bit 0 fourteen shifts later.
             // [B] TI SN76489AN data sheet (whtech SN76489.pdf, sha256
             //     4e0e11a4…; no text layer — read on the page images), PDF
             //     p. 2, "Noise generator": "Whenever the noise control

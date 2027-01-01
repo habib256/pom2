@@ -65,8 +65,8 @@ namespace {
 // Version 3 appends the No-Slot Clock, the socket accelerator, the //c+'s
 // 3.5" media, a hard disk's changed blocks and the Phasors' registers;
 // version 4 the fractional bus tick each slot card carries under an
-// accelerator (SlotPeripheral::busClockFraction) and the Passport MIDI card. Versions 2 and 3 still
-// load, keeping the live fractions as they always did.
+// accelerator (SlotPeripheral::busClockFraction) and the Passport MIDI card.
+// Versions 2 and 3 still load, keeping the live fractions.
 constexpr uint8_t kSdkStateMagic[] = {'P', '2', 'S', 'D', 'K', 4};
 constexpr std::size_t kSdkMagicPrefix = sizeof(kSdkStateMagic) - 1;
 constexpr size_t kMaxSdkStateBytes = 40u << 20;
@@ -107,8 +107,8 @@ bool Core::saveState(std::vector<std::uint8_t>& out)
     if (state.diskII) {
         state.diskII->appendSessionIdentity(diskIdentity);
         state.diskII->appendSdkTiming(diskTiming);
-        // The SDK state keeps the Disk II record as it always was: both
-        // copies of a writable surface (a netplay peer may be older).
+        // The SDK state keeps both copies of a writable surface in the Disk II
+        // record: a netplay peer may be older.
         if (!state.diskII->appendSessionState(disk, state.error, /*compactSurfaces=*/false)) return false;
     }
     if (state.smartPort) {
@@ -489,7 +489,7 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
     int64_t clockStart = -1, clockOffset = 0;
     if (state.noSlotClock) {
         // Its start date (8 bytes) before anything is read: a hostile state
-        // with a shorter section read past it (bug hunt 2026-11-25).
+        // can carry a shorter section.
         if (clock.size() < 8) return fail("Invalid SDK No-Slot Clock state");
         byteio::Reader clockReader(clock.data(), clock.size());
         clockStart = static_cast<int64_t>(clockReader.u64());
@@ -624,8 +624,8 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
     if (preparedSmartPort) {
         // The outgoing unit 0 holds the copy the restored one now binds: its
         // unsaved writes belong to the abandoned timeline, and its
-        // destructor would commit them under the restored disk (bug hunt
-        // 2026-11-25). Unit 1, or another copy, keeps its writes.
+        // destructor would commit them under the restored disk. Unit 1, or
+        // another copy, keeps its writes.
         if (!smartPortBacking.empty() && state.smartPort->unit(0)) {
             auto& outgoing = static_cast<SmartPort35Unit*>(state.smartPort->unit(0))->image();
             if (outgoing.isLoaded() && outgoing.path() == smartPortBacking) outgoing.discardDirty();
@@ -645,10 +645,10 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         }
         // Tell the devices the restored speed NOW, before their own saved
         // state goes back over it. Deferred to the next slice, applySpeed
-        // re-based the speaker's stamp clock at that cycle, which the
-        // original timeline never did: the same state and inputs then gave
-        // another state, and a netplay rollback or a joining client fell out
-        // of step on every accelerated machine (the //c Plus at 4 MHz).
+        // would re-base the speaker's stamp clock at that cycle, which the
+        // original timeline never did: the same state and inputs would give
+        // another state, and a netplay rollback or a joining client would fall
+        // out of step on every accelerated machine (the //c Plus at 4 MHz).
         state.appliedSpeed = -1.0;
         state.applySpeed(std::max(1e-3, state.memory.cpuSpeedMultiplier()));
     }

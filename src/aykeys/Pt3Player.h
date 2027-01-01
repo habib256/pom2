@@ -21,10 +21,9 @@
 //
 // ─── Whose code this is ──────────────────────────────────────────────────
 //
-// POM2's own implementation, written for this file. The playback rules it
-// follows are Sergey Bulba's (Ay_Emul / Vortex Tracker II), as read in two
-// licence-compatible ports that agree with each other wherever both cover a
-// rule — neither was copied, the structure here is not theirs:
+// POM2's own implementation. The playback rules are Sergey Bulba's (Ay_Emul /
+// Vortex Tracker II), as read in two licence-compatible ports that agree
+// wherever both cover a rule; neither was copied, the structure is not theirs:
 //   [D] zxtune by vitamin.caig, LGPL-3.0, github.com/vitamin-caig/zxtune
 //       @ 736bf6006bb86993b3b256ac7fd47a572f8def19:
 //       src/formats/chiptune/aym/protracker3_compiled.cpp (header, sample
@@ -97,8 +96,8 @@
 // chip frequencies, and its own AY.pas default is 1 750 000 Hz (with
 // 1 773 400 commented out beside it). POM2 assumes the Spectrum's
 // 1 773 400 Hz (`kSpectrumClockHz`, AyTimeline.h — [B] Leonard's YM format
-// page gives the same figure, "1773400 for ZX-SPECTRUM"), and says in the
-// window that it is an assumption (ClockSource::Convention).
+// page gives the same figure, "1773400 for ZX-SPECTRUM"); the window says it
+// is an assumption (renderPt3 marks it ClockSource::Convention).
 // [F] Which of the two a given tune was written for is not in the file.
 //     Settled by: the tune's Vortex text module (`ChipFreq=` line), or its
 //     author. At 1.75 MHz a tune plays 1.3 % (23 cents) flat of 1.7734 —
@@ -131,10 +130,7 @@
 
 namespace aykeys {
 
-// The Spectrum 128's AY clock POM2 assumes for a PT3 (see the header) is
-// `kSpectrumClockHz`, in AyTimeline.h beside the other clocks a tune can be
-// written for; renderPt3 marks it ClockSource::Convention.
-/// The PT3 frame rate (see the header).
+/// The PT3 frame rate (see "The clock" above).
 inline constexpr uint32_t kPt3FrameRate = 50;
 
 struct Pt3Header {
@@ -227,10 +223,9 @@ bool pt3HeaderTextAt(const uint8_t* data, std::size_t size);
 /// at 50 ticks a second, clocked for the Spectrum: one chip, or two for a
 /// TurboSound file. The FIRST chip's module decides the length and the loop;
 /// a second module of another length runs on under it, repeating by itself.
-/// A second part that cannot be read leaves the first one playing alone, and
-/// `notes` says so. A module that
-/// has not looped after `maxFrames` frames is cut there and says so in
-/// `notes`. False, with `error`, when the module cannot be played.
+/// `notes` says when a second part could not be read (the first plays alone)
+/// and when a module that had not looped after `maxFrames` frames was cut
+/// there. False, with `error`, when the module cannot be played.
 /// The loop is an approximation: pass 2 replays pass 1's frames from the
 /// loop position, so a tempo set after the loop point (effect 9), or a
 /// channel B/C line still counting down when the position wraps, plays as

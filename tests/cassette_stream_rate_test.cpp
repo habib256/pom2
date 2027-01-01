@@ -14,21 +14,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// The cassette stream decoder follows the host sample rate — bug hunt #19.
+// The cassette stream decoder follows the host sample rate.
 //
 // A stream-mode tape is decoded by miniaudio into the rate the decoder was
 // OPENED with (`ma_decoder_config_init(..., audioOutputSampleRate)` in
-// `loadAudioStream`). `setAudioOutputSampleRate` only assigned the field, so
-// once a decoder was open the rate was baked in: every later change — and
-// AudioDevice issues one through `RateAware::setSampleRate` whenever it
-// negotiates the device's real rate, which on this machine is 48000 against
-// the 44100 default — left the decoder converting to the OLD rate while all
-// the cassette's timing used the NEW one.
+// `loadAudioStream`), so `setAudioOutputSampleRate` must reopen it. AudioDevice
+// calls it through `RateAware::setSampleRate` whenever it negotiates the
+// device's real rate (e.g. 48000 against the 44100 default).
 //
-// The audible result is a tape that plays at the wrong speed: 44100/48000 =
-// 8.8 % slow, which drags the 770 Hz / 2 kHz half-cycles a guest LOAD
-// measures straight out of their windows. An I/O ERROR on a tape that is
-// fine.
+// Otherwise the tape plays at the wrong speed: 44100/48000 = 8.8 % slow, which
+// drags the 770 Hz / 2 kHz half-cycles a guest LOAD measures straight out of
+// their windows. An I/O ERROR on a tape that is fine.
 //
 // The invariant that catches it needs no ear: a tape is a fixed number of
 // SECONDS. Changing the host rate must not change how long the tape is.
@@ -242,13 +238,13 @@ int main()
     check(tape.getLoadedTransitionCount() == 44100,
           "…which is 44100 frames at 44100 Hz");
 
-    // The device negotiates its real rate. On this machine that is 48000.
+    // The device negotiates its real rate, e.g. 48000.
     tape.setAudioOutputSampleRate(48000);
 
     const double lengthAt48 = tape.getPlaybackTotalSeconds();
     std::printf("  tape length: %.4f s at 44100, %.4f s at 48000\n",
                 lengthAt44, lengthAt48);
-    // THE defect. Without the reopen the frame count stays 44100 while the
+    // Without the reopen the frame count stays 44100 while the
     // divisor becomes 48000, so the tape claims to be 0.919 s long and plays
     // 8.8 % fast.
     check(std::fabs(lengthAt48 - 1.0) < 0.01,

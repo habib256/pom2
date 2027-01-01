@@ -14,23 +14,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// AudioMix — THE mix law, in one place (bug hunt #19).
+// AudioMix — THE mix law, in one place: per-source scratch, the balance pan law,
+// per-source peak meters and click tallies, the master gain ramp, the mono
+// downmix, the suspend cut, the post-clamp master meters.
 //
-// There were two mixers. `AudioDevice::mixSources` is the one the emulator
-// plays through: per-source scratch, the balance pan law, per-source peak
-// meters and click tallies, the master gain ramp, the mono downmix, the
-// suspend cut, the post-clamp master meters. And `Pom2Core::pullAudio` —
-// the public C++ integration API in `include/pom2/core.hpp`, the one an
-// embedder gets its audio from — hand-rolled a SECOND one: speaker plus
-// cassette plus ONE Mockingboard, summed and clamped. No pan, no master
-// volume, no mute, no mono, no suspend, no meters, and no second sound
-// card: plug a Phasor, an Echo+ or a second Mockingboard and the embedder
-// heard silence from it while the GUI played it fine.
-//
-// Divergence like that is not a bug you fix once — every later fix to the
-// real mixer (the master ramp in this very hunt, the click tallies in the
-// last one) silently missed the API. So the law moved here, unchanged, and
-// both call sites now run the same code over their own state.
+// Two call sites run it, each over its own state: `AudioDevice::mixSources`
+// (the emulator) and `Pom2Core::pullAudio` (the public C++ integration API,
+// `include/pom2/core.hpp`). Never hand-roll a second mixer: it would miss every
+// later fix here. See docs/dev/audio-device.md § One mix law, two call sites (`AudioMix.h`).
 
 #ifndef POM2_AUDIO_MIX_H
 #define POM2_AUDIO_MIX_H
@@ -46,7 +37,7 @@
 
 namespace pom2 {
 
-/// Interleaved stereo, as the bus has been since 2026-08-01.
+/// Interleaved stereo.
 inline constexpr int kMixChannels = 2;
 
 /// What the mix law carries from one buffer to the next. One per bus.
@@ -56,8 +47,8 @@ struct MixBusState {
     /// The largest device buffer the ladder can climb to
     /// (AudioBufferPolicy::kMaxBrowserPeriodFrames): sized here, on the
     /// thread that builds the bus, so a rung change never allocates in the
-    /// realtime callback (bug hunt 2026-11-07). The resize below stays as a
-    /// guard for a larger buffer than the ladder knows.
+    /// realtime callback. The resize in mixSourcesInto stays as a guard for a
+    /// larger buffer than the ladder knows.
     static constexpr std::size_t kPreallocFrames = 8192;
     MixBusState() : tmpL(kPreallocFrames), tmpR(kPreallocFrames) {}
     std::vector<float> tmpL, tmpR;      ///< per-source scratch, grown once
@@ -90,7 +81,6 @@ inline void mixSourcesInto(float* output, int frameCount,
                            const std::vector<AudioSource*>& sources,
                            const MixParams& p, MixBusState& st)
 {
-    // Interleaved stereo: 2 floats per frame.
     std::memset(output, 0,
                 static_cast<size_t>(frameCount) * kMixChannels * sizeof(float));
 
@@ -127,18 +117,10 @@ inline void mixSourcesInto(float* output, int frameCount,
             continue;
         }
         mixedSource = true;
-        // Zero the temp buffer before each source. The AudioSource
-        // contract is *either* assign (Speaker, Cassette, Mockingboard
-        // all do `output[i] = ...`) *or* mix additively starting from
-        // silence (FloppySoundDevice). Without this memset, when the
-        // sources iterate in order [A, B] and A writes its signal into
-        // st.tmpL, an additive source B would see A's samples and add on
-        // top — A then gets counted twice in output (A's pass already
-        // added them once), producing audible doubling whenever two
-        // sources are simultaneously active. Symptom seen during cold
-        // boot: speaker bell beep + Disk II spin-up overlapped, giving
-        // a "horrible" composite. The cost is one extra memset per
-        // source per ~5 ms buffer — negligible.
+        // Zero the scratch before EACH source. The AudioSource contract is
+        // either assign (Speaker, Cassette, Mockingboard) or add onto silence
+        // (FloppySoundDevice): an additive source would otherwise pick up the
+        // previous one's samples and count them twice in the output.
         std::memset(st.tmpL.data(), 0,
                     static_cast<size_t>(frameCount) * sizeof(float));
         std::memset(st.tmpR.data(), 0,
@@ -176,10 +158,9 @@ inline void mixSourcesInto(float* output, int frameCount,
             }
         } else {
             // Balance law, NOT constant power: centre is unity on both
-            // channels. Constant power would have put every existing
-            // mono source 3 dB down the day the bus went stereo, which
-            // is a silent regression nobody asked for; the Apple speaker
-            // has no stereo position to be faithful to anyway.
+            // channels. Constant power would put every mono source 3 dB
+            // down, and the Apple speaker has no stereo position to be
+            // faithful to.
             const float rawPan = src->pan.load(std::memory_order_relaxed);
             const float pan = std::isfinite(rawPan) ? std::clamp(rawPan, -1.0f, 1.0f) : 0.0f;
             const float gL = (pan > 0.0f) ? (1.0f - pan) : 1.0f;
@@ -236,14 +217,11 @@ inline void mixSourcesInto(float* output, int frameCount,
         return;
     }
 
-    // Master gain + mute, then clamp. Snapshot atomics once per buffer
-    // (tens of ns vs frameCount loads) — they don't change mid-buffer in
-    // any user-perceptible way.
+    // Master gain + mute, then clamp.
     const float masterGain = std::isfinite(p.masterGain) ? p.masterGain : 1.0f;
-    // …reached by a RAMP, not a step (bug hunt #19): muting or dragging the
-    // master slider during a sustained note stepped the whole mix by up to
-    // full scale at a buffer boundary. 5 ms: instant to the hand, inaudible
-    // to the ear.
+    // …reached by a RAMP, not a step: muting or dragging the master slider
+    // during a sustained note would step the whole mix by up to full scale at
+    // a buffer boundary. 5 ms: instant to the hand, inaudible to the ear.
     const float masterStep =
         1.0f / (0.005f * static_cast<float>(p.sampleRate > 0
                                                 ? p.sampleRate : 44100));
@@ -260,12 +238,9 @@ inline void mixSourcesInto(float* output, int frameCount,
         float l = output[2 * i];
         float r = output[2 * i + 1];
         if (mono) {
-            // 0.5 * (L + R): the average, not the sum. A centred source
-            // sits at unity on both channels, so summing would make it
-            // 6 dB louder the moment the user ticked "mono" — and for a
-            // stereo card whose two sides used to be summed and halved
-            // by the /6 normalisation, the average reproduces the old
-            // mono render exactly.
+            // The average, not the sum: a centred source sits at unity on
+            // both channels, so summing would make it 6 dB louder the
+            // moment the user ticked "mono".
             const float m = 0.5f * (l + r);
             l = m;
             r = m;

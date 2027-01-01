@@ -349,8 +349,7 @@ void volumeMap()
             CHECK(std::equal(code.begin() + m.ordinal[b] * 512, code.begin() + (m.ordinal[b] + 1) * 512,
                              &image[std::size_t{b} * 512]));
         }
-    // The picture: a hard disk nobody read shows its structure, free space
-    // included (it was one flat slate).
+    // The picture: a hard disk nobody read shows its structure, free space included.
     std::vector<dv::Rgb> base;
     dv::poolVolume(m, 128, 128, 65, true, base);
     const auto at = [&](U u) {
@@ -412,7 +411,7 @@ void trailTime()
     t.advance(2000);                                      // a rewind
     CHECK(t.age(2500) == dv::kNeverAccessed && t.age(1500) == 500);
     // Bounded: a paused machine drawn for 100 000 frames (half an hour at
-    // 60 Hz) kept a knot a frame, forever — the drop counts shown time only.
+    // 60 Hz) must not keep a knot a frame — the drop counts shown time only.
     dv::TrailTime held;
     held.advance(7000);
     for (int i = 0; i < 100'000; ++i) held.advance(7000);
@@ -544,7 +543,7 @@ void blockBacking()
     CHECK(backing.readBlock(5, buf));
 
     // An eject drops the map: an empty backing leaves the window's inventory,
-    // so the window could not let it go, and the next medium in the bay was
+    // so the window cannot let it go, and the next medium in the bay would be
     // recorded with the window closed.
     backing.observeBlocks(TrailClock::counter(&cycles));
     backing.eject();

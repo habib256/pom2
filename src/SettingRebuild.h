@@ -18,17 +18,12 @@
 // follow: write it, ask for the rebuild, and on a refusal leave nothing
 // behind.
 //
-// Same shape and same reason as `MouseGrab.h` / `KeyChord.h`: the policy used
-// to live inside an ImGui callback, where no test could reach it, and two of
-// the five call sites had drifted. The Abstraction Levels panel's CCS 7710 and
-// DAN ][ firmware toggles saved the key BEFORE the rebuild and never undid it
-// — so when `restartEmulationFromSettings()` refused (a dirty medium that
-// cannot be flushed), the user was told "machine paused; apply again once
-// fixed", the live machine rightly kept the old firmware, and the next launch
-// quietly came up running the abstraction level they had been told could not
-// be applied. The other three toggles went through `swapSlotCardVariant`,
-// which states the contract: "the persisted key has to go back too or the
-// refused change would apply silently on the next launch".
+// Why: `restartEmulationFromSettings()` can refuse (a dirty medium that cannot
+// be flushed). The live machine then keeps the old setting, and a key left
+// behind would apply the refused change silently on the next launch.
+//
+// Outside the ImGui callbacks so that a test can reach it, as `MouseGrab.h` /
+// `KeyChord.h`.
 
 #ifndef POM2_SETTING_REBUILD_H
 #define POM2_SETTING_REBUILD_H
@@ -45,12 +40,10 @@ namespace pom2 {
 /// put the key back EXACTLY as it was — an absent key stays absent, which is
 /// a different statement from an empty one (`Settings::restore`). Returns what
 /// `rebuild` returned; a null `rebuild` counts as a refusal, so a caller that
-/// forgot to wire it undoes its write rather than persisting a change nothing
-/// applied.
+/// forgot to wire it does not persist a change nothing applied.
 ///
-/// Deliberately does NOT save: the key is saved by the caller, and only once
-/// the machine took it (`MainWindow::setSlotCardFromCli` says why — "saving
-/// first left a refused card in state.cfg, to come back at the next launch").
+/// Deliberately does NOT save: the caller saves, and only once the machine
+/// took the key, or a refused value sits in state.cfg for the next launch.
 inline bool applySettingWithRebuild(Settings& settings, const std::string& key,
                                     std::string value,
                                     const std::function<bool()>& rebuild)

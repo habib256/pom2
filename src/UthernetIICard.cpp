@@ -97,13 +97,11 @@ void UthernetIICard::onReset()
     // hardware reset the address pointer is initialized to 0", as against
     // "a software reset does not reset the address pointer".
     //
-    // POM2 did keep the pointer from 2026-10-27 to 2026-11-01, citing that
-    // same p. 10 — but reading the software-reset half of it, and matching
-    // [D] AppleWin @ d3c98bae: CtrlReset (Utilities.cpp:583-606) reaches
-    // `Uthernet2::Reset(false)` (CardManager.cpp:286-292), which clears the
-    // pointer only on a power cycle (Uthernet2.cpp:1362-1371). The manual is
-    // explicit and is the card's own: it wins.
-    // `docs/audits/parite-uthernet2-2026-11-01.md`, constat 1.
+    // [D] AppleWin @ d3c98bae differs: CtrlReset (Utilities.cpp:583-606)
+    // reaches `Uthernet2::Reset(false)` (CardManager.cpp:286-292), which clears
+    // the pointer only on a power cycle (Uthernet2.cpp:1362-1371). The manual
+    // is explicit and is the card's own: it wins.
+    // `docs/archive/parite-uthernet2-2026-11-01.md`, constat 1.
     //
     // It matters because [B] manual p. 12 lets a driver rewrite only the LOW
     // byte of the address: after a reset it assumes the high byte is $00,
@@ -138,8 +136,8 @@ void UthernetIICard::advanceCycles(int cycles)
     cyclesSincePoll_ = 0;
 
     // Promotes in-flight connects, drains late DNS answers, pumps the
-    // backend and receives for every open socket (NET-2, 2026-11-06); a
-    // guest read of SN_RX_RSR pulls as well.
+    // backend and receives for every open socket (NET-2); a guest read of
+    // SN_RX_RSR pulls as well.
     chip_.poll();
     updateIrq();
 }
@@ -155,10 +153,9 @@ void UthernetIICard::appendSnapshotState(std::vector<uint8_t>& out) const
 
     chip_.appendSnapshotState(out);
     // An optional tail (an older reader stops before it): Sn_IR. A rewind
-    // brings a MACRAW / IPRAW socket back OPEN, and without this it came back
-    // with a pending SEND_OK or RECV cleared — a driver waiting on SEND_OK
-    // could hang after a scrub (bug hunt 2026-12-20). The session form has
-    // always kept it (SessionCardsNet.cpp).
+    // brings a MACRAW / IPRAW socket back OPEN; without its pending SEND_OK or
+    // RECV, a driver waiting on SEND_OK could hang after a scrub. The session
+    // form keeps it too (SessionCardsNet.cpp).
     chip_.appendSocketInterrupts(out);
 }
 

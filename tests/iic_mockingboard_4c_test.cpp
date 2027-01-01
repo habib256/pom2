@@ -1,13 +1,12 @@
-// The Mockingboard 4c on a //c's internal expansion connector — 2026-09-12.
+// The Mockingboard 4c on a //c's internal expansion connector.
 //
 // A //c has no slots, but it does have an internal expansion connector, and
 // the Mockingboard 4c (ReactiveMicro's //c build of the card) sits on it and
 // answers at $C400-$C4FF — the slot-4 addresses — while the machine's own
-// mouse is the IOU, not a card. POM2 modelled "no slots" as "no cards at
-// all", so this whole class of //c software had nowhere to run.
+// mouse is the IOU, not a card.
 //
-// DIGIDREAM is that software, and it ships in this repo's corpus: its boot
-// source is versioned "SPECIAL IIc/MB4C", its //c branch wakes the card with
+// DIGIDREAM, in this repo's corpus, is software for it: its boot source is
+// versioned "SPECIAL IIc/MB4C", its //c branch wakes the card with
 // two writes ($C403/$C404), and its detection then READS the 6522's T1
 // counter twice at $Cx04 from $C7 down to $C1 looking for a -8 delta. So the
 // window has to carry writes AND reads. Without a card it writes $CB/$CF —
@@ -16,7 +15,7 @@
 // The control run (no card) must reach that KO: otherwise this test would
 // pass on a disk that never looked for a Mockingboard at all.
 //
-// The card is DORMANT until the first write into its page (2026-09-17): a
+// The card is DORMANT until the first write into its page: a
 // //c with a 4c and no disk must still print "Check Disk Drive."
 //
 // Needs roms/apple2c-32Kv0.rom and disks_5.4/demo/digidream/DD.dsk.
@@ -144,8 +143,7 @@ void testTheWindowCarriesBothDirections(const std::string& rom)
         fail("cannot load the //c ROM");
         return;
     }
-    // Parked on slot 3: the card answers at $C400 wherever POM2 holds it,
-    // and slot 4 on this machine is the IOU mouse.
+    // Parked on slot 3, as in boot() above.
     auto card = std::make_unique<MockingboardCard>(3);
     MockingboardCard* mb = card.get();
     card->setMockingboard4c(true);
@@ -185,10 +183,10 @@ void testTheWindowCarriesBothDirections(const std::string& rom)
 
 // ── Dormant until written: the //c's own $C400 firmware stays visible ────
 //
-// 2026-09-17. The real 4c's CPLD (and MAME, `m_mockingboard4c`) leaves the
-// page to the machine until a program writes into it. POM2 served the card
-// from power-on, which hid the ROM 0 mouse firmware: a //c with a 4c and no
-// disk hung on a blank screen instead of printing "Check Disk Drive."
+// The real 4c's CPLD (and MAME, `m_mockingboard4c`) leaves the page to the
+// machine until a program writes into it. Served from power-on, the card hides
+// the ROM 0 mouse firmware: a //c with a 4c and no disk then hangs on a blank
+// screen instead of printing "Check Disk Drive."
 void testDormantUntilWritten(const std::string& rom)
 {
     Memory bare;

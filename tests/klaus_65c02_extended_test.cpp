@@ -27,17 +27,13 @@
 //   * Rockwell extensions — RMB0..7, SMB0..7, BBR0..7, BBS0..7
 //   * WDC halts — WAI ($CB), STP ($DB)
 //   * Decimal-mode N/V/Z behaviour on CMOS (`om65c02.lst:11-14` adjust
-//     the flags AFTER the BCD correction; NMOS doesn't, and the previous
-//     POM2 path was the NMOS variant — fixed in the same session that
-//     added this test)
+//     the flags AFTER the BCD correction; NMOS doesn't)
 //   * 65C02 timing differences (extra cycle on `BIT abs,X` with page
 //     crossing, etc.)
 //
 // The image is identical to the 6502 test in structure: 64 KB of code +
 // data + reset vectors, loaded flat at $0000, entry at $0400, JMP-to-
-// self traps on every failure path. Success traps at $24F1 (the only
-// "jmp *" reachable by a clean run; every other "jmp *" sits next to a
-// `trap` macro comment in the listing). CMake downloads the image at
+// self traps on every failure path. CMake downloads the image at
 // configure time (SHA-256 pinned) and passes the path as argv[1].
 //
 // Reference: https://github.com/Klaus2m5/6502_65C02_functional_tests

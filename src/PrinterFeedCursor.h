@@ -19,9 +19,8 @@
 // ImageWriter. Header-only and dependency-free on purpose: this is the
 // rule `PrinterCoordinator::prepareDrain` applies on the CPU thread
 // (printerFeedCursorOf, with the bytes the access being served just
-// spooled), and it is where
-// a "reprint the whole spool" bug lived, so it has to be pinnable without
-// an ImGui context.
+// spooled), and a mistake here reprints the whole spool, so it has to be
+// pinnable without an ImGui context.
 //
 // Six sources can feed the printer — PrinterCard, GrapplerCard, a 1981
 // Grappler or Parallel Interface (CentronicsPrinter), a FujiNet printer
@@ -42,14 +41,11 @@ namespace pom2 {
 ///   * **The source changed** — a different card is plugged, or the SSC
 ///     tap took over. Re-seat at that source's CURRENT total, **not at
 ///     0**. A spool can outlive its source status: the SSC tap's does
-///     (nothing in the app clears it), so re-seating at 0 re-drained
-///     everything it had ever spooled. One frame with "Feed ImageWriter
-///     printer" unticked was enough to reprint an entire session on the
-///     next frame — and on a //c, where slot 1 is the printer port and
-///     slot 2 the modem port and both are SSCs, unticking slot 1 handed
-///     the source to slot 2 at 0 and printed the whole modem transcript
-///     onto paper. A card that was genuinely just plugged totals 0, so
-///     the case this rule was originally written for still works — and
+///     (nothing in the app clears it), so re-seating at 0 would reprint
+///     everything it ever spooled after one frame with "Feed ImageWriter
+///     printer" unticked — and on a //c, where slot 1 is the printer port
+///     and slot 2 the modem port and both are SSCs, unticking slot 1 would
+///     print the whole modem transcript. A card just plugged totals 0, and
 ///     the pump runs from the very first frame (the ImageWriter is built
 ///     in the MainWindow constructor), so a card is always first seen
 ///     empty in practice.
@@ -66,9 +62,8 @@ namespace pom2 {
 /// Updates `source` in place and returns the offset to drain from.
 /// `fresh`: the bytes the access being served just spooled — a cable handed
 /// over by that very access adopts the backlog BEFORE them, so they print.
-/// The one rule: PrinterCoordinator::prepareDrain calls this (since
-/// 2026-12-20; it had re-stated it, and the tests pinned a function
-/// production did not run).
+/// The one rule: PrinterCoordinator::prepareDrain calls this and must not
+/// re-state it, or the tests pin a function production does not run.
 template <class Source>
 inline size_t printerFeedCursorOf(Source& source, size_t consumed,
                                   const Source& nowSource, size_t nowTotal,

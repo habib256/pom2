@@ -21,20 +21,13 @@
 // is kept as he draws it, and where POM2 differs, is tabled in DEV.md
 // § Memory heatmap and in MemoryHeatmap.h.
 
-// Memory Heatmap, the textures: what each column looks like at this frame's
-// zoom. Three per column:
-//
-//   map   the plane's rows, one texel a byte while a byte is at least a
-//         pixel; below that, MAX-POOLED to one texel a screen pixel
-//         (heatview::maxPool: per kind the hottest byte of the pixel wins,
-//         so an isolated access can never fall between pixels, and the
-//         nearest-sampled 230-of-256 hatching is gone);
-//   glow  the fresh accesses at a quarter of the resolution, sampled linear
-//         and added over the map;
-//   mini  the minimap's picture, pooled the same way to its own size — and
-//         one for each magnified grid (16 x 16 bytes, pooled below a pixel a
-//         cell), drawn in its place in the ROM column's box.
-//
+// Memory Heatmap, the textures, three per column:
+//   map   one texel a byte; below a pixel a byte, MAX-POOLED to one texel a
+//         screen pixel (heatview::maxPool), so an isolated access can never
+//         fall between pixels;
+//   glow  the fresh accesses at 1/4 resolution, sampled linear, added over;
+//   mini  the minimap's picture, pooled the same way — and one for each
+//         magnified grid (16 x 16 bytes), drawn in the ROM column's box.
 // All on the UI thread with the lock released: the copy under the lock is
 // MemoryHeatmap_ImGui::refresh.
 

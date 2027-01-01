@@ -1,24 +1,21 @@
 // POM2 — GPL-3.0-or-later
-// Boot order around a synthetic HDV / SmartPort card — 2026-10-16.
+// Boot order around a synthetic HDV / SmartPort card.
 //
-// Three defects, each pinned by running the real system ROM against boot
+// Three rules, each pinned by running the real system ROM against boot
 // images that each leave a distinct marker at $0300 (the shape
 // `boot_configuration` uses):
 //
-//   A. An EMPTY HDV or SmartPort card in slot 7 of a //e used to park the
-//      CPU in its boot-failure halt loop, so the autostart scan ($C7 → $C1)
-//      never reached the Disk II in slot 6. The synthetic firmware now does
-//      what the real Liron does (roms/liron.rom $E90-$ED3): when the scan
-//      brought it there, JMP $FABA and let the scan go on. Entered any other
-//      way it prints "ERR" and goes to BASIC.
-//   B. The HDV card signed $Cn07 = $01, and the four-byte autostart of an
-//      Unenhanced //e (LDY #$07 at $FABA) walked past it. It signs $3C now,
-//      like AppleWin's HDD firmware.
-//   C. On a //c whose SmartPort unit 1 is an empty 3.5" bay, the library's
-//      "Mount only" put an HDV in unit 2 — and the //c firmware boots unit 1
-//      only ($C570 param block), so the machine never booted it. The empty
-//      non-HDV unit 1 is retyped and takes the disk when nothing else on the
-//      chain holds a medium.
+//   A. An EMPTY HDV or SmartPort card in slot 7 of a //e must not halt the
+//      autostart scan ($C7 → $C1) before the Disk II in slot 6. The synthetic
+//      firmware does what the real Liron does (roms/liron.rom $E90-$ED3): when
+//      the scan brought it there, JMP $FABA and let the scan go on. Entered
+//      any other way it prints "ERR" and goes to BASIC.
+//   B. The HDV card signs $Cn07 = $3C, like AppleWin's HDD firmware: the
+//      four-byte autostart of an Unenhanced //e (LDY #$07 at $FABA) walks past
+//      a card that signs $01.
+//   C. The //c firmware boots SmartPort unit 1 only ($C570 param block). When
+//      unit 1 is an empty 3.5" bay and nothing else on the chain holds a
+//      medium, the library's "Mount only" retypes it and puts the HDV there.
 
 #include "DiskIICard.h"
 #include "EmulationController.h"

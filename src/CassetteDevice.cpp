@@ -129,18 +129,14 @@ std::string lowerExtension(const std::string& path)
 
 struct PcmDurationDecoder {
     uint32_t sampleRate = 0;
-    // Comparator threshold. Zero is the ideal-signal answer; both loaders
-    // pre-measure the file and set the DC average here: a line-in capture of a real
-    // tape rides on the sound card's DC bias, and when that bias exceeds the
-    // signal amplitude a sign-only detector sees zero zero-crossings — the
-    // tape "loads" with one transition and plays silence, with loadTape
-    // returning true and no error to show for it.
+    // Comparator threshold: the file's DC average (PcmLevelStats). At 0, a
+    // rip whose DC bias exceeds its amplitude "loads" with one transition
+    // and plays silence, loadTape returning true with no error.
     float threshold = 0.0f;
-    // Schmitt band, half-width around `threshold`: the level flips only once
-    // the sample leaves the band on the other side. A bare sign comparator
-    // turned every wobble of tape hiss into a transition — ~17 k/s ([F] a
-    // simulation, not a capture), so a minute of a real rip's quiet filled the 1 M-transition cap and the
-    // whole tape was refused. 0 = the old comparator. Set by PcmLevelStats.
+    // Schmitt band, half-width around `threshold` (PcmLevelStats); 0 = a bare
+    // sign comparator, which turns tape hiss into ~17 k transitions/s ([F] a
+    // simulation, not a capture): a minute of a real rip's quiet then fills
+    // the 1 M-transition cap and the whole tape is refused.
     float hysteresis = 0.0f;
     bool foundSignal = false;
     bool initialLevel = false;
@@ -172,11 +168,11 @@ struct PcmLevelStats {
     // band about three times Gayler's. [A] Applefritter node/32657 (2022,
     // "Part 4"), a real //e on a scope: 87.6 mV of hysteresis at the
     // comparator's input (photograph), so about 175 mV at the jack; a ][
-    // clone, 81.4 mV. That is Gayler's figure, not Sather's. [B] Apple II Reference Manual (1979) p. 103 (page
-    // image): input "1 volt peak-to-peak (nominal)", "12K Ohms"; the PAL //e
-    // the same, Apple //e Manuel de référence (1982) p. 170 (text layer). That band
-    // is ABSOLUTE (a voltage), this one relative to the file: they do not
-    // map.
+    // clone, 81.4 mV. That is Gayler's figure, not Sather's. [B] Apple II
+    // Reference Manual (1979) p. 103 (page image): input "1 volt
+    // peak-to-peak (nominal)", "12K Ohms"; the PAL //e the same, Apple //e
+    // Manuel de référence (1982) p. 170 (text layer). That band is ABSOLUTE
+    // (a voltage), this one relative to the file: they do not map.
     void calibrate(PcmDurationDecoder& d) const
     {
         if (n == 0) return;
@@ -271,11 +267,9 @@ std::string CassetteDevice::lookupTapeInfo(const std::string& path)
 
 CassetteDevice::CassetteDevice()
 {
-    // Threading-discipline guard: these flags cross the UI ↔ audio-callback
-    // thread boundary (audioStreamMode is read lock-free in fillAudioBuffer;
-    // the ramp counter is touched under two different mutexes). They MUST stay
-    // atomic — reverting either to a plain type breaks the build here on
-    // purpose (this is the pin for the round-8 data-race fix).
+    // These cross the UI ↔ audio-callback thread boundary (audioStreamMode is
+    // read lock-free in fillAudioBuffer; the ramp counter is touched under two
+    // different mutexes): they MUST stay atomic, and this is the pin.
     static_assert(std::is_same_v<decltype(audioStreamMode), std::atomic<bool>>,
                   "audioStreamMode must be atomic (cross-thread flag)");
     static_assert(std::is_same_v<decltype(audioRampInSamplesRemaining),
@@ -286,9 +280,8 @@ CassetteDevice::CassetteDevice()
     reset();
 }
 
-// See the declaration: the stream decoder is a miniaudio allocation that only
-// closeAudioStream() frees, and every other caller of it is an operational
-// path. Destroying a deck with a tape open therefore leaked it.
+// Not `= default`: no other teardown path frees the stream decoder; see
+// CassetteDevice.h (~CassetteDevice).
 CassetteDevice::~CassetteDevice()
 {
     closeAudioStream();
@@ -352,7 +345,7 @@ void CassetteDevice::fillAudioBuffer(float* output, int frameCount)
     for (int i = 0; i < frameCount; ++i) {
         float targetSample = 0.0f;
         // A tape that stopped (its end, or STOP) owes what it queued, even
-        // short of the lead: a 30 ms tape was otherwise never heard.
+        // short of the lead: a 30 ms tape is otherwise never heard.
         if (!monitorPrimed_ && !audioQueue.empty() &&
             (queuedSamples_ >= lead || !playbackActive.load(std::memory_order_relaxed)))
             monitorPrimed_ = true;
@@ -456,8 +449,7 @@ void CassetteDevice::setVolume(float v)
 
 void CassetteDevice::resetPlaybackState()
 {
-    // Always leave the deck DISARMED. Arming is the user's responsibility
-    // (PLAY button only).
+    // Always leave the deck DISARMED: only PLAY arms it.
     playbackArmed   = false;
     playbackActive  = false;
     playbackIndex   = 0;
@@ -533,13 +525,11 @@ void CassetteDevice::reset()
 void CassetteDevice::resetCpuSide()
 {
     // POWER-ON, not RESET. [B] //e: Apple drawing SK3518-00 sheet 1, CASSO is
-    // cleared by /POC; ][+: Reference Manual addendum, 74LS74 J13, S and R tied high
-    // (level undefined). Drops it and the timebase. Tape position, recording buffer and
-    // mechanical state survive — a real deck doesn't rewind because the
-    // computer was reset.
+    // cleared by /POC; ][+: Reference Manual addendum, 74LS74 J13, S and R
+    // tied high (level undefined). What survives: CassetteDevice.h.
     // Mid-recording, the forced drop of a HIGH output is an edge like any
-    // other: recorded, or the alternation broke and the rest of the capture
-    // played inverted. The half-cycle already under way keeps its length.
+    // other: unrecorded, it breaks the alternation and the rest of the
+    // capture plays inverted. The half-cycle under way keeps its length.
     const uint64_t since = currentCycle > lastOutputToggleCycle
         ? std::min<uint64_t>(currentCycle - lastOutputToggleCycle, UINT32_MAX) : 0;
     uint64_t keep = since;
@@ -554,23 +544,19 @@ void CassetteDevice::resetCpuSide()
     currentCycle = keep;
     outputLevel  = false;
     lastOutputToggleCycle = 0;
-    // Re-base the input-side stamp too: it is compared against
-    // `currentCycle` with unsigned subtraction (leader-rewind gap check),
-    // so leaving it at the pre-reset value would wrap to a huge gap.
+    // Compared with `currentCycle` by unsigned subtraction (leader-rewind gap
+    // check): left at the pre-reset value it would wrap to a huge gap.
     lastTapeInputCycle = keep;
 }
 
 void CassetteDevice::resetForTimeJump()
 {
-    // See the header. Same re-base as resetCpuSide (the stamps are compared
-    // with unsigned subtraction, so a backwards CPU jump wraps them), plus a
-    // drop of the live audio queue, which holds segments generated for cycles
-    // that are no longer going to happen.
-    // The output LEVEL and the time already spent since the last toggle are
-    // kept: a rewind overrides both from its mark right after
-    // (rewindRecordingTo), a session load from the file, and the debugger's
-    // in-place assembler (time does not move at all) used to force the line
-    // low mid-SAVE — an unrecorded edge that inverted the rest of the capture.
+    // See CassetteDevice.h (resetForTimeJump).
+    // The output LEVEL and the time since the last toggle are kept: a rewind
+    // overrides both from its mark right after (rewindRecordingTo), a session
+    // load from the file; but the debugger's in-place assembler moves no time,
+    // and forcing the line low mid-SAVE there would be an unrecorded edge that
+    // inverts the rest of the capture.
     const uint64_t since = currentCycle > lastOutputToggleCycle
         ? std::min<uint64_t>(currentCycle - lastOutputToggleCycle, (1u << 30) - 1) : 0;
     currentCycle          = since;
@@ -581,9 +567,9 @@ void CassetteDevice::resetForTimeJump()
 
 // Packed into the ring's 64-bit side mark: recorded count (32 bits), cycles
 // since the last toggle (29 bits, clamped — a longer gap is a silence the
-// next toggle clamps anyway), overflow (bit 61: a scrub back below the cap
-// and forward again lost it, and the save wrote a truncated tape), output
-// level, recording started.
+// next toggle clamps anyway), overflow (bit 61: without it a scrub back below
+// the cap and forward again loses it, and the save writes a truncated tape),
+// output level (62), recording started (63).
 uint64_t CassetteDevice::recordMark() const
 {
     const uint64_t count = std::min<uint64_t>(recordedDurations.size(), UINT32_MAX);
@@ -613,9 +599,8 @@ void CassetteDevice::rewindRecordingTo(uint64_t mark)
         recordRedo_.erase(recordRedo_.begin(), recordRedo_.begin() + want);
     }
     // Toggles were dropped only once the recording sat at the cap, so only a
-    // mark from BELOW the cap is from before the loss. A short scrub that
-    // stayed past it used to clear the flag, and the save then wrote a
-    // silently truncated tape instead of refusing it.
+    // mark from BELOW the cap is from before the loss. Clearing the flag on a
+    // short scrub that stays past it would save a silently truncated tape.
     recordingOverflow = (mark >> 61) & 1;
     recordingStarted = (mark >> 63) & 1;
     outputLevel      = (mark >> 62) & 1;
@@ -698,10 +683,10 @@ void CassetteDevice::queueAudioSegment(uint32_t cycles, bool level)
 
     static constexpr size_t kMaxQueuedSegments = 8192;
     // Bounded in TIME as well as in segments: after MAX (k = 1 for sound,
-    // the producer ~50x faster) the count cap kept 2-5 s queued, and the
-    // tape was heard that far behind the machine for the rest of it (bug
-    // hunt 2026-12-09). What the host cannot play in time is dropped
-    // (HostPacing.h), oldest first, keeping the lead and a margin.
+    // the producer ~50x faster) the count cap alone keeps 2-5 s queued, and
+    // the tape is heard that far behind the machine for the rest of it. What
+    // the host cannot play in time is dropped (HostPacing.h), oldest first,
+    // keeping the lead and a margin.
     const uint64_t maxQueued = static_cast<uint64_t>(
         audioOutputSampleRate.load(std::memory_order_relaxed) * (kMonitorLeadSecs + 0.25));
     while (audioQueue.size() > kMaxQueuedSegments ||
@@ -732,9 +717,8 @@ void CassetteDevice::advancePlayback(uint32_t cycles)
             break;
         }
         remaining -= cyclesUntilInputToggle;
-        // A long held level (a gap between programs) is silence, as the
-        // capture side treats it: queued, 90 s in 0.1 % slow motion passed
-        // 2^32 samples (bug hunt 2026-12-09).
+        // A long held level (a gap between programs) is silence, as on the
+        // capture side: queued, 90 s in 0.1 % slow motion passes 2^32 samples.
         const uint32_t seg = std::max<uint32_t>(1, fileToDeck(loadedDurations[playbackIndex - 1]));
         if (seg > kMaxRealtimeGapCycles) clearLiveAudioState();
         else queueAudioSegment(seg, inputLevel);
@@ -807,9 +791,8 @@ uint8_t CassetteDevice::toggleOutput()
 
     // Equal cycles mid-recording: two $C020 accesses inside one instruction
     // (the NMOS `STA $C020,X` dummy read, then its write). Real edges, one
-    // cycle apart; skipping the segment while the level still flipped broke
-    // the alternation, and every later segment played inverted. Record the
-    // 1-cycle pulse (the clamp below).
+    // cycle apart: record the 1-cycle pulse (the clamp below). Skipping the
+    // segment while the level still flips would invert every later one.
     if (currentCycle > lastOutputToggleCycle ||
         (currentCycle == lastOutputToggleCycle && !recordedDurations.empty())) {
         const uint64_t delta = currentCycle - lastOutputToggleCycle;
@@ -827,17 +810,12 @@ uint8_t CassetteDevice::toggleOutput()
             }
         }
     } else if (recordedDurations.empty()) {
-        // No time has elapsed since the recording baseline, so this toggle
-        // has no segment to emit — and that is the NORMAL case, because
-        // beginRecordingIfNeeded() above sets the baseline to `currentCycle`
-        // when the capture auto-starts on the very first $C020 access.
-        // `recordedInitialLevel` names the level of durations[0]; leaving it
-        // at the PRE-toggle value made that first (and by alternation every
-        // following) segment the inverse of what the line really did, so an
-        // auto-started capture came out 180° out of phase with the same
-        // waveform captured after REC (armRecording, which sets the baseline
-        // before any toggle and is correct). Roll the baseline level forward
-        // with the flip instead.
+        // No time since the recording baseline, so no segment to emit: the
+        // NORMAL case of a capture auto-started by its first $C020 access
+        // (beginRecordingIfNeeded just set the baseline). durations[0] will
+        // be the POST-toggle level, so roll `recordedInitialLevel` forward
+        // with the flip; left as is, the whole capture comes out 180° out of
+        // phase with the same waveform captured after armRecording.
         recordedInitialLevel = !outputLevel;
     }
 
@@ -873,25 +851,21 @@ uint8_t CassetteDevice::readTapeInput()
     // playbackIndex backward, the read sees that frozen state.
     // Polarity: a POSITIVE input reads bit 7 = 0, a negative one 1. With no
     // signal the comparator keeps its last state (0 V is between its two
-    // thresholds). [F] Its state at power-on, 1 here; settled by: $C060 read
-    // on a cold machine with nothing in the jack. [B] Sather, Understanding the Apple II (1983) p. 7-11 (page
-    // image): pin 2 above +.15 V drives the 741's pin 6 to -4.3 V, so H14-4
-    // (D7) reads ~0 V; [B] Gayler p. 96 (OCR): "the signal is inverted by
-    // K13"; [D] MAME apple2.cpp:419 / apple2e.cpp:2134 @ mame0289
-    // `input() > 0.0 ? 0 : 0x80`; [D] AppleWin Tape.cpp:45 @ d3c98bae
-    // (citing Understanding the Apple IIe pp. 7-5/7-6). POM2 had it
-    // inverted, and an idle deck read $00, not $80.
+    // thresholds). [F] Its state at power-on, 1 here ($80); settled by: $C060
+    // read on a cold machine with nothing in the jack. [B] Sather, Understanding
+    // the Apple II (1983) p. 7-11 (page image): pin 2 above +.15 V drives the
+    // 741's pin 6 to -4.3 V, so H14-4 (D7) reads ~0 V; [B] Gayler p. 96 (OCR):
+    // "the signal is inverted by K13"; [D] MAME apple2.cpp:419 /
+    // apple2e.cpp:2134 @ mame0289 `input() > 0.0 ? 0 : 0x80`; [D] AppleWin
+    // Tape.cpp:45 @ d3c98bae (citing Understanding the Apple IIe pp. 7-5/7-6).
     if (line_) return line_->inputPositive(currentCycle) ? 0x00 : 0x80;   // CassetteLine.h
     if (rewinding) return inputLevel ? 0x00 : 0x80;
 
-    // Leader-preservation (POM2-only, opt-in): if the Monitor's READ
-    // routine ($FEFD) hasn't polled $C060 for a long while, assume the
-    // user was typing in BASIC / Monitor (which doesn't touch the
-    // cassette input). Rewind + reactivate so the next READ sees the
-    // leader from the start and can synchronise to the 770 Hz sync
-    // tone. MAME never rewinds; some custom loaders (Penguin Software
-    // fast loaders, etc.) poll $C060 sporadically and are broken by
-    // this re-arm. Gated behind `autoRewindEnabled`, default off.
+    // Leader auto-rewind (POM2-only, off by default): after a long gap in
+    // $C060 polling (assume the user was typing in BASIC / Monitor, which does
+    // not touch it), restart the tape so the next READ ($FEFD) finds the
+    // 770 Hz leader. Breaks loaders that poll sporadically; see
+    // CassetteDevice.h (setAutoRewind).
     constexpr uint64_t kLeaderRewindGapCycles = POM2_CPU_CLOCK_HZ / 2;  // 500 ms
     const bool leaderRewind =
         autoRewindEnabled &&
@@ -920,25 +894,20 @@ void CassetteDevice::rewindTape()
         return;
     }
     // REW is already down: pressing it again changes nothing. Starting over
-    // dropped `rewCarryCycles`, the part of a half-cycle already wound back,
-    // so each extra press moved the head forward again by that much (bug
-    // hunt 2026-12-23).
+    // would drop `rewCarryCycles`, the part of a half-cycle already wound
+    // back, and move the head forward by that much.
     if (rewinding) return;
     rewinding = true;
     rewCarryCycles = 0;
-    // The forward segment's countdown means nothing once the head moves
-    // back, and it is saved with the session: left set, a session taken
-    // mid-rewind failed its own reader's check (remaining > the segment now
-    // under the head) and the whole session was refused (bug hunt
-    // 2026-10-23).
-    // From the middle of a half-cycle the head stands IN segment index-1,
-    // at that segment's level; the walk below expects a boundary, where the
-    // level is the NEXT segment's. So take the level across the boundary
-    // and credit the part not yet played: the walk then rewinds exactly what
-    // was played (a segment not started at all is simply given back). Before,
-    // a REW stopped part-way left the input inverted, which PLAY now resumes
-    // from (2026-12-22). The credit stays below the segment, as the session
-    // reader requires of a carry.
+    // From the middle of a half-cycle the head stands IN segment index-1, at
+    // that segment's level; advanceRewind expects a boundary, where the level
+    // is the NEXT segment's. So take the level across the boundary and credit
+    // the part not yet played: the walk then rewinds exactly what was played
+    // (a segment not started at all is simply given back), and a REW stopped
+    // part-way leaves the right level for PLAY to resume from.
+    // The session reader refuses the WHOLE session on a carry not below the
+    // segment, or on a countdown above the segment under the head: hence the
+    // countdown cleared here, which means nothing once the head moves back.
     if (cyclesUntilInputToggle > 0) {
         const uint32_t seg = std::max<uint32_t>(1, fileToDeck(loadedDurations[playbackIndex - 1]));
         if (cyclesUntilInputToggle >= seg) {
@@ -974,21 +943,13 @@ void CassetteDevice::playTape()
         return;
     }
     if (loadedDurations.empty()) return;
-    // Pulse-mode PLAY: arms the deck but doesn't start advancing pulses.
-    // The tape only begins moving when the Monitor's READ routine reads
-    // $C060 for the first time (readTapeInput's armed→active transition).
-    // Without this, advancePlayback would chew through the whole tape on
-    // every CPU slice regardless of whether the routine was actually
-    // reading — a 30 s tape would disappear in <1 s at MAX speed while
-    // the user was typing the address range.
+    // Pulse-mode PLAY only arms the deck; the first $C060 read starts the
+    // tape (readTapeInput). Otherwise a 30 s tape runs out in <1 s at MAX
+    // speed while the user is still typing the address range.
     //
-    // Where it moves FROM is the tape's position (2026-12-22): a deck's PLAY
-    // key engages the capstan where the tape stands, and only REW takes it
-    // back — so STOP then PLAY reaches the next program of a multi-program
-    // tape, as on the real thing (a streamed tape already resumed). Loading a
-    // tape puts it at its start, so `--tape` and an insert + PLAY still begin
-    // there. Set the constant false to restore the old rule, PLAY from the
-    // start every time (owner decision; its one revert point).
+    // It moves from where the tape stands (CassetteDevice.h, playTape);
+    // loading puts it at its start. Owner decision (2026-12-22), and its one
+    // revert point: false = PLAY from the start every time.
     constexpr bool kPlayResumesWhereStopped = true;
     if (!kPlayResumesWhereStopped) {
         resetPlaybackState();
@@ -1015,10 +976,9 @@ void CassetteDevice::haltRewind()
 
 void CassetteDevice::stopTape()
 {
-    // The head stays where it is, mid-half-cycle included: zeroing the
-    // countdown here (before 2026-12-22) cost nothing while PLAY restarted
-    // the tape, but a PLAY that resumes would fetch the NEXT half-cycle at
-    // the level of this one, and play the rest of the tape inverted.
+    // The head stays where it is, mid-half-cycle included. Do not zero the
+    // countdown: the next PLAY would fetch the NEXT half-cycle at the level
+    // of this one, and play the rest of the tape inverted.
     playbackActive = false;
     playbackArmed  = false;
     haltRewind();
@@ -1060,9 +1020,8 @@ bool CassetteDevice::loadPlaybackDurations(std::vector<uint32_t> durations,
         lastError = "Tape file does not contain any signal transitions";
         return false;
     }
-    // Candidate parsing happens before this commit point. Only now retire an
-    // existing streaming decoder, so a corrupt replacement leaves the old
-    // tape fully playable.
+    // Commit point: only now retire an existing streaming decoder, so a
+    // corrupt replacement leaves the old tape fully playable.
     closeAudioStream();
     stopPulseAudio();
     detachedSession_ = false;
@@ -1120,9 +1079,7 @@ bool CassetteDevice::decodeTapeFile(const std::string& path, DecodedTape& out,
     bool ok = false;
     if (ext == ".aci") ok = decodeAciTape(path, durations, initialLevel, error);
 
-    // Default: program tape via pulse extraction. .wav routes through the
-    // hand-rolled WAV loader (no decoder dependency); the rest go through
-    // miniaudio (mp3/ogg/flac).
+    // .wav has its own loader (no decoder dependency); the rest: miniaudio.
     else if (ext == ".wav") ok = decodeWavTape(path, durations, initialLevel, error);
     else if (ext == ".mp3" || ext == ".ogg" || ext == ".flac")
         ok = decodeMiniaudioTape(path, durations, initialLevel, error);
@@ -1241,9 +1198,8 @@ bool CassetteDevice::decodeWavTape(const std::string& path, std::vector<uint32_t
 {
     std::ifstream file(pom2::fsPath(path), std::ios::binary);
     if (!file.is_open()) { error = "Cannot open tape file: " + path; return false; }
-    // Bounded streaming read, including non-seekable/special files. A prior
-    // seek/tell gate still fed an endless FIFO or /dev/zero to an unbounded
-    // istreambuf_iterator when tellg() returned -1.
+    // Bounded by bytes read, not by seek/tell: tellg() returns -1 on a FIFO
+    // or /dev/zero, which never end.
     constexpr size_t kMaxTapeBytes = 64u * 1024u * 1024u;
     std::vector<uint8_t> bytes;
     bytes.reserve(64u * 1024u);
@@ -1279,10 +1235,8 @@ bool CassetteDevice::decodeWavTape(const std::string& path, std::vector<uint32_t
         // A `data` header claiming more bytes than the file holds is the
         // normal shape of BOTH a truncated recording and every WAV a writer
         // streamed to a pipe (it never seeks back to patch the placeholder
-        // size). Refusing the whole tape there threw away a perfectly
-        // readable waveform and blamed it on a "missing data chunk"; decode
-        // what is actually present instead. Any OTHER over-long chunk is
-        // still a stop: we cannot know where the next header begins.
+        // size): decode what is present. Any OTHER over-long chunk is a stop:
+        // we cannot know where the next header begins.
         if (chunkSize > avail && !isData) break;
         const uint32_t usable =
             static_cast<uint32_t>(std::min<size_t>(chunkSize, avail));
@@ -1299,7 +1253,6 @@ bool CassetteDevice::decodeWavTape(const std::string& path, std::vector<uint32_t
             // ([B] Microsoft, "Converting Between Format Tags and Subformat
             // GUIDs": {tag-0000-0010-8000-00AA00389B71}; fmt chunk >= 40
             // bytes, cbSize 22).
-            // Reading only wFormatTag rejected those files outright.
             static const uint8_t kGuidTail[14] = {
                 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00,
                 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 };
@@ -1323,9 +1276,8 @@ bool CassetteDevice::decodeWavTape(const std::string& path, std::vector<uint32_t
         error = "Unsupported WAV format (only PCM and float are supported)";
         return false;
     }
-    // 24- and 32-bit integer PCM are what a studio capture or a
-    // high-resolution rip of a real tape produces (CASSETTE-002); they were
-    // refused outright.
+    // 24- and 32-bit integer PCM: what a studio capture or a high-resolution
+    // rip of a real tape produces (CASSETTE-002).
     const bool supportedSamples =
         (audioFormat == 1 && (bitsPerSample == 8 || bitsPerSample == 16 ||
                               bitsPerSample == 24 || bitsPerSample == 32)) ||
@@ -1364,13 +1316,13 @@ bool CassetteDevice::decodeWavTape(const std::string& path, std::vector<uint32_t
             v = static_cast<float>(static_cast<int32_t>(u << 8) >> 8) / 8388608.0f;
         }
         else if (bytesPerSample == 4) v = static_cast<float>(static_cast<int32_t>(readLe32(p)) / 2147483648.0);
-        // A NaN/Inf in a float file pinned the DC threshold at 0.9 x peak
-        // and swallowed most crossings.
+        // A NaN/Inf in a float file would pin the DC threshold at 0.9 x peak
+        // and swallow most crossings.
         return std::isfinite(v) ? v : 0.0f;
     };
-    // One channel, the strongest — not the average: a rip with the tape on
-    // one side was halved, and a pair whose second channel is phase-inverted
-    // cancelled to nothing.
+    // One channel, the strongest — not the average: that halves a rip with
+    // the tape on one side, and cancels a pair whose second channel is
+    // phase-inverted.
     uint16_t tapeChannel = 0;
     if (channels > 1) {
         std::vector<float> peaks(channels, 0.0f);
@@ -1506,8 +1458,7 @@ bool CassetteDevice::decodeMiniaudioTape(const std::string& path, std::vector<ui
     // decoded, so a 44.1 kHz file may run about 65 minutes) — same as POM1.
     static constexpr uint64_t kMaxFrames = 30ull * 60ull * 96000ull;
 
-    // Every channel, and one of them kept: the strongest, as decodeWavTape (an
-    // average cancels a pair whose second channel is phase-inverted).
+    // Every channel, and one of them kept: the strongest, as decodeWavTape.
     ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
     ma_decoder decoder;
 #ifdef _WIN32   // miniaudio's narrow opener reads the ANSI code page (Utf8Path.h)
@@ -1624,9 +1575,9 @@ bool CassetteDevice::saveWavTape(const RecordingCopy& rec, const std::string& pa
     uint64_t sampleCount = kWavFileSampleRate / 10;
     // An idle stretch of the capture (minutes between two SAVEs, the time
     // before the first) is written as two seconds of silence: at full
-    // length any capture past 30 minutes could not be exported at all,
-    // though its data was seconds long (bug hunt 2026-12-09). The level
-    // after each segment is unchanged, so the data is intact.
+    // length it would count against the 30-minute limit, though the data is
+    // seconds long. The level after each segment is unchanged, so the data
+    // is intact.
     constexpr uint32_t kMaxSilenceCycles = 2u * kTapeFileTimebaseHz;
     for (uint32_t full : rec.durations) {
         const uint32_t d = std::min(full, kMaxSilenceCycles);

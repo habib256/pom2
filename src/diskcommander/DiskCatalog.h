@@ -104,8 +104,8 @@ public:
 
 private:
     /// `budget`: the bytes the archives met on the way down may still
-    /// expand to, all levels together (a chain of one-disk .sdk archives
-    /// used to hold 64 MiB a level, five levels deep).
+    /// expand to, all levels together: a per-level bound would let a chain of
+    /// one-disk .sdk archives hold 64 MiB a level, five levels deep.
     /// `decoded`: the image is a disk's sectors read from a nibble, WOZ or
     /// MOOF image, in the order `ext` stands for; `present`: which verified.
     struct Decoded { std::vector<bool> present; std::string ext; };
@@ -125,8 +125,7 @@ private:
                               ArchiveCatalog, PartitionedDisk>;
     // `byName`: an archive member's or a legacy entry's index by the name a
     // read asks for (the first of a repeated name). A linear search per read
-    // made every all-files action quadratic: Verify on 16 000 members took
-    // seconds (bug hunt 2026-12-22).
+    // makes every all-files action quadratic: seconds to Verify 16 000 members.
     struct View { std::string format; Disk disk; std::map<std::string, std::size_t> byName{}; };
     std::vector<View> views_;
     std::string volume_;

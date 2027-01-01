@@ -20,9 +20,7 @@
 // panels they show: a row by name (`panelMenuItem(pom2::PanelId::X)`) or a
 // whole group (`panelMenuGroup(...)`, the Devices submenus' `group(...)`
 // lambda, the graphics-card menu's loop). A panel in a group nobody iterates
-// and named by no row is reachable from the palette alone: the Card Monitor
-// was, from the day it landed until 2026-12-22, while a comment and DEV.md
-// both said Display ▸ Card Monitor.
+// and named by no row is reachable from the palette alone.
 //
 // Panels hidden from the UI on purpose are left out: Memory Viewers 2-8
 // (Tools ▸ Memory ▸ New Memory Viewer opens them). The browser-only hides
@@ -122,8 +120,7 @@ int main(int argc, char** argv)
 
     // The Paint and Text editors are drawn while CLOSED too: closed from a
     // menu or the palette, their "Keep this page on screen" hold lets go on
-    // that frame (bug hunt 2026-12-22). Drawn only while open, the hold
-    // outlived the window until it was opened again.
+    // that frame. Drawn only while open, the hold would outlive the window.
     for (const char* id : {"HgrPaint", "TextEditor"}) {
         const std::regex always(std::string(R"(draw\(P::)") + id +
                                 R"(,(?:(?!\bdraw\()[\s\S])*?/\*always=\*/true\))");

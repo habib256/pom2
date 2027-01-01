@@ -19,12 +19,14 @@
 // After a pasted Return the Keyboard holds the rest of the paste
 // (Keyboard::pasteHeld). The line counts as taken once the text screen has
 // stopped changing for 0.1 s of machine time — software echoes what it
-// reads — or after 2 s whatever the screen does (a program that prints
-// all the time). Machine time is the crystal's (Memory::videoNow), so an
-// accelerator does not shorten either. The screen is the text page 1 in
-// main and aux memory, hashed every 8192 cycles while the guest polls $C000; nothing runs
-// when no paste is held, nor without a CPU (no time). sbabcoc's ReplicApple2Plus TypingFeeder: the same
-// 0.1 s / 2 s, found on the SoftCard II CP/M's 256-byte type-ahead ring.
+// reads — or after 2 s whatever the screen does (a program that prints all
+// the time). Machine time is the crystal's (Memory::videoNow), not the CPU's
+// cycles, so an accelerator does not shorten either (in CPU cycles, a 4x one
+// would let a line go after 25 ms). The screen is text page 1 in main and aux
+// memory, hashed every 8192 cycles while the guest polls $C000; nothing runs
+// when no paste is held, nor without a CPU (no time).
+// sbabcoc's ReplicApple2Plus TypingFeeder: the same 0.1 s / 2 s, found on the
+// SoftCard II CP/M's 256-byte type-ahead ring.
 
 #include "Memory.h"
 
@@ -55,14 +57,10 @@ uint8_t Memory::readKeyLatch()
     // nothing to wait for.
     if (keyboard_.pasteHeld() && !cpu) keyboard_.releasePasteHold();
     if (keyboard_.pasteHeld()) {
-        // Time is the crystal's (videoNow), not the CPU's cycles: under a 4x
-        // accelerator 0.1 s is 4x the cycles, and the CPU-cycle count let a
-        // line go after 25 ms (bug hunt 2026-10-31).
         const uint64_t now = videoNow();
         const uint64_t clockHz = pom2VideoTiming(videoStandard()).cpuClockHz;
-        // The hash only when a sample is due: KEYIN reads $C000 every few
-        // cycles, and hashing 1-2 KB on each read slowed the emulation ~3x
-        // for as long as a line was held.
+        // Call it only when a sample is due: KEYIN reads $C000 every few
+        // cycles, and hashing 1-2 KB on each read slows the emulation ~3x.
         auto textPageHash = [this] {
             uint64_t h = 1469598103934665603ull;      // FNV-1a over the text page
             for (uint32_t a = 0x0400; a < 0x0800; ++a) {
@@ -73,9 +71,8 @@ uint8_t Memory::readKeyLatch()
         };
         // `now < lastSample`: the clock went BACK (a rewind, a session load —
         // the paste FIFO is deliberately not in a snapshot, so the hold
-        // survives the jump). The unsigned differences below then wrap to a
-        // huge figure and let the line go at once, unpaced — what the hold
-        // exists to prevent. Start the watch again (bug hunt 2026-12-03).
+        // survives the jump). The unsigned differences below would wrap and
+        // let the line go at once, unpaced: start the watch again.
         if (!pasteSettle_.tracking || now < pasteSettle_.lastSample) {
             pasteSettle_ = { true, now, now, now, textPageHash() };
         } else if (now - pasteSettle_.lastSample >= kSampleCycles) {

@@ -26,9 +26,8 @@ _step("imageconv install" "${CMAKE_COMMAND}" --install "${POM2_BINARY_DIR}"
       --prefix "${_prefix}" --component pom2_imageconv_sdk --config "${POM2_TEST_CONFIG}")
 # The installed archives carry the PARENT build's instrumentation, so under
 # POM2_SANITIZE the consumer must link the same runtime or every __asan_* /
-# __ubsan_* symbol is undefined. Same rule, same reason, as
-# pom2_core_sdk_consumer_test.cmake — this test was written without it and
-# failed the nightly asan-ubsan leg (issue #20, 2026-11-05).
+# __ubsan_* symbol is undefined (nightly asan-ubsan leg, issue #20). Same
+# rule, same reason, as pom2_core_sdk_consumer_test.cmake.
 set(_sanitize_flags)
 if(POM2_TEST_SANITIZE)
     list(APPEND _sanitize_flags

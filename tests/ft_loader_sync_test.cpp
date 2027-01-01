@@ -42,9 +42,9 @@
 //     at line 191 cycle 64 read VBLINT set.
 //   - Both at the same cycle of the line, 192 lines apart: what DIX needs.
 // The one-cycle lead of $C019 / VBLINT is [A] arekkusu42's BEAMPOS
-// (VidModes disk, 2026-04-21), which failed by exactly that cycle on //e and
-// //c; until 2026-11-08 the two exits were on cycle 64 and the display's
-// switch columns were one column left to compensate.
+// (VidModes disk, 2026-04-21), which fails by exactly that cycle on //e and
+// //c without it: the two exits would be on cycle 64, and only display
+// switch columns one column too far left would hide that.
 // grouik_sync_probe measures the same thing on the real DIX disk, where both
 // machines then land the synced code on the same cycle (2026-11-08).
 //

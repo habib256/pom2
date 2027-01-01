@@ -49,8 +49,7 @@ void MainWindow::renderDiskPanelWindow()
 {
     if (!show(pom2::PanelId::DiskII)) return;
 
-    // Disk library is the same for every plugged DiskII (it's the
-    // contents of disks_5.4/ on disk). Build it once and share via copy.
+    // The library (disks_5.4/) is the same for every plugged Disk II.
     std::vector<pom2::DiskController_ImGui::LibraryEntry> sharedLibrary;
     const auto& library = mediaDirs_.images(lastFrameTime, "diskII:panel",
         { "disks_5.4", "../disks_5.4", "../../disks_5.4" },
@@ -59,17 +58,14 @@ void MainWindow::renderDiskPanelWindow()
     for (const auto& row : library.entries)
         sharedLibrary.push_back({row.name, row.path});
 
-    // (Auto-turbo lives in updateAutoTurbo(), called every frame from
-    // render() — it must run even when this panel window is hidden, which is
-    // the default. See MainWindow::updateAutoTurbo.)
+    // Auto-turbo is not here but in updateAutoTurbo(), called every frame from
+    // render(): it must run even when this window is hidden, the default.
 
     // ── Render one window per plugged DiskII ──────────────────────────
     // Title carries the slot number so ImGui assigns each card its own
     // window state (position, size, dock). The primary (lowest-slot) card
-    // gets the curated default position; subsequent cards cascade slightly
-    // down/right so they don't perfectly overlap on first show.
-    // Hoisted: each call walks the bus, so re-reading it per iteration would
-    // make this quadratic in slot count for no gain — the topology cannot
+    // gets the curated default position; the next ones cascade from it.
+    // Hoisted: each diskIICards() call walks the bus, and the topology cannot
     // change inside one UI-thread loop.
     const auto diskCardList = diskIICards();
     for (size_t idx = 0; idx < diskCardList.size() && idx < diskPanels.size(); ++idx) {
@@ -141,10 +137,7 @@ void MainWindow::renderDiskPanelWindow()
         char title[64];
         std::snprintf(title, sizeof(title),
                       "Disk II (slot %d)", card->getSlot());
-        // Only the primary card honours `show(pom2::PanelId::DiskII)` (the menu toggle).
-        // Secondary cards share the same toggle for simplicity — the user
-        // sees them appear/disappear together. We feed the same flag to
-        // each render() call.
+        // All the cards share one menu toggle: they appear and disappear together.
         auto result = panel->render(title, show(pom2::PanelId::DiskII), snap);
 
         if (result.turboToggleChanged) {
@@ -152,8 +145,7 @@ void MainWindow::renderDiskPanelWindow()
         }
         if (result.writeBackToggleChanged) {
             // The notch: the file's read-only bit, then the mounted image
-            // (MediaNotch.h). It travels with the disk, so nothing to
-            // persist here — and no per-card key to forget at restart.
+            // (MediaNotch.h). It travels with the disk: nothing to persist.
             // Through the drive: a diverted disk is its copy, not the image.
             const bool protect = !result.writeBackNewValue;
             const auto n = storageCoordinator_->setDriveMediaNotch(
@@ -193,9 +185,10 @@ void MainWindow::renderDiskPanelWindow()
         }
         if (!result.requestInsertAndBoot.empty()) {
             const std::string path = result.requestInsertAndBoot;
-            // Through the coordinator, as insert-only is: it alone writes
-            // `disk_path_slot<N>`, and insert + boot is the DEFAULT click —
-            // the disk was forgotten if POM2 died before a clean quit.
+            // Through the coordinator, never the raw two-phase helper: it alone
+            // writes `disk_path_slot<N>[_drive2]` (and `disk_path` for the
+            // primary card) at once; otherwise only a clean quit saves the
+            // path, and a crash forgets the disk (bug hunt 4 #7).
             const auto m = storageCoordinator_->mountDiskII(
                 *controller, *settings, card->getSlot(), 0, path, /*seekTrackZero=*/true);
             std::string err = m.error;
@@ -214,11 +207,7 @@ void MainWindow::renderDiskPanelWindow()
         }
         if (!result.requestInsertOnly.empty()) {
             const std::string path = result.requestInsertOnly;
-            // Through the coordinator, not the raw two-phase helper: only the
-            // coordinator writes `disk_path_slot<N>[_drive2]` (and `disk_path`
-            // for the primary card), so an insert made from here used to be
-            // lost on restart while the identical insert from the File menu
-            // survived (bug hunt 4 #7).
+            // Through the coordinator, which persists the path (see above).
             const auto r = storageCoordinator_->mountDiskII(
                 *controller, *settings, card->getSlot(), 0, path,
                 /*seekTrackZero=*/false);
@@ -310,10 +299,8 @@ void MainWindow::renderDiskSwap()
 
 void MainWindow::renderDiskFileDialog()
 {
-    // Find the panel that currently has its insertDialogOpen flag set.
-    // With option C (multi-instance DiskII), any of the per-card panels
-    // could have triggered the popup via its "Insert .dsk..." button —
-    // we route the eventual insertDisk() to the corresponding card.
+    // Any per-card panel can have asked for the popup (insertDialogOpen):
+    // the insert is routed to that panel's card.
     pom2::DiskController_ImGui* triggeredPanel = nullptr;
     DiskIICard*                 triggeredCard  = nullptr;
     const auto diskCardList = diskIICards();
@@ -334,9 +321,8 @@ void MainWindow::renderDiskFileDialog()
     if (triggeredPanel) {
         ImGui::OpenPopup("Insert disk image");
         triggeredPanel->insertDialogOpen = false;
-        // Remember which card the popup routes to until the user clicks
-        // Insert / Cancel. ImGui modal state survives between frames so
-        // the pointer needs to survive too.
+        // The modal outlives this frame: latch the target's slot until
+        // Insert / Cancel.
         diskDialogTargetSlot = triggeredCard ? triggeredCard->getSlot() : -1;
     }
     if (!ImGui::BeginPopupModal("Insert disk image", nullptr,
@@ -371,9 +357,8 @@ void MainWindow::renderDiskFileDialog()
 
     if (popupPanel) pom2::browseFilePath(false, "Choose Disk II image", pom2::image_files::kFloppy525, popupPanel->dialogPath);
 
-    // Quick list of disk images in disks_5.4/ (mirrors the cassette dialog).
-    // Cached: a modal is re-rendered every frame, and this walked the folder
-    // each time, with the throwing filesystem overloads.
+    // Quick list of the images in disks_5.4/, from the cached listing: a modal
+    // is re-rendered every frame and must not walk the folder each time.
     {
         const auto& listing = mediaDirs_.images(lastFrameTime,
             "disks_5.4",
@@ -392,8 +377,7 @@ void MainWindow::renderDiskFileDialog()
     ImGui::Separator();
     if (ImGui::Button("Insert", ImVec2(120, 0))) {
         if (popupCard && popupPanel && !popupPanel->dialogPath.empty()) {
-            // Coordinator so the path is persisted — see the note on the
-            // Library insert above (bug hunt 4 #7).
+            // Through the coordinator, which persists the path.
             const auto m = storageCoordinator_->mountDiskII(
                 *controller, *settings, popupCard->getSlot(), 0,
                 popupPanel->dialogPath, /*seekTrackZero=*/false);

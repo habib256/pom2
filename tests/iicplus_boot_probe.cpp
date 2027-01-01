@@ -18,13 +18,10 @@
 // on-board stack (IWM + SmartPortHub + 2x Sony 3.5" + slot-6 Disk II with
 // a 5.25" image), stepping the real apple2cp.rom firmware.
 //
-// Written for the 2026-07 //c+ dual-controller investigation. The first
-// bug it exposed was NOT the dual controller at all: the firmware's boot
-// drive-scan polls the IWM status register with devsel=0 (no drive
-// enabled), and POM2 answered with the 5.25" image's write-protect bit
-// (writable disk → 0) instead of MAME's "no floppy → SENSE high"
-// (`iwm.cpp:129 @ mame0289`), so the scan waited at $F0FC/$F0FF forever — no banner,
-// no boot, on every //c+ cold start.
+// A trap it exposes: the firmware's boot drive-scan polls the IWM status
+// register with devsel=0 (no drive enabled) and must read "no floppy → SENSE
+// high" (MAME `iwm.cpp:129 @ mame0289`), not the 5.25" image's write-protect
+// bit; otherwise the scan waits at $F0FC/$F0FF forever — no banner, no boot.
 //
 // Usage: iicplus_boot_probe [instructions-in-millions] [disk.dsk]
 // Prints PC + slot-6 track + text page every 2M instructions.
@@ -92,8 +89,8 @@ int main(int argc, char** argv)
     mem.setIWM(&iwm);
     mem.setSmartPortHub(&hub);
     // POM2_PROBE_SHADOW=1 boots with the DiskIICard LSS serving $C0EC
-    // reads (the plain-//c arrangement) instead of the IWM walker —
-    // the discriminator for the dual-controller investigation.
+    // reads (the plain-//c arrangement) instead of the IWM walker, to tell
+    // the two controllers apart.
     const bool shadow = std::getenv("POM2_PROBE_SHADOW") != nullptr;
     mem.setIWMAuthoritative(!shadow);
     mem.clearRam();

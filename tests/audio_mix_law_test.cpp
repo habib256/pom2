@@ -14,21 +14,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// There is ONE mix law, and a mixer can find every card — bug hunt #19.
+// There is ONE mix law, and a mixer can find every card.
 //
-// `Pom2Core::pullAudio`, the public integration API an embedder gets its
-// audio from, used to hand-roll a second mixer: speaker + cassette + ONE
-// Mockingboard, summed and clamped. No pan, no master gain, no mute, no
-// mono downmix, no meters — and no second sound card, so a Phasor, an
-// Echo+ or a second Mockingboard was silent through the API while the GUI
-// played it fine. Divergence like that is not fixed once: the master ramp
-// added in this same hunt, and the click tallies added in the last one,
-// would both have missed it again.
-//
-// So the law moved to `AudioMix.h` and both call sites run it. This pins
-// the two properties that make that true: the law itself behaves (pan,
-// master gain, mute, mono, clamp, meters), and a mixer can discover a
-// card's audio through the BASE class instead of knowing card names.
+// The law lives in `AudioMix.h`; the GUI's AudioDevice and the public
+// integration API (`Pom2Core::pullAudio`) both run it, so a second
+// hand-rolled mixer cannot drift from it. This pins the two properties that
+// make that true: the law itself behaves (pan, master gain, mute, mono,
+// clamp, meters), and a mixer can discover a card's audio through the BASE
+// class instead of knowing card names — otherwise a Phasor, an Echo+ or a
+// second Mockingboard is silent through the API.
 
 #include "AudioMix.h"
 #include "AudioDevice.h"
@@ -79,7 +73,7 @@ constexpr int kFrames = 256;
 
 // ── 1. A mixer can WALK the bus ──────────────────────────────────────────
 //
-// This is what `pullAudio` now does instead of knowing one card by name.
+// As `pullAudio` does, without knowing any card by name.
 void testTheBusExposesCardAudio()
 {
     SlotBus bus;
@@ -133,7 +127,7 @@ void testTheLaw()
     check(out[2 * (kFrames - 1)] == 0.0f,
           "master mute applies (the API could not be muted)");
 
-    // Past full scale — but the master gain RAMPS (bug hunt #19), and from the
+    // Past full scale — but the master gain RAMPS, and from the
     // mute above it has to climb all the way to 4.0 at one step per frame
     // (1 / (0.005 * 44100)): 882 frames, more than this buffer holds. Render
     // until it converges, and check on the way that the clamp never lets a
@@ -161,7 +155,6 @@ void testTheLaw()
     for (float s : quiet) energy += static_cast<double>(s) * s;
     check(energy == 0.0, "a suspended bus is silent (the API had no suspend)");
 
-    // And the meters the API never had.
     check(st.peakL.load(std::memory_order_relaxed) > 0.0f,
           "the master meter is fed");
 }

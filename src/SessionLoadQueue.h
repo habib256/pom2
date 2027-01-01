@@ -14,13 +14,12 @@ namespace pom2 {
 // HTTP callers wait for the UI owner to replace its topology. Headless hosts
 // reconstruct directly. Closing wakes all waiters before the server is joined.
 //
-// The queue is the UI owner's: what it runs, it runs on the thread that drew
-// the machine's panels, and a caller on another thread (the command line's
-// deferred actions, the AI server) blocks until it is done. Three kinds of work
-// go through it, in the order they were asked for: a session load, and a
-// drive's medium swapped after one (`--session-load s --mount s6d1:x.dsk`) —
-// the host's own mount, with its write policy and its two-phase file read
-// — and the Debugger window's half of a session (capture, holds-state, apply).
+// Everything runs on the UI owner's thread; a caller on another thread (the
+// command line's deferred actions, the AI server) blocks until it is done.
+// Three kinds of work, in the order asked for: a session load; a drive's
+// medium swapped after one (`--session-load s --mount s6d1:x.dsk`), the host's
+// own mount with its write policy and two-phase file read; the Debugger
+// window's half of a session (capture, holds-state, apply).
 class SessionLoadQueue {
 public:
     using Loader = std::function<bool(const SessionArchive&, std::string&)>;

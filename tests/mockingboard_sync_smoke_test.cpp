@@ -14,32 +14,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Pins the Mockingboard's lazy timer-sync against the Nox Archaist /
-// Skyfox / Broadside detection-failure class.
+// Pins the Mockingboard's lazy timer-sync against the Nox Archaist / Skyfox /
+// Broadside "no Mockingboard" detection failure.
 //
-// On real hardware the 6522 VIA's T1/T2 counters tick once per Φ2 cycle.
-// POM2's host loop advances slot peripherals in batches at the end of
-// each CPU run-slice (~17 045 cycles in default mode). Without help,
-// a guest sequence that writes T1 and reads IFR a few cycles later
-// would always see IFR.T1=0 because no batch advance happened in that
-// window — the canonical "is there a Mockingboard?" probe.
+// A 6522's T1/T2 tick once per Φ2 cycle, but the host loop advances slot cards
+// in batches at the end of each CPU run-slice (~17 045 cycles by default). A
+// detection routine that writes T1 and reads IFR a few cycles later would see
+// IFR.T1 = 0, so `MockingboardCard::syncToCpuCycle()` brings both VIAs up to
+// `cpu_->getCycleCountNow()` before every `slotRomRead/Write`.
 //
-// The fix in `Mockingboard.cpp::syncToCpuCycle()` runs before every
-// `slotRomRead/Write`, computing the delta from `lastSyncCycle_` to
-// `cpu_->getCycleCountNow()` and advancing both VIAs through that
-// range. This test stages the exact bug:
-//
-//   1. Plug a CPU back-pointer into the card.
-//   2. Write a small T1 latch + enable T1 IRQ in continuous mode.
-//   3. Bump Memory::cycleCounter by enough to underflow T1 — WITHOUT
-//      ever calling `card.advanceCycles()` (the card isn't plugged
-//      into the SlotBus in this harness).
-//   4. Read IFR via slotRomRead. Pre-fix this would return 0; post-fix
-//      bit 6 is set and `isIrqAsserted()` reports the line asserted.
-//
-// A negative control verifies that the legacy fallback path (cpu_ ==
-// nullptr) still ticks correctly via the batched `advanceCycles()`, so
-// the existing `mockingboard_smoke` keeps its semantics.
+// The control: with cpu_ == nullptr the batched `advanceCycles()` still ticks
+// (what `mockingboard_smoke` relies on).
 
 #include "Mockingboard.h"
 #include "Memory.h"
@@ -72,7 +57,7 @@ void armT1(MockingboardCard& card, uint16_t latch)
     writeVia(card, 0, 0x06, static_cast<uint8_t>(latch & 0xFF));      // T1LL
     writeVia(card, 0, 0x07, static_cast<uint8_t>((latch >> 8) & 0xFF)); // T1LH
     writeVia(card, 0, 0x0B, 0x40);                                    // ACR continuous
-    // T1CH write transfers latch → counter and arms the timer.
+    // The T1CH write transfers latch → counter and arms the timer.
     writeVia(card, 0, 0x05, static_cast<uint8_t>((latch >> 8) & 0xFF));
     writeVia(card, 0, 0x0E, 0xC0);                                    // IER enable T1
 }
@@ -86,19 +71,13 @@ bool testLazySyncOnReadIfr()
     card.setCpu(&cpu);     // for lazy-sync getCycleCountNow back-channel
     card.onReset();   // re-anchors lastSyncCycle_ to current cycle
 
-    // Tight T1 + small latch — the exact pattern detection routines use.
+    // Small latch: the pattern detection routines use.
     armT1(card, 50);
 
-    // Spin Memory's clock forward without dispatching to the card.
-    // `Memory::advanceCycles` also forwards to plugged slot peripherals,
-    // but this card was never plugged into mem.slotBus(), so the only
-    // visible effect is that `Memory::cycleCounter` jumps. Pre-fix the
-    // VIA would still hold its just-loaded counter value here.
+    // The card is not plugged into mem.slotBus(), so this moves
+    // `Memory::cycleCounter` without dispatching to it.
     mem.advanceCycles(200);
 
-    // Read IFR. `slotRomRead` calls `syncToCpuCycle()`, which sees
-    // delta ≈ 200 cycles, advances both VIAs through that range, and
-    // the T1 underflow trips IFR.T1.
     const uint8_t ifr = readVia(card, 0, 0x0D);
     if ((ifr & 0x40) == 0) {
         std::fprintf(stderr,
@@ -119,13 +98,10 @@ bool testLazySyncOnReadIfr()
 bool testFallbackBatchedAdvance()
 {
     MockingboardCard card(4);
-    // Deliberately NOT setting cpu — exercises the `cpu_ == nullptr`
-    // branch in `advanceCycles()` so we keep the existing
-    // mockingboard_smoke test's semantics.
+    // Deliberately no setCpu: the `cpu_ == nullptr` branch.
     card.onReset();
     armT1(card, 50);
 
-    // Pre-advance: T1 counter loaded with 50, hasn't underflowed yet.
     assert(!card.isIrqAsserted());
 
     card.advanceCycles(80);   // walk past the underflow
@@ -154,8 +130,7 @@ bool testSyncAcrossMultipleAccesses()
     card.onReset();
 
     armT1(card, 100);
-    // Sequence: advance 30 cycles, read T1CL (clears IFR.T1 if set),
-    // advance another 100 cycles (now > 100, underflow happens), read IFR.
+    // The T1CL read clears IFR.T1 if set; the underflow comes after it.
     mem.advanceCycles(30);
     (void)readVia(card, 0, 0x04);   // T1CL read at delta=30 — counter ~70
     mem.advanceCycles(100);
@@ -169,22 +144,16 @@ bool testSyncAcrossMultipleAccesses()
     return true;
 }
 
-// ─── Test 4: end-of-step batch sync must not overshoot by one instruction ─
-// Regression for the advanceCycles double-count AND the MMIO access-cycle
-// sync. Two things must hold over any window: (1) Memory::advanceCycles folds
-// the slice into cycleCounter BEFORE dispatching to the card while
-// M6502::step() still holds cpu->cycles == that slice, so a naive batch
-// getCycleCountNow() overshoots "now" by one instruction — corrected in
-// MockingboardCard::advanceCycles; (2) a lazy MMIO sync lands on the access's
-// DATA cycle (syncToCpuCycle() = getCycleCountNow()+1), because cpu->cycles
-// does not yet count the in-flight data cycle. Both are true only when the
-// access rides a REAL instruction, so drive everything through cpu.step():
-// over N elapsed CPU cycles — NOPs plus an executed `LDA $C404` MMIO read —
-// the VIA must advance exactly N. A regression of either bug advances it a
-// different amount than the CPU clock. (An earlier version armed via direct
-// slotRomWrite calls at cpu->cycles == 0; that placed the +1 access-cycle
-// sync one cycle off a CPU-less reference — an artifact of the synthetic
-// arm, not of real operation.)
+// ─── Test 4: over any window the VIA advances exactly as the CPU clock ────
+// Two traps: (1) Memory::advanceCycles folds the slice into cycleCounter
+// BEFORE dispatching to the card while M6502::step() still holds cpu->cycles ==
+// that slice, so a naive batch getCycleCountNow() overshoots "now" by one
+// instruction (corrected in MockingboardCard::advanceCycles); (2) a lazy MMIO
+// sync lands on the access's DATA cycle (syncToCpuCycle() =
+// getCycleCountNow()+1), because cpu->cycles does not yet count it.
+// Both hold only when the access rides a REAL instruction, so everything goes
+// through cpu.step(): a direct slotRomWrite at cpu->cycles == 0 is one cycle
+// off, an artifact of the synthetic arm.
 bool testNoEndOfStepOvershoot()
 {
     auto t1Counter = [](MockingboardCard& c) -> uint16_t {

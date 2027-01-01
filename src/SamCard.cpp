@@ -173,9 +173,8 @@ bool SamCard::QuadSource::fillAudioBufferStereo(float* left, float* right, int f
         float* r = right + done;
         std::fill(l, l + n, 0.0f);
         std::fill(r, r + n, 0.0f);
-        // One replay position for the four: each DAC anchoring on its own
-        // first write replayed one bus cycle up to a frame apart on the two
-        // sides (bug hunt 2026-12-17).
+        // One replay position for the four: DACs anchored each on its own
+        // first write replay one bus cycle up to a frame apart on the two sides.
         Dac8Audio::fillTogether(dacs, outs, kMaxDacs, n, clock_);
         for (int i = 0; i < kMaxDacs; ++i) {
             float* side = (i & 1) ? r : l;              // L / R / L / R

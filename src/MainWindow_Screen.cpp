@@ -19,9 +19,8 @@
 // the 3D voxel view through `pom2::processScreen` and
 // `pom2::renderVoxelScreen`, ScreenEffects.cpp) and saving a screenshot of it.
 //
-// It touches GL directly for the screen texture. `drawScreenImage` is also where `screenHovered_` is
-// captured, which the Mouse Card grab policy reads — see the note on
-// `mouseGrabContext` in MainWindow_MouseInput.cpp for why hover and not rect
+// `drawScreenImage` also captures `screenHovered_` for the Mouse Card grab
+// policy — see MainWindow.h (`screenHovered_`) for why hover and not rect
 // containment.
 
 #include "MainWindow.h"
@@ -134,8 +133,7 @@ void MainWindow::saveScreenshot(const std::string& libraryDisk)
     tapeStatusMessage = "Screenshot: " + pom2::utf8(out);
 #ifdef __EMSCRIPTEN__
     // userDataDir() is MEMFS in the browser: the file vanishes on reload and
-    // its path means nothing to the visitor, who was told it was written
-    // (WASM-4, bug hunt 2026-11-01 round 3). Hand it over as a download.
+    // its path means nothing to the visitor. Hand it over as a download (WASM-4).
     {
         std::string derr;
         tapeStatusMessage = pom2::downloadBrowserFile(pom2::utf8(out), pom2::utf8(out.filename()), derr)
@@ -150,8 +148,8 @@ void MainWindow::uploadScreenTexture()
 {
     // Once per UI frame, whoever asks first. The Apple II Screen window asks
     // when it is visible; the Screen Inspector asks too, because docked as a
-    // tab in the SAME group it hides that window, and a display nobody
-    // renders is a frozen picture (seen 2026-11-25, the Debug layout).
+    // tab in the SAME group (the Debug layout) it hides that window, and a
+    // display nobody renders is a frozen picture.
     if (screenRenderedFrame_ == ImGui::GetFrameCount()) return;
     screenRenderedFrame_ = ImGui::GetFrameCount();
     if (screenTexture == 0) {
@@ -172,8 +170,7 @@ void MainWindow::uploadScreenTexture()
 
     // Mirror the live demod knobs into the display BEFORE render() so the
     // OE-CPU demod (and the OE-GPU mixed-frame CPU demod band) track the
-    // CRT-Settings sliders exactly like the GPU shader — hue / sharpness /
-    // PAL / textSharp used to be GPU-only and silently dead on the CPU path.
+    // CRT-Settings sliders exactly like the GPU shader.
     Apple2Display::OeDemodParams dp;
     if (ntscFx) {
         const pom2::NtscParams& np = ntscFx->getParams();
@@ -185,26 +182,19 @@ void MainWindow::uploadScreenTexture()
     }
 
     // demodMutex covers render + demod + upload: the AI control server's
-    // /screen handler runs the same render/demod/pixels phases on its own
-    // thread, and the two used to race over frame/frame80/signalBuf with
-    // no shared lock at all. stateMutex covers only render() (the
-    // guest-RAM snapshot) so the CPU worker still isn't stalled by the
-    // ~1-2 ms demod. Lock order: stateMutex → demodMutex, never nested
-    // the other way.
+    // /screen handler runs the same phases on its own thread, over the same
+    // frame/frame80/signalBuf. stateMutex covers only render() (the
+    // guest-RAM snapshot, else a half-updated screen tears) so the CPU
+    // worker isn't stalled by the ~1-2 ms demod. Lock order: stateMutex →
+    // demodMutex, never nested the other way.
     std::unique_lock<std::mutex> demodLk(display->demodMutex(),
                                          std::defer_lock);
     {
-        // Render under stateMutex so we get a consistent snapshot of RAM
-        // (otherwise the CPU may be mid-frame with the text screen half
-        // updated, producing tearing).
         auto st = controller->lockState();
         demodLk.lock();
-        // Published UNDER demodMutex, not before it: the AI control server's
-        // /screen handler runs the identical OE-CPU demod on its own thread
-        // and reads these knobs while it walks the scanlines, so an unlocked
-        // write could change hue / textSharp between two bands of the SAME
-        // captured frame. Still ahead of render(), which is what the
-        // ordering above is about.
+        // Published UNDER demodMutex: /screen's demod reads these knobs while
+        // it walks the scanlines, so an unlocked write could change hue /
+        // textSharp between two bands of the SAME captured frame.
         display->setOeDemodParams(dp);
         display->setMachineRunning(controller->getMode() == EmulationController::Mode::Running);
         display->render(st.memory());
@@ -215,8 +205,7 @@ void MainWindow::uploadScreenTexture()
     const int h = display->height();
     glBindTexture(GL_TEXTURE_2D, screenTexture);
     if (w != screenTextureWidth || h != screenTextureHeight) {
-        // 80-col toggled — reallocate. glTexImage2D releases the previous
-        // storage, so we don't leak GL memory across mode switches.
+        // 80-col toggled: glTexImage2D releases the previous storage.
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
                      GL_RGBA, GL_UNSIGNED_BYTE, display->pixels());
         screenTextureWidth  = w;
@@ -244,10 +233,9 @@ void MainWindow::renderScreenWindow()
     ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 255));
     // `NoMove` so ImGui's default "drag-from-anywhere" doesn't eat
     // click-and-drag gestures inside the screen (Mouse Card games like
-    // A2Desktop need them to reach the guest). `NoCollapse` so a
-    // double-click on the title bar doesn't accidentally collapse the
-    // window — a single concern at a time. We restore the title-bar
-    // drag manually below.
+    // A2Desktop need them to reach the guest); the title-bar drag is
+    // restored by hand below. `NoCollapse`: a double-click on the title bar
+    // must not collapse the window.
     const ImGuiWindowFlags screenFlags =
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
     // The Apple II Screen is the tab shown at startup and after a card's
@@ -261,13 +249,9 @@ void MainWindow::renderScreenWindow()
     if (ImGui::Begin("Apple II Screen", nullptr, screenFlags)) {
         screenDockId_ = ImGui::GetWindowDockID();
         // ── Manual title-bar drag ─────────────────────────────────────
-        // Compute the title bar rect from the public Begin geometry
-        // (window pos + size + frame height). When the user clicks
-        // inside that strip we latch `screenDraggingByTitleBar`; on
-        // every subsequent frame we apply `io.MouseDelta` until the
-        // button is released. `IsAnyItemActive()` guards against
-        // claiming a click that another widget already consumed (e.g.
-        // any future title-bar button).
+        // A click inside the strip latches `screenDraggingByTitleBar` until
+        // the button is released. `IsAnyItemActive()` guards against claiming
+        // a click that another widget already consumed.
         //
         // Skipped entirely while DOCKED: a docked window has no title bar of
         // its own (it's a tab in the host node) and its position is owned by
@@ -282,10 +266,8 @@ void MainWindow::renderScreenWindow()
             const bool overTitleBar =
                 (m.x >= wp.x && m.x <= wp.x + ws.x &&
                  m.y >= wp.y && m.y <= wp.y + th);
-            // Do not start dragging when another foreground window covers
-            // this title-bar rectangle. ImGui's normal move handling already
-            // gives that front window priority; the Apple II Screen's manual
-            // title drag must obey the same z-order rule.
+            // Not when another window covers this title bar: the manual drag
+            // must obey the z-order rule of ImGui's own move handling.
             const bool screenWindowHovered = ImGui::IsWindowHovered();
             if (screenWindowHovered && overTitleBar &&
                 ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
@@ -413,38 +395,27 @@ void MainWindow::drawScreenImage()
         if (out) presentTex = out;
     }
 
-    // Scale to the content region, then centre (letterbox on a wider/taller
-    // region, e.g. a kiosk viewport). `avail` / `size` were computed up-front
-    // (above) so the CRT effect pass could render at this exact resolution.
+    // Centre (letterbox on a wider/taller region, e.g. a kiosk viewport).
     // The 280×192 active area drove a 4:3 CRT, so its pixels are not square —
-    // three presentation modes:
+    // four presentation modes:
     //   Square  — 1:1 logical pixels (280:192 ≈ 1.46); crisp; never < 1×.
     //   Crt43   — stretch the active area to a true 4:3 frame (real-monitor
     //             shape); fills the region, letterboxed.
     //   Integer — Square snapped to an integer multiple (no fractional-scale
     //             shimmer); never < 1×.
+    //   Measured — the lit rectangle of a correctly adjusted monitor; follows
+    //             the video standard (192 lines of 262 in NTSC, of 312 in PAL).
     //
-    // NONE OF THE THREE IS THE SHAPE SATHER MEASURES, and that is worth
-    // saying rather than leaving `Crt43` to imply otherwise. The 4:3 is the
-    // CRT's whole raster; the Apple does not fill it. [B] Sather, `Understanding the
-    // Apple II` (1983) § ASPECT RATIO IN THE APPLE DISPLAY, ch. 8: NTSC
-    // displays 53.6 µs of a 63.6 µs line (84.3 %) and 242.5 of 262.5 lines
-    // (92.4 %), so a 4:3 raster means HD/VD = 1.46; the Apple displays "560
-    // out of 912 14M periods" (61.4 %) and 192 of 262 lines (73.3 %), giving
-    //     (.614 HD)/(.733 VD) = .838 × 1.46 = 1.225
-    // — "the display window is 1.225 times as wide as it is high". So the lit
-    // rectangle on a correctly adjusted monitor is NARROWER than 4:3, and its
-    // pixels are about 0.84 as wide as they are tall. `Crt43` over-stretches
-    // it by ~8.8 % and `Square` by ~19 %.
-    //
-    // Hence the fourth mode, `Measured`, added 2026-11-01. It is NOT the
-    // default: 4:3 is what every other emulator and every screenshot people
-    // compare against uses, so the shape stays an explicit choice. And it
-    // follows the video standard rather than being a constant, because on
-    // PAL the same derivation gives [F] ~1.51 (CpuClock.h) — a PAL Apple puts 192 lines in a
-    // 312-line field, which is why European machines showed those deep top
-    // and bottom borders. See `measuredWindowAspect` for which half of that
-    // is Sather's and which is POM2's own.
+    // The first three are NOT the shape Sather derives: 4:3 is the CRT's whole
+    // raster, and the Apple does not fill it.
+    // [B] Sather, `Understanding the Apple II` (1983) § ASPECT RATIO IN THE
+    //     APPLE DISPLAY, ch. 8 — NTSC: "the display window is 1.225 times as
+    //     wide as it is high"; `Crt43` over-stretches it by ~8.8 %, `Square`
+    //     by ~19 %.
+    // [F] PAL ~1.51: POM2's own derivation. Both in full, with what would
+    //     settle PAL: CpuClock.h (measuredWindowAspect).
+    // Measured is not the default: 4:3 is what other emulators and the
+    // screenshots people compare against use.
     ImVec2 cur = ImGui::GetCursorPos();
     ImGui::SetCursorPos(ImVec2(
         cur.x + std::max(0.0f, (avail.x - bodySize.x) * 0.5f) + margin.x + lead.x,
@@ -482,19 +453,14 @@ void MainWindow::drawScreenImage()
     screenRectMax = ImGui::GetItemRectMax();
     screenRectMin.x += lead.rectX - lead.x;
     screenRectMax.x = screenRectMin.x + lead.rectW;
-    // ...and ImGui's own z-order aware verdict on whether the pointer is
-    // actually on the screen widget, which is what decides *ownership* of a
-    // click (mouseGrabContext). Unlike the rect, this is false while a
-    // dropdown, popup or panel is drawn over the screen, so a click aimed at
-    // an open menu no longer doubles as a click into the guest — nor as the
-    // capturing press that would steal the pointer behind that menu.
-    // Recomputed every frame; renderFrame clears it first so a collapsed or
-    // hidden screen window cannot leave a stale `true` behind.
+    // ...and ImGui's z-order aware verdict, which decides *ownership* of a
+    // click (mouseGrabContext): false while a dropdown, popup or panel is
+    // drawn over the screen. See MainWindow.h (`screenHovered_`).
     const bool screenHovered = ImGui::IsItemHovered();
     screenHovered_ = screenHovered;
     // A button held on the screen is the guest's (the mouse as a fire button,
     // MousePaddleButtons.h): ImGui would claim the keyboard for as long, and
-    // the keys typed while firing were lost.
+    // the keys typed while firing would be lost.
     if (screenHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) screenPressHeld_ = true;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) screenPressHeld_ = false;
     if (screenPressHeld_) ImGui::SetNextFrameWantCaptureKeyboard(false);
@@ -580,10 +546,8 @@ void MainWindow::renderChatMauvePanelWindow()
 {
     if (!show(pom2::PanelId::ChatMauve)) return;
 
-    // One acquisition for the snapshot, one for whatever the frame asked for.
-    // This panel used to take the bare stateMutex SIX times per frame — once
-    // to build the snapshot and once per toggle — through an alias that a
-    // slot rebuild could have invalidated between any two of them.
+    // One acquisition for the snapshot, one for whatever the frame asked for;
+    // no card pointer is kept between the two (a slot rebuild may free it).
     const auto snap = devicePanelCoordinator_->captureChatMauve();
 
     ImGui::SetNextWindowPos (ImVec2(1095, 45),  ImGuiCond_FirstUseEver);

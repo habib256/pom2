@@ -492,9 +492,9 @@ struct HgrSpriteEditorTestAccess {
     }
 
     // PAINT-1 (bug hunt 2026-11-01 round 3): Ctrl+Z while the pencil is still
-    // down. The undo used to reverse the PREVIOUS stroke and leave this one
-    // open; its recorded old values were then stale, and undoing it later
-    // put back the pixels the first undo had removed.
+    // down undoes the OPEN stroke. Reversing the previous one instead leaves
+    // stale old values in the open stroke, and undoing it later puts back the
+    // pixels the first undo removed.
     static void testUndoMidDrag()
     {
         using hgrpaint::HgrColor;
@@ -530,10 +530,10 @@ struct HgrSpriteEditorTestAccess {
         assert(editor.scratch == second && "the drag's pixels left the history");
     }
 
-    // Bug hunt 2026-11-18 (deferred): the canvas drew one quad per pixel, and
-    // a draw list holds 16384 of them where the renderer has no vertex offset
-    // (the browser build). It draws one rect per run of lit pixels now; pin
-    // that the runs ARE the picture, and the worst case the budget is for.
+    // The canvas draws one rect per run of lit pixels, not one per pixel: a
+    // draw list holds 16384 quads where the renderer has no vertex offset (the
+    // browser build). Pins that the runs ARE the picture, and the worst case
+    // the budget is for. (Bug hunt 2026-11-18.)
     static void testCanvasRuns()
     {
         using hgrpaint::HgrColor;
@@ -655,11 +655,11 @@ struct HgrSpriteEditorTestAccess {
 };
 }
 
-// The body layout (HgrSpriteLayout.h), 2026-11-29: docked as a ~465 px tab
-// the canvases were ~85 px wide over an empty two thirds of the window. The
-// inputs below are what the editor measures with POM2's fonts and theme
-// (DejaVu Sans 14 px, Pom2Theme spacing) in a window W x 750 — the sizes
-// tests/paint_ui_probe.cpp draws — so these are the decisions it makes there.
+// The body layout (HgrSpriteLayout.h): the canvases must use the window's
+// width, docked as a ~465 px tab included. The inputs below are what the
+// editor measures with POM2's fonts and theme (DejaVu Sans 14 px, Pom2Theme
+// spacing) in a window W x 750 — the sizes tests/paint_ui_probe.cpp draws —
+// so these are the decisions it makes there.
 namespace {
 using namespace hgrsprite::layout;
 
@@ -742,7 +742,7 @@ void testBodyLayout()
     }
     auto at = [&](int i) { BodyMetrics m = metricsAt(cases[i].scale); return plan(cases[i], m); };
     // Scale 1.0. The docked column (465): narrow, the two canvases side by
-    // side on the full width — 154 x 176 px each, not the 85 px they were.
+    // side on the full width — 154 x 176 px each.
     assert(!at(0).wide && at(0).fit.cell >= 8);
     assert(!at(1).wide && !at(1).fit.stacked && at(1).fit.cell >= 11);
     assert(at(1).fit.cell * 14 * 2 >= 0.8f * fitWidth(metricsAt(1.0f), at(1).columnW) &&

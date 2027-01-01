@@ -40,27 +40,12 @@ uint8_t PrinterCard::deviceSelectRead(uint8_t /*low4*/)
 
 void PrinterCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // Data on $C0(8+s)0 OR $C0(8+s)1; every other offset is strobe/status
-    // and carries no payload.
-    //
-    // Offset 1 is what this card's own slot-ROM trampoline writes, and for a
-    // long time it was the ONLY offset decoded. That is enough for `PR#n` +
-    // COUT — which is how BASIC, DOS and the Monitor print — and silently
-    // wrong for every program that drives the interface DIRECTLY, which is
-    // what graphics software does. The Print Shop's "Apple Parallel
-    // Interface" driver never touches our ROM at all: it writes the
-    // character to the card's data latch at offset 0, pulses the strobe by
-    // writing the same byte to offset 2, and polls offset 4 for ready. So a
-    // whole `ESC G` page — 702 bytes, traced — went into the void while
-    // offset 4 kept answering 0xFF, and Print Shop reported the job printed.
-    // A printer that reports success and prints nothing is the worst of the
-    // available behaviours.
-    //
-    // Offset 0 is the data latch on the real Apple Parallel Printer
-    // Interface this card is modelled on, so accepting it costs nothing and
-    // makes the direct-drive path work. Offset 2 is deliberately NOT taken:
-    // the same byte appears there as the strobe, and spooling both would
-    // double every character.
+    // Data on $C0(8+s)0 OR $C0(8+s)1; every other offset is strobe/status.
+    // Offset 1 is this card's own slot-ROM trampoline (`PR#n` + COUT). Offset 0
+    // is the data latch on the real Apple Parallel Printer Interface, which
+    // programs that drive the card DIRECTLY write (The Print Shop). Offset 2 is
+    // deliberately NOT taken: the same byte appears there as the strobe, and
+    // spooling both would double every character. See PrinterCard.h (file header).
     if (low4 != 0 && low4 != 1) return;
     // A Step Back replay prints nothing: counted, the byte gives the replay
     // up (printed output is irreversible), and an exact replay never prints
@@ -183,9 +168,9 @@ void PrinterCard::buildRom()
     // PR#n trampoline — hook CSWL/CSWH ($36/$37) to point at the output
     // handler, then print the character it was called with. `PR#n` only sets
     // CSW to $Cn00: the FIRST character after it arrives HERE, in A, through
-    // COUT's JMP (CSWL). Returning without printing it dropped it — the 'H'
-    // of `PR#1 : PRINT "HELLO"` — and handed back A = $Cn (bug hunt
-    // 2026-10-23). The handler's address is a LABEL.
+    // COUT's JMP (CSWL). Returning without printing it would drop it (the 'H'
+    // of `PR#1 : PRINT "HELLO"`) and hand back A = $Cn. The handler's address
+    // is a LABEL.
     a.region("prn", 0x20, 0x31)
      .emit({ 0x48, 0xA9 }).byteOf("cout")   // PHA / LDA #<cout
      .emit({ 0x85, 0x36,              // STA CSWL

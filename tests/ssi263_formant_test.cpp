@@ -139,8 +139,8 @@ int main()
     Ssi263::setVoice(Ssi263::Voice::Formant);
     // A chip restored from a snapshot and primed through
     // prepareTimedPlayback() — what both cards do before every SSI write —
-    // speaks at the snapshot's pitch, not the fresh object's (bug hunt
-    // 2026-11-07: that prime skipped the inflection registers, ~31 Hz).
+    // speaks at the snapshot's pitch, not the fresh object's ~31 Hz: the
+    // prime must carry the inflection registers.
     {
         Ssi263 a;
         program(a, kAH, 120.0);
@@ -243,9 +243,8 @@ int main()
 
     // ── The level does not depend on the render rate ───────────────────
     // The render rate is the host's divided by the pacing factor: a voice
-    // whose level followed it was twice as loud at x2 (22050 here) and half
-    // at 50 % (88200) — the host-pacing law allows tempo and pitch only
-    // (bug hunt 2026-12-08).
+    // whose level followed it would be twice as loud at x2 (22050 here) and
+    // half at 50 % (88200) — the host-pacing law allows tempo and pitch only.
     {
         Ssi263 fast, slow;
         program(fast, kAH, 120.0, 0x0F);

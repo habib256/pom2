@@ -23,12 +23,10 @@
 // A Videoterm reaches the monitor through Videx's Soft Video Switch: the
 // card's 80 columns while annunciator 0 is high and the machine is in text,
 // the Apple's video otherwise ([B] Videoterm manual 6-7; SVS-000 schematic, VidexVideotermCard.h).
-// Software that leaves 80 columns without turning AN0 off — Merlin's VID 0 —
-// keeps the stale 80-column screen up on the real machine. Owners without
-// the switch used a manual one or two monitors. The four choices here are
-// those set-ups, as sbabcoc's ReplicApple2Plus offers them: the switch,
-// Apple video only, card video only, and two monitors (the Apple's video in
-// the main window, the card's in this panel).
+// Software that leaves 80 columns without turning AN0 off (Merlin's VID 0)
+// keeps the stale 80-column screen up on the real machine too. Owners without
+// the switch used a manual one or two monitors; the choices here are those
+// set-ups, as sbabcoc's ReplicApple2Plus offers them.
 
 #include "MainWindow.h"
 #include "Apple2Display.h"
@@ -77,8 +75,8 @@ void MainWindow::plugCardVideoSource(pom2::CardVideoSource* card, int slot, cons
         cardPanelKey_ = cardKey;
     }
     // Two cards that can both take the monitor (UltraTerm + VidHD): both
-    // preferences picked the later slot, and the earlier card's picture was
-    // shown nowhere — against the line logged above (bug hunt 2026-11-18).
+    // preferences pick the later slot, so the panel takes the other one, or
+    // its picture would be shown nowhere.
     if (other && other != onScreen && cardPanelSource_ == onScreen) {
         cardPanelSource_ = other;
         cardPanelKey_ = otherKey;
@@ -175,8 +173,7 @@ void MainWindow::renderCardMonitorPanel()
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The main screen always shows the card's picture, as a\n"
                           "monitor cabled to the card alone.");
-    // One setter for the panel's radios and Devices ▸
-    // Graphics cards (MainWindow_CardShortcuts.cpp).
+    // The setter Devices ▸ Graphics cards uses too (MainWindow_CardShortcuts.cpp).
     if (changed) setCardMonitorSwitch(sel);
     renderEzColorJumper();
 
@@ -198,7 +195,7 @@ void MainWindow::renderCardMonitorPanel()
         cardPlugged = card != nullptr;
         // A VidHD with Super Hi-Res off has no picture of its own: its HDMI
         // carries the Apple's modes, which the main screen shows. Painting
-        // here would read aux RAM as SHR (bug hunt 2026-12-17).
+        // here would read aux RAM as SHR.
         ownPicture = !card || card->hasOwnPictureNow();
         if (card && ownPicture) {
             w = card->pictureWidth();
@@ -246,8 +243,7 @@ void MainWindow::renderCardMonitorPanel()
         cardMonitorTexW_ = cardMonitorTexH_ = 0;
     }
     glBindTexture(GL_TEXTURE_2D, cardMonitorTex_);
-    // The storage only when the size changes; the pixels every frame. It
-    // was reallocated 60 times a second (bug hunt 2026-12-09).
+    // The storage only when the size changes; the pixels every frame.
     if (w != cardMonitorTexW_ || h != cardMonitorTexH_) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                      cardMonitorPixels_.data());

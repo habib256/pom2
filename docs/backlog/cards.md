@@ -2,17 +2,10 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-Reorganised 2026-10-05. Priorities are inherited from the original TODO;
-older reports are **To verify**, not confirmed defects on current main.
-Before implementation, reproduce the described behavior on current main and
-record the result. If already resolved, remove the active entry and link its
-resolution in the changelog. Frozen work requires a named software need or
-an explicit request before scheduling.
+States, the recheck before acting and the rule for frozen work: [README.md](README.md#task-lifecycle).
 
-Current implementation review: [all extension cards, 2026-10-17](../audits/extension-cards-2026-10-17.md).
+Implementation review: [all extension cards, 2026-10-17](../archive/extension-cards-2026-10-17.md).
 It separates reproduced defects, tested contracts and remaining hardware limits.
-
-<a id="historical-findings"></a>
 
 ## Task index
 
@@ -31,13 +24,13 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
 
 ## CARDS-016 — E-Z Color: the VDP's /INT on /NMI, as published
 
-**State:** Done 2026-11-16, pinned `ezcolor_card` → [DEV § /NMI](../../DEV.md#nmi--pin-29-2026-11-16). The default is `nmi`, the schematic's; pom2games asked for it.
+**State:** Done 2026-11-16, pinned `ezcolor_card` → [DEV § /NMI](../dev/slot-bus.md#nmi-pin-29). The default is `nmi`, the schematic's; pom2games asked for it.
 
 <a id="cards-015"></a>
 
 ## CARDS-015 — Integrate Sébastien Pourcel's PorteParole-MEA8000
 
-**State:** Done 2026-11-08: his engine compiled unmodified → [DEV](../../DEV.md#porte-parole-porteparolecard-mea8000), [import provenance](../../third_party/porteparole-mea8000/POM2-IMPORT.md). **Limit:** no independent hardware recording compared.
+**State:** Done 2026-11-08: his engine compiled unmodified → [DEV](../dev/card-porte-parole.md#porte-parole-speech-card), [import provenance](../../third_party/porteparole-mea8000/POM2-IMPORT.md). **Limit:** no independent hardware recording compared.
 
 <a id="cards-002"></a>
 
@@ -45,20 +38,15 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1661).
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1661). Original dates and estimates are retained below.
-
-- 🧊 **Apple II Workstation Card — it boots, it is identified, and there is no
-  network on the other end.** *(Frozen by the [scope ruling](../decisions/project-scope.md#the-scope-ruling);
-  steps 2 and 3 below are closed as won't-do. The title used to say the host
-  handshake did not work — it does, see sub-item 1, which is why this item
-  contradicted itself for a week.)*
+- 🧊 *(Frozen by the [scope ruling](../decisions/project-scope.md#the-scope-ruling);
+  steps 2 and 3 below are closed as won't-do.)*
   <a id="apple-ii-workstation-card"></a>The card that put a IIe on LocalTalk,
   so it could netboot from an AppleShare server and reach the LaserWriters on
   the same net. Emulated as `WorkstationCard` (catalog `workstation`), pinned
   by `workstation_card_smoke`.
-  → [DEV](../../DEV.md#apple-ii-workstation-card-workstationcard),
+  → [DEV](../dev/card-workstation.md#apple-ii-workstation-card-workstationcard-and-the-foreign-bus),
   [plan 2 § 5](../printer_plan_2.md#5-the-apple-ii-workstation-card--it-boots)
 
   **What works.** Apple's real 341-0358-A firmware runs on the card's own
@@ -75,29 +63,16 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
   **What remains, in order:**
 
   1. ✅ **The host handshake works.** AppleShare's `ATINIT` calls the card at
-     `$Cn14` in ProDOS-MLI style — `JSR $Cn14 / .BYTE cmd / .WORD block`,
-     command `$42` — and POM2 now services it end to end: the command byte
-     reaches `$CnDB`, both rendezvous semaphores return to rest, and the call
-     returns past its inline parameters. Pinned by `workstation_card_smoke`.
+     `$Cn14` in ProDOS-MLI style (`JSR $Cn14 / .BYTE cmd / .WORD block`,
+     command `$42`) and the transaction completes. Pinned by
+     `workstation_card_smoke`. How the card steers the host by patching the
+     host's code, and why the expansion window is based at file `0xC400`, is in
+     DEV and `WorkstationCard.h`. Trap: wiring the "missing bit 6 of `$02EE`"
+     moved the card one step further and was still wrong: a change that
+     unsticks a stuck system is not evidence that it is correct.
 
-     **The bug was one number**: the `$C800-$CFFF` window was based at file
-     `0xC800` instead of `0xC400`, so the page's `JMP $CC00` landed on a
-     block-copy loop rather than the driver prologue
-     (`CLD / PHP / SEI / LDA #$50 / STA $C080,X`). Nine bases were swept;
-     `0xC400` is the only one at which the transaction completes.
-
-     **Two things worth keeping from how long that took.** The card steers
-     the host by *patching the host's code* — it writes `$CnBB`/`$CnBC` (the
-     operands of the host's `JMP`) and `$CnC3`/`$C4`/`$C6`/`$C7` (the address
-     operands of its block-move), and releases the host's spin loops by
-     writing `$38` (`SEC`) over the `$18` (`CLC`) it is executing. And the
-     "missing bit 6 of `$02EE`" was a **red herring**: wiring it moved the
-     card one step further, which made it look right, and it was not. A
-     change that unsticks a stuck system is not evidence that it is correct.
-
-     Until 2026-12-25 the call returned but carried nothing (error `$88`):
-     `$C0n0` pages a 1 KB window on the card's memory at `$C800-$CBFF`, and
-     POM2 ignored it. GetInfo now answers. Still open: bit 6 of `$C0n0`;
+     `$C0n0` pages a 1 KB window on the card's memory at `$C800-$CBFF`; without
+     it the call returns error `$88`. GetInfo answers. Still open: bit 6 of `$C0n0`;
      `hostStrobeLog()` records it.
 
      ✅ **Verified end to end**: `disks_3.5/AppleShare IIe Workstation.po`
@@ -115,11 +90,8 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
      receiver while transmitting**, so an endpoint must wait for WR3 D0 to
      come back before answering. *~1-2 d.*
 
-  ~~**SDLC framing.**~~ **Done** — datasheet-derived (MAME has no SDLC),
-  marked `SDLC (datasheet, not MAME)` at every site, pinned by
-  `scc8530_smoke`. ~~**The SCC's register file is not in the snapshot.**~~
-  **Done** — `Scc8530Device::appendSnapshot`/`restoreSnapshot`, carried by the
-  card's own blob.
+  SDLC framing is datasheet-derived (MAME has no SDLC), marked `SDLC (datasheet, not
+  MAME)` at every site, pinned by `scc8530_smoke`.
 
   **Smaller gaps, worth knowing.** The interval timer's period is 2048 card cycles,
   derived from the IRQ handler's correction cascade ([C], DEV.md). The card runs a
@@ -142,7 +114,7 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
 
 ## CARDS-004 — EchoPlusTMS5220Card (real Echo+)
 
-**State:** Done 2026-10-18 → [DEV](../../DEV.md#echoplustms5220card), which lists the pin-timing and analog limits.
+**State:** Done 2026-10-18 → [DEV](../dev/card-echoplus-tms5220.md#street-electronics-echo-echoplustms5220card-catalog-echoplus_tms), which lists the pin-timing and analog limits.
 
 <a id="cards-006"></a>
 
@@ -150,9 +122,7 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1806). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1806).
 
 The [Apple SCSI Rev C](../audits/casso-peripheral-scenarios.md#rev-c-in-the-slot-manager) shipped on main with the NCR 5380 and two mountable targets. The frozen scope covers the High-Speed SCSI card (53C80, MAME `a2hsscsi.cpp`) and CHD support.
 
@@ -162,9 +132,7 @@ The [Apple SCSI Rev C](../audits/casso-peripheral-scenarios.md#rev-c-in-the-slot
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1809). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1809).
 
 - 🧊 **Apple II VGA / Second Sight (VGA video card)** — slot card that
   shadows the Apple II framebuffer and outputs a clean VGA signal
@@ -187,9 +155,7 @@ The [Apple SCSI Rev C](../audits/casso-peripheral-scenarios.md#rev-c-in-the-slot
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1823). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1823).
 
 - 🧊 **UDC (Apple 1991)** — 4 heterogeneous bays (3.5"/5.25"/HDV).
 
@@ -197,7 +163,7 @@ The [Apple SCSI Rev C](../audits/casso-peripheral-scenarios.md#rev-c-in-the-slot
 
 ## CARDS-009 — Slinky / RamFAST RAM disk
 
-**State:** Slinky done 2026-10-16 → [DEV § Slinky](../../DEV.md#memory-expansion-card--slinky-slinkycard). RamFactor shares its registers but is not modelled (no ROM shipped). RamFAST, a SCSI card with a RAM cache, stays frozen.
+**State:** Slinky done 2026-10-16 → [DEV § Slinky](../dev/card-slinky.md#memory-expansion-card-slinky-slinkycard). RamFactor shares its registers but is not modelled (no ROM shipped). RamFAST, a SCSI card with a RAM cache, stays frozen.
 
 <a id="cards-010"></a>
 
@@ -205,9 +171,7 @@ The [Apple SCSI Rev C](../audits/casso-peripheral-scenarios.md#rev-c-in-the-slot
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1825). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1825).
 
 - 🧊 **Apple 3.5" Controller IWM-level** — refactor IWMDevice attached
   to a slot card (rare). Partly met: `SuperDriveGcrCard` runs the real
@@ -218,7 +182,7 @@ The [Apple SCSI Rev C](../audits/casso-peripheral-scenarios.md#rev-c-in-the-slot
 
 ## CARDS-011 — ALS "The CP/M Card"
 
-**State:** Done 2026-10-28 → [DEV § ALS "The CP/M Card"](../../DEV.md#als-the-cpm-card-alscpmcard), with what is left.
+**State:** Done 2026-10-28 → [DEV § ALS "The CP/M Card"](../dev/card-als-cpm.md#als-the-cpm-card), with what is left.
 
 <a id="cards-017"></a>
 

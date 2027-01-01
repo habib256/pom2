@@ -14,32 +14,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// PageMonitorView.cpp — the Page Monitor window: one or two panes,
-// each with its choice above its picture, then a status line saying what the
-// machine shows and what each pane shows, then the toolbar (Split, Stack vertically, Colour,
-// Zoom) — render() draws them in that order (the sketch below shows the
-// parts, not their order).
+// PageMonitorView.cpp — the Page Monitor window, see PageMonitorView.h. It
+// writes nothing: no byte, no soft switch. Machine-specific: IHgrPaintHost only.
 //
-//   ┌─ [x] Split  [x] Colour  Zoom [Fit] ──────────────────────────────────┐
-//   │ On screen: HGR page 1 · A: HGR page 1 · B: HGR page 2 · read-only     │
-//   ├──────────────────────────────────────────────────────────────────────┤
-//   │ A [Page on screen    v]          B [Page not displayed v]             │
-//   │ ┌──────────────────────┐         ┌──────────────────────┐            │
-//   │ │                      │         │                      │            │
-//   │ └──────────────────────┘         └──────────────────────┘            │
-//   └──────────────────────────────────────────────────────────────────────┘
-//
-// Moved out of the Paint editor (HgrPaintEditor_Monitor.cpp, 2026-11-28/29)
-// when the owner made the monitor a window of its own; what it does is what
-// the editor's Monitor + Split boxes did, plus the settings it now keeps, a
-// zoom, and the byte under the mouse in either pane (the single view had
-// it; the split had lost it). It writes nothing: no byte, no soft switch.
-//
-// Every size follows the font, and at Fit a pane fills its column's
-// width (the height may scroll); a zoom factor scrolls both ways.
-//
-// Portable (shared with POM1): everything machine-specific goes through
-// IHgrPaintHost (liveVideo, the render* pipelines, the textures).
+// render() draws, top to bottom: one or two panes (each its choice above its
+// picture, the byte under the mouse in a tooltip), a status line (what the
+// machine shows, what each pane shows), the toolbar (Split, Stack
+// vertically, Colour, Zoom). Every size follows the font; at Fit a pane fills
+// its column's width (the height may scroll); a zoom factor scrolls both ways.
 
 #include "PageMonitorView.h"
 #include "PaintLayout.h"

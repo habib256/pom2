@@ -170,9 +170,9 @@ void testSnapshot()
     b.loadSnapshotState(blob.data(), blob.size());
     CHECK(b.z80().getState().pc == 0x1234 && b.z80().getState().a == 0x5A);
     CHECK(blob.size() > 0x10000);
-    // The "last step was LD A,I / LD A,R" bit rides in the blob (misc bit 6,
-    // bug hunt 2026-12-17): an INT right after it clears P/V, the only card
-    // whose Z80 takes INT being this one.
+    // The "last step was LD A,I / LD A,R" bit rides in the blob (misc bit 6):
+    // an INT right after it clears P/V, the only card whose Z80 takes INT
+    // being this one.
     CHECK(!b.z80().getState().afterLdAIr);
     s.afterLdAIr = true;
     a.z80().setState(s);
@@ -441,10 +441,9 @@ std::string tempDosCopy(const std::string& src, const char* name)
 // INITRAM comes from the 3.01C ProDOS utilities disk (B:, CP/M-order .cpm),
 // PIP from Disk 1 (C:); then the volume's own DIR lists it in full.
 // ALS's BIOS picks its block numbers, 8 or 16 bits, from the size the card
-// gives at $CnFC. This page gave 60 138 blocks until 2026-12-13: the volume's
-// own DIR, PIP, INITRAM… loaded as garbage, which was blamed on the archiving
-// tool that wrote them. With the true 1600 they run. PROFILE.SUB does not
-// start HELLO by itself then; the test types it.
+// gives at $CnFC: with 60 138 blocks there instead of the true 1600, the
+// volume's own DIR, PIP, INITRAM… load as garbage. PROFILE.SUB does not start
+// HELLO by itself; the test types it.
 int testProdosHardDisk()
 {
     const std::string rom    = findFirst({ "roms/apple2e_unenh.rom" });
@@ -524,9 +523,9 @@ int testProdosHardDisk()
 
 // Menu changes leave the same DMA budget and retired NOP count; the
 // hardware accelerator remains in the CPU-to-slot-bus conversion — both ways:
-// 0.2 is a FASTChip set to 0.20 MHz (until 2026-12-04 the ratio was clamped
-// at 1 and the Z80 slowed down with the 6502). Each round restarts at $E000:
-// at 0.2 the five rounds retire more NOPs than common RAM holds.
+// 0.2 is a FASTChip set to 0.20 MHz, which must not slow the Z80 down with
+// the 6502 (no clamp of the ratio at 1). Each round restarts at $E000: at 0.2
+// the five rounds retire more NOPs than common RAM holds.
 void testMachineClock()
 {
     for (double stock : {1022727.0, 1015625.0})
@@ -649,9 +648,9 @@ void testTickRate()
 
 // [B] /INTAK clears the tick in EVERY interrupt mode (U27 preset by /M1 OR
 // /IORQ), and the card answers $F7. The BIOS puts its handler at $0030 and
-// $0038 of bank 1; an IM 2 vector is read at I x 256 + $F7. Until 2026-12-04
-// the request was cleared only when the Z80 landed on $0030: under IM 1 and
-// IM 2 it stayed asserted and the handler ran back to back (a storm).
+// $0038 of bank 1; an IM 2 vector is read at I x 256 + $F7. Clearing the
+// request only when the Z80 lands on $0030 leaves it asserted under IM 1 and
+// IM 2: the handler then runs back to back (a storm).
 //   E000 3E FF  LD A,$FF     E002 D3 00  OUT ($00),A   (bank 1)
 //   E004 21 00 E8  LD HL,$E800   E007 31 00 EF  LD SP,$EF00
 //   E00A ED xx  IM n         E00C 3E E9  LD A,$E9      E00E ED 47  LD I,A
@@ -722,8 +721,8 @@ void testAppleIrqAndReset()
 
 // A debugger Step (`dmaStepOne`, EmulationController::stepBusMaster) is
 // exactly ONE instruction: a NOP on card RAM, 0.68 of a bus cycle, is a Step
-// of its own (until 2026-12-04 a Step was dmaRun(1), which ran on to a whole
-// cycle: two NOPs), and a DD/FD prefix goes with its opcode.
+// of its own (dmaRun(1) would run on to a whole cycle: two NOPs), and a DD/FD
+// prefix goes with its opcode.
 void testStepRetiresOneInstruction()
 {
     Memory mem;

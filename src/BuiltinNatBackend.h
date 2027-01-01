@@ -6,14 +6,11 @@
 // far side of the Ethernet wire for the Uthernet I (always) and for the
 // Uthernet II's MACRAW and IPRAW sockets.
 //
-// Why it exists
-// -------------
-// The only transport that carried frames was libslirp, an optional build
-// dependency that is not there on Windows — so on Windows the Uthernet I
-// plugged, probed, and never saw a frame. This backend is a few thousand
-// lines over the same portable sockets the Uthernet II already uses
-// (SocketCompat.h), so every desktop build has a working network. libslirp
-// stays the default where it is compiled in: it is the more complete stack.
+// Why it exists: libslirp is an optional build dependency that Windows builds
+// do not have, and without a transport the Uthernet I never sees a frame. This
+// one runs over the portable sockets the Uthernet II uses (SocketCompat.h), so
+// every desktop build has a network. libslirp stays the default where it is
+// compiled in: it is the more complete stack.
 //
 // What is on the wire (the same numbering as libslirp and QEMU, on purpose:
 // one guest configuration works on either backend)
@@ -82,7 +79,7 @@ inline constexpr uint32_t kLoopbackIp  = 0x7F000001;   // 127.0.0.1
 inline constexpr Ipv6 kGateway6 = {0xfd,0,0,2,0,0,0,0,0,0,0,0,0,0,0,2};
 inline constexpr Ipv6 kDns6 = {0xfd,0,0,2,0,0,0,0,0,0,0,0,0,0,0,3};
 /// ::ffff:10.0.2.3 — the IPv4 resolver named through IPv6. Served by the
-/// IPv6 DNS path, answering from this address (bug hunt 2026-11-17).
+/// IPv6 DNS path, answering from this address.
 inline constexpr Ipv6 kDnsMapped6 = {0,0,0,0,0,0,0,0,0,0,0xff,0xff,10,0,2,3};
 inline constexpr Ipv6 kRouter6 = {0xfe,0x80,0,0,0,0,0,0,0,0,0,0,0,0,0,2};
 
@@ -142,8 +139,7 @@ bool builtinNatAvailable();
 ///
 /// "slirp" — the default, and what every existing settings file says — means
 /// "the NAT": libslirp where it is compiled in, the built-in network where it
-/// is not. So a Windows build, which has never had libslirp, gets a working
-/// network from the same setting, and nobody has to learn a new value.
+/// is not (Windows), so the same setting works on every build.
 /// "builtin" asks for the built-in network even where libslirp exists.
 inline const char* resolveEthernetBackend(const std::string& choice, bool slirpCompiledIn,
                                           bool builtinCompiledIn)

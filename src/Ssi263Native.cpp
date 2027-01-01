@@ -117,9 +117,9 @@ void Ssi263NativeVoice::setFunction(std::uint8_t function)
     function_ = function;
     // The only caller is a rebuild (Ssi263::primeNative), which resets the
     // voice and forwards the registers first: the CTL edge it forwards may
-    // have latched another function from DURPHON's present DR bits, so the
-    // glide was not seeded. Restoring function 3 without a seed left
-    // I[10:3] = 0 — about 31 Hz, sliding up for hundreds of ms.
+    // have latched another function from DURPHON's present DR bits, leaving
+    // the glide unseeded. Function 3 without a seed starts at I[10:3] = 0 —
+    // about 31 Hz, sliding up for hundreds of ms.
     startPitch();
 }
 

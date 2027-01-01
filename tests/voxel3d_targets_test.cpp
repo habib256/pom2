@@ -17,8 +17,8 @@
 // Voxel3DRenderer::createTargets against a size the driver refuses.
 // glTexImage2D past GL_MAX_TEXTURE_SIZE is GL_INVALID_VALUE and leaves the
 // previous storage attached, so the framebuffer stays complete at the OLD
-// size: it was taken as accepted, and the 3D view then rendered with a
-// viewport larger than its target.
+// size: taken as accepted, the 3D view would render with a viewport larger
+// than its target.
 //
 // Needs a GL 3.2 context; exits 77 (ctest SKIP) where none can be made.
 

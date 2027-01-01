@@ -327,10 +327,9 @@ int main()
         expect(!disp.showingCardPicture(), "back to the soft switch: the Apple");
         mem.memWrite(0xC051, 0);
         mem.memWrite(0xC059, 0);
-        // Two cards that can both take the monitor. The display asked the
-        // source alone, so the Videoterm's 80 columns never reached the
-        // screen beside a card in a later slot. The monitor now follows the
-        // card ASSERTING its picture; a tie keeps the source.
+        // Two cards that can both take the monitor: it follows the card
+        // ASSERTING its picture, not the source alone (a Videoterm must show
+        // beside a card in a later slot); a tie keeps the source.
         {
             struct Switched : pom2::CardVideoSource {
                 bool on = false;

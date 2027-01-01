@@ -16,65 +16,49 @@
 
 // ImageWriter — host-side Apple ImageWriter II / LQ printer.
 //
-// This is the *printer*, not the interface card. The Apple II talks to a
-// printer through a card (`PrinterCard`, `GrapplerCard`, later an SSC);
-// every byte those cards spool is fed here, and this class interprets the
-// ImageWriter control language and paints dots onto a page raster that the
-// UI shows in a window (`ImageWriter_ImGui`) and saves as PNG.
+// This is the *printer*, not the interface card: it interprets the bytes the
+// cards spool and paints dots onto a page raster, which the UI shows
+// (`ImageWriter_ImGui`) and saves as PNG.
+// See docs/dev/printer-imagewriter.md § ImageWriter printer: where it sits and who feeds it.
 //
-// Source of truth
-// ---------------
-// Ported from greg-kennedy/ImageWriter (`imagewriter.cpp`, the GSport /
-// KEGS / DOSBox lineage by Christopher G. Mason), itself written against
-// Apple's "ImageWriter II Technical Reference Manual" (ISBN 0-201-17766-8)
-// and "ImageWriter LQ Reference Manual" (ISBN 0-201-17751-X). Command
-// dispatch, the soft-switch model, the density tables and the subtractive
-// colour-ribbon encoding are line-for-line equivalents; the cited line
-// ranges appear on each ported block below. [D] Every bare
+// Source: [D] ported from greg-kennedy/ImageWriter @ d0d70958 (= GSport
+// efcba1b4; the GSport / KEGS / DOSBox lineage by Christopher G. Mason),
+// itself written against Apple's "ImageWriter II Technical Reference Manual"
+// (ISBN 0-201-17766-8; "TR" below) and "ImageWriter LQ Reference Manual"
+// (ISBN 0-201-17751-X). Command dispatch, the soft-switch model, the density
+// tables and the colour encoding are line-for-line equivalents. Every bare
 // `imagewriter.cpp:NNN` / `imagewriter.h:NNN` in the ImageWriter sources is
-// greg-kennedy/ImageWriter @ d0d70958 (= GSport efcba1b4; re-checked
-// 2026-12-22, every sampled range falls on its block).
+// that revision (re-checked 2026-12-22, every sampled range falls on its block).
 //
-// Three deliberate deviations from the reference, all forced by POM2's
-// "no new third-party dependency" rule (the reference needs SDL 1.2 +
-// FreeType, neither of which POM2 links):
-//
+// Three deliberate deviations (the reference needs SDL 1.2 + FreeType, which
+// POM2's "no new third-party dependency" rule excludes):
 //   1. Glyphs come from the character-ROM banks in `ImageWriterRom.h`
 //      (Apple's published dot patterns, TR Appendix C), with the repo's
 //      8x8 CP437 font (`hgrpaint::kBBFontCp437`) only as the fallback for
-//      a code no bank carries — never a FreeType face. A character and a
-//      graphics column go through the same dot plotter here.
-//   2. Dots are painted as the page-pixel interval they cover
-//      (`fillDots`) instead of the reference's `pixsize` heuristic with its
-//      "Primative scaling function" fudge (imagewriter.cpp:1556-1573).
-//      Adjacent dots abut exactly at any page DPI, so graphics dumps have
+//      a code no bank carries. Characters and graphics columns share the
+//      dot plotter.
+//   2. Dots are painted as the page-pixel interval they cover (`fillDots`),
+//      not by the reference's `pixsize` heuristic (imagewriter.cpp:1556-1573):
+//      adjacent dots abut exactly at any page DPI, so graphics dumps have
 //      no seams and no double-width columns.
 //   3. `resetPrinter()` leaves bold OFF, as [B] TR Tables A-1 / A-2
 //      ("Boldface text: Off") say. The reference's `STYLE_BOLD` at reset
-//      (imagewriter.cpp:289 @ greg-kennedy d0d70958 = GSport efcba1b4) is a
-//      2025 compile fix of a `STYLE_BASE` typo, not a design (GSport had
-//      `style = 0` from 2014 to 2024; docs/audits/parite-imagewriter-
-//      2026-11-01.md, AMONT FAUX A).
+//      (imagewriter.cpp:289) is a 2025 compile fix of a `STYLE_BASE` typo,
+//      not a design (GSport had `style = 0` from 2014 to 2024;
+//      docs/archive/parite-imagewriter-2026-11-01.md, AMONT FAUX A).
 //
 // Proportional mode (ESC p / ESC P) advances by each glyph's own ROM
 // escapement (`glyphAdvance`), in 144 or 160 dots to the inch.
 //
-// Page raster encoding ([D] verbatim from imagewriter.cpp:203-208 @ d0d70958)
-// -------------------------------------------------------------------------
-// One byte per page pixel, `yyyxxxxx`: the low 5 bits are ink intensity
-// (31 = full) and the top 3 bits are the colour-ribbon band. The bands are
-// chosen so that OR-ing two inks mixes them subtractively the way overprint
-// on a real four-band ribbon does:
-//
+// Page raster encoding ([D] verbatim from imagewriter.cpp:203-208 @ d0d70958):
+// one byte per page pixel, `yyyxxxxx`: the low 5 bits are ink intensity
+// (31 = full), the top 3 the colour-ribbon band, chosen so that OR-ing two
+// inks mixes them subtractively as overprint on a four-band ribbon does:
 //     001 magenta   010 cyan     100 yellow
 //     011 blue      101 red      110 green      111 black
+// Index 0 is blank paper (white).
 //
-// so magenta|yellow = 101 = red, cyan|yellow = 110 = green, and all three
-// = 111 = black. Index 0 is blank paper (white).
-//
-// Threading
-// ---------
-// Not thread-safe by itself. In a machine it is owned by the
+// Threading: not thread-safe by itself. In a machine it is owned by the
 // `PrinterMechanism` (PrinterMechanism.h), which the CPU thread advances
 // in beam cycles under the mechanism's own lock; the UI reads it under
 // that lock. Tests and tools drive a bare instance on one thread.
@@ -98,26 +82,20 @@
 
 namespace pom2 {
 
-/// Which printer this is. The C. Itoh heads share the 8510 command set — the
-/// ImageWriter II is a backward-compatible SUPERSET that added the four-band
-/// colour ribbon, the draft/NLQ font tiers, half-height, super/subscript and
-/// MouseText. So its cousins are the II *minus* things, which is capability
-/// DATA rather than a class hierarchy: see `IwModelProfile`.
-///
-/// The Epson heads are a different lineage (ESC/P) with their own parser
-/// (`execEpsonEscape`), not a capability mask on this one, and the
-/// LaserWriter speaks Diablo 630 or hands PostScript to an interpreter —
-/// see docs/printer_plan.md § 6.
+/// Which printer this is. The C. Itoh heads share the 8510 command set; the
+/// ImageWriter II is a backward-compatible SUPERSET (four-band ribbon,
+/// draft/NLQ tiers, half-height, super/subscript, MouseText), so its cousins
+/// are capability DATA (`IwModelProfile`), not a class hierarchy. The Epson
+/// heads (ESC/P) and the LaserWriter (Diablo 630, or PostScript handed to an
+/// interpreter) are other lineages: see docs/printer_plan.md § 6.
 enum class IwModel : uint8_t {
     ImageWriterII = 0,
     ImageWriterI,
     AppleDMP,
-    /// Epson FX-80 — a DIFFERENT LINEAGE. It shares this class's page, dot
-    /// plotter, ribbon and pacing, but not its command parser: ESC/P and the
-    /// C. Itoh set collide outright (`ESC G` is graphics on one and
-    /// double-strike on the other, `ESC A` is 1/6" spacing on one and n/72"
-    /// on the other), so it gets its own dispatch rather than a capability
-    /// mask. See `execEpsonEscape`.
+    /// Epson FX-80 — shares the page, dot plotter, ribbon and pacing, but has
+    /// its own parser (`execEpsonEscape`): ESC/P and the C. Itoh set collide
+    /// (`ESC G` is double-strike here and graphics there, `ESC A` n/72"
+    /// spacing here and 1/6" there).
     EpsonFX80,
     /// C. Itoh Prowriter 8510A — the Apple DMP without Apple's badge or its
     /// firmware restrictions, so it answers the ESC codes the DMP's ROM has
@@ -137,57 +115,38 @@ enum class IwModel : uint8_t {
     /// Epson RX-80 — an FX-80 minus proportional spacing and user-defined
     /// characters, at a slower carriage.
     EpsonRX80,
-    /// Apple LaserWriter in its DIABLO 630 emulation mode — the daisywheel
-    /// command set its back-panel switch offered so unmodified software
-    /// could print text without speaking PostScript. A THIRD lineage: it is
-    /// neither C. Itoh nor ESC/P, it has no graphics at all, and its motion
-    /// commands are indices (HMI/VMI in 1/120 and 1/48 in) rather than
-    /// pitches. See `execDiabloEscape`.
-    ///
-    /// This is the honest in-scope LaserWriter. PostScript is not a command
-    /// set POM2 can parse — it is a Turing-complete stack language with a
-    /// full graphics model — so it is delegated to an external interpreter
-    /// instead; see docs/printer_plan_2.md.
+    /// Apple LaserWriter in its DIABLO 630 emulation mode (back-panel switch):
+    /// the daisywheel command set, for software that speaks no PostScript. No
+    /// graphics at all, and motion by indices (HMI/VMI in 1/120 and 1/48 in)
+    /// rather than pitches. See `execDiabloEscape`.
     LaserWriterDiablo,
-    /// Apple LaserWriter speaking PostScript — the other position of the same
-    /// back-panel switch. There is no parser here and there cannot be one:
-    /// see PostScriptRender.h. The bytes are intercepted UPSTREAM of this
-    /// class, rendered by an external interpreter, and the finished page
-    /// arrives through `adoptRenderedPage`.
-    ///
-    /// Anything that does reach the parser prints as text, which is exactly
-    /// what a PostScript job sent to a printer that cannot render it does —
-    /// so a failed interception is diagnosable rather than silent.
+    /// Apple LaserWriter speaking PostScript — the other position of that
+    /// switch. No parser here (a Turing-complete language): the bytes are
+    /// intercepted UPSTREAM, rendered by an external interpreter
+    /// (PostScriptRender.h, docs/printer_plan_2.md), and the finished page
+    /// arrives through `adoptRenderedPage`. Anything that does reach the
+    /// parser prints as text, so a failed interception shows.
     LaserWriterPostScript,
     Count
 };
 
-/// Which command grammar a head speaks. Three lineages now share this one
-/// mechanism (page, dot plotter, margins, paper, pacing, PDF, history) and
-/// disagree only above it — the same finding that kept the C. Itoh models a
-/// table instead of a hierarchy, applied one level up.
+/// Which command grammar a head speaks. All share this one mechanism (page,
+/// dot plotter, margins, paper, pacing, PDF, history) and differ only above it.
 enum class IwLineage : uint8_t {
     CItoh = 0,   ///< ImageWriter I/II, Apple DMP, Prowriter, NEC
     EscP,        ///< Epson MX / RX / FX
     Diablo,      ///< Diablo 630 daisywheel (LaserWriter emulation mode)
-    /// Not a grammar at all — the job goes to an external interpreter. Named
-    /// here so the head can be SELECTED and so nothing silently treats it as
-    /// one of the three that are parsed.
+    /// Not a parsed grammar: the job goes to an external interpreter.
     PostScript,
 };
 
-/// ESC/P heads only: what this one actually has hardware for. The ESC/P
-/// lineage grew feature by feature across the MX → RX → FX generations, and
-/// every one of those differences is capability DATA — the same finding that
-/// made the C. Itoh side a table instead of a class hierarchy.
+/// ESC/P heads only: what this one has hardware for (MX → RX → FX).
 ///
 /// A command the head does NOT have is treated exactly like an unknown ESC:
 /// dropped along with its ESC, and whatever follows prints as text (its own
 /// parameter and graphics bytes excepted: those are consumed). That is
-/// what the real firmware did, and reproducing it is deliberate — POM2
-/// already prints the wrong-DIP garbage a real Grappler desk would show
-/// (`GrapplerCard::PrinterType`), because a driver aimed at the wrong head
-/// looking wrong is the diagnosis.
+/// what the real firmware did, and it is deliberate: a driver aimed at the
+/// wrong head must look wrong (as `GrapplerCard::PrinterType` does).
 enum IwEscPFeature : uint32_t {
     kEscPGraphicsStar = 1u << 1,  ///< ESC * m — the generic density selector
     kEscPItalics      = 1u << 2,  ///< ESC 4 / ESC 5
@@ -206,9 +165,6 @@ constexpr uint32_t kEscPFX80 =
 /// cell geometry that goes with it. Draft and correspondence are 9 wires at
 /// 1/72 in; NLQ is 18 rows at 1/144 in. Both make a cell 1/8 in tall, which is
 /// why a line mixing qualities still sits on one baseline.
-///
-/// Declared here rather than in the .cpp because ImageWriter's private
-/// helpers return one.
 struct IwRomBank {
     const iwrom::IwGlyph*    glyphs;
     const iwrom::IwOverride* overrides;
@@ -221,8 +177,8 @@ struct IwRomBank {
     const iwrom::IwGlyph*    mouse = nullptr;
 };
 
-/// Everything that differs between the three C. Itoh heads. Adding a member
-/// here is how a model gets a new difference; adding a code path is not.
+/// Everything that differs between the heads. Adding a member here is how a
+/// model gets a new difference; adding a code path is not.
 struct IwModelProfile {
     const char* name;
     /// Four-band colour cartridge. II only — the I and the DMP were black.
@@ -247,9 +203,7 @@ struct IwModelProfile {
     /// unless `qualityTiers`.
     double  draftCps;
     double  nlqCps;
-    /// Which command grammar this head speaks. Anything but `CItoh` needs a
-    /// different parser entirely — the grammars collide outright (`ESC G` is
-    /// graphics on the C. Itoh family and double-strike on the Epson).
+    /// Which command grammar (so which parser) this head speaks.
     IwLineage lineage;
     /// ESC/P capability mask (`IwEscPFeature`). Ignored unless ESC/P.
     uint32_t escPFeatures;
@@ -310,9 +264,9 @@ public:
         /// is retired to the stack, which drops blank sheets first.
         bool                 blank = false;
         /// Its place in the eject order (sheetsEjected() before it left), set
-        /// when retired. The stack is no longer a suffix of that order once a
-        /// blank sheet goes first, so the archiver and the tray's texture
-        /// cache key on this, not on a position (bug hunt 2026-12-09).
+        /// when retired. Blank sheets are dropped first, so the stack is not a
+        /// suffix of that order: the archiver and the tray's texture cache key
+        /// on this, never on a position.
         uint64_t             serial = 0;
     };
 
@@ -341,31 +295,25 @@ public:
     /// dropped (counted by `droppedPageCount()`) rather than growing
     /// without bound when a guest form-feeds in a loop.
     static constexpr size_t kMaxPages   = 32;
-    /// …and a ceiling in BYTES on the same stack, because the count alone
-    /// bounds nothing: the guest sets the form length (`ESC H`, up to 69")
-    /// and the host the width and density, so one sheet is anything from
-    /// ~0.6 MB to ~62 MB (10" x 69" at 300 dpi) and 32 of the latter were
-    /// ~2 GB from a dozen guest bytes (bug hunt 2026-11-18). Same rule as
-    /// the count: the oldest BLANK sheet goes first, then the oldest (retireSheet), counted by `droppedPageCount()`.
-    /// 256 MiB is sized from the two cases that must not change — it holds
-    /// 32 Letter sheets at 144 dpi four times over and still ~30 at 300 dpi
-    /// — and from the largest sheet there is: four of those fit, which is
-    /// the number of ejects an unpaced mechanism makes per 60th of a
-    /// second of the machine's time, so the archiver's per-frame pass still
-    /// finds every sheet of a catch-up burst at x1. The
-    /// newest sheet is kept whatever its size (a single one cannot pass it).
+    /// …and a ceiling in BYTES on the same stack: the guest sets the form
+    /// length (`ESC H`, up to 69"), the host the width and density, so one
+    /// sheet is ~0.6 MB to ~62 MB (10" x 69" at 300 dpi) and 32 of the latter
+    /// are ~2 GB, from a dozen guest bytes. Same rule as the count:
+    /// the oldest BLANK sheet goes first, then the oldest (retireSheet),
+    /// counted by `droppedPageCount()`; the newest is always kept (no single
+    /// sheet can pass the ceiling).
+    /// 256 MiB holds 32 Letter sheets at 144 dpi four times over, ~30 at
+    /// 300 dpi, and four of the largest — the ejects an unpaced mechanism
+    /// makes per 60th of a second (kCatchUpSheets), so the archiver's
+    /// per-frame pass finds every sheet of a catch-up burst at x1.
     static constexpr size_t kMaxPageStackBytes = 256u << 20;
 
     explicit ImageWriter(int dpi = kDefaultDpi,
                          PaperSize paper = PaperSize::Letter);
 
-    /// Closes the trace if one is open. Without this a quit while tracing
-    /// left the last partial hex row stranded in `traceRow_` (it never
-    /// reached stdio, so the C runtime's exit flush could not save it) and
-    /// the file ended with no `# trace closed` footer — you could not tell
-    /// a complete trace from one cut short by a crash. That matters most
-    /// on the `POM2_TRACE_PRINTER=1` path, which is the one used to
-    /// capture a trace for a bug report.
+    /// Closes the trace if one is open: writes the last partial hex row (held
+    /// in `traceRow_`, out of reach of stdio's exit flush) and the
+    /// `# trace closed` footer that tells a complete trace from a crash.
     ~ImageWriter();
 
     /// Owns a `FILE*`; copying it would `fclose` the same handle twice.
@@ -419,9 +367,7 @@ public:
 
     /// Set an arbitrary sheet size. Values are snapped to 1/4" and clamped to
     /// the ranges above; the COMMITTED values are written back through the
-    /// out-parameters, because a caller that asked for something impossible
-    /// needs to know what it actually got rather than silently disagreeing
-    /// with the printer.
+    /// out-parameters, so the caller never disagrees with the printer.
     void setPaperDimensions(double widthIn, double lengthIn,
                             double* committedWidth = nullptr,
                             double* committedLength = nullptr);
@@ -437,9 +383,8 @@ public:
     /// 1:1 and clipped, NOT scaled — ask the interpreter for the page's own
     /// pixel geometry (`pageRasterWidth/Height`) and the two agree exactly.
     ///
-    /// Does NOT eject. The caller decides, because "the interpreter produced
-    /// a page" and "the sheet is finished" are different events on a printer
-    /// whose job may carry several `showpage`s.
+    /// Does NOT eject: the caller decides (`ejectRenderedPage`), since a job
+    /// may carry several `showpage`s.
     bool adoptRenderedPage(const uint8_t* gray, int w, int h);
     /// Eject a sheet finished by the renderer's showpage, including blank sheets.
     void ejectRenderedPage();
@@ -552,36 +497,22 @@ public:
         reply_.clear();
     }
 
-    /// The ImageWriter's "line feed after carriage return" DIP switch
-    /// (SW A-8) — the setting that decides whether a printout comes out
-    /// right, double-spaced, or overprinted onto one line, and the one no
-    /// user should have to guess.
-    ///
-    ///   * A bare Apple II `PR#n : PRINT` emits CR and never LF, so the
-    ///     printer has to supply the feed.
-    ///   * Real drivers (and the Grappler+ firmware) send CR **and** LF,
-    ///     so the printer must NOT add one, or everything double-spaces.
-    ///   * Colour drivers go further: Print Shop separates its yellow /
-    ///     cyan / magenta passes with a bare CR precisely so they
-    ///     overprint the same line. Feed there and the passes stagger
-    ///     down the page in a coloured staircase.
-    ///
-    /// `Auto` (the default) settles it from the stream itself: it feeds
-    /// on CR until it sees the guest send its own LF right after one, and
-    /// then stops for the rest of the job. All three cases come out
-    /// right with nothing to configure. `On` / `Off` pin the switch.
+    /// The ImageWriter's "line feed after carriage return" DIP switch (SW A-8).
+    ///   * A bare Apple II `PR#n : PRINT` emits CR and never LF: feed.
+    ///   * Real drivers (and the Grappler+ firmware) send CR **and** LF: a
+    ///     feed here would double-space.
+    ///   * Colour drivers (Print Shop) separate their yellow / cyan / magenta
+    ///     passes with a bare CR so they overprint: a feed staggers them.
+    /// `Auto` (the default) feeds on CR until it sees the guest send its own
+    /// LF right after one, then stops for the rest of the job; all three cases
+    /// come out right. `On` / `Off` pin the switch.
     enum class AutoFeed : uint8_t { Auto = 0, On, Off, Count };
 
-    /// Which ribbon cartridge is fitted. There is no "colour mode" on an
-    /// ImageWriter II: colour is a *four-band ribbon* you physically
-    /// install, and the guest picks a band with `ESC K n`. With the plain
-    /// black cartridge the printer still accepts ESC K — it just has one
-    /// band, so everything comes out black. Modelled the same way here.
-    ///
-    /// Note this only decides what the ribbon *can* do. Software has to
-    /// ask: Print Shop, for one, only emits ESC K when its Setup names an
-    /// "Apple Imagewriter II **(C)**" — the (M) driver never sends colour
-    /// no matter what is in the printer.
+    /// Which ribbon cartridge is fitted: the guest picks one of the four
+    /// bands with `ESC K n`; with the black cartridge ESC K is still accepted
+    /// and everything comes out black. The software has to ask: Print Shop
+    /// only emits ESC K when its Setup names an "Apple Imagewriter II
+    /// **(C)**" — its (M) driver never sends colour.
     enum class Ribbon : uint8_t { FourColour = 0, Black, Count };
     static const char* ribbonName(Ribbon r);
     void   setRibbon(Ribbon r) { ribbon_ = r; }
@@ -617,25 +548,21 @@ public:
     void printBytes(const uint8_t* data, size_t n);
 
     // ─── Mechanism pacing ────────────────────────────────────────────────
-    // The interface card hands bytes over at bus speed — a `PRINT` loop
-    // spools a whole page in a millisecond of emulated time. A real
-    // ImageWriter II eats them at the speed of its carriage and platen,
-    // so `queueBytes` + `advance` model the mechanism: bytes wait in the
-    // printer's input buffer and are printed as the head can reach them —
-    // in the MACHINE's time (PrinterMechanism.h): k times faster under the
-    // speed menu's xk, slower in slow motion, not at all while paused, the
-    // same under an accelerator (the host-pacing law).
+    // The card hands bytes over at bus speed; `queueBytes` + `advance` model
+    // the mechanism: bytes wait in the printer's input buffer and print as
+    // the head can reach them, in the MACHINE's time (PrinterMechanism.h): k
+    // times faster under the speed menu's xk, slower in slow motion, not at
+    // all while paused, the same under an accelerator (the host-pacing law).
     //
     // Speeds are Apple's published figures ([B] ImageWriter II Owner's
     // Manual Table C-1 p. 84): 250 cps draft, 180 correspondence, 45 NLQ —
-    // of the face that fires, half in bold (byteCost). `Instant` is the old
-    // behaviour — everything prints as it arrives (sheets still take an
-    // eject's time: kCatchUpSheets per 60th of a second).
+    // of the face that fires, half in bold (byteCost). `Instant` prints
+    // everything as it arrives (sheets still take an eject's time:
+    // kCatchUpSheets per 60th of a second).
     /// Print quality the GUEST selected with `ESC a n` (Table 4-1:
     /// 0 = correspondence, 1 = draft, 2 = NLQ). Distinct from `Speed`
     /// below, which is the USER's choice of mechanism (a faster or slower
-    /// printer on the desk, not the host's pacing) — the two were conflated
-    /// before the character ROMs landed, when NLQ could only mean "slower".
+    /// printer on the desk, not the host's pacing).
     enum class Quality : uint8_t { Correspondence = 0, Draft, NLQ, Count };
     Quality quality() const { return quality_; }
     /// The face that FIRES: draft and NLQ give way to correspondence under
@@ -688,26 +615,17 @@ public:
     /// `advance` in seconds of mechanism time (the fraction carried). For
     /// tests and tools that drive a printer with no machine behind it.
     void tick(double seconds);
-    /// Print what is still queued right now ("Print now" button, and the
-    /// switch to `Speed::Instant`) — bounded by `kCatchUpSheets` ejects per
-    /// call when `budgetSheets`. Instant skips the *mechanism delay*, not the page-raster copy an
-    /// eject costs, and `ESC R 999 <FF>` is one six-byte sequence asking for
-    /// 999 of them. When the budget runs out `catchingUp()` stays true and
-    /// the rest lands on the following ticks, so check `busy()` rather than
-    /// assuming this drained the queue.
     /// Drain the queue with no mechanism delay.
     ///
-    /// `budgetSheets` caps how many sheets one call may eject, leaving the
-    /// rest armed (catch-up) for `advance`. The automatic path (the switch
-    /// to `Speed::Instant`) passes true, because the work behind a six-byte
-    /// queue is unbounded —
-    /// `ESC R 999 <FF>` asks for 999 ejects, ~2.1 s of raster copying at
-    /// 300 dpi inside one UI frame, and it blows past PrinterHistory's
-    /// eight-sheets-in-flight assumption on the way.
-    ///
-    /// The EXPLICIT "Print now" button passes false and runs the job out:
-    /// the user asked for the whole thing once, and silently leaving pages
-    /// on the platen after an explicit flush is worse than the wait.
+    /// `budgetSheets` true (the switch to `Speed::Instant`, and
+    /// `printHeldBuffer`, which loops): at most `kCatchUpSheets` ejects per
+    /// call, the rest left to `advance` with `catchingUp()` true — check
+    /// `busy()`, do not assume the queue drained.
+    /// An eject copies a page raster and `ESC R 999 <FF>` asks for 999 in six
+    /// bytes: ~2.1 s at 300 dpi inside one UI frame, and past
+    /// PrinterHistory's eight sheets in flight (its `kMaxPending`).
+    /// False (the explicit "Print now" button): runs the whole job out;
+    /// leaving pages behind an explicit flush is worse than the wait.
     void flushPending(bool budgetSheets = false);
     /// The end of the session: what the buffer holds is printed even when the
     /// printer is deselected or out of paper — SELECT is pressed for the user,
@@ -723,9 +641,8 @@ public:
     /// however many characters it still owes, which is also what the real
     /// buffer holds, so back-pressure keys off this and not off `busy()`.
     size_t pendingBytes() const { return pending_.size() - pendingHead_; }
-    /// How many Diablo 630 tab stops are set. Exposed for the pin on the
-    /// rack cap: `ESC 1` / `ESC -` cost no mechanism time, so an
-    /// unbounded rack was a guest-driven UI-thread freeze.
+    /// How many Diablo 630 tab stops are set; exposed for the test that pins
+    /// the rack cap (kMaxDiabloTabs).
     std::size_t diabloTabStops()  const { return diabloTabs_.size(); }
     std::size_t diabloVTabStops() const { return diabloVTabs_.size(); }
     /// True while the mechanism still owes work: queued bytes, or an
@@ -736,9 +653,8 @@ public:
         return pendingHead_ < pending_.size() || repeatRemaining_ > 0;
     }
     /// Bytes an `ESC R` / `ESC V` / `ESC U` run still owes. They never sat
-    /// in the input buffer — the whole run arrived as one short sequence —
-    /// so `pendingBytes()` cannot show them and a status line that reports
-    /// only that would read "0 B queued" for a printer mid-run.
+    /// in the input buffer (the run arrived as one short sequence), so
+    /// `pendingBytes()` does not count them: a status line needs both.
     size_t pendingRepeats() const { return repeatRemaining_; }
     /// Input bytes dropped to hold the backlog under its hard ceiling —
     /// see `kHardBacklog`. Nonzero means a printout came out truncated.
@@ -753,12 +669,11 @@ public:
     static constexpr size_t kInputBufferBytes = 2048;
 
     // ─── Trace log ───────────────────────────────────────────────────────
-    // A printout that comes out as noise is a *protocol* problem: the
-    // guest's driver and this printer disagree about the command set. The
-    // only way to see that is the byte stream itself, decoded. The trace
-    // writes every byte the mechanism consumes as a hex dump interleaved
-    // with the decoded command, every page event, and every host event the
-    // caller reports through `traceEvent` (BUSY, queue depth).
+    // For a printout that comes out as noise (the guest's driver and this
+    // printer disagree about the command set): every byte the mechanism
+    // consumes as a hex dump interleaved with the decoded command, every page
+    // event, and every host event reported through `traceEvent` (BUSY, queue
+    // depth).
     //
     // Enable from the panel, or set `POM2_TRACE_PRINTER=1` before launch
     // (`POM2_TRACE_PRINTER=<path>` to choose the file).
@@ -774,10 +689,8 @@ public:
     void traceEvent(const char* fmt, ...);
 
     /// Rolling capture of the raw bytes the printer received, always on
-    /// (last `kRawCaptureBytes`). The trace has to be armed *before* the
-    /// job; this doesn't — so a printout that came out wrong can still be
-    /// handed over byte-for-byte afterwards ("Save raw stream" in the
-    /// panel). Cheap: an append to a capped vector per byte.
+    /// (last `kRawCaptureBytes`): unlike the trace it needs no arming, so a
+    /// bad printout can be saved afterwards ("Save raw stream" in the panel).
     static constexpr size_t kRawCaptureBytes = 256 * 1024;
     const std::vector<uint8_t>& rawStream() const { return raw_; }
 
@@ -826,7 +739,7 @@ public:
     void loadPaper();
     /// How a dot is drawn (setting `imagewriter_dot_shape`): Round, a pin of
     /// the wire's diameter, anti-aliased (default); Square, the whole dot
-    /// cell, sharper on screen — POM2's look until 2026-12-09.
+    /// cell, sharper on screen.
     enum class DotShape : uint8_t { Round = 0, Square, Count };
     void setDotShape(DotShape s) { dotShape_ = s < DotShape::Count ? s : DotShape::Round; ++revision_; }
     DotShape dotShape() const { return dotShape_; }
@@ -875,10 +788,10 @@ public:
     int          pageHeight() const { return current_.h; }
     const Page&  currentPage() const { return current_; }
     bool         currentPageBlank() const;
-    /// Sheets ejected since this printer object was created (the front-panel POWER, a reset and Clear all leave it alone). MONOTONIC, unlike completedPageCount()
-    /// whose stack is capped at kMaxPages and reused — an archiver comparing
-    /// counts must use this or it silently misses pages that fell off the
-    /// stack between two of its polls.
+    /// Sheets ejected since this printer object was created (the front-panel
+    /// POWER, a reset and Clear all leave it alone). MONOTONIC, unlike
+    /// completedPageCount(), whose stack is capped: an archiver must compare
+    /// this one or it misses pages that fell off between two polls.
     size_t       sheetsEjected() const { return sheetsEjected_; }
     /// Paper still moving after the queue emptied: the last unit's motion,
     /// charged after it ran (advance), not paid off yet.
@@ -929,16 +842,15 @@ private:
     /// the fallback advance and the backspace step, which stay as they are.
     /// Only `ESC p` / `ESC P` set this; every fixed pitch clears kStyleProp
     /// and `columnCpi()` falls back to `cpi_` on its own.
-    /// `docs/audits/parite-imagewriter-2026-11-01.md`, constat 3.
+    /// `docs/archive/parite-imagewriter-2026-11-01.md`, constat 3.
     double   columnCpi_ = 10.0;
     double   columnCpi() const { return (style_ & kStyleProp) ? columnCpi_ : cpi_; }
     /// [B] TR Table 5-14 p. 75: `ESC l 0` = "Insert CR before LF and FF
     /// (default)", `ESC l 1` = no insertion; Tables A-1 and A-2 both list
     /// "Carriage return insertion: On" after a hardware or software reset,
     /// and pp. 75-76: after a line feed "The printer is set to start the
-    /// next line at the left margin". POM2 fed the paper without touching
-    /// the carriage and ignored `ESC l`, so text ended with bare LFs came
-    /// out as a staircase. `docs/audits/...`, constat 2.
+    /// next line at the left margin".
+    /// `docs/archive/parite-imagewriter-2026-11-01.md`, constat 2.
     bool     crBeforeLf_ = true;
     uint8_t  msb_ = 0;                    // 255 = pass bit 7 through
     std::vector<uint8_t> reply_;          // see takeReplies
@@ -1076,10 +988,9 @@ private:
     uint8_t  params_[20]{};
 
     uint16_t style_ = 0;
-    // ESC/P double width has two sources: ESC W / ESC ! bit 5 (persistent)
-    // and SO / ESC SO (one line, cancelled by CR, LF, FF or DC4 — ESC/P
-    // reference). They shared kStyleDoubleWidth alone, so `SO "TITLE" CR LF`
-    // printed the whole document expanded and DC4 cancelled an ESC W 1.
+    // ESC/P double width has two sources, kept apart from the shared
+    // kStyleDoubleWidth bit: ESC W / ESC ! bit 5 (persistent) and SO / ESC SO
+    // (one line, cancelled by CR, LF, FF or DC4 — ESC/P reference).
     bool diabloShadow_  = false;   // ESC W on the Diablo head
     bool epsonWide_     = false;
     bool epsonLineWide_ = false;
@@ -1148,29 +1059,20 @@ private:
     double nextUnitCost() const;
 
     // ─── Repeat expansion: ESC R / ESC V / ESC U (see printRepeatUnit) ───
-    // Three commands ask, from one input byte, for work proportional to a
-    // parameter the guest chooses:
-    //
     //   ESC R nnn c        up to  999 copies of one character
     //   ESC V nnnn c       up to 9999 copies of one dot column
     //   ESC U nnnn abc     up to 9999 copies of one 24-pin dot column
     //
-    // Expanding a run inside the byte that completes the sequence put all
-    // of it inside one `tick()`, which neither budget below can bound —
-    // both are only checked BETWEEN input bytes — and which `byteCost`
-    // charged nothing for, since `numParam_ < neededParam_` holds on the
-    // terminating byte (it is a register load). Measured: `ESC R 999 $0C`
-    // (999 form feeds) 773 ms in one tick at Letter/144 dpi and 13.8 s at
-    // Ledger/288 dpi, rolling the user's whole 32-sheet tray away in the
-    // same frame; a stream of `ESC U 9999` 1.4 s in one catch-up tick
-    // against 9 ms for the same backlog of plain text.
-    //
-    // So a run is resumable state instead: a drain emits ONE byte of the
-    // pattern per iteration, priced by `byteCost` like any other byte the
-    // mechanism consumes, and may yield with the remainder outstanding.
-    // Clamping the count is not an alternative — a real printer really does
-    // print 999 characters — and truncating a valid job would be silent
-    // output corruption.
+    // A run is resumable state, never expanded inside the byte that completes
+    // the sequence: a drain emits ONE pattern byte per iteration, priced by
+    // `byteCost` like any other, and may yield with the remainder
+    // outstanding. Expanded at once it is unpriced (the completing byte is a
+    // register load to `byteCost`) and unbounded (the budgets are only checked
+    // BETWEEN input bytes): `ESC R 999 $0C` measured 773 ms at Letter/144
+    // dpi, 13.8 s at Ledger/288 dpi, and rolls the whole 32-sheet tray away at
+    // once; a backlog of `ESC U 9999` 1.4 s against
+    // 9 ms for as much plain text. The count is not clamped: a real printer
+    // does print 999 characters.
     //
     // ESC V / ESC U set the bit-image state up ONCE for their whole run
     // (`setupBitImage(printRes_, nnnn)`), so each outstanding byte flows
@@ -1182,7 +1084,7 @@ private:
     uint32_t repeatRemaining_ = 0;      // pattern bytes still owed
     /// ESC V / ESC U force bit 7 through for the duration of their run
     /// (phase 1 sets `msb_ = 255`); the reference restores it when the run
-    /// ends ([D] imagewriter.cpp:735, 757 @ d0d70958), which is now a tick or more later.
+    /// ends ([D] imagewriter.cpp:735, 757 @ d0d70958), here possibly ticks later.
     bool     repeatRestoresMsb_ = false;
 
     /// Emit one outstanding pattern byte. Goes through
@@ -1200,32 +1102,23 @@ private:
     void armRepeat(const uint8_t* pat, uint8_t len, uint32_t count,
                    bool restoresMsb);
 
-    // (No stall watchdog since 2026-11-30: it existed for a credit cap that
-    // could make a form feed unaffordable. In the machine's time there is no
-    // cap — a paused machine banks nothing — and every unit's price is
-    // bounded by kMaxUnitSeconds, so every unit is eventually afforded.)
+    // No stall watchdog is needed as long as every unit is eventually
+    // afforded: the credit must stay uncapped (no cap is needed, a paused
+    // machine banks nothing) and every unit's price bounded by kMaxUnitSeconds.
 
     // ─── Backlog catch-up (see queueBytes/advance) ───────────────────────
-    // The mechanism may never fall more than `kMaxBacklog` behind the
-    // card: hours of queued "mechanism time" parked on the heap is a leak
-    // in all but name. Past that, Draft/NLQ pacing yields and the printer
-    // catches up — but it must catch up OVER TIME. Draining the
-    // backlog inside `queueBytes()` (which is what this used to do) ran it
-    // synchronously on the UI thread, from `pumpImageWriter()`: measured
-    // 852 ms for plain text and 301 s for a form-feed storm, each in ONE
-    // frame — the window stops repainting while audio and the CPU worker
-    // carry on, which reads as a hard freeze rather than a slow printer.
-    // There is no credit cap since 2026-11-30 (advance: integer credit,
-    // no cap); only these prices bound the *work*. Sheets are budgeted separately from bytes
-    // because an eject copies a whole page raster (~1.9 MB at Letter/144),
-    // so a one-byte FF is four orders of magnitude dearer than a glyph.
-    // Budgets sized against measured cost: ~0.8 us per glyph and ~0.5 ms
-    // per eject (a Letter/144 raster memcpy), so 16 KiB + 4 sheets is
-    // ~13 ms — under a 60 Hz frame — and clears the 1 MiB arming
-    // threshold in about a second at x1. Since 2026-11-30 they are PRICES in
-    // the machine's time rather than per-call caps (advance: one unit
-    // 1/(60 x kCatchUpBytes) s, an eject 1/(60 x kCatchUpSheets) s), which
-    // keeps the same rate at x1 and keeps advancing associative.
+    // The mechanism may not fall more than `kMaxBacklog` behind the card (hours
+    // of queued mechanism time on the heap is a leak in all but name): past it
+    // Draft/NLQ pacing yields and the printer catches up OVER TIME, never
+    // inside `queueBytes()`: a synchronous drain measured 852 ms for plain
+    // text and 301 s for a form-feed storm, in one call. The budgets are
+    // PRICES in the machine's time, not per-call caps, so advancing stays
+    // associative: one unit 1/(60 x kCatchUpBytes) s, an eject
+    // 1/(60 x kCatchUpSheets) s. Sheets are priced apart because an eject
+    // copies a whole page raster (~1.9 MB at Letter/144). Sized on measured
+    // cost (~0.8 us a glyph, ~0.5 ms an eject): 16 KiB + 4 sheets is ~13 ms,
+    // under a 60 Hz frame, and 1 MiB clears in about a second at x1.
+    // See docs/dev/printer-imagewriter.md § ImageWriter printer: where it sits and who feeds it.
     static constexpr size_t kMaxBacklog    = 1u << 20;    // arm catch-up
     static constexpr size_t kHardBacklog   = 4u << 20;    // drop past this
     static constexpr size_t kCatchUpBytes  = 16u << 10;   // per 60th of a second
@@ -1264,12 +1157,11 @@ private:
         /// 8-pixel stripes, which still looks like a picture — so it is
         /// pinned by a round trip rather than by eye.
         bool     msbTop = false;
-        /// Consume the body and plot nothing. Set when the FITTED head has no
-        /// hardware for the graphics command that opened this run (an `ESC *`
-        /// aimed at an MX-80, say): the count has already been parsed, so the
-        /// data bytes must be eaten or they print as a screenful of text.
-        /// A density of 0 cannot express this — `dotW = 1/horizDens` would go
-        /// infinite and fillDots would clamp it to a filled row.
+        /// Consume the body and plot nothing: the FITTED head has no hardware
+        /// for the graphics command that opened this run (an `ESC *` aimed at
+        /// an MX-80, say), and uneaten data bytes would print as text. Not a
+        /// density of 0: `dotW = 1/horizDens` would be infinite and fillDots
+        /// would clamp it to a filled row.
         bool     swallow = false;
         double   ips = 0.0;   ///< Epson: carriage speed of this pass; 0 = half the draft rate
     } bitGraph_;
@@ -1419,10 +1311,7 @@ private:
     bool                  modelHasEscP(uint32_t feature) const;
 
     // ── Diablo 630 (LaserWriter emulation mode) ──────────────────────────
-    // A third parser over the SAME mechanism, on the FX-80's precedent.
-    // Motion is by INDEX here — an HMI in 1/120 in and a VMI in 1/48 in
-    // replace pitch and line spacing — and there are no graphics commands at
-    // all, so nothing below the command layer changes.
+    // A third parser over the SAME mechanism (see IwModel::LaserWriterDiablo).
     bool processDiabloChar(uint8_t ch);
     void execDiabloEscape();
     /// The motion indices land straight in the mechanism's existing `hmi_`
@@ -1436,17 +1325,15 @@ private:
     /// CURRENT position (ESC 1) rather than by number.
     // Bounded like the ESC/P head's racks (32 horizontal / 16 vertical): a
     // real 630 has one bit per column position, and `ESC 1` / `ESC -` cost no
-    // mechanism time, so an unbounded rack was a guest-driven UI-thread
-    // freeze. Both are kept sorted and deduplicated.
+    // mechanism time, so an unbounded rack would let the guest freeze the
+    // mechanism. Both are kept sorted and deduplicated.
     static constexpr std::size_t kMaxDiabloTabs  = 32;
     static constexpr std::size_t kMaxDiabloVTabs = 16;
     std::vector<double> diabloTabs_;
     std::vector<double> diabloVTabs_;   // ESC - stops, inches from the top of the page
 
     // ── Epson ESC/P (printer plan phase C3) ──────────────────────────────
-    // A second parser over the SAME mechanism. Everything below the command
-    // layer — the page, the dot plotter, the ribbon, the pacing, the paper —
-    // is shared; only the byte grammar differs.
+    // A second parser over the SAME mechanism (see IwModel::EpsonFX80).
     bool processEpsonChar(uint8_t ch);
     void execEpsonEscape();
     /// Arm an ESC/P bit image: `dotsPerInch` horizontal density and `columns`

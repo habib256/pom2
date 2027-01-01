@@ -88,14 +88,11 @@ void SoftCard2Protocol::z80Sent(uint8_t b)
         apple_.clear();
     } else {
         // A command waiting on the 6502's reply has all its parameters: more
-        // bytes are a Z80 out of step, and they were kept — every one, for
-        // as long as the trace was on (bug hunt 2026-11-18). Lost, a Z80
-        // byte while the reply is owed is one too (WRITESLOT's character
-        // comes after it). Dropped, that byte stayed unread, and it was
-        // most often the next call's command: the decoder then took the
-        // call's parameter for a command and could stay out of step for as
-        // long as the program polled (STATSLOT: 7, 3, reply, again and
-        // again). Read silently as a possible command, it is back in step
+        // bytes are a Z80 out of step. Lost, a Z80 byte while the reply is
+        // owed is one too (WRITESLOT's character comes after it). Do not drop
+        // that byte: it is most often the next call's command, and a polling
+        // program (STATSLOT: 7, 3, reply, again and again) would keep the
+        // decoder out of step. Read as a possible command, it is back in step
         // within a call.
         const bool full = int(z80_.size()) >= z80Count(cmd_) + (cmd_ == 6 ? 1 : 0);
         const bool replyOwed = int(z80_.size()) >= z80Count(cmd_)
@@ -116,11 +113,9 @@ void SoftCard2Protocol::appleSent(uint8_t b)
     if (cmd_ < 0) return;           // the bootstrap's transfers
     // A reply before the call's parameters are in, or a byte more than the
     // reply takes (WRITESLOT's is its one console status, before the
-    // character): not
-    // the call being read. Lost, that was already the rule; in step the byte
-    // was kept, every one, for as long as the 6502 kept writing — a program
-    // using the mailbox its own way grew the reply without bound while the
-    // trace was on (bug hunt 2026-12-04). Said once, then read as lost.
+    // character): not the call being read. Said once, then read as lost —
+    // never kept, or a program using the mailbox its own way would grow the
+    // reply without bound while the trace is on.
     const bool early = int(z80_.size()) < z80Count(cmd_);
     const bool extra = int(apple_.size()) >= appleCount(cmd_, apple_);
     if (early || extra) {

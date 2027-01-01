@@ -18,14 +18,10 @@
 //      change").
 //
 //   2. A sector format takes a dirty track only when EVERY sector of it
-//      decodes. A track of which fifteen sectors decode and one does not used
-//      to be "saved": the fifteen were written, the sixteenth kept the bytes
-//      the file already had, the dirty flag was cleared and the log said
-//      "Saved 1 modified track(s)". The guest went on reading its own sector
-//      from memory until the next mount, when it silently became the old one.
-//      .dsk/.do/.po hold decoded sectors and nothing else: a track that is
-//      not sixteen (or thirteen) good sectors cannot be stored in them, and
-//      saying so is the only honest answer.
+//      decodes: .dsk/.do/.po hold decoded sectors and nothing else. Saving
+//      the good ones alone would leave the file's old bytes in the missing
+//      sector under a success message, and the guest would find them at the
+//      next mount.
 //      [D] Casso NibblizationLayer.cpp:1296-1314 @ 2d899adf — refuses a
 //          partly decoded track; that is where the rule was taken from.
 //
@@ -61,29 +57,22 @@
 
 namespace {
 
-// Atomic-ish file replace for the write-back paths. Every saveDirty
-// branch used to open the USER'S SOURCE FILE with std::ios::trunc and
-// write in place: an ENOSPC / removable-media / I/O failure mid-write
-// left the original truncated — and since the dirty flags survive a
-// failure, the retry then pre-filled its buffer from the now-truncated
-// file and wrote zeros over the remaining tracks. Write a sibling temp
-// file instead (same directory → same filesystem → POSIX rename is
-// atomic) and only replace the original once the write fully succeeded.
+// Atomic-ish file replace for the write-back paths: a sibling temp file (same
+// directory → same filesystem → POSIX rename is atomic) replaces the original
+// only once fully written. NEVER open the user's file with std::ios::trunc: an
+// ENOSPC or I/O failure mid-write leaves it truncated, and the retry then
+// pre-fills from that and writes zeros over the remaining tracks.
 template <typename Emit>
 bool writeFileAtomic(const std::string& path, std::string& lastError,
                      Emit&& emit)
 {
-    // Unique per process AND per call. A fixed `<image>.pom2tmp` is the name
-    // EVERY POM2 instance derives, so two of them saving the same image (a
-    // second window, a headless run) opened one temp file with trunc,
-    // interleaved their writes, and whichever renamed last published a disk
-    // made of both. See pom2::tempSiblingPath.
+    // Unique per process AND per call: with a fixed name, two POM2 instances
+    // saving the same image would interleave their writes in one temp file and
+    // publish a disk made of both. See pom2::tempSiblingPath.
     const std::string tmp = pom2::utf8(pom2::tempSiblingPath(pom2::fsPath(path)));
-    // The temp name is derived from a target the caller validated, but gets
-    // none of that scrutiny itself, and `ofstream(trunc)` follows symlinks.
-    // Anything already sitting at <image>.pom2tmp is our own crash debris or
-    // somebody else's redirection — see `prepareTempPath`, and
-    // `Disk35Image::saveDirty`, which has always done this.
+    // `ofstream(trunc)` follows symlinks, and nobody validated the temp name:
+    // anything already there is our own crash debris or somebody else's
+    // redirection (`prepareTempPath`; `Disk35Image::saveDirty` does the same).
     std::error_code prepEc;
     if (!pom2::prepareTempPath(pom2::fsPath(tmp), prepEc)) {
         lastError = "Temp path unusable " + tmp + ": " + prepEc.message();
@@ -156,11 +145,10 @@ bool reportUndecodable(const std::vector<int>& tracks, const std::string& recove
 
 /// Where rule 3's copy goes: `<target>.recovered.woz`, or `.recovered.2.woz`,
 /// `.3`, … when the name before it holds a file this mount did not write
-/// (another program's, another drive's, a leftover of an earlier run). That
-/// copy used to be replaced on every retry with no check at all (bug hunt
-/// 2026-12-01). The same name comes back on every retry, since the first
-/// candidate that is absent or this mount's own wins. Runs inside the write
-/// callback, so with the commit-order lock held.
+/// (another program's, another drive's, a leftover of an earlier run). The
+/// same name comes back on every retry, since the first candidate that is
+/// absent or this mount's own wins. Runs inside the write callback, so with
+/// the commit-order lock held.
 struct RecoveryName {
     std::string path;              ///< empty: every name holds other contents
     bool        unchanged = false; ///< the file there already holds these bytes
@@ -206,11 +194,10 @@ RecoveryName recoveryPathFor(const std::string& target, uint64_t lineage,
             return {candidate, hash != 0 && hash == wozHash, false};
         case pom2::MediaSideFileState::Stranger:
             // The table of what a mount wrote lives in memory: a remount, or
-            // the next run, sees its own earlier copy as a stranger's, and
-            // took a new name on every one of them until the 99 ran out. A
-            // copy that already holds these very bytes IS the recovery copy:
-            // nothing is written over it (so nothing can be lost), and it is
-            // not held, since this mount never writes it.
+            // the next run, sees its own earlier copy as a stranger's. One
+            // that already holds these very bytes IS the recovery copy (else
+            // each remount would take a new name until the 99 ran out). It is
+            // neither written over nor held: this mount never writes it.
             if (fileHoldsExactly(candidate, woz)) return {candidate, true, true};
             // Not this mount's any more (or never was): if it held the name
             // — its copy, rewritten since by another program — it lets go,
@@ -289,9 +276,8 @@ std::vector<uint8_t> DiskImage::buildWozFromSurface(
         const TrackBuffer& buf = surface[static_cast<std::size_t>(t)];
         if (isUnformatted(buf)) continue;     // no flux: the track is absent
         // The cell layout the read path derives for a SECTOR image
-        // (expandTrackBits) or, with `nibSync`, for a .nib (its own sync rule:
-        // the rescue copy of a .nib used to be built with the sector rule, the
-        // same nibbles on other cells), so a
+        // (expandTrackBits) or, with `nibSync`, for a .nib (its own sync
+        // rule: the sector rule puts the same nibbles on other cells), so a
         // drive reading this file sees the bit stream it saw from the nibbles.
         uint8_t widths[kNibblesPerTrack];
         const int slots = surfaceNibbles(buf, thirteenSector);
@@ -403,10 +389,8 @@ bool DiskImage::commitWriteBack(PendingWriteBack&& pending, std::string& error,
         // dirty tracks on top of it — the pre-fill is what keeps the tracks
         // the guest never touched. A diverted mount may not use the file at
         // its own path as the base (it is somebody else's now), and a file that
-        // is GONE has none (written again whole since 2026-12-17, as a WOZ,
-        // a .nib and a 3.5" were): every track is decoded from the captured
-        // surface instead. For an
-        // enveloped source the payload starts past the header.
+        // is GONE has none: every track is decoded from the captured surface
+        // instead. For an enveloped source the payload starts past the header.
         const bool is13 = pending.kind == PendingWriteBack::Kind::Sectors13;
         const std::size_t imageBytes = is13 ? kBytesPerImage13 : kBytesPerImage;
         const int perTrack = is13 ? kSectorsPerTrack13 : kSectorsPerTrack;

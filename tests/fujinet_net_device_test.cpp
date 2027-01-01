@@ -17,28 +17,24 @@
 // POM2's built-in `N:` against a stub HTTP server, in-process.
 //
 // No network dependency: the stub binds 127.0.0.1 on an ephemeral port, so
-// this runs in CI. What it pins is what actually cost debugging time when the
-// device was written against a real guest:
+// this runs in CI. What it pins:
 //
 //   * The devicespec is NOT the whole control list. The guest sends
 //     aux1 (open mode), aux2 (translation), THEN the spec — measured off the
 //     wire from the FujiNet Contiki browser as
-//     `04 00 4E 3A 68 74 74 70 ...`. Taking the list verbatim put two binary
-//     bytes in front of the URL and every single open failed with an empty
-//     host. That offset is the card's job, so what this file pins is the
-//     parsing either side of it: "N:" prefix, scheme, host, port, path.
-//   * Only the BODY reaches the guest. Guest-side browsers parse HTML, not
-//     response headers.
+//     `04 00 4E 3A 68 74 74 70 ...`. Taken verbatim, the two binary bytes sit
+//     in front of the URL and every open fails with an empty host. That offset
+//     is the card's job; this file pins the parsing after it: "N:" prefix,
+//     scheme, host, port, path.
+//   * Only the BODY reaches the guest: its browsers parse HTML, not headers.
 //   * STATUS says "connected" while bytes remain and drops when they run
 //     out — guest read loops end on that flag, so getting it wrong either
 //     truncates the page or spins forever.
 //   * The byte count is capped at 512, because guest code sizes its buffer
 //     from it.
-//   * THE FETCH IS NOT ON THE CALLER'S THREAD. `open()` starts it and
-//     returns; the guest learns the verdict by polling STATUS, which is how
-//     it drives `N:` anyway. `open()` is reached from a SmartPort call with
-//     the emulator's state mutex held, so doing DNS + connect + a whole HTTP
-//     body there froze the machine and the window together for up to 12 s.
+//   * THE FETCH IS NOT ON THE CALLER'S THREAD. `open()` is reached from a
+//     SmartPort call, on the CPU thread with the state mutex held, so it only
+//     starts the fetch; the guest learns the verdict by polling STATUS.
 //     Tests that want the verdict use `openAndSettle` below.
 
 #include "FujiNetNetDevice.h"
@@ -110,11 +106,9 @@ struct HttpStub {
         port = ntohs(a.sin_port);
         if (::listen(listenFd, 2) != 0) return false;
 
-        // `lfd` by value, not the member: stop() writes `listenFd = -1`
-        // BEFORE joining (it has to — closing the listening socket is what
-        // unblocks this accept()), so reading the member here is a plain
-        // data race on an int, which the nightly TSan leg reported. The
-        // thread gets its own copy; stop()'s close() still wakes it.
+        // `lfd` by value, not the member: stop() must close the socket and
+        // write `listenFd = -1` BEFORE joining (that is what unblocks this
+        // accept()), so reading the member here would be a data race (TSan).
         const int lfd = listenFd;
         th = std::thread([this, lfd] {
             while (served.load() < serve) {
@@ -211,11 +205,9 @@ bool fetchesDrained()
     return true;
 }
 
-/// `open()` STARTS the fetch and returns — it runs on the CPU thread with the
-/// emulator's state mutex held, so it may not do DNS, a connect and an HTTP
-/// body there (see the async case at the end of this file). A test that wants
-/// the VERDICT therefore waits for the fetch to settle first, which is the
-/// same thing the guest does by polling STATUS.
+/// `open()` only STARTS the fetch (see the head of this file). A test that
+/// wants the VERDICT waits for it to settle, as the guest does by polling
+/// STATUS.
 bool openAndSettle(pom2::FujiNetNetDevice& net, const std::string& spec)
 {
     if (!net.open(spec)) return false;        // refused outright: no fetch
@@ -313,12 +305,10 @@ int main()
 
     // ── A stalled server must not become a half page ──────────────────────
     //
-    // The fetch carries ONE deadline for the whole exchange. Two things are
-    // pinned here: the deadline is honoured at all (a per-recv timeout never
-    // bounds a server that drip-feeds just inside it), and what comes out is
-    // an ERROR — never the bytes that did arrive. A truncated document the
-    // guest cannot tell from a whole one is the failure nobody can diagnose
-    // from the Apple II side.
+    // ONE deadline covers the whole exchange (a per-recv timeout never bounds
+    // a server that drip-feeds just inside it), and what comes out is an
+    // ERROR, never the bytes that did arrive: the guest cannot tell a
+    // truncated document from a whole one.
     {
         HttpStub stub;
         stub.stall = true;
@@ -341,8 +331,7 @@ int main()
         stub.stop();
     }
 
-    // Content-Length ends the body and tells a cut one ([B] RFC 9112 §§ 6.3, 8;
-    // bug hunt 2026-12-30: all three were wrong).
+    // Content-Length ends the body and tells a cut one ([B] RFC 9112 §§ 6.3, 8).
     struct Framed { const char* reply; bool hold; const char* page; const char* what; };
     for (const Framed& f : { Framed{ "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789", true, "0123456789",
                                      "a whole page is delivered while the server keeps the line open" },
@@ -372,8 +361,8 @@ int main()
     //
     // 192.0.2.1 is TEST-NET-1: it swallows SYNs rather than refusing them.
     // SO_SNDTIMEO does NOT bound connect() — measured 2026-08-21 on macOS, a
-    // connect asking for 8 s returned after 75. With the state mutex held that
-    // is 75 s of frozen emulator, so the connect now gets an explicit wait.
+    // connect asking for 8 s returned after 75 — so the connect needs an
+    // explicit wait.
     {
         pom2::FujiNetNetDevice net;
         net.setAllowLoopback(true);    // the stub lives on loopback
@@ -391,13 +380,10 @@ int main()
 
     // ── open() ITSELF must not do the fetch ───────────────────────────────
     //
-    // THE POINT OF THE ASYNC PATH. `open()` is reached from a SmartPort call,
-    // on the CPU thread, with the emulator's state mutex held — the mutex the
-    // CPU worker takes every 4096-cycle chunk and the UI thread takes to paint
-    // every frame. A fetch there is up to `deadlineMs` of machine AND window
-    // frozen together, with the FujiNet panel's own controls unreachable
-    // because drawing them needs that same mutex. Against a blackholed host
-    // that was the full connect budget, every time.
+    // `open()` runs on the CPU thread with the state mutex held — the mutex
+    // the CPU worker takes every 4096-cycle chunk and the UI thread takes to
+    // paint every frame. A fetch there would freeze machine AND window for up
+    // to `deadlineMs`, the FujiNet panel's own controls included.
     {
         MuteStub mute;
         if (!mute.start()) { std::printf("FAIL: cannot start the mute stub\n"); return 1; }
@@ -432,8 +418,7 @@ int main()
     // ── Destroying the device mid-fetch must not wait for it ──────────────
     //
     // ~FujiNetCard runs inside SlotBus::plug(), with the machine lock held, so
-    // a destructor that joined the fetch would be the freeze this whole change
-    // exists to remove — just moved.
+    // a destructor that joined the fetch would freeze the machine too.
     //
     // A destructor that joins always leaves no fetch in flight. One that does
     // not leaves it for up to a wait slice (100 ms), which a stalled host can
@@ -475,10 +460,9 @@ int main()
 
     // ── A reply with no header terminator is passed through whole ─────────
     //
-    // Deliberate, and pinned so it is not rediscovered as a bug. The split
-    // looks for CRLFCRLF — what HTTP specifies and what the FujiNet
-    // firmware's own N: looks for. A server that separates with bare LF
-    // therefore hands the guest its headers too, which is preferable to
+    // Deliberate, not a bug. The split looks for CRLFCRLF — what HTTP
+    // specifies and what the FujiNet firmware's own N: looks for. A server
+    // that separates with bare LF hands the guest its headers too, which beats
     // guessing at a boundary and silently eating part of a document.
     {
         HttpStub stub;
@@ -500,10 +484,8 @@ int main()
     // ── A reply over the size cap is refused, not truncated ───────────────
     //
     // The guest has 128 KB of RAM and STATUS announces 512 bytes at a time,
-    // so a runaway response must not grow POM2's heap without bound. Refused
-    // for the same reason as the stalled server: half a document the guest
-    // cannot tell from a whole one is the failure nobody can diagnose from
-    // the Apple II side.
+    // so a runaway response must not grow POM2's heap without bound. Refused,
+    // not cut, for the same reason as the stalled server above.
     {
         HttpStub stub;
         stub.raw  = true;
@@ -693,8 +675,8 @@ int main()
     }
 
     // ── The loopback perimeter: the built-in N: is the third host-socket door ─
-    // `N:HTTP://127.0.0.1:6503/mem?...` reached POM2's own AI control server,
-    // which reads a loopback peer with no Origin as native. Without the
+    // `N:HTTP://127.0.0.1:6503/mem?...` would reach POM2's own AI control
+    // server, which reads a loopback peer with no Origin as native. Without the
     // `uthernet_allow_loopback` opt-in a loopback destination is refused on
     // the RESOLVED address, and no request ever reaches the stub.
     {
@@ -754,8 +736,8 @@ int main()
 
     // ── A refusal loop is logged once, not once per OPEN ───────────────────
     // A refused fetch ends in microseconds, so the worker cap never slows a
-    // guest that re-OPENs a fenced URL; every lap used to write a WARN from
-    // the worker and an INFO on the CPU thread, under the machine lock.
+    // guest that re-OPENs a fenced URL: unguarded, every lap would write a WARN
+    // from the worker and an INFO on the CPU thread, under the machine lock.
     {
         struct Counts { std::atomic<int> refusing{0}, failed{0}; };
         static Counts counts;
@@ -783,9 +765,9 @@ int main()
     }
 
     // ── No request splitting: CR/LF/space in the devicespec is refused ──────
-    // Both halves of the spec used to be spliced raw into the request line
-    // and the Host: header, so a guest could write headers of its own and
-    // pipeline a second request, Host: included.
+    // Both halves of the spec go into the request line and the Host: header:
+    // spliced raw, a guest could write headers of its own and pipeline a
+    // second request, Host: included.
     {
         pom2::FujiNetNetDevice net;
         net.setAllowLoopback(true);
@@ -799,7 +781,7 @@ int main()
     }
 
     // An OPEN/CLOSE retry loop against a host that never answers must not
-    // pile up a thread and a socket per pass (bug hunt 2026-09-29: 1 200
+    // pile up a thread and a socket per pass (uncapped, 2026-09-29: 1 200
     // threads and 1 500 fds measured, EMFILE for the rest of POM2). The
     // workers are capped process-wide, and a cancelled connect gives its
     // slot back within a slice. 127.0.0.2 stalls a connect on macOS; where

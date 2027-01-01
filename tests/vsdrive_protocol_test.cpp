@@ -82,8 +82,8 @@ int main()
     assert(reply.back() == xorBytes(reply.data() + 9, 512));
 
     // $01: ADTPro's original read — drive 1, no timestamp. A 4-byte echo,
-    // its checksum, then the block and its checksum (CommsThread.java). It
-    // used to be refused, and a client using it hung.
+    // its checksum, then the block and its checksum (CommsThread.java).
+    // Refused, a client using it hangs.
     reply.clear();
     const auto read01 = request(1, 1);
     host.feed(read01.data(), read01.size(), reply);
@@ -129,9 +129,8 @@ int main()
     // The block landed in the host file: a rewind may not cross it.
     assert(pom2::mediaWriteEpoch().load() != epochBefore);
     // …a rewind of the Apple II that wrote it. A REAL Apple II's writes (the
-    // ADTPro Server on a serial port) are no effect POM2's rewind can cross,
-    // and they cleared the emulated machine's history at every block (bug
-    // hunt 2026-12-09).
+    // ADTPro Server on a serial port) are no effect POM2's rewind can cross:
+    // they must not clear the emulated machine's history at every block.
     host.setNotesMachineWrites(false);
     reply.clear();
     const uint64_t epochReal = pom2::mediaWriteEpoch().load();
@@ -154,7 +153,7 @@ int main()
 
     // One bit of the data flipped on the line, the checksum intact and odd: the
     // refusal must not equal the CLIENT's checksum, which is how vsdrivemain.asm
-    // WRITEBLK recognises a written block. Its xor + 1 did, for bit 0.
+    // WRITEBLK recognises a written block. An answer of xor + 1 would, for bit 0.
     for (int bit = 0; bit < 8; ++bit)
         for (uint8_t odd : { uint8_t{0}, uint8_t{1} }) {
             auto hit = write;
@@ -254,14 +253,14 @@ int main()
 
     // A file ANOTHER PROGRAM replaced while writes the guest had been told
     // were done still waited to be committed — the emulated Super Serial
-    // Card's queue (AdtMachineTransport.cpp: the engine's worker), modelled here by a sink that only
-    // queues. CLAUDE.md, "a commit never replaces a file it does not
-    // recognise": the stranger's file stays byte-identical. And the guest's
-    // data is not lost: the commit that finds the stranger DIVERTS the drive
-    // — its whole volume as the memory copy holds it, every answered write
-    // included, goes to `<name>.guest-<timestamp><ext>` beside the image, and
-    // the queue and every later write follow it there. Until 2026-12-04 the
-    // drive refused writes from then on and the queued blocks were dropped.
+    // Card's queue (AdtMachineTransport.cpp: the engine's worker), modelled
+    // here by a sink that only queues. The stranger's file stays
+    // byte-identical (CLAUDE.md: "a commit never replaces a file it does not
+    // recognise") and the guest's data is not lost: the commit that finds the
+    // stranger DIVERTS the drive — its whole volume as the memory copy holds
+    // it, every answered write included, goes to
+    // `<name>.guest-<timestamp><ext>` beside the image, and the queue and
+    // every later write follow it there.
     {
         host.close();
         assert(host.open({path1.string(), path2.string()}, error));
@@ -341,13 +340,11 @@ int main()
     }
 
     // A replacement of ANOTHER size is another volume, and the range the
-    // client sees is the memory copy's (bug hunt 2026-12-04). Following it
-    // used to re-read the size from the new file while the copy kept the
-    // old one: a read past the copy's end sent heap bytes to the client and
-    // a write past it overran the heap. Both are refused now. With no sink
-    // (no production caller since 2026-12-08: both servers run AdtEngine,
-    // which sets one) the commit runs before
-    // the answer, and diverts the same way.
+    // client sees is the memory copy's. Taking the size from the new file
+    // while the copy keeps the old one would send heap bytes on a read past
+    // the copy's end and overrun the heap on a write: both are refused. With
+    // no sink (no production caller: both servers run AdtEngine, which sets
+    // one) the commit runs before the answer, and diverts the same way.
     {
         host.close();
         assert(host.open({path1.string(), path2.string()}, error));

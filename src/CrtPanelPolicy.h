@@ -4,13 +4,10 @@
 //
 // CrtPanelPolicy — which controls of the CRT Settings window act on the
 // picture now, and so which ones the window shows. No ImGui, no GL, no
-// renderer: the same shape and the same reason as `KeyChord.h`,
-// `MouseGrab.h` and `CardShortcutMenu.h` — the rule lived in the panel's
-// drawing code, where no test could reach it, and it had drifted from the
-// renderers (owner's report, 2026-12-05: "Sharp text does strictly nothing"
-// on a MIXED screen, after it had come to govern full-screen TEXT only).
+// renderer, so a test can reach it (as `KeyChord.h`, `MouseGrab.h` and
+// `CardShortcutMenu.h`): in the drawing code it drifts from the renderers.
 //
-// WHERE EACH KNOB IS READ (the audit of 2026-12-05; the window obeys this,
+// WHERE EACH KNOB IS READ (audit of 2026-12-05; the window obeys this,
 // and `crt_panel_wiring` / `crt_glass_knobs` measure it):
 //
 //   * The GLASS PASS (`CrtEffectStack`, MainWindow_Screen.cpp) runs on every

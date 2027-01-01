@@ -37,23 +37,12 @@ qu'elle invoque est un bug jusqu'à preuve du contraire.
 
 ## Les grades de preuve
 
-Ils sont désormais **une convention du dépôt** (`CLAUDE.md`, en tête des
-conventions), pas une invention de ce brief : toute affirmation sur le matériel
-porte son grade et sa source dans un crochet en tête de commentaire —
-`// [B] MC6845 datasheet § 4.2 — …`, `// [D] MAME mc6845.cpp:237-252 @ mame0287 — …`.
+L'échelle A–F et la forme du crochet (grade + source en tête de commentaire)
+sont une convention du dépôt : [conventions.md](../conventions.md), entrée
+« THE SILICON IS THE REFERENCE ».
 
 **Ton registre propose, pour chaque site, la ligne corrigée sous cette forme.**
 C'est le livrable qui se transforme en commit.
-
-
-| Grade | Ce qui soutient l'affirmation |
-|---|---|
-| **A** | Mesure sur **machine réelle** — oscilloscope, capture, exécution sur le fer. |
-| **B** | **Document primaire** — fiche technique de la puce, Sather, référence technique Apple, spécification (IWM rev 19, WOZ/MOOF/2IMG), brevet, note technique Apple (TIL). |
-| **C** | **Désassemblage de ROM** — firmware //c/+, RWTS, ROM de carte. Preuve de ce que le logiciel *attend*, donc du contrat ; pas directement du silicium. |
-| **D** | **Un autre émulateur** — MAME, AppleWin, izapple2, OpenEmulator, Virtual ][. Lecture du matériel faite par un tiers, utile et faillible. |
-| **E** | **Affirmé sans source.** Le commentaire énonce un fait matériel, rien ne l'étaye. |
-| **F** | **Inconnu assumé** — le code dit lui-même « guess », « arbitrary », « approximately », « unverified », « magic number ». |
 
 Un grade D qui contredit un grade A, B ou C n'a pas raison. Un grade E n'est pas
 forcément faux — il est invérifiable, ce qui est le problème.
@@ -106,16 +95,22 @@ Classées par **valeur décroissante par heure d'agent**, pas par volume.
 
 | # | Tranche | Sites | Pourquoi d'abord | État |
 |---|---|---:|---|---|
-| P1 | **Les inconnus assumés** — `guess`, `arbitrary`, `approximately`, `empirical`, `magic number`, `tuned` | ~163 | Le code avoue déjà ne pas savoir. Rien à débusquer : il reste à chercher la source et à faire monter le grade. Rendement maximal. | ⬜ |
-| P2 | **Les non-vérifiés déclarés** — `unverified`, `unchecked`, `not verified` | 28 | Mêmes raisons, et plusieurs portent sur des points de comportement ouverts (reset //c, IOUDIS). | ⬜ |
-| P3 | **Les fiches techniques** — `datasheet`, `data sheet` | 135 | Le document existe et se trouve. Une affirmation contredite par la fiche est un bug. | ⬜ |
+| P1 | **Les inconnus assumés** — `guess`, `arbitrary`, `approximately`, `empirical`, `magic number`, `tuned` | ~163 | Le code avoue déjà ne pas savoir. Rien à débusquer : il reste à chercher la source et à faire monter le grade. Rendement maximal. | ✅ `provenance-P1a-guess-arbitrary-2026-11-06.md`, `provenance-P1b-approximate-tuned-2026-11-06.md` |
+| P2 | **Les non-vérifiés déclarés** — `unverified`, `unchecked`, `not verified` | 28 | Mêmes raisons, et plusieurs portent sur des points de comportement ouverts (reset //c, IOUDIS). | ✅ `provenance-P2-unverified-2026-11-06.md` |
+| P3 | **Les fiches techniques** — `datasheet`, `data sheet` | 135 | Le document existe et se trouve. Une affirmation contredite par la fiche est un bug. | en partie : `provenance-P3-datasheets-2026-11-06.md` (puces réseau remises à plus tard, voir son Bilan) |
 | P4 | **Sather + références techniques Apple** | ~64 | Mêmes raisons ; Sather est la référence du //e et il est en ligne. | ⬜ |
-| P5 | **`measured`** | 138 | Mesuré **contre quoi** ? Un oscilloscope est un grade A, un autre émulateur un grade D. Rien ne les distingue aujourd'hui. | ⬜ |
+| P5 | **`measured`** | 138 | Mesuré **contre quoi** ? Un oscilloscope est un grade A, un autre émulateur un grade D. Rien ne les distingue aujourd'hui. | ✅ `provenance-P5a-measured-2026-11-06.md`, `provenance-P5b-measured-2026-11-06.md` |
 | P6 | **Les désassemblages** — `disassembl` | 47 | Grade C vérifiable : la ROM est là, l'affirmation se recoupe. | ⬜ |
 | P7 | **Les brevets et spécifications** | 30 | Peu nombreux, documents trouvables. | ⬜ |
 | P8 | **AppleWin sans citation** | 392 | Convertir en citations `fichier:ligne`, ou déclasser. Gros volume, valeur unitaire faible. | ⬜ |
 | P9 | **MAME sans citation** | 1304 | Idem, le plus gros morceau. À découper par sous-système. | ⬜ |
 | P10 | **`FIXME` / `TODO` / `XXX`** | 111 | Tri : lesquels portent sur la fidélité matérielle, lesquels sont de la dette ordinaire. | ⬜ |
+
+✅ veut dire « rapport rendu », pas « tout vérifié » : P1a, P1b et P5b étaient
+limités à 20 minutes, et P1, P2 et P5 ont chacun une liste *Not verified*.
+
+Hors tranches : les affirmations sans grade qui nomment une source,
+`provenance-named-sources-2026-12-25.md` (compteur : `tools/ungraded_claims.py`).
 
 **Ne modifie pas ce fichier** — plusieurs tranches tournent en parallèle. Ton
 rapport porte son propre bilan.

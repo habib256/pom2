@@ -49,11 +49,11 @@ void MainWindow::renderThanksWindow()
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 area   = ImGui::GetContentRegionAvail();
     const float  base   = ImGui::GetFontSize();
-    // Line heights by kind: a name, a title, a note, a blank.
-    // The pictures (kind 4, ThanksPictures.h): each at most its own share
-    // of the window and its own number of lines, and pixel art at a whole
-    // number of screen pixels per texel when that fits — so the credits
-    // keep an even rhythm whatever the window, and nothing fills it.
+    // Line kinds: 0 a name, 1 a title, 2 a note, 3 a blank, 4 a picture
+    // (ThanksPictures.h): at most its own share of the window and its own
+    // number of lines, pixel art at a whole number of screen pixels per
+    // texel when that fits — so the credits keep an even rhythm whatever the
+    // window.
     if (!thanksPictures_) thanksPictures_ = std::make_unique<pom2::ThanksPictures>();
     const float fbScale = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
     struct Drawn { unsigned tex = 0; float w = 0.0f, h = 0.0f, rounding = 0.0f; };

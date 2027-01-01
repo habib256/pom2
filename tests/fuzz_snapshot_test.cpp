@@ -19,31 +19,25 @@
 // A snapshot is untrusted input in the same way a disk image is: the user
 // loads a `.snap` from wherever they got it, and the AI control server accepts
 // one over HTTP. `restoreMachineState` walks a section list driven by lengths
-// that came out of that blob, and `MachineSnapshot.h` already records one
-// past over-read here ("the round 10 #3 over-read hardening") — which is the
-// reason to keep testing it rather than assume it stays fixed.
+// that came out of that blob.
 //
 // The blob is CAPTURED, not invented: a random buffer is rejected at the magic
-// and never reaches the section walker, so a fuzzer seeded with noise would
-// only ever exercise the reject path. Mutating a real capture keeps the header
-// plausible and gets the fuzzer through the front door — the test prints the
-// acceptance rate so a change that starts rejecting everything (and therefore
-// testing nothing) is visible rather than silent.
+// and never reaches the section walker. The test prints and bounds the
+// acceptance rate, so a change that starts rejecting everything (and therefore
+// testing nothing) is visible.
 //
-// Mutations are STRUCTURE-AWARE, which is what makes this test bite. Blind
-// byte-flipping cannot find a section-length bug: the length fields are four
-// bytes each in a ~160 KB blob, so a random flip essentially never lands on
-// one. `mutateSections` walks the section list (name[8] + len[4] + payload)
-// and aims at the lengths and names directly. Verified against a deliberately
-// removed bounds check in `Memory::loadSnapshotState` — the blind version
-// missed it entirely, the structure-aware version catches it.
+// Mutations are STRUCTURE-AWARE: the length fields are four bytes each in a
+// ~160 KB blob, so a random flip essentially never lands on one.
+// `mutateSections` walks the section list (name[8] + len[4] + payload) and aims
+// at the lengths and names. Verified against a deliberately removed bounds
+// check in `Memory::loadSnapshotState`: blind flipping missed it, this catches
+// it.
 //
-// Note what this can and cannot prove. Every read in `SnapshotReader` goes
-// through an istream over a bounded streambuf, so THAT layer cannot over-read
-// by construction; its guards exist to stop unbounded ALLOCATION. The real
-// raw-pointer parser downstream is `Memory::loadSnapshotState`, reached via
-// the MEX section, and shortening MEX's declared length is exactly how you
-// would catch a missing check there.
+// What this can and cannot prove: `SnapshotReader` reads through an istream
+// over a bounded streambuf, so THAT layer cannot over-read by construction;
+// its guards stop unbounded ALLOCATION. The raw-pointer parser downstream is
+// `Memory::loadSnapshotState`, reached via the MEX section: shortening MEX's
+// declared length is how a missing check there is caught.
 //
 // Restore is TRANSACTIONAL for file/API input, so a mutant that fails partway
 // must leave the machine as it was; the loop reads through CPU and memory
@@ -161,21 +155,21 @@ void mutate(std::vector<uint8_t>& b, std::mt19937& rng)
 } // namespace
 
 
-// ─── Per-card restore CLAMPS (2026-09-06 bug hunt #2, item S14) ─────────
+// ─── Per-card restore CLAMPS ────────────────────────────────────────────
 //
 // The section walker above guards the FRAMING. These guard the semantics of
-// individual fields once a card's own loader has accepted a blob: values that
-// are in range for their C++ type but out of range for the invariant the live
-// code assumes. Each one below stalled or spun something.
+// individual fields once a card's own loader has accepted a blob: values in
+// range for their C++ type but outside the invariant the live code assumes,
+// which would stall or spin something.
 
 const std::vector<uint8_t> kForeign(64, 0xAB);
 
 void testTranswarpDisplacedRom()
 {
-    // S1. `displaced_` is the Apple's OWN $F000-$FFFF, held aside while the
-    // card shadows it — the only copy that exists, since Memory holds the
-    // card's ROM there. It was never serialised, so a restore + a later
-    // $C072 wrote 4 KB of zeroes over Applesoft + Monitor.
+    // `displaced_` is the Apple's OWN $F000-$FFFF, held aside while the card
+    // shadows it — the only copy that exists, since Memory holds the card's
+    // ROM there. It must be serialised, or a restore + a later $C072 writes
+    // 4 KB of zeroes over Applesoft + Monitor.
     //
     // No Memory here: drive the card through setRom/onPlug so it shadows,
     // then assert the blob CARRIES the 4 KB (v2 = one flag byte + the ROM)
@@ -193,7 +187,7 @@ void testTranswarpDisplacedRom()
     b.appendSnapshotState(out);
     assert(out == bare);
 
-    // A v1 blob (the pre-fix layout: everything up to and including
+    // A v1 blob (the older layout: everything up to and including
     // slowCycles_, no displaced tail) must still load.
     std::vector<uint8_t> v1(bare.begin(), bare.end() - 1);
     v1[4] = 1; v1[5] = 0;                     // version 2 → 1
@@ -218,7 +212,7 @@ void testTranswarpDisplacedRom()
 
 void testTranswarpSlowCyclesClamp()
 {
-    // S14. `slowCycles_` is only ever counted DOWN by advanceCycles, so a
+    // `slowCycles_` is only ever counted DOWN by advanceCycles, so a
     // restored negative (the field is signed, the blob field is a raw u32) or
     // an absurd positive parks the card at 1 MHz for ever.
     pom2::TranswarpCard a(4);
@@ -242,7 +236,7 @@ void testTranswarpSlowCyclesClamp()
 
 void testM68705StackPointerClamp()
 {
-    // S14. The 68705's stack is a 32-byte window that WRAPS between kSpFloor
+    // The 68705's stack is a 32-byte window that WRAPS between kSpFloor
     // ($60) and kSpMask ($7F); push/pull compare S against those two ends by
     // EQUALITY, so a restored value outside the window never hits either and
     // walks S straight out of the stack, one push at a time, over RAM.
@@ -279,10 +273,10 @@ void testM68705StackPointerClamp()
 
 void testClockCardTpPeriodRederived()
 {
-    // S15. The TP half-period is DERIVED from the rate and the machine's CPU
-    // clock; taking the blob's value verbatim imported the period of the
-    // machine the snapshot came from, and let a corrupt blob pair a live rate
-    // with a 1-cycle period (advanceCycles then loops per cycle).
+    // The TP half-period is DERIVED from the rate and the machine's CPU clock.
+    // Taken verbatim from the blob it would be the period of the machine the
+    // snapshot came from, and a corrupt blob could pair a live rate with a
+    // 1-cycle period (advanceCycles then loops per cycle).
     ClockCard a(4);
     a.setCpuClock(1020000.0);
     std::vector<uint8_t> blob;
@@ -311,17 +305,14 @@ int main(int argc, char** argv)
     // ── The machine the blob is captured FROM has to have the devices ────
     //
     // A bare `Memory` writes a MEX trailer whose device sections are all
-    // zero-length and no SLOTn section at all, so the fuzzer was mutating
-    // length fields with nothing behind them: the IWM, No-Slot Clock and
+    // zero-length and no SLOTn section at all: the IWM, No-Slot Clock and
     // Sony 3.5" parsers (Memory.cpp's MEX trailer) and the DiskII v4 /
-    // SmartPort v2 tails (SLOTn) were never once reached. That is how F1 —
-    // an IWM blob that makes `sync()` walk ~5·10¹¹ bit-cell windows under
-    // `stateMutex` — got past 45 000 mutants of this test and had to be
-    // found by a hand-written harness.
+    // SmartPort v2 tails (SLOTn) would never be reached. Wired the way
+    // `EmulationController` does it, each section has real content.
     //
-    // Everything below is wired the way `EmulationController` wires it, so
-    // each of those sections is written with real content and the fuzzer's
-    // structure-aware pass has lengths that mean something.
+    // The case to catch, "F1" below: an IWM blob that makes `sync()` walk
+    // ~5·10¹¹ bit-cell windows under `stateMutex`. 45 000 mutants of a bare
+    // `Memory` blob missed it.
     pom2::NoSlotClock nsc;
     pom2::IWMDevice   iwm;
     pom2::SmartPortHub hub;

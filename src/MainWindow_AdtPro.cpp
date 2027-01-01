@@ -35,11 +35,9 @@
 // The last two hold files (the VSDrive volumes, claimed) and are pointed at
 // by the machine, so they are stopped before the machine is replaced:
 // `stopAdtMachineLinks`, called by stopSlotNetworkWorkers (a profile switch,
-// a slot rebuild) and by ~MainWindow; a session load stops them itself
-// (SessionMachine.cpp `stopOutgoingHostWorkers`, which has no MainWindow),
-// and `tidyAdtMachineLinks`, run every frame, then lets go of what it finds
-// stopped. A volume dropped ON the window fills a VSDrive field
-// (routeAdtProDrop, called from onFileDrop in MainWindow_FileInput.cpp).
+// a slot rebuild) and by ~MainWindow. A session load stops them itself
+// (SessionMachine.cpp `stopOutgoingHostWorkers`, which has no MainWindow);
+// `tidyAdtMachineLinks`, every frame, lets go of what it finds stopped.
 
 #include "MainWindow.h"
 
@@ -242,10 +240,9 @@ public:
         // Built and opened with the lock released: the volumes are read and
         // claimed here. The card's own transport is made again from the
         // settings, as Slot Configuration made it, and wrapped.
-        // Beam cycles at the crystal's rate: an accelerator turned on or off
-        // after the Start skewed the engine's timeouts by its multiplier when
-        // CPU cycles were divided by the clock frozen at Start (bug hunt
-        // 2026-12-09). The backend is polled on the CPU thread, lock held.
+        // Beam cycles at the crystal's rate, never CPU cycles: an accelerator
+        // turned on or off after the Start would skew the engine's timeouts by
+        // its multiplier. The backend is polled on the CPU thread, lock held.
         EmulationController* c = &controller_;
         auto net = std::make_unique<pom2::AdtGuestUdpBackend>(
             pom2::makeEthernetBackend(settings_, "ADTPro"),
@@ -303,9 +300,8 @@ public:
         if (!cassetteJacks_) { error = "This Apple II has no cassette sockets."; return false; }
         stopCassetteLink(controller_, links_);
         // The deck stamps $C020/$C060 in BEAM cycles (CassetteLine.h): the
-        // crystal's clock, never the accelerated CPU's — under a Zip Chip
-        // at x4 every leader half-cycle read as a quarter of its length and
-        // the server heard nothing (bug hunt 2026-12-09).
+        // crystal's clock, never the accelerated CPU's, or under a Zip Chip
+        // at x4 every leader half-cycle reads as a quarter of its length.
         auto line = std::make_unique<pom2::AdtCassetteLine>(crystalHz());
         if (!line->open(config, error)) return false;     // lock released: reads the volumes
         {
@@ -331,12 +327,11 @@ public:
 
     std::function<void(bool)> emulatorSoundHook() override
     {
-        // The output held, not the user's mute: `master_muted` is a
-        // setting, saved at quit and by every autosave, and a tape playing
-        // at that moment would have left the next launch silent
-        // (AudioDevice::setOutputHeld). The audio device outlives the
-        // server's thread (MainWindow destroys the panel, and with it the
-        // server, before the controller); the flag is atomic.
+        // The output held (AudioDevice::setOutputHeld), not the user's mute:
+        // `master_muted` is saved at quit and by every autosave, so a tape
+        // playing then would leave the next launch silent. The audio device
+        // outlives the server's thread (MainWindow destroys the panel, and with
+        // it the server, before the controller); the flag is atomic.
         AudioDevice* device = &controller_.audio();
         return [device](bool playing) { device->setOutputHeld(playing); };
     }
@@ -362,7 +357,6 @@ public:
     std::size_t keysPending() override { return controller_.memory().pendingPasteSize(); }
     void clearKeys() override { controller_.memory().cancelPaste(); }
 
-    // The crystal's time (Memory::videoNow), read under the machine's lock.
     /// The crystal's clock: beam cycles a second, accelerator or not.
     double crystalHz()
     {
@@ -370,6 +364,7 @@ public:
         return static_cast<double>(pom2VideoTiming(st.memory().videoStandard()).cpuClockHz);
     }
 
+    // The crystal's time (Memory::videoNow), read under the machine's lock.
     double machineSeconds() override
     {
         auto st = controller_.lockState();
@@ -448,10 +443,9 @@ void MainWindow::renderAdtProServerWindow()
     bool& open = show(pom2::PanelId::AdtProServer);
     if (!open) {
         if (adtProServer_) adtProServer_->stop();
-        // The cassette sockets too: while that server is plugged the
-        // cassette recorder of the emulated machine is out of the circuit
-        // (CassetteLine.h), and with the window closed nothing on screen
-        // said why LOAD and SAVE had stopped working.
+        // The cassette sockets too: while that server is plugged the emulated
+        // recorder is out of the circuit (CassetteLine.h), and with the window
+        // closed nothing would say why LOAD and SAVE do not work.
         if (controller && adtMachineLinks_ && adtMachineLinks_->cassette) {
             stopCassetteLink(*controller, *adtMachineLinks_);
             pom2::AdtProServerPanel::postMachineNotice(
@@ -484,6 +478,8 @@ void MainWindow::tickAdtProServer()
 
 bool MainWindow::routeAdtProDrop(int count, const char** paths, bool atPointer)
 {
+    // A volume dropped ON the window fills a VSDrive field (the rest: see
+    // offerVolume). Called from onFileDrop (MainWindow_FileInput.cpp).
     // Only onto the window itself, under the drop point, so a disk dropped
     // on a drive still goes to the drive — and never a file that comes with
     // no point (a Finder double-click, the Dock icon: onFileDrop's
@@ -496,10 +492,10 @@ bool MainWindow::routeAdtProDrop(int count, const char** paths, bool atPointer)
     if (atPointer && window) glfwGetCursorPos(window, &x, &y);
     if (!adtProServer_->takesDrop(atPointer && window, static_cast<float>(x), static_cast<float>(y)))
         return false;
-    // A file dropped ON this window is this window's, taken or not: left
-    // to the caller, a disk the window refused (a .dsk, or any file while a
-    // server runs) was inserted in a drive and the emulated Apple II cold-
-    // booted on it. What is not taken is said in step 2.
+    // A file dropped ON this window is this window's, taken or not: left to
+    // the caller, a refused disk (a .dsk, or any file while a server runs)
+    // would be inserted in a drive and cold-booted. What is not taken is said
+    // in step 2.
     for (int i = 0; i < count; ++i)
         if (paths[i] && !adtProServer_->offerVolume(paths[i])) adtProServer_->noteDropRefused(paths[i]);
     return true;

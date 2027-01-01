@@ -198,7 +198,7 @@ private:
     // so overlapping strokes join seamlessly. Two colours: a set bit paints
     // the primary colour (left button: `color` / `grColor`), a clear bit the
     // SECONDARY one (`secondary_` / `secondaryIndex_`, the right button's,
-    // black by default = the old opaque gaps), or nothing when `mixNone_`
+    // black by default), or nothing when `mixNone_`
     // (the page shows through). `patternShift_` moves the pattern one cell
     // left (HgrPaintModel.h: why a white 25 % has a blue twin one dot over).
     // On the NTSC pipelines a two-colour pattern blends into real
@@ -235,9 +235,8 @@ private:
     // pattern cell takes the primary or the secondary colour (hgrMixAt).
     // The Eraser, the right button and the Solid pattern paint `c` alone.
     // An HGR hue is a PAIR of dots, so it reads the pattern once a pair:
-    // read per dot, the gap at one dot erased what its partner had just lit,
-    // and "V lines" in green painted black (2026-12-14). fillRegion follows
-    // the same rule.
+    // read per dot, the gap at one dot would erase what its partner just lit
+    // ("V lines" in green would paint black). fillRegion follows the same rule.
     void applyPlotPat(int x, int y, HgrColor c);
     // The current mix for primary `c` (HGR) / its 16-colour index.
     hgrpaint::HgrMix currentMix(HgrColor c) const;
@@ -275,10 +274,9 @@ private:
     bool textPlaced = false;
     int  textX = 0, textY = 0, textHomeX = 0;
     char textBuf[256] = {0};
-    // Set when the caret is (re)placed by a canvas click so the tool panel grabs
-    // keyboard focus into the text box next frame. Without it the host app's key
-    // path sees WantTextInput=false and routes typing to the emulated Apple-1
-    // keyboard instead of this InputText.
+    // Set when a canvas click (re)places the caret: the tool panel focuses the
+    // text box next frame. Without it the host sees WantTextInput=false and
+    // routes typing to the emulated keyboard instead of this InputText.
     bool focusTextInput = false;
     // The keys while the tool has a caret (TextToolPolicy.h, HgrPaintEditor_Text.cpp):
     // true when they went to the text, not to the shortcuts.
@@ -369,10 +367,9 @@ private:
     bool pasting = false;           // floating-paste mode active
     int  pasteX = 0, pasteY = 0;    // floating clip top-left (logical)
 
-    // Canvas scroll plumbing for the minimap, which now lives in the LEFT tool
-    // panel (drawn before the canvas each frame): renderCanvas captures these,
-    // renderMinimap reads them, and a pending scroll is applied at the next
-    // canvas draw.
+    // Canvas scroll plumbing for the minimap, in the LEFT tool panel (drawn
+    // before the canvas each frame): renderCanvas captures these, renderMinimap
+    // reads them, and a pending scroll is applied at the next canvas draw.
     float canvasScrollX = 0, canvasScrollY = 0;
     float canvasScrollMaxX = 0, canvasScrollMaxY = 0;
     bool  magnifier_ = false;
@@ -403,7 +400,7 @@ private:
     // the number of open brackets — only the outermost starts and pushes an
     // undo step; bit i of `strokeBatchMask_` records whether level i opened a
     // host batch, so each commit closes exactly the batch its own begin
-    // opened. A single bool here left the host batcher stuck open.
+    // opened (a single bool would leave the host batcher stuck open).
     int      strokeNest_ = 0;
     uint32_t strokeBatchMask_ = 0;
 
@@ -480,7 +477,7 @@ private:
     // The type in a Save's "#TTAAAA" tag: BIN ($06), except the 2 KB DLGR
     // pair, which a BLOAD at its page would spread over $0400-$0BFF, both
     // text pages and the screen holes the slot firmware keeps state in:
-    // typeless ($00), which BLOAD refuses (bug hunt 2026-12-09).
+    // typeless ($00), which BLOAD refuses.
     uint8_t saveTagType() const { return dlgrMode ? 0x00 : 0x06; }
     // Bytes the current page occupies: 8 KB HIRES, 1 KB lo-res GR text page,
     // 16 KB DHGR pair / 2 KB DLGR pair (aux plane first — the shadow layout).
@@ -568,9 +565,9 @@ private:
     // True when the clipboard content can paste into the current mode.
     bool clipUsableHere() const {
         // Same colour space AND the same sample geometry: a GR/DLGR clip's
-        // samples are 7x4 block replicas and a DHGR clip's are single pixels,
-        // and all three modes are `sixteen`, so matching only on that let a
-        // block clip paste (and rotate) as a per-pixel one (bug hunt #17).
+        // samples are 7x4 block replicas, a DHGR clip's are single pixels, and
+        // all three modes are `sixteen`, so that flag alone would let a
+        // block clip paste (and rotate) as a per-pixel one.
         return clip.w > 0 && clip.sixteen == sixteenMode() &&
                clip.blockMode == (grMode || dlgrMode);
     }
@@ -595,12 +592,10 @@ private:
     void floodFill(int x, int y, HgrColor c);
     void beginStroke(bool batch = false);   // batch=true coalesces the host pokes
     void commitStroke();
-    // Close a stroke a clipboard op would otherwise NEST inside. `dragging`
-    // alone is the wrong test: a Select rubber-band sets it and opens NO
-    // stroke bracket, so Ctrl+C/X (and the Copy/Cut buttons) cancelled the
-    // drag mid-way — the mouse-release handler then never recorded the final
-    // corner and the selection froze where the chord was pressed. Gate on the
-    // bracket itself; with none open there is nothing to flush.
+    // Close a stroke a clipboard op would otherwise NEST inside. Gate on the
+    // bracket, not on `dragging` alone: a Select rubber-band sets that and
+    // opens NO bracket, and flushing it would cancel the drag, leaving the
+    // selection frozen where Ctrl+C/X was pressed.
     void flushOpenStroke()
     {
         // The right-button drag is an open stroke too.

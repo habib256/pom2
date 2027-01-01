@@ -28,8 +28,8 @@ constexpr double kSyncFirstUs = 200.0, kSyncSecondUs = 250.0;
 // 52 + 13·N cycles is a 1 from N = 59: 806 cycles a 0, 819 a 1 (READ's
 // $3B / $35 reloads land within 13 cycles of it). 812 cycles at the NTSC
 // 1.0227 MHz = 0.794 ms (0.800 ms on PAL), ABOVE the 750 µs midpoint
-// between a 0 and a 1 that this decoder used until 2026-12-10: a cycle of
-// 0.75-0.79 ms read 1 here and 0 on the machine. Pinned cassette_records.
+// between a 0 and a 1: with the midpoint, a cycle of 0.75-0.79 ms would
+// read 1 here and 0 on the machine. Pinned cassette_records.
 // [F] kShortMaxUs is POM2's midpoint, not the ROM's: READ's sync test
 // (RD2 $FF0A, LDY #$24) takes a half under ~497 cycles (~0.487 ms) as the
 // sync; here 375 µs also decides which halves count toward a header run

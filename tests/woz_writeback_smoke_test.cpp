@@ -16,11 +16,10 @@
 
 // WOZ write-back smoke test.
 //
-// Pins the WOZ write-back path added in §2 Disques: writeFlux now
-// splices into bitStream[qt] for WOZ images, saveDirty() repacks the
-// dirty quarter-tracks back into the original file bytes (recomputing the
-// CRC32 header over what reaches the file), and isWriteProtected()
-// honours the user's writeBackEnabled opt-in.
+// Pins the WOZ write-back path: writeFlux splices into bitStream[qt] for
+// WOZ images, saveDirty() repacks the dirty quarter-tracks back into the
+// original file bytes (recomputing the CRC32 header over what reaches the
+// file), and isWriteProtected() honours the user's writeBackEnabled opt-in.
 //
 // What this gates:
 //
@@ -28,9 +27,9 @@
 //      cell range updates bitStream[qt] visibly via bitAt().
 //   2. saveDirty() succeeds and produces a file that:
 //        - has the same magic + structure as the input
-//        - carries the CRC32 of its own bytes 12..EOF (it used to be left
-//          at zero, the "not computed" sentinel: legal, and the end of the
-//          file's only integrity check)
+//        - carries the CRC32 of its own bytes 12..EOF (zero, the "not
+//          computed" sentinel, is legal but ends the file's only
+//          integrity check)
 //        - reads back through loadFile() with the modified bit pattern
 //          intact at the same quarter-track / bit offset.
 //   3. INFO.write_protected = 1 keeps the image WP regardless of the
@@ -38,10 +37,8 @@
 //
 // Both WOZ1 (160 fixed 6656-byte slots; bit_count at slot+6648) and
 // WOZ2 (160 × 8-byte TRK headers + block-aligned bit data) are
-// exercised. The synthetic WOZ builders live here too rather than
-// being shared with `woz_load_smoke_test.cpp` — keeping the tests
-// self-contained avoids a header-only dependency for a few utility
-// functions.
+// exercised. The synthetic WOZ builders repeat `woz_load_smoke_test.cpp`'s
+// on purpose, to keep the tests self-contained.
 
 #include "TestTempPath.h"
 #include "DiskImage.h"
@@ -391,19 +388,16 @@ bool testWoz1FileWriteProtected()
 bool testWozUnsplicableQuarterTrackRefusesSave()
 {
     // A dirty quarter-track whose bit stream is gone cannot be spliced back
-    // into wozRaw. `saveDirty` used to `continue` past it, then
-    // `wozQtDirty.fill(false)` + `return true`: the guest's writes to that
-    // track were dropped while `hasUnsavedChanges()` went false and
-    // `getLastError()` stayed empty, so the eject path saw a clean success.
+    // into wozRaw. `saveDirty` must not skip it and report success: the
+    // guest's writes would be lost and the eject path would see a clean save.
     // Same rule as `reportUndecodable` for the sector formats — refuse, keep
-    // the changes, let the user retry. (Bug hunt 2026-09-06 #7.)
+    // the changes, let the user retry.
     //
     // Reached here through `loadMediaSnapshot` — the rewind media codec —
     // whose `invalidateAllBitStreams()` clears `bitStream[qt]` for a
     // quarter-track `writeFlux` had already marked dirty, and which
-    // `expandTrackBits` refuses to rebuild for a WOZ. (`writeNibbleAt` used
-    // to be the way in; it now refuses on a WOZ, because a nibble write to a
-    // bit-cell medium blanked the whole quarter-track — hunt 12.)
+    // `expandTrackBits` refuses to rebuild for a WOZ. (`writeNibbleAt` is no
+    // way in: it refuses on a WOZ, see woz_nibble_write_test.cpp.)
     std::vector<uint8_t> bitData = {0xD5, 0xAA, 0x96, 0xEB};
     while (bitData.size() < 6646) bitData.push_back(0xFF);
     const std::string path =
@@ -450,10 +444,9 @@ bool testWozUnsplicableQuarterTrackRefusesSave()
 }  // namespace
 
 // ── Quarter-tracks sharing one TRK are one surface ───────────────────────
-// loadWoz unpacked every TMAP slot into its own bitStream, so a write on
-// qt 4 was invisible from qt 3 and qt 5, and when two of them went dirty
-// saveDirty spliced both into the same file offset — the higher qt's stale
-// copy landed last and the other's write was gone from the file.
+// With one bitStream per TMAP slot, a write on qt 4 would be invisible from
+// qt 3 and qt 5, and two dirty ones would be spliced into the same file
+// offset: the higher qt's stale copy lands last and the other write is lost.
 bool testSharedTrkQuarterTracksAlias()
 {
     std::vector<uint8_t> bits(512, 0xFF);
@@ -533,7 +526,7 @@ constexpr double kTickAlignedHz = 1000000.0;
 
 // INFO's FLUX block is a shortcut ([B] WOZ 2.1 reference, FLUX): when it leads
 // elsewhere the chunk itself is the map, and the damaged image is read-only.
-// Without the chunk the disk mounted blank, and writable.
+// Without the chunk the disk must not mount blank and writable.
 bool testFluxMapNotWhereInfoSays()
 {
     auto stale = buildFluxWoz(), none = buildFluxWoz();
@@ -631,12 +624,10 @@ bool testFluxWriteBackRoundTrip()
     return true;
 }
 
-// Bug hunt 2026-11-01 round 4. (a) A FLUX record whose `block_count` runs
-// past the TRKS chunk (here into the FLUX chunk) mounted with the whole count
-// as its write capacity, and the save refused every write of the track. Its
-// capacity is now what TRKS gives it, and a save neither fails nor touches
-// the FLUX chunk. (b) [B] WOZ 2.1 reference, TRKS: 160 TRK records; a FLUX
-// entry past them is damage, not a record.
+// (a) A FLUX record whose `block_count` runs past the TRKS chunk (here into
+// the FLUX chunk): its write capacity is what TRKS gives it, and a save
+// neither fails nor touches the FLUX chunk. (b) [B] WOZ 2.1 reference, TRKS:
+// 160 TRK records; a FLUX entry past them is damage, not a record.
 bool testFluxRecordBounds()
 {
     auto woz = buildFluxWoz();
@@ -686,9 +677,9 @@ bool testFluxRecordBounds()
 
 // One TRK record read both as FLUX (qt 0/1) and as bit cells (TMAP qt 5).
 // [B] WOZ 2.1 reference, FLUX: a flux track "should be empty (0xFF) in the
-// TMAP". The two uses looked like aliases of one record, so the image mounted
-// writable and a bit-cell save spliced bits into the flux stream: it is read
-// only now, with the reason in its integrity warning.
+// TMAP". The two uses look like aliases of one record, but a bit-cell save
+// would splice bits into the flux stream: the image mounts read-only, with the
+// reason in its integrity warning.
 bool testFluxAndBitsShareARecord()
 {
     auto woz = buildFluxWoz();
@@ -753,8 +744,8 @@ bool testFluxStreamEndsOnTransition()
 // revolution's flux (STORAGE-013). Period 400 LSS cycles; the window runs
 // 0..900, so 500..900 is what stays. Transitions at 30 and 470 belong to
 // revolutions the head wrote over again; 610 (position 210) and 850
-// (position 50) are the last pass. The old code kept the first revolution
-// and folded the rest onto it: {30, 50, 70, 210}.
+// (position 50) are the last pass. Folding every revolution onto the first
+// would give {30, 50, 70, 210}.
 bool testFluxLongWindowKeepsLastRevolution()
 {
     const auto path = writeTempFile(buildFluxWoz(), "flux_long");
@@ -801,9 +792,9 @@ bool testFluxSlotGrowth()
     const auto saved = readWholeFile(path);
     if (saved[256] != 4 || saved[258] != 2 ||
         // 513 transitions → 512 deltas + the closing one (on the pulse at
-        // 0) = 513 bytes. The writer used to open with a 0-tick byte for
-        // that pulse and close on a padding byte: 514, one transition too
-        // many under the WOZ 2.1 reading (every non-255 byte is one).
+        // 0) = 513 bytes. Opening with a 0-tick byte for that pulse and
+        // closing on a padding byte gives 514, one transition too many
+        // under the WOZ 2.1 reading (every non-255 byte is one).
         saved[260] != 1 || saved[261] != 2 ||
         saved[66] != 6 || saved[3072] != 'F') {
         std::printf("FAIL: grown TRKS/INFO/FLUX offsets\n"); return false;
@@ -889,8 +880,8 @@ bool testFluxSlotGrowthInMacBinary()
 //     machine (1 022 727 Hz), 492.3 ns on a PAL one (1 015 625 Hz).
 // A revolution of 1 600 000 ticks (200 ms) is therefore 409 091 LSS cycles
 // (NTSC) or 406 250 (PAL), and a transition every 32 ticks falls every
-// 8.18 cycles. POM2 divided by a flat 4 until 2026-11-06 — 400 000 and
-// "every 8" — which played every flux track 2.27 % fast.
+// 8.18 cycles. Dividing by a flat 4 — 400 000 and "every 8" — plays
+// every flux track 2.27 % fast.
 bool testFluxTimeBase()
 {
     // One revolution, a transition every 4 us: 50 000 delta bytes of 32,
@@ -926,7 +917,7 @@ bool testFluxTimeBase()
     const std::vector<int> ntsc = img.fluxEvents(0);
     // 32 ticks = 8.18 cycles, and a transition belongs to the cycle it falls
     // in: 0, 8.18, 16.36, 24.55, 32.73, 40.91, 49.09 (the first one a flat
-    // "8 per cell" misses), ... and the 45th lands in 368 — it was 360.
+    // "8 per cell" misses), ... and the 45th lands in 368, not 360.
     if (ntsc.size() != kDeltas || ntsc[0] != 0 || ntsc[1] != 8 || ntsc[2] != 16 ||
         ntsc[3] != 24 || ntsc[6] != 49 || ntsc[45] != 368 || ntsc.back() >= 409091) {
         std::printf("FAIL: NTSC flux events misplaced (%zu, [6]=%d, [45]=%d)\n",

@@ -44,19 +44,11 @@ namespace {
 
 constexpr std::size_t kMaxSettingsBytes = 4u * 1024u * 1024u;
 
-// Resolve the per-user POM2 state file.
-//
-// The directory itself is `pom2::userConfigDir()` — shared with the ImGui
-// layout file so ONE function decides where POM2's configuration lives.
-// This used to be a private copy of the platform dance, and main.cpp held a
-// third one for `imgui.ini` with a comment saying it "mirrors
-// Settings::resolveStorePath"; a mirror is a thing that can stop matching,
-// and under Emscripten it had — neither copy knew about the IDBFS mount, so
-// both wrote to MEMFS and the browser build lost every setting on reload.
-//
-// The fallbacks stay here rather than in ResourcePaths because they are
-// this store's: an empty config dir means "put the file somewhere the user
-// can still find it", and for a settings store that is a dotfile in $HOME.
+// The directory is `pom2::userConfigDir()`, shared with the ImGui layout file:
+// ONE function decides where the configuration lives (a private copy that
+// misses the browser's IDBFS mount writes to MEMFS and loses every setting on
+// reload). Only the fallbacks are this store's own: with no config dir, a
+// dotfile in $HOME, where the user can still find it.
 fs::path resolveStorePath()
 {
     if (const fs::path dir = pom2::userConfigDir(); !dir.empty())
@@ -75,22 +67,11 @@ std::string trim(const std::string& s)
     return s.substr(a, b - a);
 }
 
-// Escape the record-separator and the escape char so arbitrary string values
-// round-trip through the line-oriented `key=value` store: a newline would
-// otherwise split one entry into two (the second dropped as a no-`=` line),
-// and a backslash is escaped to keep the encoding unambiguous.
-//
-// A KEY needs two more escapes a value does not, because load() decides where
-// a record starts and where it splits BEFORE it unescapes anything:
-//   '='  — the split is on the FIRST '=', so a key containing one lands half
-//          of itself in the value ("a=b" → key "a", value "b=v") and the
-//          setting silently becomes a different setting.
-//   '#'  — only at position 0, where it makes the whole line a comment and
-//          the key vanishes on the next load.
-// Values are exempt from both: a '#' after column 0 is data, and every '='
-// past the first is data too. `isKey` therefore widens the escape set rather
-// than changing it for everyone — state.cfg stays readable for the ~200 keys
-// that need neither.
+// Escape so any string round-trips through the line-oriented `key=value` store.
+// A KEY needs two more escapes, because load() finds where a record starts and
+// splits BEFORE it unescapes: '=' (the split is on the first one) and a '#' at
+// position 0 (the whole line would be a comment). In a value both are data, so
+// values are not escaped for them and state.cfg stays readable.
 std::string escapeValue(const std::string& s, bool isKey = false)
 {
     std::string out;
@@ -99,11 +80,9 @@ std::string escapeValue(const std::string& s, bool isKey = false)
         const char c = s[i];
         if (isKey && c == '=') { out += "\\="; continue; }
         if (isKey && c == '#' && i == 0) { out += "\\#"; continue; }
-        // Leading/trailing space & tab must be escaped too: load() runs the
-        // value through trim() (needed to drop a CRLF '\r' artifact), which
-        // would otherwise silently strip boundary whitespace from a value —
-        // e.g. a path legitimately ending in a space. Escaping only the
-        // boundary chars keeps interior spaces readable in the file.
+        // Boundary space & tab are escaped: load() trims the value (to drop a
+        // CRLF '\r'), which would strip a path that ends in a space. Interior
+        // ones stay readable.
         const bool boundary = (i == 0 || i + 1 == s.size());
         switch (c) {
             case '\\': out += "\\\\"; break;
@@ -139,12 +118,11 @@ std::string unescapeValue(const std::string& s)
     return out;
 }
 
-// `C:\new\test` typed into state.cfg by hand — the file's header invites
-// edits — decoded `\n` and `\t` and came back as "C:" + newline + "ew" + tab
-// (bug hunt 2026-11-17). POM2's writer doubles every backslash, so a value
-// it wrote normally starts with two backslashes after a drive letter. When
-// an escaped control character produces a single backslash after the colon,
-// save() also escapes the colon to keep those values distinct.
+// `C:\new\test` typed into state.cfg by hand must not decode its `\n` and
+// `\t`. POM2's writer doubles every backslash, so a value it wrote normally
+// has two after a drive letter. When an escaped control character produces a
+// single backslash after the colon, save() also escapes the colon to keep
+// those values distinct.
 bool handTypedWindowsPath(const std::string& v)
 {
     return v.size() >= 4 && std::isalpha(static_cast<unsigned char>(v[0])) &&
@@ -154,9 +132,8 @@ bool handTypedWindowsPath(const std::string& v)
 // True when every backslash in `v` starts one of the escapes escapeValue
 // writes (`\\ \n \r \s \t \= \#`). A hand-typed UNC path `\\nas\new\disk.dsk`
 // has a `\d`, which POM2's writer never emits, so the value was typed and is
-// kept verbatim; unescaped, it came back as `\nas` + newline + `ew…` (bug
-// hunt 2026-12-22). A hand-typed `disks\test.dsk` is still ambiguous: every
-// backslash there starts a valid escape, so it reads as `disks` + tab + `est`.
+// kept verbatim. Known limit: in a hand-typed `disks\test.dsk` every backslash
+// starts a valid escape, so it reads as `disks` + tab + `est`.
 bool onlyWrittenEscapes(const std::string& v)
 {
     for (size_t i = 0; i < v.size(); ++i) {
@@ -200,11 +177,8 @@ void parseStore(const std::string& text, std::map<std::string, std::string>& out
     std::string line;
     bool first = true;
     while (std::getline(input, line)) {
-        // A UTF-8 BOM is what a Windows text editor leaves behind when a user
-        // hand-edits state.cfg (the header invites exactly that). Those three
-        // bytes glue themselves to the first key, which then matches nothing
-        // and is silently dropped — one setting lost, no message, and only on
-        // the machine where someone opened the file in Notepad.
+        // A Windows editor may leave a UTF-8 BOM: glued to the first key, it
+        // would silently lose that setting.
         if (first) {
             first = false;
             if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
@@ -213,9 +187,8 @@ void parseStore(const std::string& text, std::map<std::string, std::string>& out
                 line.erase(0, 3);
         }
         line = trim(line);
-        // A '#' is a comment marker ONLY at the start of a line — stripping
-        // after the first '#' anywhere would truncate any value that legally
-        // contains '#' (e.g. a disk path "/home/u/My#Disks/game.dsk").
+        // '#' marks a comment ONLY at the start of a line: a value may hold
+        // one (a path "/home/u/My#Disks/game.dsk").
         if (line.empty() || line[0] == '#') continue;
 
         const size_t eq = findSeparator(line);
@@ -257,10 +230,9 @@ bool Settings::load()
         if (ec || type != fs::file_type::regular)
             return refuse("Cannot read settings file (not a regular file): ");
     }
-    // ONE handle, read to its end (ReadWholeFile.h). A size taken first and a
-    // second open after it raced a second POM2's save: the rename between the
-    // two left a good file "unreadable" (a size that no longer matched), and
-    // this process's next save set it aside.
+    // ONE handle, read to its end (ReadWholeFile.h): a size taken first and a
+    // second open would race another POM2's save (a rename between the two),
+    // and a good file would look unreadable and be set aside.
     std::string text;
     switch (readWholeFile(path, text, kMaxSettingsBytes)) {
         case FileRead::Ok:         break;
@@ -304,13 +276,9 @@ bool Settings::setAsideUnreadable(const fs::path& path) const
 
 bool Settings::save() const
 {
-    // Central read-only gate. Kiosk must never write state.cfg, and the
-    // call sites scattered across the UI cannot each be trusted to
-    // remember that — before this, only 4 of them checked, so a
-    // `--kiosk` session that toggled to the GUI (F10) and changed a
-    // profile or a slot silently rewrote the user's config. Reported as
-    // success: callers treat `false` as an I/O error worth warning about,
-    // and suppression is not an error.
+    // Central read-only gate (kiosk, also after F10 to the GUI); see
+    // Settings.h (setReadOnly). Reported as success: callers treat `false` as
+    // an I/O error worth warning about, and suppression is not one.
     if (readOnly_) return true;
     // Nothing changed since this process last wrote the file: skip. The check
     // is against what we wrote, not against the file.
@@ -325,12 +293,10 @@ bool Settings::save() const
         return false;
     };
     // Another POM2 window, or an editor, may have written the file since this
-    // process last read or wrote it. Until 2026-12-31 a save put this
-    // process's whole store over it, so the last window closed undid every
-    // setting changed in the others. Now the file is read again, one save at
-    // a time (MediaFileLock.h), and only the keys changed HERE go over it.
-    // The other window's values are not taken into the running store: this
-    // machine is not the one they describe. (Idea: Casso @ 913dcf14, MIT.)
+    // process last read or wrote it: it is read again, one save at a time
+    // (MediaFileLock.h), and only the keys changed HERE go over it. The other
+    // window's values are not taken into the running store: this machine is
+    // not the one they describe. (Idea: Casso @ 913dcf14, MIT.)
     // Known limit: a key absent when this process loaded and set since counts
     // as changed here, a default written at the first quit included.
     std::map<std::string, std::string> merged;
@@ -366,14 +332,11 @@ bool Settings::save() const
         text += '\n';
     }
     if (unreadableOnDisk_ && !setAsideUnreadable(path)) return false;
-    // Unique per process AND per call: two POM2 instances sharing one $HOME
-    // both used to open `state.cfg.tmp` with trunc and interleave their
-    // writes. See tempSiblingPath().
+    // Unique per process AND per call, so two POM2 instances sharing one $HOME
+    // never write the same temp file. See tempSiblingPath().
     const fs::path tmp  = pom2::tempSiblingPath(path);
-    // Every early return below must take the temp file with it: a leftover
-    // `state.cfg.<pid>-<n>.pom2tmp` beside the config is debris the user
-    // cannot interpret, and a full disk (the commonest reason to get here)
-    // would grow one on every save attempt.
+    // Every early return below must take the temp file with it: a full disk
+    // would otherwise leave one more beside the config on every save attempt.
     auto discardTemp = [&tmp] {
         std::error_code rm;
         fs::remove(tmp, rm);
@@ -393,10 +356,9 @@ bool Settings::save() const
             return false;
         }
         f.write(text.data(), static_cast<std::streamsize>(text.size()));
-        // Flush + close BEFORE the rename so a deferred write error (disk full /
-        // quota) is observed here — checking the stream while it's still open
-        // misses the failure and would rename a truncated .tmp over the good
-        // config, defeating the whole atomic-write dance.
+        // Flush + close BEFORE the check: a deferred write error (disk full,
+        // quota) does not show on an open stream, and a truncated temp file
+        // would be renamed over the good config.
         f.flush();
         f.close();
         if (!f) {
@@ -405,14 +367,12 @@ bool Settings::save() const
             return false;
         }
     }
-    // state.cfg holds the AI control server's auth token, which is the whole
-    // of that server's security: anyone who can read it can drive the
-    // emulator, mount images and write snapshots over the user's files. A
-    // 0644 file in a shared $HOME hands it to every local account. Set the
-    // mode on the TEMP file, before the rename, so the published file is
-    // never briefly world-readable. Windows ignores POSIX bits — the API is a
-    // no-op there and the file inherits the directory ACL, which for
-    // %APPDATA%\POM2 is already per-user.
+    // state.cfg holds the AI control server's auth token: whoever reads it can
+    // drive the emulator, mount images and write snapshots over the user's
+    // files, and a 0644 file in a shared $HOME hands it to every local account.
+    // Owner-only, set on the TEMP file, before the rename, so the published
+    // file is never briefly world-readable. A no-op on Windows, where
+    // %APPDATA%\POM2 already has a per-user ACL.
     {
         std::error_code permEc;
         fs::permissions(tmp,
@@ -463,13 +423,9 @@ static bool fullyConsumed(const std::string& s, size_t idx)
     return idx == s.size();
 }
 
-// Both numeric getters reject a PARTIAL parse: `std::stoi("6503 # comment")`
-// happily returns 6503 and `std::stof("1.5x")` returns 1.5f, so a hand-edited
-// state.cfg line with a trailing comment or a stray unit silently yielded a
-// value the user never wrote — and "4M" became a 4-cycle CPU budget rather
-// than falling back to the default. The whole value (bar surrounding
-// whitespace, which load() already trims) must be consumed, the same rule
-// parseIntPositive (CliDispatcher.cpp) applies to command-line numbers.
+// Both numeric getters reject a PARTIAL parse: std::stoi reads a hand-edited
+// "4M" as 4, a 4-cycle CPU budget. The whole value must be consumed, or the
+// default applies; parseIntPositive (CliDispatcher.cpp) has the same rule.
 int Settings::getInt(const std::string& key, int def) const
 {
     auto it = store.find(key);
@@ -488,9 +444,8 @@ float Settings::getFloat(const std::string& key, float def) const
     try {
         size_t idx = 0;
         const float v = std::stof(it->second, &idx);
-        // `nan` and `inf` parse, and pass every downstream `<`/`>` clamp and
-        // `std::clamp`: `master_volume = nan` silenced the mixer and was
-        // saved back on quit (bug hunt 2026-09-17).
+        // `nan` and `inf` parse, and a NaN passes every downstream clamp:
+        // `master_volume = nan` would silence the mixer and be saved back.
         return fullyConsumed(it->second, idx) && std::isfinite(v) ? v : def;
     } catch (...) { return def; }
 }
@@ -508,20 +463,10 @@ void Settings::setBool  (const std::string& key, bool  v) { store[key] = v ? "tr
 void Settings::setInt   (const std::string& key, int   v) { store[key] = std::to_string(v); }
 void Settings::setFloat (const std::string& key, float v)
 {
-    // A bare `os << v` uses ostream's DEFAULT precision of 6 significant
-    // digits, which is not enough to round-trip a float: 1.0f/3.0f writes as
-    // "0.333333" and reads back as a different float. Every float setting —
-    // all five volumes, ui_scale, and the ~15 NTSC/CRT + voxel shader
-    // parameters — therefore shifted slightly on the first save/load cycle,
-    // so what the user dialled in was not what they got back. (The drift is
-    // one-shot, not cumulative: the reloaded value re-serialises to the same
-    // text.) `max_digits10` (9 for float) is the guaranteed round-trip width.
-    //
-    // Emit the SHORTEST width that still round-trips rather than always 9, so
-    // state.cfg keeps values like "0.5" instead of "0.500000000" — the file
-    // header invites hand-editing, and a wall of noise digits works against
-    // that. Everyday values cost one extra conversion; only the genuinely
-    // awkward ones widen.
+    // ostream's default 6 digits do not round-trip a float (1.0f/3.0f writes
+    // "0.333333" and comes back different: a one-shot shift, not cumulative);
+    // `max_digits10` (9) always does. Emit the SHORTEST width that round-trips,
+    // so the hand-editable file keeps "0.5", not "0.500000000".
     std::string out;
     for (int prec = 6; prec <= std::numeric_limits<float>::max_digits10; ++prec) {
         std::ostringstream os;

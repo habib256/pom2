@@ -33,14 +33,14 @@ constexpr int kMaxParts = 256;              // components met in one glyph
 constexpr int kSub = 8;                     // subsamples a side: 64 a pixel
 constexpr int kCurveSteps = 8;
 // Subsample rows summed over the segments a glyph's scan visits. A real
-// glyph at the largest size crosses well under a million; a crafted one
-// (6000 points zig-zagging over the em) crossed 36 million and took a
-// quarter of a second a glyph on the UI thread (bug hunt 2026-12-09).
+// glyph at the largest size crosses well under a million; unbounded, a
+// crafted one (6000 points zig-zagging over the em) crosses 36 million: a
+// quarter of a second a glyph on the UI thread (2026-12-09).
 constexpr double kMaxScanWork = 4.0e6;
 // The fill's work is the glyph's box, not its edges: two edges around the
-// whole clamped box (8 x 8 em) filled every sample of it, 2.3 s a glyph at
-// 512 px (bug hunt 2026-12-17). A box larger than this many em² stays
-// blank, its advance kept.
+// whole clamped box (8 x 8 em) fill every sample of it, 2.3 s a glyph at
+// 512 px (2026-12-17). A box larger than this many em² stays blank, its
+// advance kept.
 // [F] Host bound, set from a survey, not a rule: over the bundled DejaVu
 //     Sans / Sans Mono / Font Awesome and the ~250 fonts of a macOS 15
 //     system font folder (2026-12-17), the largest real box was 11.4 em²
@@ -204,8 +204,8 @@ void TrueTypeFace::outline(unsigned glyph, Outline& out, int depth) const
     std::size_t off = 0, len = 0;
     // Counted BEFORE the depth test: a component past the depth limit is
     // still a component met, so a composite at the last depth cannot walk a
-    // list of 100 000 entries for free, 250 times over (bug hunt 2026-12-17:
-    // 4.5 s for one character of a crafted 30 MB font).
+    // list of 100 000 entries for free, 250 times over (4.5 s for one
+    // character of a crafted 30 MB font, 2026-12-17).
     if (++out.parts > kMaxParts || depth > kMaxDepth || !glyphData(glyph, off, len)) return;
     const int contours = s16(off);
     if (contours >= 0) simpleOutline(off + 10, off + len, contours, out);
@@ -372,8 +372,8 @@ FontGlyph TrueTypeFace::render(std::uint32_t codePoint, int px, int threshold,
     if ((maxWidth && x1 - x0 > maxWidth) || (maxHeight && y1 - y0 > maxHeight)) return g;
     g.x = x0; g.y = y0; g.w = x1 - x0; g.h = y1 - y0;
     const std::size_t w = static_cast<std::size_t>(g.w), h = static_cast<std::size_t>(g.h);
-    // Keep the old absolute allocation/work bound when scaling a tiny
-    // mark to a page. Test before multiplying, including on 32-bit hosts.
+    // The absolute allocation/work bound also holds when a tiny mark is
+    // scaled to a page. Tested before multiplying, for 32-bit hosts too.
     if (w > (4u * 1024u * 1024u) / h ||
         static_cast<double>(w) * static_cast<double>(h) >
         kMaxBoxEm2 * static_cast<double>(px) * static_cast<double>(px)) {

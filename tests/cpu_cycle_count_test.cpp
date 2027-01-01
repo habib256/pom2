@@ -14,13 +14,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// 6502/65C02 instruction CYCLE-COUNT test. POM2's Klaus + cmos tests pin
-// instruction *results* but not their *cycle counts* — which is exactly how
-// the read-modify-write undercount slipped in: INC/DEC absolute charged 5
-// cycles instead of 6 (missing the RMW dummy bus cycle), drifting disk
-// timing on tight RWTS loops (Mr. Robot 4am boot — found via a MAME
-// cycle-trace diff, 2026-05-23). This file gates the RMW timings against
-// the canonical NEC/MOS 6502 table (and MAME `om6502.lst` / `ow65c02.lst`).
+// 6502/65C02 instruction CYCLE-COUNT test: POM2's Klaus + cmos tests pin
+// instruction *results*, not their *cycle counts*. One missing cycle (the RMW
+// dummy bus cycle of INC/DEC absolute: 6, not 5) drifts disk timing on tight
+// RWTS loops (Mr. Robot 4am boot). Reference: the canonical NEC/MOS 6502
+// table (and MAME `om6502.lst` / `ow65c02.lst`).
 
 #include "M6502.h"
 #include "Memory.h"
@@ -148,7 +146,7 @@ int main()
     cpu.setCpuMode(M6502::CpuMode::NMOS);
 
     // Read-modify-write: zp=5, zp,X=6, abs=6, abs,X=7 for ALL of
-    // ASL/LSR/ROL/ROR/INC/DEC. INC/DEC are the ones that were wrong.
+    // ASL/LSR/ROL/ROR/INC/DEC.
     const Case cases[] = {
         // INC ($E6/$F6/$EE/$FE)
         {"INC zp",    {0xE6, 0x40},             5, false},
@@ -160,7 +158,7 @@ int main()
         {"DEC zp,X",  {0xD6, 0x40},             6, true },
         {"DEC abs",   {0xCE, 0x00, 0x03},       6, false},
         {"DEC abs,X", {0xDE, 0x00, 0x03},       7, true },
-        // ASL ($06/$16/$0E/$1E) — already correct; pinned as control.
+        // ASL ($06/$16/$0E/$1E) control.
         {"ASL zp",    {0x06, 0x40},             5, false},
         {"ASL abs",   {0x0E, 0x00, 0x03},       6, false},
         {"ASL abs,X", {0x1E, 0x00, 0x03},       7, true },
@@ -168,8 +166,8 @@ int main()
         {"ROR zp",    {0x66, 0x40},             5, false},
         {"ROR abs",   {0x6E, 0x00, 0x03},       6, false},
         // (zp,X) indexed-indirect = 6 cycles (the dummy unindexed-pointer
-        // read). Was undercounted at 5 (round 10 #2). withX4 sets X=4 so the
-        // zp pointer is $44 — (zp,X) has no page-cross, always 6.
+        // read). withX4 sets X=4 so the zp pointer is $44 — (zp,X) has no
+        // page-cross, always 6.
         {"LDA (zp,X)",{0xA1, 0x40},             6, true },
         {"ADC (zp,X)",{0x61, 0x40},             6, true },
         {"STA (zp,X)",{0x81, 0x40},             6, true },
@@ -211,7 +209,6 @@ int main()
 
     // ── 65C02 INC A / DEC A ($1A/$3A) = 2 cycles ─────────────────────────
     // Implied-accumulator op: fetch (1) + Imp (1), body adds nothing.
-    // Regression: these used to add +2, charging 4 cycles each.
     {
         M6502 ccpu(&mem);
         ccpu.setCpuMode(M6502::CpuMode::CMOS);
@@ -231,7 +228,7 @@ int main()
     }
 
     // ── 65C02 ASL/LSR/ROL/ROR abs,X = 6 cycles (7 on page-cross) ─────────
-    // vs NMOS fixed 7. INC/DEC abs,X stay 7 on both CPUs (round 10 #6).
+    // vs NMOS fixed 7. INC/DEC abs,X stay 7 on both CPUs.
     {
         M6502 ccpu(&mem);
         ccpu.setCpuMode(M6502::CpuMode::CMOS);
@@ -255,10 +252,9 @@ int main()
     }
 
     // ── 65C02 undocumented-NOP cycle counts ─────────────────────────────
-    // The generic Unoff2/Unoff3 handlers charged 3/5 cycles; real 65C02
-    // undoc-NOP timings vary by form. Byte counts were already right (no
-    // desync) — this pins the cycle totals (imm=2, zp,X=4, abs,X=4; zp=3
-    // control; $5C oddball=8 on CMOS, plain NOP abs,X=4 on NMOS).
+    // Real 65C02 undoc-NOP timings vary by form, unlike the generic
+    // Unoff2/Unoff3 handlers' 3/5: imm=2, zp,X=4, abs,X=4; zp=3 control; $5C
+    // oddball=8 on CMOS, plain NOP abs,X=4 on NMOS.
     {
         M6502 ccpu(&mem);
         ccpu.setCpuMode(M6502::CpuMode::CMOS);
@@ -286,12 +282,11 @@ int main()
                     nopImm, nopZpX, nopAbsX, nopZp, nop5c, nop5cN);
     }
 
-    // ── NMOS-mode remapped undoc-NOP cycle counts (bug-hunt 2026-07-29) ──
+    // ── NMOS-mode remapped undoc-NOP cycle counts ────────────────────────
     // setCpuMode(NMOS) replaces the 65C02-only opcodes with undoc-NOP
-    // stand-ins; the generic Unoff2/Unoff3 (3/5 cyc) contradicted MAME
-    // om6502 for the mode-dependent forms: $14/$34/$74 NOP zp,X = 4,
-    // $0C NOP abs = 4, $1C/$3C/$7C NOP abs,X = 4 (no page cross), and
-    // $80/$89 NOP #imm = 2.
+    // stand-ins whose cycles follow the mode (MAME om6502), not the generic
+    // Unoff2/Unoff3 (3/5): $14/$34/$74 NOP zp,X = 4, $0C NOP abs = 4,
+    // $1C/$3C/$7C NOP abs,X = 4 (no page cross), $80/$89 NOP #imm = 2.
     {
         M6502 ncpu(&mem);
         ncpu.setCpuMode(M6502::CpuMode::NMOS);
@@ -316,8 +311,8 @@ int main()
     }
 
     // ── NMOS undocumented multi-byte opcodes: the CYCLES, not just the
-    //    length (bug hunt #5). One representative per class; totals from the
-    //    Tom Harte 6502 corpus. $B3 / $BF pay the page-cross penalty.
+    //    length. One representative per class; totals from the Tom Harte 6502
+    //    corpus. $B3 / $BF pay the page-cross penalty.
     {
         Memory undocMemory;
         M6502 ucpu(&undocMemory);
@@ -366,9 +361,9 @@ int main()
     }
 
     // ── NMOS undoc 2-byte ops consume their operand (no PC desync) ────────
-    // $0B/$2B = ANC #imm, $EB = USBC #imm are 2-byte on NMOS. The 65C02 table
-    // left them as 1-byte NOPs; in NMOS mode they MUST advance PC by 2 or the
-    // operand byte is mis-decoded as the next opcode.
+    // $0B/$2B = ANC #imm, $EB = USBC #imm are 2-byte on NMOS, 1-byte NOPs in
+    // the 65C02 table: in NMOS mode they MUST advance PC by 2 or the operand
+    // byte is mis-decoded as the next opcode.
     {
         M6502 ncpu(&mem);
         ncpu.setCpuMode(M6502::CpuMode::NMOS);
@@ -391,13 +386,12 @@ int main()
 
     // ── NMOS undoc multi-byte lengths: the FULL set, not just $0B/$2B/$EB ──
     // Same desync class as above (MAME `om6502.lst` implements them all;
-    // POM2 models length-correct NOP placeholders):
+    // POM2 computes their results in M6502_Undoc.cpp; the length is pinned here):
     //   $x3 column (SLO/RLA/SRE/RRA/SAX/LAX/DCP/ISC (zp,X)/(zp),Y) → 2 bytes
     //   $4B ALR / $6B ARR / $8B XAA / $AB LAX / $CB SBX #imm       → 2 bytes
     //   $1B..$FB abs,Y forms (SLO/RLA/SRE/RRA/TAS/LAS/DCP/ISC)     → 3 bytes
-    // $CB/$DB regression: a previous revision mapped them to 1-byte NOPs
-    // ("WAI/STP undefined on NMOS") — but on NMOS they are SBX #imm (2) and
-    // DCP abs,Y (3).
+    // Trap: $CB/$DB are WAI/STP on the 65C02 only; on NMOS they are SBX #imm
+    // (2) and DCP abs,Y (3), not 1-byte NOPs.
     {
         M6502 ncpu(&mem);
         ncpu.setCpuMode(M6502::CpuMode::NMOS);
@@ -464,7 +458,6 @@ int main()
     // ── WAI waits for an interrupt line (MEMORY-004) ──────────────────────
     // MAME `ow65c02.lst:797-803`: WAI parks until IRQ or NMI is asserted,
     // wakes whatever I says, and vectors only when the interrupt is taken.
-    // It used to fall through after three cycles.
     {
         M6502 wcpu(&mem);
         wcpu.setCpuMode(M6502::CpuMode::CMOS);
@@ -516,9 +509,8 @@ int main()
 
     // ── NMOS decimal-mode SBC: V is deterministic (binary difference) ─────
     // MAME `m6502.cpp` `do_sbc_d` sets F_V from `(A^val)&(A^diff)&0x80`
-    // unconditionally — "undefined" is documentation-speak, not silicon.
-    // Regression: POM2's NMOS decimal SBC left V STALE from the previous
-    // instruction (the decimal ADC branch set it correctly all along).
+    // unconditionally — "undefined" is documentation-speak, not silicon. V
+    // must not stay STALE from the previous instruction.
     {
         M6502 ncpu(&mem);
         ncpu.setCpuMode(M6502::CpuMode::NMOS);
@@ -556,9 +548,9 @@ int main()
     // ── Interrupt-entry cycles (IRQ + NMI) = 7, on both NMOS and CMOS ─────
     // POM2 runs the 7-cycle entry sequence AND the first handler
     // instruction in a single step(), so one step charges 7 + (first
-    // handler instr). Regression: the 7 entry cycles used to be dropped
-    // (executeOpcode reseeds cycles=1 after handleIRQ/handleNMI), charging
-    // every interrupt 0 cycles and desyncing cycleCounter-derived clocks.
+    // handler instr). Trap: executeOpcode reseeds cycles=1 after
+    // handleIRQ/handleNMI; dropping the 7 entry cycles there desyncs the
+    // cycleCounter-derived clocks.
     {
         Memory imem;
         imem.setTestMode(true);

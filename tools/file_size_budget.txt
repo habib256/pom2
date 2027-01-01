@@ -474,7 +474,7 @@ src/Apple2Display.cpp                    2536
 # DiskIICard_Sequencer.cpp; the own 13-sector PROM is installed here.
 #   src/DiskIICard.cpp: 2114 -> 2088 (-26)
 # 2026-11-29: +1 each, the `#include "Utf8Path.h"` of the UTF-8 path sweep
-# (DEV.md § Paths are UTF-8): a trace file named by an environment variable,
+# (docs/dev/host-utf8-paths.md § UTF-8 paths (`Utf8Path.h`)): a trace file named by an environment variable,
 # or a host-folder / ROM stream, now opens through pom2::fsPath / fopenUtf8.
 #   src/DiskIICard.cpp: 2088 -> 2089 (+1)
 src/DiskIICard.cpp                       2089
@@ -538,7 +538,7 @@ src/DiskImage.cpp                        3188
 #   src/ImageWriter.cpp: 2462 -> 2468 (+6)
 src/ImageWriter.cpp                      2468
 # 2026-11-29: +1 each, the `#include "Utf8Path.h"` of the UTF-8 path sweep
-# (DEV.md § Paths are UTF-8): a trace file named by an environment variable,
+# (docs/dev/host-utf8-paths.md § UTF-8 paths (`Utf8Path.h`)): a trace file named by an environment variable,
 # or a host-folder / ROM stream, now opens through pom2::fsPath / fopenUtf8.
 #   src/M6502.cpp: 2359 -> 2360 (+1)
 # 2026-12-09 (bug hunt, round 5): the debugged run loop holds an /NMI latched
@@ -560,7 +560,7 @@ src/M6502.cpp                            2380
 # writeFileAtomic, which now calls it). All inside the decode walk.
 #   src/ProDOSVolume.cpp: 2151 -> 2187 (+36)
 # 2026-11-29: +1 each, the `#include "Utf8Path.h"` of the UTF-8 path sweep
-# (DEV.md § Paths are UTF-8): a trace file named by an environment variable,
+# (docs/dev/host-utf8-paths.md § UTF-8 paths (`Utf8Path.h`)): a trace file named by an environment variable,
 # or a host-folder / ROM stream, now opens through pom2::fsPath / fopenUtf8.
 #   src/ProDOSVolume.cpp: 2187 -> 2188 (+1)
 src/ProDOSVolume.cpp                     2188
@@ -590,7 +590,7 @@ src/ProDOSVolume.cpp                     2188
 #   src/Memory.cpp: 2311 -> 2371 (+60)  7fe85eec +21, 9548bc03 +32,
 #     6ff80e90 +7 (668aa0a4 +1 after 70d9819b -1).
 # 2026-11-29: +1 each, the `#include "Utf8Path.h"` of the UTF-8 path sweep
-# (DEV.md § Paths are UTF-8): a trace file named by an environment variable,
+# (docs/dev/host-utf8-paths.md § UTF-8 paths (`Utf8Path.h`)): a trace file named by an environment variable,
 # or a host-folder / ROM stream, now opens through pom2::fsPath / fopenUtf8.
 #   src/Memory.cpp: 2371 -> 2372 (+1)
 # 2026-12-05: the VidHD's registers ($C021 $C02B $C068 $C06E, its manual

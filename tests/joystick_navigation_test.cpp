@@ -63,7 +63,7 @@ int main()
 
     // The in-game routing is ONE rule for both builds (playFromPad): Circle
     // (right, GLFW B / W3C 1) → PB0, Cross (bottom, GLFW A / W3C 0) → PB1.
-    // The browser used to fire its raw buttons 0/1, Cross on PB0.
+    // The browser's raw buttons 0/1 would put Cross on PB0.
     pads[0] = GLFWgamepadstate{};
     input.poll();
     pads[0].buttons[GLFW_GAMEPAD_BUTTON_A] = GLFW_PRESS;

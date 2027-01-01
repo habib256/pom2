@@ -98,7 +98,7 @@ SheetLayout guessSheetLayout(int w, int h)
         best = square;
         out.cellW = cw; out.cellH = ch; out.firstCode = g.first;
         // A whole PC character set: its upper half is CP437, like the
-        // built-in font's (issue #28 review — it was read as Latin-1).
+        // built-in font's, not Latin-1 (issue #28 review).
         out.codePage = g.first == 0 && g.cols * g.rows >= 256 ? SheetCodePage::Cp437
                                                                : SheetCodePage::Latin1;
     }
@@ -210,9 +210,9 @@ bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& er
     std::size_t total = 0;
     Raw cur;
     // Reads up to `n` decimal fields after the keyword. Never sscanf's %d: a
-    // number outside int's range is undefined behaviour there (bug hunt
-    // 2026-12-09, `BBX 8 8 -2147483648 0`). Each field is clamped to ±2^24,
-    // far past every bound below, so the arithmetic after it cannot overflow.
+    // number outside int's range is undefined behaviour there. Each field is
+    // clamped to ±2^24, far past every bound below, so the arithmetic after
+    // it cannot overflow (`BBX 8 8 -2147483648 0`).
     const auto fields = [](const char* line, std::size_t keyLen, int* dst, int n) {
         const char* p = line + keyLen;
         int got = 0;
@@ -375,7 +375,7 @@ const FontGlyph* PaintFont::exact(std::uint32_t codePoint) const
     const auto it = glyphs_.find(codePoint);
     if (it != glyphs_.end()) return &it->second;
     // A TrueType glyph is drawn the first time it is asked for; one the
-    // character map lacks is not drawn at all (it used to be the .notdef box).
+    // character map lacks is not drawn at all (never as the .notdef box).
     if (face_ && face_->hasGlyph(codePoint))
         return &glyphs_.emplace(codePoint, face_->render(codePoint, px_, threshold_))
                     .first->second;

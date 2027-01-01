@@ -62,11 +62,10 @@ void MainWindow::renderTapeFileDialogs()
 
         pom2::browseFilePath(false, "Load tape", "aci,wav,mp3,ogg,flac", cassetteDeck->dialogPath);
 
-        // Quick list of cassettes/ directory contents (one click → fill).
-        // Through the shared cached listing: a modal re-renders every frame,
-        // and this rescanned the folder each time with the THROWING
-        // filesystem overloads — a directory that goes away mid-walk threw
-        // out of the middle of an ImGui frame. See MediaDirectoryCache.
+        // Quick list of cassettes/ (one click → fill), through the shared
+        // cached listing: a modal re-renders every frame, and a directory that
+        // goes away mid-walk must not throw out of an ImGui frame. See
+        // MediaDirectoryCache.
         {
             const auto& listing = mediaDirs_.listing(lastFrameTime,
                 "cassettes",
@@ -134,8 +133,6 @@ void MainWindow::renderTapeFileDialogs()
         ImGui::EndPopup();
     }
 
-    // The transient tapeStatusMessage (disk load / boot / eject / screenshot
-    // / paste …) is now surfaced in the bottom status bar (renderStatusBar),
-    // right-aligned and auto-expiring via tapeStatusUntil — no separate
-    // floating overlay.
+    // tapeStatusMessage (every transient message, not only the tape's) is drawn
+    // in the status bar (renderStatusBar) until tapeStatusUntil.
 }

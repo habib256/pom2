@@ -44,15 +44,12 @@ constexpr size_t kScanChunk = 64;
 
 // Index of the first byte at or after `from` where `a` and `b` differ, or `n`.
 //
-// WHY memcmp and not the obvious `while (a[i] == b[i]) ++i`: this scan is what
-// a rewind capture spends its time in, and it runs UNDER `stateMutex` — the
-// lock the CPU worker needs for its next 4096-cycle chunk and the UI thread
-// needs to paint. With `ramworks_banks = 128` the blob is 10.5 MB and almost
-// all of it is unchanged frame to frame, so the byte loop (one load-load-
-// compare-branch per byte) was measured at 12.9-19.6 ms per capture against
-// 0.9-2.4 ms for a plain memcmp of the same span. Chunking recovers that
-// without changing a single emitted byte: the records this feeds are decided
-// by the same comparisons, only made 64 at a time.
+// WHY memcmp and not `while (a[i] == b[i]) ++i`: a rewind capture spends its
+// time here, UNDER `stateMutex` — the lock the CPU worker needs for its next
+// 4096-cycle chunk and the UI thread needs to paint. With `ramworks_banks =
+// 128` the blob is 10.5 MB, almost all unchanged: the byte loop measured
+// 12.9-19.6 ms per capture against 0.9-2.4 ms for a memcmp of the same span.
+// Chunking emits the same bytes.
 size_t firstDiff(const uint8_t* a, const uint8_t* b, size_t from, size_t n)
 {
     size_t i = from;
@@ -92,9 +89,9 @@ void encodeXorDelta(const std::vector<uint8_t>& a,
     // A length change (the Disk II's in-flight write burst, a SmartPort bus
     // reply) is one RESIZE record first — offset kResizeRecord, length = the
     // new size, no payload — then the spans over the common prefix, then the
-    // new tail as a span against the zeros the resize leaves. It used to
-    // force a full keyframe: through a DOS INIT or a long SAVE nearly every
-    // frame, 10.5 MB each with RamWorks, and the 256 MiB ring held 0.4 s.
+    // new tail as a span against the zeros the resize leaves. Not a keyframe:
+    // a DOS INIT or a long SAVE resizes nearly every frame, and at 10.5 MB
+    // each with RamWorks the 256 MiB ring would hold 0.4 s.
     if (a.size() != b.size()) {
         appendU32(out, kResizeRecord);
         appendU32(out, static_cast<uint32_t>(b.size()));
@@ -110,13 +107,8 @@ void encodeXorDelta(const std::vector<uint8_t>& a,
         size_t spanEnd = i + 1;          // exclusive; tracks last differing byte + 1
         size_t j = i + 1;
         while (j < n) {
-            // The byte-at-a-time original walked forward tolerating equal
-            // bytes and cut at the first equal byte `kCoalesceGap` or more
-            // past `spanEnd`. Jumping straight to the next difference is the
-            // same decision made once instead of per byte: the cut happens iff
-            // the equal gap it opens is longer than the coalesce window, i.e.
-            // iff `d - spanEnd > kCoalesceGap` (the original's largest equal
-            // index is d-1, and it broke when that reached spanEnd+kCoalesceGap).
+            // Jump to the next difference; the span is cut iff the equal gap
+            // before it is longer than the coalesce window.
             const size_t d = firstDiff(pa, pb, j, n);
             if (d >= n) break;                        // no difference left
             if (d - spanEnd > kCoalesceGap) break;    // gap too wide → cut
@@ -172,19 +164,11 @@ RewindBuffer::RewindBuffer(size_t maxFrames)
 void RewindBuffer::setEnabled(bool on)
 {
     const bool was = enabled_.exchange(on);
-    // Re-enabling starts a new timeline. Force the next capture to be a
-    // KEYFRAME rather than a delta against a base from before the pause —
-    // see the header for what that splice did to the timeline.
+    // Re-enabling starts a new timeline. DROP the old frames, don't just
+    // restart the delta chain: the ring cannot mark a hole, so the panel's
+    // `newest - oldest` span would include the pause and one slider notch
+    // would jump its whole length. See RewindBuffer.h (setEnabled).
     if (on && !was) {
-        // DROP the old frames, don't just restart the delta chain. Resetting
-        // the base fixed the corruption half of the splice; the frames from
-        // before the pause stayed in the deque, and the ring has no way to
-        // say "there is a hole here": the panel reads `newest - oldest` as
-        // the span (10 recorded frames over a 5-minute pause read as
-        // "20 frames · 300.3 s") and one notch left on the timeline slider
-        // teleported the machine back by the whole length of the pause. A
-        // new timeline is a new timeline — clear() also does the two
-        // assignments this replaces (bug hunt #8).
         clear();
     }
 }
@@ -250,14 +234,11 @@ void RewindBuffer::capture(M6502& cpu, Memory& mem, uint64_t sideMark)
 
     totalBytes_ += f.data.size();
     frames_.push_back(std::move(f));
-    // SWAP, not move-assign: a move-assign hands captureScratch_'s buffer to
-    // prevBlob_ and frees prevBlob_'s, so captureScratch_ starts the NEXT
-    // capture at capacity 0 and the serializer re-grows and first-touches the
-    // whole blob (10.5 MB with ramworks_banks = 128) every frame, under
-    // stateMutex — the defect MachineSnapshot.cpp fixes one level down for
-    // mexScratch, re-introduced here. Measured: 2.5 -> 1.9 ms per capture at
-    // 128 banks (bug hunt #8). Swapping keeps both buffers' capacity hot; the
-    // writer clears the sink anyway, so the stale bytes are never read.
+    // SWAP, not move-assign: a move-assign leaves captureScratch_ at capacity
+    // 0, and the next capture re-grows and first-touches the whole blob (10.5
+    // MB with ramworks_banks = 128) under stateMutex (as mexScratch in
+    // MachineSnapshot.cpp). Measured: 2.5 -> 1.9 ms per capture at 128 banks.
+    // The writer clears the sink, so the stale bytes are never read.
     std::swap(prevBlob_, captureScratch_);    // running full state for next delta
     evictToCap();
 }
@@ -272,24 +253,16 @@ void RewindBuffer::evictToCap()
                (maxBytes_ != 0 && totalBytes_ > maxBytes_ && frames_.size() > 1);
     };
     while (overCap()) {
-        // Invariant: the front is always a keyframe, so a delta at index 1
-        // cannot simply be exposed — its base would be gone.
+        // Invariant: the front is always a keyframe. Evict FORWARD to the next
+        // one: dropping a keyframe with every delta that hangs off it copies
+        // nothing and frees a whole blob in one step. The price is granularity:
+        // between `maxFrames - keyframeInterval + 1` and `maxFrames` frames
+        // (2 s of a 30 s ring, which the user does not notice; a stall he does).
         //
-        // The obvious repair (promote frames_[1] by reconstructing it) is a
-        // trap at RamWorks blob sizes: it COPIES a whole ~10.5 MB keyframe and
-        // applies a delta on top, and it frees only the evicted delta's few
-        // KB, so freeing one blob's worth of budget costs one blob-sized copy
-        // per frame — ~120 of them, over a gigabyte of memcpy under
-        // `stateMutex`, for one 256 MiB-cap eviction. Measured at 75-110 ms
-        // captures dropping ~30 frames every 2 s.
-        //
-        // Evict FORWARD to the next keyframe instead: dropping a keyframe
-        // together with every delta that hangs off it leaves a keyframe at the
-        // front by construction, copies nothing, and frees a whole blob in one
-        // step. The price is granularity — the ring now holds between
-        // `maxFrames - keyframeInterval + 1` and `maxFrames` frames instead of
-        // exactly `maxFrames` — which is history the user cannot perceive
-        // (2 s of a 30 s ring) against a stall they certainly can.
+        // Promoting frames_[1] instead is a trap at RamWorks sizes: each step
+        // COPIES a ~10.5 MB keyframe to free a delta's few KB, ~120 copies —
+        // over a gigabyte under `stateMutex` — per 256 MiB-cap eviction.
+        // Measured: 75-110 ms captures dropping ~30 frames every 2 s.
         size_t next = 1;
         while (next < frames_.size() && !frames_[next].isKeyframe) ++next;
         if (next < frames_.size()) {
@@ -332,11 +305,9 @@ bool RewindBuffer::reconstruct(size_t index, std::vector<uint8_t>& out) const
     while (k > 0 && !frames_[k].isKeyframe) --k;
     out = frames_[k].data;
     for (size_t j = k + 1; j <= index; ++j)
-        // The return used to be dropped on the floor. A delta that does not
-        // apply leaves `out` half-XORed — a blob that still parses as a
-        // snapshot and would be restored INTO THE LIVE MACHINE. Defensive
-        // (the encoder cannot emit one), but the failure mode is silent
-        // corruption of the running state, so it is now reported.
+        // A delta that does not apply leaves `out` half-XORed — a blob that
+        // still parses as a snapshot and would be restored INTO THE LIVE
+        // MACHINE. Defensive (the encoder cannot emit one), but report it.
         if (!applyXorDelta(out, frames_[j].data)) return false;
     return true;
 }

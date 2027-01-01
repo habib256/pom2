@@ -73,13 +73,10 @@ public:
         out=value; return true;
     }
 
-    /// The label of the cell an access names, else an unqualified one at its
-    /// address. Compared as cells (physicalCell): under the A15 flip a label
-    /// written `aux0:$8123` names the line fetched at `$0123`, and one written
-    /// `aux0a15:$0123` names that cell when it is reached unflipped.
-    // First enabled file wins. Keep aliases, but never display a name
-    // whose lookup would jump to a different cell.
     const auto& names() const { return names_; }
+    /// First enabled file wins; returns the number of conflicts. Keeps
+    /// aliases, but never displays a name whose lookup would jump to a
+    /// different cell.
     unsigned merge(const DebuggerSymbols& other) {
         unsigned conflicts = 0;
         for (const auto& [name, at] : other.names_) {
@@ -106,6 +103,10 @@ public:
     }
 
     bool visible = true;
+    /// The label of the cell an access names, else an unqualified one at its
+    /// address. Compared as cells (physicalCell): under the A15 flip a label
+    /// written `aux0:$8123` names the line fetched at `$0123`, and one written
+    /// `aux0a15:$0123` names that cell when it is reached unflipped.
     std::string label(uint16_t addr, DebugBank bank = {}) const {
         return visible ? labelAt(addr, bank) : std::string{};
     }
@@ -133,14 +134,13 @@ public:
     /// expression (`ptr + 1`), a float, a negative — is not read here.
     /// `tooWide`: a well-formed number above 16 bits (a constant, no address).
     ///
-    /// One exception keeps POM2's older contract, under which every bare
-    /// equate was hexadecimal (until 2026-12-16): a bare run of three or more
-    /// DIGITS that starts with a ZERO (`BUF EQU 0300`) is still read as hex,
-    /// and `legacyHex` says so. Assemblers do not pad a decimal with zeroes
-    /// (the rule's premise, owner's decision of 2026-12-16), so such a number
-    /// was written for the old reading; read as decimal it would land
-    /// silently elsewhere ($012C). `0`, `00`, `128` and `2048`
-    /// stay decimal. A bare `0C00` (a hex letter) is not read at all.
+    /// One exception, for files written when POM2 read every bare equate as
+    /// hexadecimal: a bare run of three or more DIGITS that starts with a ZERO
+    /// (`BUF EQU 0300`) is read as hex, and `legacyHex` says so. Assemblers do
+    /// not pad a decimal with zeroes (the rule's premise, owner's decision of
+    /// 2026-12-16); as decimal it would land silently elsewhere ($012C). `0`,
+    /// `00`, `128` and `2048` stay decimal. A bare `0C00` (a hex letter) is
+    /// not read at all.
     static bool equateValue(std::string_view text, DebugAddress& out, bool& tooWide,
                             bool& legacyHex) {
         tooWide = false;

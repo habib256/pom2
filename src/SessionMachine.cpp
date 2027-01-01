@@ -66,10 +66,9 @@ bool ClockCard::installSessionIdentity(const std::vector<uint8_t>& bytes)
 
 // The Sound/Speech I's SC-01A ROM travels in its session identity (`03` +
 // 512 bytes, docs/session-format.md): the phoneme lengths come from it, and
-// without it every phoneme ends one tick after its strobe (Sc01a::advance),
-// so a card rebuilt on a computer with no `roms/sc01a.bin` — the browser
-// never ships one — answered the guest on another timeline (bug hunt
-// 2026-12-22). Defined here, beside the identity, as ClockCard's above.
+// without it every phoneme ends one tick after its strobe (Sc01a::advance), so
+// a card rebuilt with no `roms/sc01a.bin` (the browser never ships one) would
+// answer on another timeline. Defined here, beside the identity, as ClockCard's.
 std::vector<uint8_t> MockingboardCard::sc01aRom() const
 {
     std::lock_guard<std::mutex> lk(mtx);
@@ -139,13 +138,11 @@ std::unique_ptr<SlotPeripheral> makeCard(const SessionArchive::Slot& r, int slot
         // A MEGA Audio rides kind 2 with identity {2} (its Variant value),
         // followed by its 2 KB panel when one is installed; an A/C or a
         // Sound II otherwise has none. A build older than the MEGA Audio
-        // builds an A/C here and then refuses the record on the identity
-        // compare ("session card type/firmware differs").
+        // refuses the record ("session card type/firmware differs").
         // A Sound/Speech I is {3}, followed by its 512-byte SC-01A ROM when it
-        // ran one, or by 0 when it ran none (2026-12-22); {3} alone, as every
-        // session before wrote it, takes the loading computer's
-        // roms/sc01a.bin as it always did. A //c's 4c with the held-byte
-        // readback is {0, 1}.
+        // ran one, or by 0 when it ran none; {3} alone (sessions before
+        // 2026-12-22) takes the loading computer's roms/sc01a.bin. A //c's 4c
+        // with the held-byte readback is {0, 1}.
         const bool held = id == Blob{0, 1};
         if (held && (r.kind != Card::Mockingboard ||
                      !isIicExpansionConnector(profileConfig(profile), slot))) break;
@@ -282,22 +279,17 @@ bool hostWorkerCard(SlotPeripheral* card)
     return dynamic_cast<SuperSerialCard*>(card) || dynamic_cast<FujiNetCard*>(card);
 }
 // A drive of the RUNNING machine in the middle of a write does not hold the
-// load back: the write ends with it, as at any change of disk (the new
-// machine's cards and disks replace the drive; DiskIICard_Cycles.cpp has the
-// model). What can still hold it back is the rule for every outgoing disk:
-// unsaved changes must reach the file first. The timed autosave keeps a disk
-// being written until the write ends (DiskIICard::writeSessionOpen, the
-// autosave's DriveAutosave), so the load saves it itself, first, as the load
-// will leave it (saveDisksBeingWritten below). Refused only when that save
-// does not hold any more by the time the load runs — the program went on
-// writing, the machine running — and then say THAT, not "unsaved changes":
-// the write ends in a moment, or the machine can be stopped (or reset: a
-// RESET drops Q7, and a program that died inside its write never finishes
-// it). An empty or protected drive, a session's own copy, a disk already
-// saved: nothing to wait for. Asked of the live slot bus only, never inside
-// the card's prepareSessionState: the rebuild restores the session onto its
-// cards twice, and the second pass would find the SAVED write — a session
-// taken mid-sector.
+// load back: the write ends with it, as at any change of disk (model:
+// DiskIICard_Cycles.cpp). Unsaved changes must still reach the file first, and
+// the timed autosave waits for the write to end (DiskIICard::writeSessionOpen),
+// so the load saves the disk itself (saveDisksBeingWritten below). Refused only
+// when the program wrote on after that save, and then the message says THAT:
+// the write ends in a moment, or the machine can be stopped or reset (a RESET
+// drops Q7; a program that died inside its write never finishes it). An empty or
+// protected drive, a session's own copy, a saved disk: nothing to wait for.
+// Asked of the live slot bus only, never inside the card's prepareSessionState:
+// the rebuild restores the session onto its cards twice, and the second pass
+// would find the SAVED write of a session taken mid-sector.
 bool diskWriteFinished(SlotPeripheral* card, int slot, std::string& error)
 {
     if (auto* disk = dynamic_cast<DiskIICard*>(card))
@@ -314,12 +306,12 @@ bool diskWriteFinished(SlotPeripheral* card, int slot, std::string& error)
 // Before a load, the disk of every drive being written to that has unsaved
 // changes is saved as the load will leave it: every sector the program
 // finished, and the one it is in the middle of as it was before the write
-// (DiskIICard::captureWriteForLoad). The two-phase path: the capture under
-// the lock, the file written with none held. A save that fails refuses the
-// load with its reason, the running machine as it was (the live tracks never
-// left the write). `saved` lists what landed, for noteDisksSaved, which runs
-// under the lock the load checks in: the card lets the drive go only while
-// nothing has been written since.
+// (DiskIICard::captureWriteForLoad). Two phases: the capture under the lock,
+// the file written with none held. A save that fails refuses the load with its
+// reason, the running machine as it was (the live tracks never left the
+// write). `saved` lists what landed, for noteDisksSaved,
+// which runs under the lock the load checks in: the card lets the drive go
+// only while nothing has been written since.
 struct SavedDiskWrite {
     int slot = 0, drive = 0;
     DiskIICard* card = nullptr;
@@ -393,14 +385,11 @@ bool outgoingSafe(EmulationController& c, std::string& error, bool workersToStop
         if (c.sony35(i).isEjectPending() || !c.disk35(i).sessionReplaceable()) {
             error = "outgoing 3.5-inch medium has unsaved changes or pending writes"; return false;
         }
-    // Slot 0 FIRST, and from here rather than from restoreSession: the //e
-    // auxiliary slot can hold a card, `SlotBus::clear()` empties slot 0 along
-    // with the rest, and restoreSession's own slot-0 guard runs AFTER that
-    // clear — so it found an empty slot, passed, and the card was destroyed
-    // without a word. docs/session-format.md: "No unsupported device is
-    // silently omitted". The Premium SoftCard //e is a session card since
-    // 2026-11-29 (kind 37): it is replaced like any card, and anything else
-    // there is still refused by name.
+    // Slot 0 (the //e auxiliary slot) FIRST, and from here: `SlotBus::clear()`
+    // empties it with the rest, and restoreSession's own slot-0 guard runs
+    // AFTER that clear, so it cannot see the card. docs/session-format.md: "No
+    // unsupported device is silently omitted". The Premium SoftCard //e (kind
+    // 37) is replaced like any card; anything else there is refused by name.
     if (auto* aux = c.memory().slotBus().peripheral(0); aux && !isAuxSlotSessionCard(aux)) {
         error = slotZeroRefusal(aux); return false;
     }
@@ -443,8 +432,7 @@ bool outgoingSafe(EmulationController& c, std::string& error, bool workersToStop
     return true;
 }
 // Joins the outgoing machine's host workers on this (the owner) thread, with
-// no lock held — the shape of Slot Config's rebuild (MainWindow::
-// stopSlotNetworkWorkers) and of the FujiNet panel's Stop: a join under
+// no lock held, as MainWindow::stopSlotNetworkWorkers does: a join under
 // stateMutex would freeze the CPU worker and the window for its duration.
 // Only called once everything else the replacement checks has passed.
 // Returns what it stopped, so a load the final check still refuses can give
@@ -522,13 +510,11 @@ void seedHostMice(EmulationController& c)
 }
 // The clock every card record is counted in: the accelerator multiplier the
 // saved machine's cards last ran at (the BUSCLOCK section). A machine taking a
-// session — rebuilt or the running one — goes on it once its core is
-// restored and before any card takes its record (SessionClock): it used to
-// start on the stock clock, or on whatever the running machine's accelerator
-// was doing, so a card that rescales a remainder to its clock (the Porte
-// Parole) or checks one against it (the Workstation Card) lost the record's
-// exactness or refused it (session_catalog's accelerated passes,
-// 2026-11-30). Only the accelerator comes from the session: the speed menu,
+// session — rebuilt or the running one — goes on it once its core is restored
+// and before any card takes its record (SessionClock). On another clock, a card
+// that rescales a remainder (the Porte Parole) loses the record's exactness and
+// one that checks it (the Workstation Card) refuses it (session_catalog's
+// accelerated passes). Only the accelerator comes from the session: the speed menu,
 // slow motion and MAX are the host's pacing and stay as the user has them —
 // machineClockHzAt/applyAcceleratorClock combine the two as every chunk does.
 SessionClock sessionClockFor(EmulationController& target, double multiplier)
@@ -556,14 +542,12 @@ void wireSessionCard(EmulationController& c, SlotPeripheral* card, int slot)
 }
 
 namespace {
-// A session rebuild builds the machine its file names, and nothing else
-// checked that the slot plan is one the profile can hold: the identity check
-// in restoreSession compares the candidate with the record it was built from.
-// So a crafted file put a //c IOU mouse in a //e, a Phasor in a //c's modem
-// port or a Videoterm in a //e (bug hunt 2026-12-22). These are the rules
-// SlotConfigurationCoordinator::resolve applies to a saved plan (the profile's
-// built-ins, the //c's two connectors, slots::profileConflict) — restated
-// here because that class lives in the frontend layer, above this one; keep
+// The only check that the slot plan is one the profile can hold (a crafted file
+// could put a //c IOU mouse or a Videoterm in a //e): restoreSession's identity
+// check compares the candidate with the record it was built from. These are the
+// rules SlotConfigurationCoordinator::resolve applies to a saved plan (the
+// profile's built-ins, the //c's two connectors, slots::profileConflict),
+// restated because that class lives in the frontend layer, above this one; keep
 // the two in step. An EMPTY slot is always accepted: a session never names a
 // card the machine lacks, and tests build bare machines. The single-instance
 // policy is not a rule of the machine (two Phasors fit any //e) and is left out.
@@ -726,11 +710,10 @@ bool rebuildFromSession(EmulationController& c, const SessionArchive& session, d
     candidate->setVideoStandard(profileConfig(profile).videoStandard);
     if (!restoreSession(session, candidate->cpu(), candidate->memory(), session.machineId, error,
                         sessionClockFor(*candidate, multiplier))) return false;
-    // The entire incoming machine is now proven, without touching the running
-    // controller. The outgoing cards' host workers (an SSC listener, a FujiNet
-    // link) are joined with no lock held — only once everything else the
-    // final check refuses has passed — then the final check and the
-    // replacement are serialised.
+    // The incoming machine is now proven, without touching the running
+    // controller. The outgoing host workers are joined with no lock held, only
+    // once everything else the final check refuses has passed; then the final
+    // check and the replacement are serialised under the lock.
     {
         auto pre = c.lockState();
         if (!outgoingSafe(c, error, /*workersToStop=*/true)) return false;
@@ -757,14 +740,13 @@ bool rebuildFromSession(EmulationController& c, const SessionArchive& session, d
     c.memory().slotBus().clear();
     for (int i = 0; i < 3; ++i) { c.disk35(i).eject(); c.sony35(i).reset(/*newMechanism=*/true); }
     // From here the outgoing machine is gone. Everything below was proven on
-    // the candidate — but it runs AGAIN on the live controller, allocations
+    // the candidate, but it runs AGAIN on the live controller, allocations
     // included (the media copies, while the candidate's are still alive: on a
-    // 32-bit browser heap a bad_alloc is realistic). A refusal or a throw
-    // used to leave the new cards on the old core, detached and never
-    // published — the "half replaced" class `session_machine` documents for
-    // one cause. There is no going back to the machine that was, so the way
-    // out is forward: the new configuration is cold-booted and published,
-    // and the load reports the failure (bug hunt 2026-12-03).
+    // 32-bit browser heap a bad_alloc is realistic). A refusal or a throw must
+    // not leave a half-replaced machine (new cards on the old core, never
+    // published; see `session_machine`). There is no going back, so the way out
+    // is forward: the new configuration is cold-booted and published, and the
+    // load reports the failure.
     const auto replace = [&]() -> bool {
         if (!configure(c, state)) return false; // identical, previously validated bytes
         for (int i = 1; i <= 7; ++i) {

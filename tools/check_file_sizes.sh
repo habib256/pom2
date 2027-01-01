@@ -1,20 +1,15 @@
 #!/usr/bin/env bash
 # POM2 — file-size ratchet.
 #
-# TODO.md carries a standing architectural rule: "do not grow the god-objects",
-# target < 3000 lines per file. It had no mechanism, and the measurement says
-# what a rule without a mechanism is worth — src/MainWindow.cpp went 5590 →
-# 6622 (the audit that set the target) → 11511, +74 % AFTER the rule was
-# written down. This script is the mechanism.
+# The mechanism of rule R0 in docs/decisions/project-scope.md: "do not grow the
+# god-objects", target < 3000 lines per file.
 #
 # It is a ratchet, not a limit. Every first-party file already above the WATCH
 # threshold is listed in tools/file_size_budget.txt with its size at the time
 # it was recorded. That number may go DOWN freely; it may not go up. A file not
 # in the list that crosses the threshold is a new god-object and also fails.
-#
-# So the rule becomes reviewable: growing MainWindow.cpp now requires editing
-# the budget file in the same commit, which is exactly the moment someone
-# should be asked whether the new code belongs in a new translation unit.
+# Growing a listed file means editing the budget in the same commit: the moment
+# to ask whether the new code belongs in a new translation unit.
 #
 #   tools/check_file_sizes.sh            # check (CI mode: non-zero on failure)
 #   tools/check_file_sizes.sh --update   # re-record every ceiling from disk
@@ -44,15 +39,9 @@ is_exempt() {
     return 1
 }
 
-# tests/ is scanned too. A test file is first-party code with the same failure
-# mode — imagewriter_smoke_test.cpp is already 1375 lines — and leaving it out
-# meant the one directory whose files are ADDED to fastest had no ceiling at
-# all. (tests/CMakeLists.txt is not covered: it is a build manifest, not a
-# translation unit, and the ratchet only speaks about .cpp/.h.)
-# Every first-party source, whatever its extension (ARCH-005: `.mm`, `.hpp`
-# and the include/ + examples/ trees used to slip past); libretro/ too, where
-# the core (pom2_libretro.cpp) is the fastest-growing translation unit outside
-# src/ and MainWindow (q10, 2026-12-23).
+# Every first-party source, whatever its extension (ARCH-005), tests/ and
+# libretro/ included: they grow fastest. tests/CMakeLists.txt is not covered:
+# it is a build manifest, not a translation unit.
 list_sources() {
     find src tests include examples libretro -type f \( -name '*.cpp' -o -name '*.h' \
          -o -name '*.hpp' -o -name '*.cc' -o -name '*.inl' -o -name '*.mm' \) \
@@ -88,16 +77,9 @@ if [ ! -f "$BUDGET" ]; then
 fi
 
 # NO ASSOCIATIVE ARRAYS. `declare -A` is bash 4, macOS ships bash 3.2, and
-# `#!/usr/bin/env bash` finds /bin/bash there. The previous version therefore
-# aborted with "declare: -A: invalid option" on every Mac — and, because the
-# abort happened inside a `while read` with no `set -e`, it aborted with EXIT
-# STATUS 0. The ratchet reported success while checking nothing, on the
-# machine where the code is actually written; it only ever ran on CI's Ubuntu,
-# so a violation was discovered after the push instead of before it.
-#
-# A ceiling is looked up by scanning the budget file instead. It holds a few
-# dozen lines and the source tree a few hundred files, so the quadratic shape
-# is not worth a data structure.
+# `#!/usr/bin/env bash` finds /bin/bash there: it aborts inside a `while read`
+# with no `set -e`, hence with EXIT STATUS 0, and the ratchet passes unchecked.
+# Scanning the budget file (a few dozen lines) for each source is fast enough.
 ceiling_for() {
     awk -v want="$1" '$1 == want { print $2; exit }' "$BUDGET"
 }
@@ -134,11 +116,8 @@ while read -r f; do
         echo "      Split it, or record the ceiling with '$0 --update' and say why." >&2
         fail=1
     elif [ "$n" -ge "$WATCH" ]; then
-        # The WATCH band was documented ("every first-party file at or above
-        # this must carry a ceiling") but never enforced: only --update used
-        # WATCH, so a file that grew 1999 -> 2999 passed in silence and only
-        # became visible the day it crossed LIMIT. That is a 1000-line hole in
-        # the exact direction the ratchet exists to stop.
+        # Without this branch a file growing 1999 -> 2999 would pass in
+        # silence until the day it crossed LIMIT.
         echo "FAIL  $f: $n lines and no ceiling — at or above the $WATCH-line" >&2
         echo "      watch threshold. Record it with '$0 --update' (and say in" >&2
         echo "      the commit why it belongs in one TU), or split it now." >&2

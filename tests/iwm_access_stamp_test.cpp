@@ -16,15 +16,13 @@
 
 // An IWM access is stamped at its own bus cycle, not the instruction start.
 //
-// Bug hunt 2026-11-07: the //c+ on-board IWM (`Memory` → `IIcClassProfile::
-// ioReadIWM` / `ioWriteIWM`) and the Liron card's IWM (`LironCard::
-// deviceSelectRead` / `deviceSelectWrite`) were ticked with the instruction
-// START — 3 to 6 CPU cycles, 1.5 to 3 Sony cells, before the access reaches
-// the bus. The fix hands them `Memory::accessCycle()` and
-// `SlotPeripheral::busAccessOffset()`. Until now only the 3.5" boot tests
-// guarded it, and a boot tolerates a window that is a cell or two off often
-// enough that it is not a pin. This one is: it reads the cycle the IWM was
-// last ticked at (`IWMDevice::emuCycles`) at the access itself.
+// The //c+ on-board IWM (`Memory` → `IIcClassProfile::ioReadIWM` /
+// `ioWriteIWM`) and the Liron card's IWM (`LironCard::deviceSelectRead` /
+// `deviceSelectWrite`) are ticked at `Memory::accessCycle()` and
+// `SlotPeripheral::busAccessOffset()`; the instruction START is 3 to 6 CPU
+// cycles, 1.5 to 3 Sony cells, too early. The 3.5" boot tests are no pin for
+// it: a boot often tolerates a window a cell or two off. This reads the cycle
+// the IWM was last ticked at (`IWMDevice::emuCycles`) at the access itself.
 //
 // "At the access itself" is a read watchpoint on the IWM register: Memory
 // reports a watched read AFTER performing it, so the sink sees the tick the
@@ -39,7 +37,7 @@
 // [B] WDC W65C02S datasheet, Table 5-7 — an absolute LDA/STA puts its data
 // access on cycle 4 (opcode fetch = cycle 1), so 3 cycles after the start;
 // `(zp),Y` without a page crossing puts it on cycle 5, 4 after the start.
-// POM2's per-cycle bus stamps (same bug hunt) issue them there.
+// POM2's per-cycle bus stamps issue them there.
 //
 // Needs the //c+ firmware (roms/apple2cp.rom) and, for the Liron half, the
 // //e firmware + the Liron EPROM; without them it SKIPs (77).

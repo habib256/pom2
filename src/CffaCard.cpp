@@ -104,17 +104,13 @@ bool CffaCard::loadImage(const std::string& path)
 
 bool CffaCard::adoptImage(pom2::Block512Backing::PreparedImage&& p)
 {
-    // Mirrors loadImage. The reset is the load-bearing half: a mount that
-    // lands while the guest is mid-PIO leaves phase_/lba_/sectorsLeft_
+    // The PRIMARY mount path (pom2::mountBlockCard), so it owes the reset, as
+    // loadImage does: a mount mid-PIO leaves phase_/lba_/sectorsLeft_
     // describing the OUTGOING medium, and the next 256 words the guest feeds
-    // the data port would have been flushed into the new image at the old
-    // LBA. `adoptImage` is the path pom2::mountBlockCard takes, so it was the
-    // common one, not the exotic one.
-    //
-    // Only when the medium actually changed. A FAILED adopt leaves the old
-    // medium mounted, and resetting then threw away a guest's in-flight PIO
-    // write — the status read DRDY with no error, so the driver reported a
-    // block that was never written as saved (bug hunt 2026-09-29).
+    // the data port would land in the new image at the old LBA.
+    // Only when the medium actually changed: a FAILED adopt keeps the old one,
+    // and a reset would throw away an in-flight PIO write with DRDY and no
+    // error, so the driver reports a block never written as saved.
     const bool ok = ata_.backing().adoptImage(std::move(p));
     if (ok) ata_.reset();
     lastError_ = ok ? std::string{} : ata_.backing().lastError();
@@ -140,7 +136,6 @@ bool CffaCard::saveDirty()
 
 bool CffaCard::ejectImage()
 {
-    // Save-on-eject when the user opted into write-back and the medium allows.
     Block512Backing& b = ata_.backing();
     // `isMediumLocked()`, not `isWriteProtected()`: a notch flipped on the
     // mounted image must not make the eject drop blocks the guest already
@@ -160,7 +155,7 @@ bool CffaCard::ejectImage()
 }
 
 // THE BUS RESET reaches the drive and nothing else on this card (audit
-// docs/audits/reset-wiring-2026-11-29.md § 2).
+// docs/archive/reset-wiring-2026-11-29.md § 2).
 void CffaCard::onReset()
 {
     // The drive IS reset by the Apple's RESET:
@@ -178,9 +173,8 @@ void CffaCard::onReset()
     //     the CPLD has no RESET input at all. Power-up is the only other
     //     thing that sets it: onPowerCycle.
     // [D] MAME a2cffa.cpp reset_from_bus() (178-182 @ mame0289) sets
-    //     `m_writeprotect = true` — OVERRULED by the CPLD source above (a
-    //     lower grade never overrules a higher one). POM2 followed MAME here
-    //     until 2026-11-29; do not "re-align" on it.
+    //     `m_writeprotect = true` — OVERRULED by the CPLD source above; do
+    //     not "re-align" on it.
     // NOR the two data latches: [B] U1/U3 are SN74HCT373s, which have no
     // clear input, so the high byte of the last data word survives.
 }
@@ -210,12 +204,13 @@ uint8_t CffaCard::deviceSelectRead(uint8_t low4)
     // non-data path in `get_open_bus()` — the switch cases that only flip the
     // EEPROM write-enable latch `break` out and fall into the shared tail, as
     // does an offset the card does not decode. At mame0289 the same tail is
-    // `return 0xff;` (a2cffa.cpp:221). POM2 answered a hard $00, which is a value a probing driver can
-    // mistake for real data; the floating bus is what the 6502 actually sees
+    // `return 0xff;` (a2cffa.cpp:221). Not a hard $00, which a probing driver
+    // can mistake for real data: the floating bus is what the 6502 sees
     // (Memory installs the source via SlotBus::setFloatingBusSource).
     // [B] CFFA Manual 2.11, Listing 1 and Table 9: CS_MASK suppresses
     // drive selects only on reads. [B] Firmware listing, manual 2.11 p. 64
-    // ($CB68-$CB83): it brackets the block write loop with LDA $C081,X and LDA $C082,X.
+    // ($CB68-$CB83): it brackets the block write loop with LDA $C081,X and
+    // LDA $C082,X.
     if (maskAtaReads_ && (low4 >= 8 || low4 == 6)) {
         // R_ATA still clocks U1 on a masked data read. [F] Neither
         // undriven ATA byte is known. Sample the bus for both.
@@ -261,11 +256,11 @@ void CffaCard::deviceSelectWrite(uint8_t low4, uint8_t v)
         // ATADevCtrl: SRST and nIEN. [B] CFFA Manual 2.11, Table 9 p. 38 and
         // Listing 1 p. 31: "/CS1 = ... (LA3 # !(LA1 & LA2)) # (CS_MASK & /RW)",
         // so $C0n6 reads the alternate status and the mask covers it too.
-        // [B] Listing p. 66 (C02), [C] the 6502 dump: both write $06 then $02 here before their first scan
-        // (cffa20ee02 $CC31/$CC3B, C02 $CC10/$CC1A). $C0n7 also asserts CS1,
-        // at an address ATA-2 (Table 7 note 1) leaves unanswered: it floats.
-        // [D] MAME a2cffa.cpp @ mame0289 wires CS0 only; so did POM2 until
-        // 2026-12-25, and that soft reset went nowhere.
+        // [B] Listing p. 66 (C02), [C] the 6502 dump: both write $06 then $02
+        // here before their first scan (cffa20ee02 $CC31/$CC3B, C02
+        // $CC10/$CC1A). $C0n7 also asserts CS1, at an address ATA-2 (Table 7
+        // note 1) leaves unanswered: it floats. [D] MAME a2cffa.cpp @ mame0289
+        // wires CS0 only, which loses that soft reset.
         case 0x6: ata_.cs1_w(6, v); break;
         case 0x8: // ATA data register: combine latched high byte, write 16-bit
             lastWriteData_ = static_cast<uint16_t>((lastWriteData_ & 0xFF00) | v);

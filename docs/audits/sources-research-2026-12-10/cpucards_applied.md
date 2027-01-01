@@ -6,16 +6,12 @@ research/downloads/cpucards/ (no PDF re-fetched).
 
 ## Behaviour changes (2)
 
-1. **Zip Chip `$C05B` bit 5 = the PADDLE delay flag** — `src/ZipChip.cpp:123`
-   (was `gameIo_ & 0x80` "LC cache off", now `gameIo_ & 0x40`).
-   [B] ZIP CHIP Instruction Manual (ZIP Technology 1987) p. 22: "Bit five indicates
-   whether or not a paddle softswitch access will cause a synchronous sequence";
-   Table 2 p. 19 "bit 5 - Paddle fast/normal". Re-read in the text layer (the report
-   read the page image). MAME (master b2a182f0b7 :2266-2275) is the one that reads
-   bit 7. No //c+ ROM code reads `$C05B` (scanned: only `$C05F` read, at bank 0
-   $FA75, which is locked = annunciator), DIX untouched.
-   Test: `tests/zip_chip_test.cpp` (3 new expects: bit 5 set at reset with
-   gameIo $40, clear after `$C05F=$80`, set again after `$40`). ctest `zip_chip`: Passed.
+1. **Zip Chip `$C05B` bit 5: overruled, do not apply.** This pass made it the paddle
+   delay flag (`$C05F` bit 6) after [B] the 1987 paper manual p. 22 and Table 2 p. 19.
+   The code now has it as "language card caching disabled" (`$C05F` bit 7), as MAME
+   does ([D] master b2a182f0b7 :2266-2275): [B] Zip's electronic manual and [A by report] ZIPTEST test 7 say the paper
+   manual is wrong. Evidence: `src/ZipChip.h` § divergences; pinned by `zip_chip`.
+   No //c+ ROM code reads `$C05B` (scanned: only `$C05F`, at bank 0 $FA75, locked).
 
 2. **Z8530 SCC: no start bit in the synchronous modes** — `src/Scc8530Device.cpp`
    `frameHalfBits` (~:1478-1485): sync modes (WR4 D3-D2 = 00) now 2*(bits+parity);
@@ -29,14 +25,9 @@ research/downloads/cpucards/ (no PDF re-fetched).
 ## Citation / comment changes (about 30 locations)
 
 - src/ZipChip.h:17-27 header — D -> **B** (manual Table 2 pp. 18-20, register list).
-- src/ZipChip.h:~48 "writes reach the motherboard" — D kept, **[B] contrary reading
-  added** (manual p. 24) + why not applied + what settles it.
-- src/ZipChip.h:~63 unlocked-read status list — "bit 5 LC-cache off" corrected to
-  "paddle delay"; bit 6 (cache updated) noted as reads 0, unmodelled.
-- src/ZipChip.h:~96 divergences — new bullet for bit 5 (manual over MAME); `$C05D`
-  "no source to port" (stale) replaced with [B] Table 3 described, OCR-only, row
-  count inconsistent (19 rows vs "twenty"/"eighteen", the Clk/4 group lacks its
-  10000 0XX row), not ported.
+- src/ZipChip.h "writes reach the motherboard", `$C05B` bit 5, `$C05D`: since
+  settled otherwise, see item 1 and the Zip entries below. Bit 6 (cache updated)
+  reads 0, unmodelled.
 - src/ZipChip.h:~128 kSlotDelayMs/kShortDelayMs — D -> **B** (manual p. 21).
 - src/ZipChip.cpp:90 PTRIG citation — page numbers corrected (book pp. 22/24).
 - src/Z80.h:~143 NMI after DD/FD — **F -> A** (visual6502 Z80 netlist sim, floooh
@@ -78,17 +69,13 @@ Soft switches RDIOUDIS (TRM self-conflict).
 ## Items NOT changed
 
 ### Owner's decision
-- **Zip Chip unlocked WRITES reaching AN0-AN3** (report C2). Re-read: manual p. 24
-  "When ZIP CHIP registers are accessed with ZIP CHIP unlocked, the Annunciators and
-  Double HIRES switches are not affected provided that the code ... is executing
-  entirely from cache". Not applied: POM2's proxy for "from cache" is `fast_`, and
-  the //c Plus ROM (bank 1 $FE54-$FE76) writes `$C05F`, `$C05E`, `$C05F`, `STZ $C05D`,
-  `STZ $C05E` while unlocked from its uncached reset path — the proxy would drop
-  writes the manual says still act (and would change the //c+'s DHGR latch after
-  reset). Proposed change if wanted: make `CpuSocketAccelerator::ioWrite` return a
-  `skipMotherboard` bool (ZipChip: `unlocked_ && fast_` sampled before the write,
-  for $C058-$C05F), and in `Memory::memWriteSlow` skip `softSwitchAccess` when set.
-  Settled by: a cache model, or a scope on AN3 of a real Zip.
+- **Zip Chip unlocked WRITES reaching AN0-AN3** (report C2): applied 2027-01-01 for
+  `$C05A-$C05F` on a socket Zip (`ZipChip::staysInChip`), for code judged to run from
+  the cache ([B] manual p. 24). The //c Plus's soldered chip is left out: its ROM
+  (bank 1 $FE54-$FE76) writes `$C05F`, `$C05E`, `$C05F`, `STZ $C05D`, `STZ $C05E`
+  while unlocked from its uncached reset path; dropping them would change its DHGR
+  latch after reset. [F] The cache is approximated.
+  Settled by: AN3 of a real Zip on a scope (`TODO.md`, "Zip Chip on a real chip").
 - **IIc TRM self-conflict on RDIOUDIS / RDDHIRES polarity** (found in this pass):
   Table 5-8 p. 102 (OCR) prints "RdIOUDis ... (1 = off)" and "RdDHiRes ... (1 = on)",
   both the inverse of POM2 and MAME; Table B-6 p. 318 says "Reserved if IOUDis on
@@ -99,35 +86,17 @@ Soft switches RDIOUDIS (TRM self-conflict).
   reset incl. Ctrl-Reset. The card only sees RESET, so likely the same; comment added.
 
 ### Needs a page image / real hardware
-- **Zip `$C05D` speed table** (C3): the printed scan confirms 19 patterns and
-  18 distinct rates. Values `$80–$83` still need a hardware measurement.
-  See the [second follow-up](README.md#second-follow-up-across-ten-subjects).
+- **Zip `$C05D` speed table** (C3): implemented. The paper Table 3 prints 19 patterns
+  for 18 rates; `$80-$83` = 1.0000 MHz comes from Zip's electronic manual
+  (`src/ZipChip.h` § Speed register). See the
+  [second follow-up](README.md#second-follow-up-across-ten-subjects).
 - **CCS 7710 open-line /DCD /CTS** (C5): needs the 75154 threshold pins (1/15) on a
   real card or clean scan, or a status read with the cable pulled. If HIGH: status
   bits 2/3 = 1 and TDRE inhibited while /CTS high.
 - Zip `$C05B` bit 6 (cache updated by data read) — reads 0; needs a cache model.
 - SCC five-or-less transmit length in synchronous modes remains open. The asynchronous path now decodes Table 5-1.
-- Z80 HALT M1 bus fetches were subsequently implemented and tested in the
+- Z80 HALT M1 bus fetches: implemented and tested, see the
   [cross-domain follow-up](README.md#follow-up-across-ten-subjects).
 - Z80 block I/O flags: run the Z80 Block Flags Test under POM2's core to tie the [A] to this code.
 - All of the report's § 2 rows (RamWorks absent bank, IOUDIS IOU preset, PAL clock,
   etc.) — unchanged, nothing new to cite.
-
-### Outside my files
-- None needed.
-
-## Tests and guards
-- Build (shared lock, -j2): test_scc8530, test_zip_chip (pass 1); test_scc8530,
-  test_zip_chip, test_ccs7710_card, test_transwarp, pom2_bench (pass 2): rc 0.
-- ctest zip_chip, scc8530_smoke, scc8530_workstation_firmware,
-  workstation_card_smoke, ccs7710_card, transwarp_card: 6/6 Passed.
-- tools/check_bench_identity.sh build/pom2_bench: 4 workloads identical (my
-  M6502/Memory edits are comments only).
-- ctest zip_chip: Passed; scc8530_smoke: Passed (new case prints
-  "ok: synchronous modes send no start or stop bit").
-- tools/check_file_sizes.sh: my files within budget (M6502.cpp, Memory.cpp,
-  Scc8530Device.cpp were over after the citations; compacted my own and nearby
-  comments). Remaining FAILs are DiskImage.cpp / ImageWriter.cpp (not mine).
-- tools/check_includes.sh: clean. tools/check_doc_refs.sh: passed.
-- Headers many targets include, touched (comments only): src/SlotPeripheral.h,
-  src/CpuClock.h, src/Keyboard.h, src/M6502.h, src/Z80.h — they trigger wide rebuilds.

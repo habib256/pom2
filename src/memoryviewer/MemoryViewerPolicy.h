@@ -16,12 +16,12 @@
 
 // MemoryViewerPolicy — the Memory Viewer's decisions, with no ImGui in them.
 //
-// Grouik's request (2026-11-30): several Memory Viewers at once, a code view
-// that is the Debugger's listing but stays where it was put, and a wheel that
-// moves the view by a few LINES instead of whole blocks. The drawing is
-// MemoryViewer_ImGui.cpp; what can be got wrong without drawing anything is
-// here, where `memory_viewer_policy` reaches it — the same split as
-// KeyChord.h, CardShortcutMenu.h and DisasmNavigation.h:
+// Several Memory Viewers at once, a code view that is the Debugger's listing
+// but stays where it was put, and a wheel that moves by a few LINES, not
+// whole blocks (Grouik's request, 2026-11-30). The drawing is
+// MemoryViewer_ImGui.cpp; what can be got wrong without drawing is here,
+// pinned by `memory_viewer_policy` (the same split as KeyChord.h,
+// CardShortcutMenu.h and DisasmNavigation.h):
 //
 //   * row arithmetic: a row origin stepped by lines across the $FFFF wrap,
 //     the bytes a row when the width is "fit";
@@ -38,15 +38,11 @@
 //     text each viewer's choices persist as (`memory_viewer_state`).
 //
 // ── Why a fixed pool of eight ────────────────────────────────────────────
-// ImGui's docking keys every window by its name, and so does imgui.ini, and
-// so does a personal layout (UserLayouts.h: ImGui's settings text plus the
-// catalog ids of the open panels). Eight catalogued windows with fixed names
-// ("Memory viewer", "Memory viewer 2" … "Memory viewer 8") dock, tab, close
-// and come back where they were with no new mechanism: the panel registry
-// already persists, captures and restores every catalogued panel. An
-// unbounded list of windows created at run time would need its own naming,
-// its own persistence, and a layout format that says how many there were.
-// Eight is more than a laptop screen shows at once.
+// ImGui's docking, imgui.ini and a personal layout (UserLayouts.h) all key a
+// window by its name. Eight catalogued windows with fixed names dock, close
+// and come back where they were through the existing panel registry; an
+// unbounded run-time list would need its own naming, persistence and layout
+// format. Eight is more than a laptop screen shows at once.
 
 #ifndef POM2_MEMORY_VIEWER_POLICY_H
 #define POM2_MEMORY_VIEWER_POLICY_H
@@ -65,11 +61,11 @@ namespace pom2::memview {
 
 inline constexpr int kViewerCount = 8;
 
-/// The window identity of viewer `index` (0-7): "Memory viewer" (the one
-/// window there used to be, so its docked place and imgui.ini entry carry
-/// over), then "Memory viewer 2" … "Memory viewer 8". The title shown may
-/// say more; ImGui keys the window, its dock and its settings on this part
-/// alone ("title###id"), and the layout presets dock it by this name.
+/// The window identity of viewer `index` (0-7): "Memory viewer" (no number:
+/// older imgui.ini entries and docked places carry over), then "Memory
+/// viewer 2" … "Memory viewer 8". The title shown may say more; ImGui keys the
+/// window, its dock and its settings on this part alone ("title###id"), and
+/// the layout presets dock it by this name.
 const char* windowId(int index);
 
 /// Rows the wheel moves per notch: the Debugger's listing moves three

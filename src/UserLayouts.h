@@ -16,12 +16,8 @@
 
 // UserLayouts — "Previous layout" and the personal layouts of View ▸ Layout.
 //
-// ── Why this exists ──────────────────────────────────────────────────────
-// A layout preset REBUILDS the dock tree and opens and closes panels. Until
-// 2026-11-29 that was a one-way door: a user who had arranged the dock by
-// hand on a small laptop screen tried French Touch Dev and lost his own
-// arrangement, with nothing to bring it back (Grouik's report). So:
-//
+// A layout preset REBUILDS the dock tree and opens and closes panels, so a
+// hand-made arrangement must survive it:
 //   * before a preset or a saved layout is applied, the arrangement on screen
 //     is kept (`UndoSlot`), and "Previous layout" puts it back — itself
 //     undoable, so the user flips between two arrangements;
@@ -48,12 +44,9 @@
 // slug never starts with '_', so it cannot collide with a personal layout
 // and `list()` never shows it.
 //
-// ── Why it is ImGui- and GL-free ─────────────────────────────────────────
-// Same reason as MouseGrab.h / KeyChord.h / CardShortcutMenu.h: naming,
-// file names, ordering, the file format and the undo swap are decisions, and
-// decisions inside an ImGui callback are ones no test reaches. The ImGui half
-// (capture, the between-frames load, the menu) is MainWindow_Layouts.cpp.
-// Pinned by `user_layouts`.
+// ImGui- and GL-free so that a test reaches the decisions (`user_layouts`).
+// The ImGui half (capture, the between-frames load, the menu) is
+// MainWindow_Layouts.cpp.
 
 #ifndef POM2_USER_LAYOUTS_H
 #define POM2_USER_LAYOUTS_H
@@ -91,8 +84,7 @@ struct Snapshot {
     std::vector<std::string> openPanels;
     bool monitorFrame = true;   ///< Monitor II frame around the screen
     /// The Page Monitor's two-pane split, as the arrangement had it (a
-    /// layout file keeps it; the presets leave it alone since French Touch
-    /// Dev, the one preset that set it, was removed on 2026-11-30).
+    /// layout file keeps it; the presets leave it alone).
     bool pageMonitorSplit = true;
     bool pageMonitorVertical = false;
     /// Main window size in screen coordinates; 0 = leave the window alone
@@ -154,8 +146,7 @@ bool readDockLine(std::string_view line, DockLine& out);
 
 /// ImGui's settings text with every window `DockId=` line removed whose
 /// dock node the same text does not define in a line ImGui reads
-/// (readDockLine: DockSettingsHandler_ReadLine @ b334d19b keeps no node for
-/// `Parent=0`, `Window=0`, or a root without Pos and Size).
+/// (readDockLine).
 ///
 /// Why: loading settings while windows exist rebinds each LIVE window to its
 /// saved node (DockContextBuildAddWindowsToNodes), and that function asserts
@@ -188,8 +179,8 @@ std::string dropDamagedDocking(const std::string& ini);
 /// window would come up where a new one does and leave its old section
 /// behind. Applied to every layout text before ImGui reads it: imgui.ini at
 /// start-up, a personal layout when it is applied.
-///   "CRT Settings (Composite NTSC)" -> "CRT Settings"   (2026-12-05: the
-///   window serves every display mode, not the composite NTSC one alone)
+///   "CRT Settings (Composite NTSC)" -> "CRT Settings"   (the window serves
+///   every display mode, not the composite NTSC one alone)
 std::string renameLegacyWindows(const std::string& ini);
 
 /// One personal layout as listed.
@@ -258,9 +249,8 @@ private:
     std::filesystem::path dir_;
 };
 
-/// The one "previous" arrangement. One slot, not a history: the request was
-/// "come back to the layout I had", and a single slot that swaps is what
-/// lets the user compare two arrangements with one menu item.
+/// The one "previous" arrangement. One slot, not a history: a single slot that
+/// swaps lets the user compare two arrangements with one menu item.
 class UndoSlot {
 public:
     bool has() const { return previous_.has_value(); }

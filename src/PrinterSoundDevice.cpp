@@ -209,8 +209,8 @@ void PrinterSoundDevice::setHostPacing(double k)
     pacing_.store(k, std::memory_order_relaxed);
     // k is a ratio of two products: its last bit is no change.
     if (std::fabs(k - was) <= 1e-9 * was) return;
-    // What is scheduled was counted at the old k: left there, leaving 0.1 %
-    // kept the printer silent (or running) for minutes.
+    // What is scheduled was counted at the old k: not rescaled, leaving 0.1 %
+    // keeps the printer silent (or running) for minutes.
     const uint64_t now = frameCounter_.load(std::memory_order_relaxed);
     const auto rescale = [&](uint64_t at) {
         return at > now ? now + static_cast<uint64_t>(static_cast<double>(at - now) * was / k) : at;
@@ -247,17 +247,13 @@ void PrinterSoundDevice::schedule(double durSeconds, double freqHz, double q,
     // than kMaxAheadSeconds in front of it. A burst denser than the printer
     // can voice therefore THINS — this early return is that thinning.
     //
-    // The test is `>=`, not `>`, and that is load-bearing (bug hunt #13).
-    // The clamp below pins the cursor EXACTLY on `maxAhead` once a burst
-    // outruns the clock; with a strict `>` the pinned cursor still passed
-    // this gate, so every further grain was scheduled on the identical
-    // frame and the burst STACKED instead of thinning. A single
-    // `carriageReturn(8.0)` was enough — its spacing is the sweep's own
-    // length (0.53 s), far past the 0.2 s cap — and the 47 characters that
-    // followed it inside one ImageWriter tick all attacked together: a
-    // 0.44 full-scale step at the default volume 0.35, four times the
-    // crackle bar. With `>=` the cursor is strictly increasing, so no two
-    // grains can ever share a start frame.
+    // `>=`, not `>`, is load-bearing: the clamp below pins the cursor EXACTLY
+    // on `maxAhead`, and with `>` every further grain would start on that same
+    // frame and STACK. One `carriageReturn(8.0)` (spacing 0.53 s, past the
+    // 0.2 s cap) and the 47 characters after it in one ImageWriter tick then
+    // attack together: a 0.44 full-scale step at the default volume 0.35, four
+    // times the crackle bar (docs/dev/audio-device.md § The crackle detector). With
+    // `>=` no two grains can share a start frame.
     uint64_t start = std::max(now, nextGrainFrame_);
     if (start >= maxAhead) return;
     nextGrainFrame_ = std::min(start + static_cast<uint64_t>(spacingSeconds * fs),
@@ -552,8 +548,8 @@ void PrinterSoundDevice::armLoop(double seconds)
     if (!(seconds > 0.0)) return;
     {
         // The sampled bank obeys the power switch like the grains do
-        // (schedule()); power(false) clamped the loop once, and the next
-        // strike re-armed it on a printer that was off.
+        // (schedule()): a strike must not re-arm the loop on a printer that
+        // is off.
         std::lock_guard<std::mutex> lk(mtx_);
         if (!powered_) return;
     }
@@ -594,12 +590,10 @@ void PrinterSoundDevice::mixLoop(const std::vector<float>& take, uint32_t takeRa
     const double rate = static_cast<double>(takeRate) / static_cast<double>(sr);
     if (!(rate > 0.0) || rate > 1e6) return;
     const double len = static_cast<double>(take.size());
-    // One envelope for both edges. The cursor resumes wherever the last pass
-    // stopped — mid-waveform — so starting at full gain was a step from
-    // silence, a click on every strike after a pause. The release begins
-    // kFade frames before `until` and so is finished by it; a strike that
-    // extends `until` during the release ramps back up from where the
-    // envelope is instead of jumping to full gain.
+    // One envelope for both edges: the cursor resumes mid-waveform, so starting
+    // at full gain would click on every strike after a pause. The release
+    // begins kFade frames before `until` and is finished by it; a strike that
+    // extends `until` meanwhile ramps back up from where the envelope is.
     constexpr uint64_t kFade = 96;
     constexpr float    kStep = 1.0f / static_cast<float>(kFade);
     // The take is a close-mic recording. 0.55 keeps it under the grain
@@ -662,14 +656,12 @@ void PrinterSoundDevice::fillAudioBuffer(float* output, int frameCount)
 
             // Attack to the peak, then exponential decay to the floor.
             //
-            // The phase is a FLAG, not `env < peak`. Every grain here has an
+            // The phase is a FLAG, not `env < peak`: every grain here has an
             // attack step bigger than one decay step (a char grain gains
-            // 0.0198 per frame and loses 0.0136), so the comparison flipped
-            // straight back to attack the instant a decay step lowered env —
-            // the envelope locked into a two-frame oscillation just under the
-            // peak and every voice became a flat-top burst cut off dead at
-            // `end`. Only a grain shorter than ~7.5 ms would ever have decayed,
-            // and the shortest constant here is 11 ms.
+            // 0.0198 per frame and loses 0.0136), so the comparison would flip
+            // back to attack after each decay step and lock the envelope just
+            // under the peak: a flat-top burst cut off dead at `end`. (Only a
+            // grain under ~7.5 ms would decay; the shortest here is 11 ms.)
             if (g.attacking) {
                 g.env += g.attackStep;
                 if (g.env >= g.peak) { g.env = g.peak; g.attacking = false; }

@@ -35,11 +35,10 @@ std::string createDiskette(DisketteFormat format, const std::string& requested,
             error = "only an unformatted diskette accepts a custom path";
             return {};
         }
-        // The file is always a raw 143 360-byte 16-sector image, whatever it
-        // is called, so a name that promises another container is a lie the
-        // user finds later: another tool rejects the "WOZ", a `.d13` comes
+        // The file is always a raw 143 360-byte 16-sector image: accept only
+        // the names that say so. Another tool rejects a "WOZ", a `.d13` comes
         // up 16-sector, a `.hdv` is routed to the hard-disk card by every
-        // classifier (bug hunt 2026-09-16). Only the names that ARE this.
+        // classifier.
         std::string ext = pom2::utf8(pom2::fsPath(requested).extension());
         for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (ext != ".dsk" && ext != ".do" && ext != ".po") {

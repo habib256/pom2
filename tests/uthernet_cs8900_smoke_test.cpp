@@ -397,9 +397,8 @@ void testTransmitLengthBounds()
 
 // A2osX's uthernet.drv writes TxCMD and TxLength through the I/O ports,
 // HIGH byte first. The length sent must be the whole register as it stands
-// at the BusST read: committing at the high byte paired it with the previous
-// frame's low byte (0x0124 then 0x012A went out as 0x0100 and 0x0124 — a
-// truncated DHCP exchange slirp never answered, 2026-10-23). A first byte
+// at the BusST read: committing at the high byte pairs it with the previous
+// frame's low byte (0x012A after 0x0124 would go out as 0x0124). A first byte
 // that makes the length invalid must not lose the transmit command either.
 void testTransmitLengthHighByteFirst()
 {
@@ -757,7 +756,7 @@ void testRuntMinimumAddressBytes()
     raw->transmit(tiny.data(), static_cast<int>(tiny.size()));
     card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
     assert(card.chip().queuedFrames() == 1);
-    // [B] DS271F5 §4.4.7 p.55: no IndividualAdr without RxOK (was 0x2404).
+    // [B] DS271F5 §4.4.7 p.55: no IndividualAdr without RxOK.
     assert(readPpWord(card, kPpSeRxEvent) == 0x2004);
     assert(readPpWord(card, 0x0402) == tiny.size());
     std::printf("  seven-byte runt is accepted with its FCS-free length\n");
@@ -1093,13 +1092,10 @@ void testSnapshotRoundTrip()
     std::printf("  snapshot round-trip OK (%zu bytes)\n", blob.size());
 }
 
-// A snapshot is a FILE. A corrupt or hand-edited one must leave the transmit
-// handshake COHERENT, because `transmitByte` releases the frame on
-// `txCount_ == txLength_` exactly: restore a count ABOVE the length and the
-// equality never comes round, so every byte the driver pushes for the frame
-// it was in the middle of disappears and it waits for a completion that can
-// never arrive. Same for a state byte outside the four-step enum — it is
-// compared for equality at each step, so a fifth value simply never advances.
+// A snapshot is a FILE: a corrupt or hand-edited one must leave the transmit
+// handshake COHERENT. `transmitByte` releases the frame on
+// `txCount_ == txLength_` exactly, so a count restored ABOVE the length never
+// completes; a state byte outside the four-step enum never advances.
 void testSnapshotCorruptTxStateIsClamped()
 {
     pom2::UthernetCard card(3);
@@ -1167,14 +1163,13 @@ void testSnapshotCorruptTxStateIsClamped()
 
 // The chip keeps its programmed IA across a bus reset — an [F] stand-in:
 // [B] CS8900A DS271F4 § 4.6.2 makes it undefined after a reset when there
-// is no EEPROM. UthernetCard::onReset used to re-stamp kDefaultMac,
-// silently reverting the guest's address on every Ctrl-Reset (bug-hunt
-// 2026-07-28).
+// is no EEPROM. UthernetCard::onReset must not re-stamp kDefaultMac: that
+// would silently revert the guest's address on every Ctrl-Reset.
 //
 // A power cycle is different: [B] IET8900 PB1 p. 2, the module has no
 // EEPROM, so nothing on the card can carry a guest's address across a
-// power loss. The default onPowerCycle() was onReset(), and a guest IA
-// survived a cold boot until 2026-11-29 (docs/audits/reset-wiring-2026-11-29.md § 3).
+// power loss: onPowerCycle() must not be a plain onReset()
+// (docs/archive/reset-wiring-2026-11-29.md § 3).
 void testMacSurvivesCardReset()
 {
     pom2::UthernetCard card(3);
@@ -1207,18 +1202,14 @@ void testMacSurvivesCardReset()
     std::printf("  a power cycle puts the configured MAC back\n");
 }
 
-// ── Bug-hunt pins (2026-09-06) ────────────────────────────────────────
+// ── Event registers, ISQ, RX queue, reset ─────────────────────────────
 
 constexpr uint16_t kPpSeBufEvent = 0x012C;
 constexpr uint16_t kPpSeRxMiss   = 0x0130;
 
-// The Interrupt Status Queue must actually report events.
-//
-// $C0n8/9 is the whole interrupt-driven idiom on a card whose INTn the
-// Uthernet I never wired: a driver reads the ISQ in a loop until it comes
-// back 0 and acts on what it got. It was hard-wired to 0, so the loop exited
-// immediately every time and no frame was ever noticed — the driver's own
-// RxEvent read is what pops one, and it never got that far.
+// The Interrupt Status Queue must report events. $C0n8/9 is the whole
+// interrupt-driven idiom on a card whose INTn the Uthernet I never wired: a
+// driver reads the ISQ until it comes back 0 and acts on what it got.
 // [B] DS271F5 §4.4.5 p.53, §5.1 p.78.
 void testInterruptStatusQueue()
 {
@@ -1254,8 +1245,8 @@ void testInterruptStatusQueue()
     std::printf("  ISQ reports RxEvent (was hard-wired to 0)\n");
 }
 
-// A completed transmit must set TxOK. A driver that waits for it before
-// staging the next frame stalled after its first packet, forever.
+// A completed transmit must set TxOK: a driver may wait for it before
+// staging the next frame.
 // [B] DS271F5 §4.4.10 p.57.
 void testTxEventReportsTxOk()
 {
@@ -1291,9 +1282,8 @@ void testTxEventReportsTxOk()
 // so in RxMISS + BufEvent.
 //
 // The chip holds its receive frames in 4 KB of on-chip buffer ([B] DS271F5
-// §1.1.2 p.8) and counts what it could not take in RxMISS (§4.4.14 p.61). A 4096-ENTRY
-// queue that dropped the OLDEST was ~6 MB of host memory and minutes of
-// backlog, and it replayed packets whose senders had long given up.
+// §1.1.2 p.8) and counts what it could not take in RxMISS (§4.4.14 p.61).
+// Dropping the OLDEST would replay packets whose senders have given up.
 void testRxQueueIsByteBoundedAndCountsMisses()
 {
     pom2::UthernetCard card(3);
@@ -1466,10 +1456,10 @@ void testIsqReadClearsRxEvent()
     std::printf("  reading the ISQ clears RxEvent\n");
 }
 
-// A frame staged by a RxStatus read, across a rewind. It is in the PacketPage with
-// rxState GOT_FRAME, all of it in the blob; the flag was not, so a restored
-// driver's RxEvent read took the implied-skip branch, read $0004 and lost it.
-// Rewind blob v3 carries the flag; a v2 blob still loads, flag clear.
+// A frame staged by a RxStatus read, across a rewind. Without the staged flag
+// in the blob, a restored driver's RxEvent read takes the implied-skip branch,
+// reads $0004 and loses the frame. Blob v3 carries it; a v2 blob still loads,
+// flag clear.
 void testIsqStagedFrameSurvivesSnapshot()
 {
     pom2::UthernetCard card(3);
@@ -1573,9 +1563,7 @@ void testIsqHonoursInterruptEnables()
 // reads the RxEvent register, either directly or through the ISQ, and learns
 // of another receive frame. This condition is called an 'implied Skip'." An
 // ISQ-only driver that drops a frame half-read must be told about the next
-// one; the ISQ used to stay silent while a frame was staged, and with frames
-// still queued every later ISQ read returned 0 — that driver never received
-// again.
+// one: an ISQ silent while a frame is staged would stop it receiving for good.
 void testIsqImpliedSkipAfterPartialRead()
 {
     pom2::UthernetCard card(3);
@@ -1618,10 +1606,8 @@ void testIsqImpliedSkipAfterPartialRead()
 }
 
 // BufEvent and RxMISS are read-to-clear ([B] DS271F5 §4.4.13 p.61
-// / §4.4.14 p.61).
-// Without the clear, one missed frame left RxMiss set for the rest of the
-// session and a driver reading BufEvent directly re-diagnosed the same lost
-// packet on every pass.
+// / §4.4.14 p.61): otherwise a driver polling BufEvent re-diagnoses the same
+// lost packet on every pass.
 void testBufEventAndRxMissClearOnRead()
 {
     pom2::UthernetCard card(3);
@@ -1676,10 +1662,9 @@ void testBufEventAndRxMissClearOnRead()
     std::printf("  BufEvent / RxMISS clear on read\n");
 }
 
-// TxOK follows the CHIP's transmitter, not the presence of a host transport.
-// Gated on `backend_`, a card with none — the honest fallback when libslirp is
-// absent, and the `ethernet_backend = none` setting — hung every driver that
-// polls TxOK before staging its next frame.
+// TxOK follows the CHIP's transmitter, not the presence of a host transport:
+// a card with no backend (libslirp absent, or `ethernet_backend = none`) must
+// not hang a driver that polls TxOK before staging its next frame.
 void testTxOkWithoutBackend()
 {
     pom2::UthernetCard card(3);
@@ -1695,9 +1680,8 @@ void testTxOkWithoutBackend()
 }
 
 // A reset must re-decode the receive filter, not just reload the register it
-// decodes from. The booleans survived a reset carrying the PREVIOUS
-// configuration, and the write path only re-decodes when CC_RXCTL CHANGES —
-// so a card left promiscuous by one driver stayed promiscuous for the next.
+// decodes from: the write path only re-decodes when CC_RXCTL CHANGES, so a
+// card left promiscuous by one driver would stay promiscuous for the next.
 void testResetClearsTheDecodedFilter()
 {
     pom2::UthernetCard card(3);
@@ -1725,16 +1709,11 @@ void testResetClearsTheDecodedFilter()
     std::printf("  reset re-decodes the RX filter\n");
 }
 
-// Reset must clear the DECODED MULTICAST HASH MASK too, not just the RX
-// filter next door. The Logical Address Filter lives at PacketPage
-// $0150-$0157 and `reset()` zeroes the whole PacketPage, so the guest reads
-// back "no groups"; but `shouldAccept` tests `hashMask_`, the decoded copy,
-// which is only ever rebuilt from a LAF BYTE WRITE. A driver that resets the
-// chip and wants no multicast at all never writes the LAF — so the previous
-// driver's groups stayed live behind a register reading zero.
-//
-// Measured on the tree before the fix: LAF $0150 reads $0000 after the reset
-// and the frame is still accepted (queuedFrames() == 1).
+// Reset must clear the DECODED MULTICAST HASH MASK too. `reset()` zeroes the
+// Logical Address Filter (PacketPage $0150-$0157), but `shouldAccept` tests
+// `hashMask_`, the decoded copy, otherwise rebuilt only from a LAF BYTE WRITE:
+// a driver that wants no multicast never writes the LAF, and the previous
+// driver's groups would stay live behind a register reading zero.
 void testResetClearsTheMulticastHashMask()
 {
     pom2::UthernetCard card(3);

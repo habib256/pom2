@@ -23,13 +23,11 @@
 //   pom2_cpm disk.dsk rm BTERM.COM
 //
 // **Text is converted** (CpmDiskFs.h): CP/M text is CR LF, ends at a ^Z
-// ($1A) and is stored in whole 128-byte records, so a `get` of a source
-// file used to hand the host CR LF, a ^Z and the record padding, and a
-// `put` of a host file left CP/M bare LF with no end marker. A CP/M file
-// carries NO type, so the extension decides (`ASM`, `TXT`, `DOC`, … text;
-// `COM`, and `BAS` because BASIC-80 tokenizes, binary) and `--text` /
-// `--binary` override it. A file taken off as text is named `.TXT` on the
-// host, which is what marks it on the way back.
+// ($1A) and is stored in whole 128-byte records. A CP/M file carries NO
+// type, so the extension decides (`ASM`, `TXT`, `DOC`, … text; `COM`, and
+// `BAS` because BASIC-80 tokenizes, binary) and `--text` / `--binary`
+// override it. A file taken off as text is named `.TXT` on the host, which
+// is what marks it on the way back.
 //
 // `--order dos|prodos|cpm` names the image's sector order when its extension
 // and its directory disagree, or a disk reads both ways; without it the
@@ -233,9 +231,9 @@ int main(int argc, char** argv)
         const std::string out = args.size() == 4
             ? args[3] : pom2::cpmfs::hostNameForCpm(args[2], asText);
         // A directory entry holds any byte, and the lookup takes the name as
-        // `ls` shows it: `../X.COM` wrote outside the current directory (bug
-        // hunt 2026-12-23, the rule pom2_dos33 and pom2_prodos have). An
-        // explicit HOSTFILE is the user's path.
+        // `ls` shows it: `../X.COM` must not write outside the current
+        // directory (the rule pom2_dos33 and pom2_prodos have). An explicit
+        // HOSTFILE is the user's path.
         if (args.size() != 4 && pom2::hostNameWouldBePath(out)) {
             std::fprintf(stderr, "%s: the name holds a path separator; "
                                  "give the host file name: get NAME HOSTFILE\n",

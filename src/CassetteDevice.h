@@ -14,8 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// CassetteDevice — Apple II built-in cassette interface, ported from
-// POM1's ACI implementation.
+// CassetteDevice — Apple II built-in cassette interface.
 //
 // Apple II MMIO (no card needed — built into the motherboard):
 //   $C020   any access toggles the cassette OUTPUT flip-flop
@@ -32,13 +31,12 @@
 // sync cycle of ~200 + 250 µs, then 1 kHz "1" / 2 kHz "0" — [B] W. Gayler,
 // The Apple II Circuit Description (Sams 1983) p. 94, OCR of the archive.org
 // scan; [C] Monitor ROM $FCC9-$FCEB counted in cycles: 652-cycle header
-// halves (784 Hz), sync 195 + 250, '0' 253 + 250, '1' 503 + 500) is
-// structurally identical to the Apple-1 ACI tape format,
-// just with different timing constants — POM1's pulse-extraction core
-// (PCM pulse extraction, miniaudio decoders, audio queue, REW state machine)
-// was ported from POM1 with the I/O addresses re-wired, and has since
-// diverged from it (Schmitt band, strongest channel, the recording following
-// the rewind).
+// halves (784 Hz), sync 195 + 250, '0' 253 + 250, '1' 503 + 500) is the
+// Apple-1 ACI tape format with other timing constants. The pulse-extraction
+// core (PCM pulse extraction, miniaudio decoders, audio queue, REW state
+// machine) was ported from POM1's ACI implementation and has since diverged
+// from it (Schmitt band, strongest channel, the recording following the
+// rewind).
 //
 // Two playback modes (mirrored from POM1):
 //   * PROGRAM TAPE — user loaded an .aci/.wav/.mp3/.ogg and the Apple II
@@ -51,9 +49,8 @@
 //                    .mp3/.ogg/.flac as a PROGRAM tape. Only tests
 //                    (cassette_stream_rate, host_pacing_law) reach it.
 //
-// On Apple II the cassette is always-on hardware (no plug/unplug toggle
-// like POM1's ACI card), so the `aciActive` gate from POM1 is dropped:
-// any loaded program tape feeds $C060 unconditionally.
+// The cassette is always-on hardware (unlike POM1's ACI card): any loaded
+// program tape feeds $C060 unconditionally.
 
 #ifndef POM2_CASSETTE_DEVICE_H
 #define POM2_CASSETTE_DEVICE_H
@@ -84,21 +81,19 @@ public:
     }
 
     CassetteDevice();
-    /// Closes the stream decoder. NOT `= default`: a defaulted destructor
-    /// leaked the miniaudio decoder and its data converter (680 bytes in 2
-    /// allocations, ASan nightly) whenever a deck was destroyed with a tape
-    /// still open — a profile switch or shutdown, not just the test that
-    /// caught it. The three other closeAudioStream() callers are all
-    /// operational paths (eject, a program-tape load, a session load); none of them is teardown.
+    /// Closes the stream decoder. NOT `= default`: that leaks the miniaudio
+    /// decoder and its data converter (680 bytes in 2 allocations, ASan) when
+    /// a deck is destroyed with a tape still open (profile switch, shutdown);
+    /// no other closeAudioStream() caller is teardown.
     ~CassetteDevice() override;
 
     /// Full reset of every cassette-side state (loaded tape preserved,
-    /// recording and playback progress wiped). Called at construction and by loadSessionState for a session with no cassette record.
+    /// recording and playback progress wiped). Called at construction and by
+    /// loadSessionState for a session with no cassette record.
     void reset();
     /// Power-on: clears the output flip-flop + cycle base (RESET keeps the level).
-    /// Loaded tape, playback position, recording buffer, paused flag and
-    /// rewinding flag all survive — a real deck doesn't rewind itself just
-    /// because the host got power-cycled.
+    /// Loaded tape, playback position, recording buffer, paused and rewinding
+    /// flags survive, as on a real deck.
     void resetCpuSide();
 
     /// Snapshot-load / rewind mitigation ("time jump").
@@ -106,18 +101,14 @@ public:
     /// File .pom2snap and the rewind ring omit the deck; v7 .pom2session
     /// archives separately embed program-tape playback and recording state.
     /// A CPU/RAM-only restore leaves the deck holding the ABANDONED timeline's
-    /// cycle stamps while the CPU counter jumps backwards — and every stamp
-    /// here is compared with unsigned subtraction, so `currentCycle -
-    /// lastTapeInputCycle` wrapped to ~2^64 and the playback path saw one
-    /// impossible gap (leader re-arm on the next access), while the queued
-    /// pulse audio kept a segment from a future that no longer happens.
+    /// cycle stamps while the CPU counter jumps backwards, and the stamps are
+    /// compared with unsigned subtraction (a gap of ~2^64: leader re-arm).
     ///
-    /// This re-bases the three stamps and drops the live audio queue. What it
-    /// deliberately does NOT do is roll the tape back: the recorded
-    /// transitions and the playback cursor stay where they are, the same
-    /// contract the block-device media follows (see
-    /// `EmulationController::noteMediaWrite`). A real deck does not rewind
-    /// itself because the computer went back in time either.
+    /// This re-bases the three stamps and drops the live audio queue, whose
+    /// segments belong to a future that no longer happens. It
+    /// deliberately does NOT roll the tape back: the recorded transitions and
+    /// the playback cursor stay, the contract of the block-device media
+    /// (`EmulationController::noteMediaWrite`).
     void resetForTimeJump();
 
     /// The recording follows a rewind (CASSETTE-002, option B). A rewind
@@ -125,32 +116,27 @@ public:
     /// level and the time since the last toggle at that instant — and a
     /// rewind hands it back to `rewindRecordingTo`, which cuts the recording
     /// to that length. The cut-off part waits in a redo buffer: a scrub that
-    /// goes back and then forward again puts it back. The first new toggle
-    /// abandons it, as the machine's own future is abandoned. Without this
-    /// the abandoned SAVE stayed on the tape and the new one was appended to
-    /// it. The tape FILE, once written, is not touched.
+    /// goes back and then forward again puts it back; the first new toggle
+    /// abandons it. Without the cut, the abandoned SAVE stays on the tape and
+    /// the new one is appended to it. The tape FILE, once written, is not
+    /// touched.
     uint64_t recordMark() const;
     void     rewindRecordingTo(uint64_t mark);
 
     /// Advance the deck by `cycles` CPU cycles.
     ///
-    /// Defined inline because `Memory::advanceCycles` calls it once per
-    /// EMULATED INSTRUCTION — ~4 M times per 10 emulated seconds — and a
-    /// Callgrind profile (2026-07-30) put it at 4.1 % of the whole emulation
-    /// core *with no tape loaded*, essentially all of it call overhead to
-    /// decide there was nothing to do.
+    /// Inline because `Memory::advanceCycles` calls it once per EMULATED
+    /// INSTRUCTION (~4 M times per 10 emulated seconds): out of line it cost
+    /// 4.1 % of the emulation core *with no tape loaded*, essentially all call
+    /// overhead (Callgrind, 2026-07-30).
     ///
     /// `currentCycle` must keep advancing even when playback is idle: it is the
-    /// RECORDING timebase, and `toggleOutput()` measures pulse widths as
-    /// `currentCycle - lastOutputToggleCycle`. Freezing it while idle would
-    /// silently corrupt the durations of a tape recorded from a deck that never
-    /// had anything loaded — which is the normal way to record one.
+    /// RECORDING timebase (`toggleOutput()` measures pulse widths with it), and
+    /// recording from a deck with nothing loaded is the normal case.
     void advanceCycles(int cycles)
     {
         if (cycles <= 0) return;
-        // The out-of-line work only matters when the deck is actually moving.
-        // advancePlayback() re-checks both flags, so this gate is a fast path,
-        // not a new precondition.
+        // A fast path, not a precondition: advancePlayback() re-checks both.
         if (playbackActive.load(std::memory_order_relaxed) || rewinding)
             advancePlayback(static_cast<uint32_t>(cycles));
         currentCycle += static_cast<uint32_t>(cycles);
@@ -199,16 +185,13 @@ public:
 
     /// Mount `path` as a STREAMED audio tape: the file stays on disk and is
     /// decoded on demand at the host rate, instead of being converted to a
-    /// pulse-duration list up front (`loadTape`). Public since 2026-09-12 —
-    /// it was private, and nothing in the tree called it, so DeckMode::
-    /// AudioStream and everything built on it (seek, position/total in
-    /// seconds) was unreachable code.
+    /// pulse-duration list up front (`loadTape`). Only tests call it today.
     bool loadAudioStream(const std::string& path);
     bool saveTape(const std::string& path) const;
-    /// The recording, copied — take it under stateMutex, write it without:
-    /// `saveTape` from the controller used to take the deck OFF the bus for
-    /// the whole write, and every $C020 toggle a still-running SAVE made in
-    /// that window was lost (an odd count inverted the rest of the capture).
+    /// The recording, copied — take it under stateMutex, write it without.
+    /// The deck must stay ON the bus during the write: a $C020 toggle of a
+    /// still-running SAVE lost there corrupts the capture (an odd count
+    /// inverts the rest).
     struct RecordingCopy {
         std::vector<uint32_t> durations;
         bool initialLevel = false;
@@ -240,22 +223,20 @@ public:
     void clearRecordedTape();
     /// Off: the guest's $C020 edges are heard (the monitor) and never
     /// captured, so no recording ever starts. For a host that never saves a
-    /// tape (the libretro core): a capture in progress made every save state
-    /// impossible, and clearing it each frame also cleared the monitor's
-    /// audio (bug hunt 2026-12-09, rounds 3 and 4). On by default.
+    /// tape (the libretro core): a capture in progress makes every save state
+    /// impossible, and clearing it each frame also clears the monitor's
+    /// audio. On by default.
     void setCaptureEnabled(bool on) { captureEnabled_ = on; }
 
     void setPlaybackPaused(bool paused);
     bool isPlaybackPaused() const { return playbackPaused.load(std::memory_order_relaxed); }
 
-    /// "Leader auto-rewind" — POM2-only convenience that re-arms the
-    /// tape at the start when the Monitor's READ routine hasn't polled
-    /// `$C060` for ≥ 500 ms (assumes user was typing in BASIC and
-    /// wants the next READ to see the leader fresh). MAME never
-    /// rewinds — turn this OFF for custom loaders that poll the
-    /// cassette input sporadically (Penguin Software fast loaders,
-    /// some BASIC games with "loading…" prompts). Default OFF as of
-    /// 2026-05-16. Persisted as `cassette_auto_rewind`.
+    /// "Leader auto-rewind" — POM2-only convenience that re-arms the tape at
+    /// the start when nothing has polled `$C060` for ≥ 500 ms, so the next
+    /// READ sees the leader fresh. MAME never rewinds. Default OFF: it breaks
+    /// custom loaders that poll sporadically (Penguin Software fast loaders,
+    /// some BASIC games with "loading…" prompts). Persisted as
+    /// `cassette_auto_rewind`.
     void setAutoRewind(bool enable) { autoRewindEnabled = enable; }
     bool isAutoRewindEnabled() const { return autoRewindEnabled; }
 
@@ -302,16 +283,13 @@ public:
     void fillAudioBuffer(float* output, int frameCount) override;
 
     void setAudioAvailable(bool available) { audioAvailable = available; }
-    /// The host rate every cassette timing derives from. A stream-mode
-    /// tape's decoder is opened AT this rate (`ma_decoder_config_init`), so
-    /// changing it afterwards used to leave the decoder converting to the
-    /// old one: the tape then played at the wrong speed, and a guest LOAD
-    /// mis-timed its 770 Hz / 2 kHz windows into an I/O ERROR on a tape
-    /// that was fine. Defined out of line since 2026-09-12 (bug hunt #19):
-    /// it reopens the decoder, keeping the playback position in seconds.
+    /// The host rate every cassette timing derives from. A stream-mode tape's
+    /// decoder is opened AT this rate (`ma_decoder_config_init`), so a change
+    /// reopens it, keeping the playback position in seconds; otherwise the
+    /// tape plays at the wrong speed, and a guest LOAD mis-times its 770 Hz /
+    /// 2 kHz windows into an I/O ERROR on a good tape.
     void setAudioOutputSampleRate(uint32_t hz);
-    /// RateAware override — forwards to setAudioOutputSampleRate so
-    /// AudioDevice::addSource auto-config Just Works.
+    /// RateAware override, for AudioDevice::addSource's auto-config.
     void setSampleRate(uint32_t hz) override { setAudioOutputSampleRate(hz); }
 
     void  setVolume(float v);
@@ -328,10 +306,9 @@ public:
 
     /// Retune the realtime pulse-audio cycles→samples conversion to the
     /// actual emulated CPU clock (PAL ≈ 1.0156 MHz vs NTSC ≈ 1.0227 MHz).
-    /// Under PAL the CPU emits ~0.7 % fewer cycles per real second than the
-    /// NTSC constant assumes, so the pulse queue drains faster than it fills
-    /// (~330 samples/s short at 48 kHz) — periodic level dips, the same
-    /// starvation SpeakerDevice::setCpuClock fixes. Called from
+    /// With the NTSC constant a PAL machine drains the pulse queue faster than
+    /// it fills (~0.7 %, ~330 samples/s short at 48 kHz): periodic level
+    /// dips, as in SpeakerDevice::setCpuClock. Called from
     /// EmulationController::setVideoStandard and, at every change of speed,
     /// from applyClockLocked (under stateMutex, worker running) with the
     /// stock clock times the speed menu's pacing, never the accelerator's
@@ -342,9 +319,9 @@ public:
     /// The video standard's crystal clock: the deck counts its cycles
     /// (Memory::cassetteAdvanceCycles), while a tape's durations are in the
     /// file timebase (kTapeFileTimebaseHz, NTSC nominal). Converted where
-    /// they meet — playback and capture — or every tape ran 0.69 % slow on a
-    /// PAL machine and every PAL capture exported 0.69 % fast (bug hunt
-    /// 2026-12-09). Exactly 1:1 on NTSC.
+    /// they meet — playback and capture — or every tape runs 0.69 % slow on a
+    /// PAL machine and every PAL capture exports 0.69 % fast. Exactly 1:1 on
+    /// NTSC.
     void setStandardClock(double hz) { if (hz > 1.0) standardHz_ = hz; }
     double realtimeClockHz() const { return realtimeTimebaseHz_.load(); }
     /// The speed menu's pacing k (HostPacing.h), for the AUDIO-FILE deck
@@ -358,11 +335,10 @@ public:
     double hostPacing() const { return hostPacing_.load(std::memory_order_relaxed); }
 
 private:
-    // The Apple II cassette (and its tape file format) is timed in CPU
-    // cycles. Same constant as POM1: a tape's durations are CPU cycles of
-    // this nominal clock, so .wav/.mp3 round-trip without drift.
-    // kTapeFileTimebaseHz stays at the NTSC nominal even on PAL machines —
-    // it defines the *file format's* cycle timebase, not playback pacing.
+    // A tape's durations are CPU cycles of this nominal clock (same constant
+    // as POM1), so .wav/.mp3 round-trip without drift. It stays at the NTSC
+    // nominal even on PAL machines: it is the *file format's* timebase, not
+    // playback pacing.
     static constexpr uint32_t kTapeFileTimebaseHz =
         static_cast<uint32_t>(POM2_CPU_CLOCK_HZ);
     // Realtime monitor-audio timebase — see setCpuClock above.
@@ -432,7 +408,7 @@ private:
     mutable std::mutex audioMutex;
     pom2::EventRing<AudioSegment> audioQueue;   // the mixer's side frees nothing
     // The CPU fills the queue a chunk at a time, the audio thread drains it
-    // a buffer at a time; draining from the first sample left every gap
+    // a buffer at a time; draining from the first sample leaves every gap
     // between two chunks as a hole of silence. The pulse stream starts (and
     // restarts after running dry) only once kMonitorLeadSecs is queued —
     // the lead SpeakerDevice keeps for the same reason. Under audioMutex.
@@ -459,12 +435,10 @@ private:
 
     bool     outputLevel             = false;
     bool     recordedInitialLevel    = false;
-    // Explicit "a recording is underway" flag. The old test — no toggle
-    // recorded yet AND no durations — is not the same predicate: after a
-    // reset or a cleared tape both hold again while recording is still
-    // armed, so the first $C020 toggle after that re-ran the start path and
-    // the capture never began. Ported from
-    // refactor/core-boundaries-and-coordinators, pinned by pom2_core_api.
+    // Explicit "a recording is underway" flag. Never infer it from "no toggle
+    // and no durations yet": both hold again after a reset or a cleared tape
+    // while recording is still armed, and the capture would never begin.
+    // Pinned by pom2_core_api.
     bool     recordingStarted        = false;
     bool     captureEnabled_         = true;   // setCaptureEnabled
     uint64_t lastOutputToggleCycle   = 0;

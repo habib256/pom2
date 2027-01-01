@@ -47,23 +47,17 @@ namespace pom2 {
 
 namespace {
 
-/// A HOST-side media swap makes every frame already in the rewind ring
-/// describe a machine with DIFFERENT media in it — restoring one puts the old
-/// disk's in-flight controller state on top of whatever is in the bay now, and
-/// the next commit writes it into the new image. `StorageCoordinator` has
-/// cleared the ring on its own mounts since the ring existed
-/// (`invalidateRewindForMediaChange`), but the RAW helpers here did not, and
-/// they are what the CLI and eleven GUI buttons call (the AI control
-/// server's /disk and /eject spell their own two-phase mount and clear the
-/// ring and end the recording themselves, AiControlServer.cpp)
-/// (bug hunt 4 #7/#8). Putting it here is the fix that covers all of them at
-/// once, rather than at each call site.
+/// A HOST-side media swap makes every frame in the rewind ring describe a
+/// machine with DIFFERENT media: restoring one puts the old disk's in-flight
+/// controller state on the new disk, and the next commit writes it into the
+/// new image. Cleared here for every caller of the raw helpers (the CLI, GUI
+/// buttons); `StorageCoordinator` (`invalidateRewindForMediaChange`) and
+/// AiControlServer.cpp's /disk and /eject clear it on their own mounts.
 ///
-/// Its own lock scope, after phase 2 has released: `lockState()` /
-/// `stateMutex()` is NON-RECURSIVE (CLAUDE.md), and the worker captures
-/// frames with that mutex held, so clearing under it cannot land mid-frame.
-/// Bare `stateMutex()` is the right handle — this touches neither Memory nor
-/// the CPU, which is exactly the case the rule reserves it for.
+/// Its own lock scope, after phase 2 has released: `stateMutex()` is
+/// NON-RECURSIVE, and the worker captures frames with it held, so clearing
+/// under it cannot land mid-frame. Bare `stateMutex()`: this touches neither
+/// Memory nor the CPU.
 void noteHostMediaSwap(EmulationController& ctrl)
 {
     std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
@@ -75,11 +69,9 @@ void noteHostMediaSwap(EmulationController& ctrl)
 
 }  // namespace
 
-/// Every image file mounted anywhere on the machine, as its leaf reports the
-/// path: both Disk II drives of every card, every bay of every mountable card
-/// (Liron, SmartPort, HDV / CFFA), and the //c+'s two on-board 3.5" drives.
-/// Strings only, copied under the state lock — the file comparison happens
-/// after, unlocked.
+/// Every image file mounted anywhere on the machine, the //c+'s on-board 3.5"
+/// drives included. Strings only, copied under the state lock: the file
+/// comparison happens after, unlocked.
 std::vector<MountedImageLocation> mountedImageLocations(EmulationController& ctrl)
 {
     std::vector<MountedImageLocation> out;
@@ -153,8 +145,7 @@ bool refusedAsSecondMount(EmulationController& ctrl, const std::string& path,
 }
 
 /// The body both Disk II mounts share. `eraseAfterPrepare` makes the mounted
-/// medium an UNFORMATTED diskette — done here, between the phases, because it
-/// is part of preparing the image and has no business inside the lock.
+/// medium an UNFORMATTED diskette, between the phases and so off the lock.
 bool mountDiskIICommon(EmulationController& ctrl, DiskIICard& card, int drive,
                        const std::string& path, std::string& error,
                        bool seekTrack0, bool eraseAfterPrepare,
@@ -168,8 +159,7 @@ bool mountDiskIICommon(EmulationController& ctrl, DiskIICard& card, int drive,
     }
     if (refusedAsSecondMount(ctrl, path, current, error)) return false;
 
-    // Phase 1 — no lock. The read and the nibble decode happen here, so the
-    // CPU worker keeps running and the UI keeps painting through all of it.
+    // Phase 1 — no lock: the read and the nibble decode.
     // Heap, not stack: a DiskImage is ~242 KB and prepareDisk stacks two more
     // below this frame — see the note in DiskIICard::prepareDisk.
     auto prepared = std::make_unique<DiskImage>();
@@ -179,8 +169,7 @@ bool mountDiskIICommon(EmulationController& ctrl, DiskIICard& card, int drive,
     if (eraseAfterPrepare) {
         prepared->eraseSurface();
         // Refuse rather than install a FORMATTED disk where the caller asked
-        // for a blank one: a user who then finds the disk readable goes
-        // looking for the bug in their format code, not in ours.
+        // for a blank one: the user would blame their own format code.
         if (!prepared->isSurfaceBlank()) {
             error = path + ": the medium refused the erase (write-protected, "
                            "or a WOZ — say it with a TMAP of $FF)";
@@ -189,11 +178,10 @@ bool mountDiskIICommon(EmulationController& ctrl, DiskIICard& card, int drive,
     }
 
     // Save the OUTGOING disk now, unlocked, through the floppy autosave:
-    // `installDisk` flushes a dirty outgoing medium inline, a sector
-    // re-encode + write + fsync with `stateMutex` held (CLAUDE.md's standing
-    // rule; bug hunt 2026-10-16). Normally a no-op; a failure here is not
-    // fatal — the inline flush stays the fallback and still refuses the
-    // swap when the medium cannot be saved.
+    // `installDisk` would flush a dirty one inline (re-encode + write + fsync
+    // with `stateMutex` held). Normally a no-op. A failure here is not fatal:
+    // the inline flush stays the fallback and refuses the swap when the
+    // medium cannot be saved.
     { std::string ignored; (void)ctrl.syncFloppyMedia(ignored); }
 
     // Phase 2 — the lock, held only for the swap. Same mutex the CPU worker
@@ -214,7 +202,7 @@ bool mountDiskIICommon(EmulationController& ctrl, DiskIICard& card, int drive,
         }
     }
     if (ok) {
-        noteHostMediaSwap(ctrl);   // see noteHostMediaSwap
+        noteHostMediaSwap(ctrl);
         // Explicit user insertion: play the selected bank's door. Startup
         // restore and resets do not come through here.
         ctrl.noteFloppyLatch(true);
@@ -248,10 +236,10 @@ bool imageMountedElsewhere(EmulationController& ctrl, const std::string& path,
     }
     // A file this process SERVES to a real Apple II (Tools > ADTPro Server,
     // ServedMediaFiles.h) is in no drive, and the server writes the Apple's
-    // blocks into it: a drive mounting it made two writers of one file, and
-    // the server's writes, recorded as this process's own, were then taken
-    // by the drive's commit for its own (2026-12-04). Refused whatever the
-    // drive and whatever the volume's "Read only" tick, as a second mount.
+    // blocks into it: a drive mounting it would make two writers of one file,
+    // and the drive's commit would take the server's writes, recorded as this
+    // process's own, for its own. Refused whatever the drive and whatever the
+    // volume's "Read only" tick.
     if (std::string server; pom2::mediaFileServed(path, &server)) {
         // `server` says which server and which Apple II (the real one, or
         // the one in POM2 on its serial port, network card or cassette).
@@ -262,9 +250,9 @@ bool imageMountedElsewhere(EmulationController& ctrl, const std::string& path,
     }
     // The same file served by ANOTHER POM2 on this computer — `pom2_adt`, or
     // another window's ADTPro Server: its "served" lock says so
-    // (ServedMediaFiles.h). Until 2026-12-04 nothing refused it and the two
-    // processes each diverted to a `.guest-…` copy. File I/O (the lock
-    // folder): this function is called with no lock held.
+    // (ServedMediaFiles.h); unrefused, both processes would divert to a
+    // `.guest-…` copy. File I/O (the lock folder): this function is called
+    // with no lock held.
     if (pom2::mediaFileServedElsewhere(path)) {
         error = path + " is being served by another POM2 on this "
                        "computer (its ADTPro Server window, or pom2_adt) — stop "
@@ -273,10 +261,10 @@ bool imageMountedElsewhere(EmulationController& ctrl, const std::string& path,
     }
     // The files a mounted disk saves into BESIDE its image — a diverted
     // mount's `.guest-…` copy, a refused save's `.recovered.woz` — are that
-    // mount's for as long as it lives. A second drive mounting one saved
-    // into it, and the first mount's next save then replaced the lot (bug
-    // hunt 2026-12-01). No exception for the target drive: its phase 1 reads
-    // the file BEFORE the outgoing medium's last save lands in it.
+    // mount's for as long as it lives: a second drive's saves into one would
+    // be replaced by the first mount's next save. No exception for the target
+    // drive: its phase 1 reads the file BEFORE the outgoing medium's last
+    // save lands in it.
     for (const std::string& side : pom2::heldMediaSideFiles()) {
         if (!sameImageFile(side, path)) continue;
         error = path + " is where a mounted disk is saving its own copy — eject "
@@ -287,13 +275,8 @@ bool imageMountedElsewhere(EmulationController& ctrl, const std::string& path,
     return false;
 }
 
-// One image, one drive, on the coordinator's own mount paths too (bug hunt
-// 2026-09-17): the Disk Library's "insert only" and "mount into the next free
-// unit" came through here and mounted a second copy of an image already in
-// another drive — two views of one disk, each written back over the other.
-// `slot < 0` names an on-board //c+ 3.5" drive (`index` 0/1); otherwise
-// `index` is the Disk II drive or the media bay. Returns true, with `error`
-// set, when the mount must be refused.
+// One image, one drive, for the coordinator's own mount paths.
+// See MediaMount.h (imageMountedElsewhereAt).
 bool imageMountedElsewhereAt(EmulationController& controller, int slot, int index,
                        const std::string& path, std::string& error)
 {
@@ -366,15 +349,11 @@ bool remountDiskIIWithOrder(EmulationController& ctrl, DiskIICard& card, int dri
                              /*eraseAfterPrepare=*/false, &order);
 }
 
-// One image, one drive — at restore too (bug hunt 2026-09-16). The restore
-// loads every persisted path inline, card by card, so a settings file naming
-// one image for two drives (hand-edited, or left by a build without this
-// rule) mounted two copies that each wrote their own view of the disk back
-// into one file. Run after the loads: the first holder in slot order keeps
-// the image, a later one is ejected — it was loaded a moment ago and holds
-// nothing to write back — and the user is told. The //c+ on-board 3.5"
-// drives are not on the bus and are not covered here (a served file they
-// refuse themselves, in `EmulationController::mount35`).
+// One image, one drive — at restore too: a settings file (hand-edited, or
+// left by an older build) may name one image for two drives, and the restore
+// loads every path inline. Run after the loads: the first holder in slot
+// order keeps the image; a later one is ejected and, just loaded, holds
+// nothing to write back. See MediaMount.h for the //c+ on-board drives.
 void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings)
 {
     std::vector<std::pair<std::string, std::string>> seen;   // path, where
@@ -390,11 +369,10 @@ void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings)
             return false;
         }
         // Served by ANOTHER POM2 on this computer (its "served" lock): the
-        // restore's loads do not go through `imageMountedElsewhere`, so a
-        // remembered path came back into its drive while `pom2_adt` or
-        // another window served it (bug hunt 2026-12-22). A lock-folder
-        // read, where the restore has just read its images (a rebuild with
-        // the worker stopped: the profile switch's documented exception).
+        // restore's loads do not go through `imageMountedElsewhere`. A
+        // lock-folder read, where the restore has just read its images (a
+        // rebuild with the worker stopped: the profile switch's documented
+        // exception).
         if (pom2::mediaFileServedElsewhere(path)) {
             if (warnings)
                 warnings->push_back(where + ": " + path + " is being served by another POM2 "
@@ -454,9 +432,8 @@ bool mountBlockLike(EmulationController& ctrl, const std::string& path,
 {
     error.clear();
 
-    // Phase 1 — no lock. The whole file read and the size gates happen here,
-    // so the CPU worker keeps running and the UI keeps painting through all
-    // of it. Static: it touches no card state at all.
+    // Phase 1 — no lock: the whole file read and the size gates. Static, it
+    // touches no card state at all.
     Block512Backing::PreparedImage prepared;
     if (!Block512Backing::readImageFile(path, prepared, error)) return false;
 
@@ -481,9 +458,8 @@ bool mountBlockLike(EmulationController& ctrl, const std::string& path,
     if (ok) { noteHostMediaSwap(ctrl); return true; }
     if (!unsupported) return false;
 
-    // Fall back to the inline form for a unit that cannot do phase 2. It
-    // costs the stall, and it is the honest behaviour: refusing the mount
-    // because the fast path does not apply would be worse.
+    // Fall back to the inline form for a unit that cannot do phase 2: the
+    // stall costs less than refusing the mount.
     {
         DeferMediaFileReleases deferredReleases;
         std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
@@ -544,7 +520,7 @@ namespace {
 
 /// Slack for the blocks the guest dirties between phase 0 and the capture;
 /// 1 MiB, touched unlocked, is cheap. A capture that still outgrows it
-/// reallocates, as every capture used to.
+/// reallocates under the lock.
 constexpr std::uint32_t kPrefaultSlackBlocks = 2048;
 
 std::vector<std::uint8_t> touchedBuffer(std::uint32_t blocks)

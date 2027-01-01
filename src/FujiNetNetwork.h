@@ -18,17 +18,12 @@
 //
 // FujiNetCard serves the peer's NETWORK unit locally when the built-in
 // network is enabled (see FujiNetCard::setBuiltInNetwork for why that exists
-// at all). The card's side of that is six calls: open a devicespec, close it,
-// ask whether it is open, read the 4-byte status the firmware defines, and
-// pull decoded bytes out.
+// at all).
 //
-// What it deliberately does NOT know is that the implementation resolves a
-// hostname and speaks HTTP over a host socket. A card owning a socket is the
-// thing the layer split exists to prevent, so the socket work lives in
-// FujiNetNetDevice at RUNTIME and reaches the card through this interface.
-//
-// It also makes the `N:` path testable without a network: a fake returning
-// canned bytes exercises every guest-visible path in the card.
+// A card may not own a socket, so resolving the hostname and speaking HTTP
+// live in FujiNetNetDevice at RUNTIME and reach the card through this
+// interface. A fake returning canned bytes also exercises every guest-visible
+// path in the card without a network.
 
 #ifndef POM2_FUJINET_NETWORK_H
 #define POM2_FUJINET_NETWORK_H

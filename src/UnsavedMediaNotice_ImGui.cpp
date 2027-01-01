@@ -2,9 +2,7 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// See UnsavedMediaNotice_ImGui.h. The record is written by MediaRescue.h when
-// a medium dies with writes no save could put in its file; this reads it
-// back at the next launch, shows it, and deletes it.
+// See UnsavedMediaNotice_ImGui.h. The record comes from MediaRescue.h.
 
 #include "UnsavedMediaNotice_ImGui.h"
 

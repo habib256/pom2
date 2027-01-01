@@ -19,14 +19,12 @@
 //
 // SYNTHESISED when no recording is loaded or selected. The grains are a port of
 // the model in mikedaley/web-a2e's `src/js/printer/printer-sound.js` (MIT,
-// Shawn Bullock), which ships no audio assets at all. Since 2026-11-05 the
-// recorded bank below is the default whenever it is present
-// (`printer_sound_recorded`).
+// Shawn Bullock), which ships no audio assets at all. The recorded bank
+// below is the default whenever it is present (`printer_sound_recorded`).
 //
-// ── …and a RECORDED bank beside it (2026-11-05) ───────────────────────────
+// ── …and a RECORDED bank beside it ────────────────────────────────────────
 //
-// This comment said until 2026-11-05 that no free ImageWriter sample set
-// exists. One does: Scott Lawrence's recordings of a real ImageWriter II
+// Scott Lawrence's recordings of a real ImageWriter II
 // (github.com/BleuLlama/ImageWriterIISimulator `Sounds/`, CC BY), shipped
 // unmodified in `roms/printer_samples/` with their attribution. When that
 // bank is loaded and selected it replaces the grains:
@@ -55,23 +53,17 @@
 //
 // One GRAIN is scheduled per printed character (11 ms) or line feed (40 ms),
 // and the grains are spaced along the audio timeline rather than all starting
-// at the instant the event arrived. That spacing is the whole trick: at print
-// rate the grains overlap and fuse into the familiar continuous buzz, while a
-// lone character is heard as one tick. Density of print therefore drives the
-// texture for free.
+// when the event arrived: at print rate they overlap and fuse into a
+// continuous buzz, while a lone character is heard as one tick.
 //
-// ── Adapting a Web Audio design to a pull mixer ───────────────────────────
+// The timeline is an audio FRAME COUNTER the audio thread advances and the CPU
+// thread reads when it stamps a new grain (as `FloppySoundDevice` does for its
+// step cadence).
 //
-// The reference schedules grains on a `AudioContext` timeline. POM2's mixer
-// pulls a mono float buffer from `fillAudioBuffer`, so the timeline becomes an
-// audio FRAME COUNTER the audio thread advances and the CPU thread reads when
-// it stamps a new grain — exactly the arrangement `FloppySoundDevice`
-// documents for its step cadence.
-//
-// The grain cursor is capped `kMaxAheadSeconds` in front of the clock. A dense
-// burst (a full-black screen dump) then simply THINS — grains past the window
-// are dropped — instead of the cursor running away and leaving the printer
-// silent for seconds afterwards. That cap is load-bearing, not a nicety.
+// The grain cursor is capped `kMaxAheadSeconds` in front of the clock, and the
+// cap is load-bearing: a dense burst (a full-black screen dump) THINS — grains
+// past the window are dropped — instead of the cursor running away and leaving
+// the printer silent for seconds afterwards.
 
 #ifndef POM2_PRINTER_SOUND_DEVICE_H
 #define POM2_PRINTER_SOUND_DEVICE_H
@@ -137,9 +129,8 @@ public:
     void setSampled(bool on);
     bool sampled() const { return useLoop_.load(std::memory_order_acquire); }
 
-    /// Grains currently scheduled or sounding. Exposed for the test, which
-    /// has no ears — it is how "a burst thins instead of running away" is
-    /// asserted.
+    /// Grains currently scheduled or sounding. For the test: it asserts that
+    /// a burst thins instead of running away.
     int activeGrains() const;
 
 private:
@@ -147,9 +138,8 @@ private:
     /// what turns white noise into an impact rather than a hiss.
     /// In DOUBLE: under slow motion a grain is designed at the paced render
     /// rate (4.8e7 Hz at 0.1 %), and at that f/fs rounding a1/a2 to float
-    /// put a pole outside the unit circle — the carriage-return high-pass
-    /// ran away to inf, and the bus clamp turned that into +1.0 on every
-    /// source for the rest of the grain (bug hunt 2026-12-03).
+    /// puts a pole outside the unit circle — the carriage-return high-pass
+    /// runs away to inf, which the bus clamp turns into +1.0 on every source.
     struct Biquad {
         double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
         double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
@@ -173,12 +163,10 @@ private:
         float    env   = 0.0f;
         float    attackStep = 0.0f;
         float    decayK = 0.0f;
-        /// Explicit phase, NOT `env < peak`. Every grain shape here has an
-        /// attack step larger than one decay step, so inferring the phase from
-        /// the envelope made it oscillate two frames below the peak forever:
-        /// each decay step was undone by the next attack step, and the grain
-        /// became a flat-top burst hard-cut at `end` instead of the documented
-        /// exponential decay.
+        /// Explicit phase, NOT `env < peak`: every grain's attack step is
+        /// larger than one decay step, so a phase inferred from the envelope
+        /// undoes each decay step with the next attack step, and the grain is
+        /// a flat-top burst hard-cut at `end`, not an exponential decay.
         bool     attacking = true;
         bool     active = false;
     };
@@ -254,8 +242,7 @@ private:
     bool     powered_        = true;
 
     /// Advanced by the audio thread, read by the CPU thread
-    /// (PrinterMechanism) when it stamps a
-    /// grain. Same pattern as FloppySoundDevice's audioFrameCounter_.
+    /// (PrinterMechanism) when it stamps a grain.
     std::atomic<uint64_t> frameCounter_{0};
 
     /// Used by BOTH threads — grain jitter when scheduling, and the noise

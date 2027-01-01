@@ -61,8 +61,8 @@ bool writeDos(const prodosfs::ImageFile& layout, const std::vector<uint8_t>& sou
     // The order DiskCatalog listed the volume in: only `.po` is block order
     // (dos33fs::orderForPath). The ProDOS layout calls a 140 KB `.img`,
     // `.image` or `.hdv` block order, and Dos33Disk::open keeps that hint
-    // when the catalog chain does not settle the order: the import then
-    // wrote another file's sectors (bug hunt 2026-12-16).
+    // when the catalog chain does not settle the order: with that hint the
+    // import would write another file's sectors.
     const bool dosOrder = wrapped ? layout.twoImgDosOrder
                                   : dos33fs::orderForPath("disk" + extension) == dos33fs::SectorOrder::Dos;
     const auto raw = wrapped
@@ -111,7 +111,7 @@ bool writeProdos(prodosfs::ImageFile layout, const std::vector<uint8_t>& source,
     std::vector<prodosfs::Entry> entries;
     if (!disk.list(directory, entries, error)) return false;
     // Dated now, as ProDOS dates a file it creates and as `pom2_prodos put`
-    // does; left at 0 the file read "<NO DATE>" in a CATALOG.
+    // does; a date of 0 reads "<NO DATE>" in a CATALOG.
     const std::time_t now = std::time(nullptr);
     std::tm local{};
 #ifdef _WIN32

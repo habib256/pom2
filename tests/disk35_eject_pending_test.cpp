@@ -4,11 +4,9 @@
 // `stateMutex`, so it only CAPTURES the medium's writes and queues them on
 // `EmulationController`'s write-back thread; the medium stays in the bay
 // until the commit reports, so a failed commit can hand the writes back
-// (`restoreDirty`). `EmulationController::eject35` did not look at that
-// pending state: it found a clean medium (the writes were already lifted
-// out), dropped it on the spot, and when the queued commit then failed there
-// was nothing left to hand them back to — the only copy, gone. Bug hunt
-// 2026-09-16. The host eject now waits for the queued commit first.
+// (`restoreDirty`). `EmulationController::eject35` must wait for that queued
+// commit: the medium looks clean (its writes are already lifted out), and
+// dropping it leaves a failed commit nothing to hand the only copy back to.
 //
 // The failure is a read-only parent directory: the atomic replace cannot
 // create its scratch file beside the image. Skips (77) where that does not
@@ -102,10 +100,9 @@ int main()
         }
     }
 
-    // A host MOUNT over a queued firmware eject (2026-09-17): the same hole
-    // from the other side. The medium looked clean, so disk B replaced it
-    // with no flush, and when the queued commit then failed its completion
-    // found another disk in the bay — the writes were dropped.
+    // A host MOUNT over a queued firmware eject: the medium looks clean, but
+    // disk B must not replace it — if the queued commit then fails, its
+    // completion finds another disk in the bay and the writes are dropped.
     {
         const fs::path other = pom2test::tempDir() / "pom2_eject_pending_other.po";
         {
@@ -140,11 +137,10 @@ int main()
     }
 
     // A guest EjectOn strobed WHILE the host eject's commit runs unlocked
-    // (phase 2). Phase 1's capture had left the medium clean, so the strobe
-    // found nothing to save and dropped the disk on the spot; the commit
-    // then failed, phase 3 found no medium to hand the writes back to, and
-    // the only copy was gone. The drive is reserved now: the strobe is held,
-    // and a failed commit leaves the disk loaded and dirty.
+    // (phase 2). Phase 1's capture left the medium clean, so an unguarded
+    // strobe would drop the disk, and a failed commit would have no medium to
+    // hand the writes back to. The drive is reserved: the strobe is held, and
+    // a failed commit leaves the disk loaded and dirty.
     const auto strobeEject = [&] {
         auto st = controller.lockState();
         pom2::Sony35Drive& drive = controller.sony35Internal();
@@ -172,10 +168,9 @@ int main()
         }
     }
 
-    // A commit seam that THROWS: it ran before the guarded commit, so the
-    // exception left eject35 with the drive still reserved — every guest
-    // EjectOn held for good. It is a failed commit now: the disk stays in,
-    // dirty, and the reservation is gone.
+    // A commit seam that THROWS is a failed commit: the disk stays in, dirty,
+    // and the reservation is gone (kept, it would hold every guest EjectOn
+    // for good).
     controller.setEject35CommitHook([] { throw std::runtime_error("hook (test)"); });
     {
         bool threw = false, hookEjected = true;
@@ -212,9 +207,9 @@ int main()
     }
 
     // A guest write that lands while the firmware eject's commit is queued
-    // re-dirties the medium; the completion's late capture (the whole image)
-    // used to be committed right there, under the machine lock. It is queued
-    // again now: the write still reaches the file and the eject still ends.
+    // re-dirties the medium. The completion's late capture (the whole image)
+    // is queued again, not committed right there under the machine lock: the
+    // write still reaches the file and the eject still ends.
     assert(controller.mount35(0, po.string()));
     {
         auto st = controller.lockState();
@@ -254,9 +249,9 @@ int main()
         }
     }
 
-    // The flux left with the disk. A firmware eject dropped the medium but
-    // not the drive's track cache, so the IWM kept reading the ejected
-    // disk's cells until the head moved.
+    // The flux leaves with the disk: a firmware eject also drops the drive's
+    // track cache, or the IWM reads the ejected disk's cells until the head
+    // moves.
     {
         pom2::Disk35Image image;
         assert(image.loadFile(po.string()));
@@ -275,8 +270,8 @@ int main()
         }
     }
 
-    // The system refuses the queue its thread (bug hunt 2026-12-23): the
-    // payload is committed by the caller, not thrown away with the exception.
+    // The system refuses the queue its thread: the payload is committed by the
+    // caller, not thrown away with the exception.
     {
         const fs::path alone = dir / "alone.po";
         {

@@ -27,21 +27,15 @@
 // POM2 — and drops a frame split across two reads (COMConnection.cpp clears
 // its buffer after each split). The AppleWin fork has the same COMConnection.
 //
-// ── How this differs from TCP, and why the difference is in this file ─────
-//
-//   * THERE IS NO CONNECTION ESTABLISHMENT. A serial line is either there or
-//     not. So OPENING THE DEVICE *is* the connect event, and "waiting for a
-//     peer" is really "waiting for the device node to appear" — which
-//     doubles as hot-plug detection, for free.
-//   * THE PEER MAY STILL BE BOOTING when the port opens. A board that was
-//     just plugged in enumerates its USB endpoint before its firmware is
-//     ready to answer SmartPort. That is the session layer's problem (it
-//     retries the device sweep), but it is the reason this transport reports
-//     "peer acquired" on a successful open rather than waiting for traffic.
-//   * OPENING IT WRONG REBOOTS THE HARDWARE. See SerialPort.h trap 1 — the
-//     ESP32 auto-reset circuit hangs off DTR/RTS. That defence lives in
-//     SerialPort, not here, so anything else that ever opens a serial device
-//     inherits it.
+// How this differs from TCP:
+//   * No connection establishment: OPENING THE DEVICE *is* the connect event,
+//     and waiting for a peer is waiting for the device node (hot-plug).
+//   * The peer may still be booting when the port opens: a board enumerates
+//     its USB endpoint before its firmware answers SmartPort. The session
+//     layer retries the device sweep, so a successful open already reports
+//     "peer acquired", without waiting for traffic.
+//   * Opening it wrong REBOOTS the hardware (the ESP32 auto-reset circuit
+//     hangs off DTR/RTS): SerialPort.h trap 1, where the defence lives.
 
 #include "SpTransport.h"
 
@@ -75,9 +69,8 @@ bool SpSerialTransport::pollForPeer(int timeoutMs)
     if (stopping_.load()) return false;
     if (open_.load()) return false;            // already have our peer
 
-    // Decide what to open. An empty path means "auto": take the single
-    // candidate if there is exactly one, and otherwise stay idle rather than
-    // guessing — opening the wrong device would drive DTR/RTS at whatever
+    // An empty path means "auto": the single candidate, or stay idle rather
+    // than guess — opening the wrong device would drive DTR/RTS at whatever
     // else is plugged in.
     std::string target;
     {
@@ -101,9 +94,8 @@ bool SpSerialTransport::pollForPeer(int timeoutMs)
     std::lock_guard<std::mutex> lk(mtx_);
     if (stopping_.load() || port_.isOpen()) return false;
     if (!port_.open(target, baud)) {
-        // Not logged every poll: the worker calls this a couple of times a
-        // second while the board is unplugged, and "device not found" is the
-        // normal idle state, not an incident. The panel shows lastError().
+        // Not logged: the worker polls a couple of times a second and an unplugged
+        // board is the normal idle state. The panel shows lastError().
         std::lock_guard<std::mutex> st(statusMtx_);
         lastError_ = port_.lastError();
         return false;
@@ -129,9 +121,8 @@ bool SpSerialTransport::writeAll(const uint8_t* p, std::size_t n)
 {
     std::lock_guard<std::mutex> lk(mtx_);
     if (!port_.isOpen()) return false;
-    // The session layer's whole-call budget, and the same stop latch
-    // readSome() honours — shutdown() has to land inside a write in flight,
-    // not after it.
+    // The stop latch goes down too: shutdown() has to land inside a write in
+    // flight, not after it.
     if (port_.writeAll(p, n, writeDeadlineMs_.load(), &stopping_)) return true;
     std::lock_guard<std::mutex> st(statusMtx_);
     lastError_ = port_.lastError();
@@ -143,17 +134,11 @@ int SpSerialTransport::readSome(uint8_t* p, std::size_t n, int timeoutMs)
     std::lock_guard<std::mutex> lk(mtx_);
     if (!port_.isOpen()) return -1;
 
-    // Sliced, and the stop latch re-read on every slice.
-    //
-    // shutdown() has nothing to interrupt on a serial line — there is no
-    // socket to ::shutdown() out from under a parked reader, which is what
-    // wakes the TCP transport — so it can only set `stopping_`. If this
-    // function then waits out the caller's whole budget without ever looking
-    // at that flag, `SpOverSlipLink::stop()` blocks for it: up to 5 s (the
-    // panel's maximum timeout) with the worker joined nowhere, and until
-    // NetworkCoordinator hoisted the stop off it, that was 5 s of the
-    // emulator's state mutex held — machine and window frozen together.
-    // Slicing costs one extra poll() per 25 ms of idle wait.
+    // Sliced, and the stop latch re-read on every slice: a serial line has no
+    // socket for shutdown() to wake a parked reader with, so it can only set
+    // `stopping_`. Unsliced, `SpOverSlipLink::stop()` would block for the
+    // caller's whole budget, up to 5 s (the panel's maximum timeout). Cost:
+    // one extra poll() per 25 ms of idle wait.
     constexpr int kSliceMs = 25;
     int left = timeoutMs > 0 ? timeoutMs : 0;
     for (;;) {
@@ -200,24 +185,18 @@ void SpSerialTransport::dropPeer()
 
 void SpSerialTransport::shutdown()
 {
-    // A serial pollForPeer never parks in a long wait (it either opens the
-    // device or reports "not there"), so there is nothing to interrupt THERE
-    // — the latch stops a poll racing us from reopening the port after the
-    // owner asked us to stop. A read in flight is the other half: readSome()
-    // slices its wait and re-reads this latch on every slice, so a stop lands
-    // within a slice instead of at the end of the caller's whole budget.
-    //
-    // The latch is atomic rather than mtx_-guarded because shutdown() is the
-    // one method that must stay callable while a read is in flight, and
-    // readSome holds mtx_ for its whole timeout.
+    // pollForPeer never parks in a long wait here, so there is nothing to
+    // interrupt: the latch stops a racing poll from reopening the port, and a
+    // read in flight within one slice (readSome). Atomic rather than mtx_-guarded:
+    // shutdown() must stay callable while readSome holds mtx_ for its whole
+    // timeout.
     stopping_.store(true);
 }
 
 std::string SpSerialTransport::describe() const
 {
-    // statusMtx_ only — see the header. Taking the I/O mutex here parked the
-    // UI thread (and, through stateMutex, the CPU worker) behind every read
-    // timeout of a peer that had stopped answering.
+    // statusMtx_ only, never the I/O mutex: see SpTransport.h (the third
+    // thread).
     std::lock_guard<std::mutex> lk(statusMtx_);
     if (open_.load())
         return openPath_ + " @ " + std::to_string(baud_.load());

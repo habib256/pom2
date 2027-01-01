@@ -25,11 +25,12 @@
 // The grouping is the Apple's: `ob=` is the bank the profiler recorded
 // (main, aux0, lc1, rom0, slot6 — DebugAddress.h; `aux0a15` for an aux
 // fetch under the Premium SoftCard //e's A15 flip), so the same address in
-// two banks never merges, and `fn=` is the nearest symbol at or below the
+// two banks never merges. `fn=` is the nearest symbol at or below the
 // physical cell the address reaches, in that cell's bank, or a bank-free one
-// at or below the address (a cc65 `.dbg` import or a symbol file, through
-// DebuggerSymbols; labels compared by cell, as the Debugger's own lookup
-// does) in the same region ($0000-$BFFF, $C000-$CFFF, $D000-$FFFF) and less than $1000 below it — or, with no such symbol, the 256-byte page (`page $C6`). Flat costs
+// at or below the address (DebuggerSymbols: a cc65 `.dbg` import or a symbol
+// file; labels compared by cell, as the Debugger's own lookup does), in the
+// same region ($0000-$BFFF, $C000-$CFFF, $D000-$FFFF) and less than $1000
+// below — or, with no such symbol, the 256-byte page (`page $C6`). Flat costs
 // only: the profiler counts per address, it records no call graph.
 
 #ifndef POM2_PROFILE_EXPORT_H

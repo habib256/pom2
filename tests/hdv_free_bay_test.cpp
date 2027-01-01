@@ -1,4 +1,4 @@
-// An HDV mounted from the library adds a volume — 2026-09-08.
+// An HDV mounted from the library adds a volume.
 //
 // With a SmartPort card answering for N units, "Mount only" lands in the
 // first free bay (an empty bay is given the HDV type first), the N+1th
@@ -96,9 +96,8 @@ int main()
         assert(storage.mountHdvIntoFreeBay(c2, settings, imgs[1]).ok);
         assert(!storage.mountHdvIntoFreeBay(c2, settings, imgs[2]).ok);
     }
-    // A //e whose only disk card is a Liron (2026-09-11): its chain takes
-    // the hard disks, first free unit first. The library used to answer
-    // "plug an HDV or SmartPort card" with the Liron sitting right there.
+    // A //e whose only disk card is a Liron: its chain takes the hard disks,
+    // first free unit first.
     {
         EmulationController c3;
         pom2::LironCard* liron = nullptr;
@@ -117,9 +116,9 @@ int main()
                    info.kindLabel == "ProDOS HDV" && "a Liron unit took the hard disk");
         }
         std::printf("  ok: the Liron's chain takes hard disks from the library\n");
-        // …and 3.5" disks through the library's 3.5" route, which used to
-        // drop them on the //c+'s on-board drive a //e does not have. Into
-        // unit 1, over the hard disk the loop above put there.
+        // …and 3.5" disks through the library's 3.5" route (not onto the
+        // //c+'s on-board drive, which a //e does not have). Into unit 1,
+        // over the hard disk the loop above put there.
         const fs::path d35 = dir / "disk35.po";
         {
             std::vector<char> zeros(819200, 0);
@@ -134,9 +133,9 @@ int main()
                !liron->blockBackings()[1]->isLoaded());
     }
     // A 3.5" drive and a hard disk, both empty: the disk to start goes in the
-    // first bay, and the drive that stood there moves to the other one. The
-    // card ended with two hard disks (or two 3.5" drives) and the settings
-    // kept it (2026-12-24, the built-in //c).
+    // first bay, and the drive that stood there moves to the other one: the
+    // card (the built-in //c's) must not end with two drives of one kind, a
+    // state the settings would keep.
     {
         EmulationController c4;
         pom2::Settings own;

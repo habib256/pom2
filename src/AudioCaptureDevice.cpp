@@ -156,8 +156,7 @@ bool AudioCaptureDevice::open(const std::string& name, uint32_t rate, std::strin
     // Sized at the device's real rate, as AudioLineOutput does: the device
     // is stopped until ma_device_start (miniaudio.h, "After initializing the
     // device it will be in a stopped state"), so no callback has run yet —
-    // and one that did would find no ring and return (onData). Sized for
-    // 192 kHz before the rate was known, it held 16 s at 48 kHz, not 4.
+    // and one that did would find no ring and return (onData).
     d.ring = std::make_unique<SampleRing>(static_cast<std::size_t>(kRingSeconds * d.rate));
     d.name = d.device.capture.name;
     d.lastCallbackMs.store(nowMs());

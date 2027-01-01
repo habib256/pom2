@@ -16,13 +16,10 @@
 
 // Disk35Image write-back atomicity regression test.
 //
-// `Disk35Image::saveDirty` used to open the USER'S 800K image with
-// std::ios::trunc and rewrite it in place. Save-on-eject writes 819 200
-// bytes: an ENOSPC, a pulled removable medium or a dropped network share
-// part-way through left the only copy of the disk truncated, since the rest
-// of it lives in the in-RAM `blocks_` that dies with the process. That is the
-// exact failure `DiskImage::saveDirty` was hardened against (temp file +
-// rename). The 3.5" path now follows the same discipline.
+// `Disk35Image::saveDirty` writes a temp file and renames it, like
+// `DiskImage::saveDirty`. Rewriting the user's 800K image in place would let
+// an ENOSPC, a pulled medium or a dropped network share part-way through
+// leave the only copy truncated: the rest lives in the in-RAM `blocks_`.
 //
 // Part 1 proves the original file is never written in place: a hard link
 // made before the save still sees the pre-save bytes afterwards, which is
@@ -153,9 +150,7 @@ int main()
         assert(std::memcmp(saved.data(), original.data(), kBlk) == 0);
 
         if (!linkEc) {
-            // The pre-save inode is still reachable through the hard link. If
-            // saveDirty had truncated the original in place, this would carry
-            // the new bytes too.
+            // The pre-save inode is still reachable through the hard link.
             const std::vector<std::uint8_t> viaLink = readFile(link);
             assert(viaLink.size() == kImageBytes);
             assert(viaLink == original &&
@@ -249,10 +244,9 @@ int main()
     // ── Part 4: writability comes from the FILE, not the extension ──────
     // All three names holding a bare 819 200-byte payload (.po, .dsk,
     // .image) take the identical save path, so all three must be writable
-    // under the user's opt-in. `.dsk`/`.image` used to be marked PHYSICALLY
-    // write-protected on the grounds that such dumps are "read-only by
-    // convention" — which overrode setWriteBackEnabled, so the user could
-    // ask for write-back, get it silently refused, and be told nothing.
+    // under the user's opt-in. An extension never implies a PHYSICAL
+    // write-protect: that overrides setWriteBackEnabled and refuses the
+    // user's write-back silently.
     for (const char* name : { "bare.dsk", "bare.image", "bare.po" }) {
         const fs::path img = base / name;
         const std::vector<std::uint8_t> original = makeRawImage();
@@ -261,9 +255,9 @@ int main()
         pom2::Disk35Image d;
         assert(d.loadFile(img.string()));
         assert(d.kind() == pom2::Disk35Image::ImageKind::Raw800k);
-        // The user's write-protect is the gate that must survive — only the
-        // extension rule went away. (The default itself is MediaWritePolicy's
-        // and is pinned by media_write_default; the suite runs protected.)
+        // The user's write-protect is the gate. (The default itself is
+        // MediaWritePolicy's and is pinned by media_write_default; the suite
+        // runs protected.)
         d.setWriteBackEnabled(false);
         assert(d.isWriteProtected() && "the write-protect must still hold");
         d.setWriteBackEnabled(true);
@@ -277,8 +271,7 @@ int main()
                && "write-back lost for this extension");
     }
 
-    // A host file that is genuinely read-only still forces WP, whatever the
-    // extension — that is the check the convention was standing in for.
+    // A read-only host file forces WP, whatever the extension.
 #ifndef _WIN32
     if (::geteuid() != 0) {
         const fs::path img = base / "readonly.dsk";
@@ -326,11 +319,10 @@ int main()
     }
 
     // Write-back OFF with dirty blocks is a successful NO-OP (the mirror of
-    // DiskImage::saveDirty), not an error. Erroring here wedged the 3.5"
-    // paths for the rest of the session: once dirty, unchecking "Write-back
-    // (save on eject)" made eject, disk swap and the //c+ mount35 flush gate
-    // all fail forever with a misleading "image is write-protected".
-    // dirty_ survives the no-op, so opting back in before eject still saves.
+    // DiskImage::saveDirty), not an error: an error would make eject, disk
+    // swap and the //c+ mount35 flush gate fail for the rest of the session
+    // once write-back is unchecked on a dirty disk. dirty_ survives the
+    // no-op, so opting back in before eject still saves.
     {
         const fs::path img = base / "optout.po";
         writeFile(img, makeRawImage());
@@ -354,12 +346,12 @@ int main()
         assert(std::memcmp(saved.data() + 5 * kBlk, blk77.data(), kBlk) == 0);
     }
 
-    // ── Two-phase write-back (bug hunt 2026-09-06 #13) ──────────────────
+    // ── Two-phase write-back ────────────────────────────────────────────
     // `saveDirty` is composed from `takeWriteBack` + `commitWriteBack` so a
     // caller holding `stateMutex` can split them in time: phase 1 is a memcpy
     // under the lock, phase 2 is the 800 KB write with the lock RELEASED.
-    // The firmware-issued eject (`Sony35Drive` register 7) runs on the CPU
-    // worker inside that lock and could not write at all before this split.
+    // The firmware-issued eject (`Sony35Drive` register 7) needs it: it runs
+    // on the CPU worker inside that lock.
     {
         const fs::path img = base / "twophase.po";
         writeFile(img, makeRawImage());
@@ -409,8 +401,8 @@ int main()
 
     // The undo is keyed on the MOUNT, not the bay. Phase 2 runs unlocked, so
     // the bay may hold another disk by the time a failed commit is undone;
-    // marking THAT one dirty (SmartPortCard/LironCard::restoreFlushBayDirty
-    // did) left the captured disk's writes with no flag anywhere.
+    // SmartPortCard/LironCard::restoreFlushBayDirty must not mark THAT one
+    // dirty, which would leave the captured disk's writes with no flag anywhere.
     {
         const fs::path imgA = base / "lineage_a.po";
         const fs::path imgB = base / "lineage_b.po";

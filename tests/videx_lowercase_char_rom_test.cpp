@@ -17,10 +17,8 @@
 // The Videx LOWER CASE CHIP (1980) — a character generator that replaced the
 // one on a II/II+ motherboard so the machine could display lowercase at all.
 //
-// POM2 used to decide "has lowercase" from the ROM's SIZE: 2 KB meant no
-// lowercase, and a-z was folded to A-Z at render time. That is right for the
-// stock generator and exactly wrong for this chip, which is also 2 KB. This
-// pins the two things that had to change:
+// The ROM's SIZE does not say "has lowercase": the stock generator and this
+// chip are both 2 KB. This pins two things:
 //
 //   1. The dump's convention. AppleWin's 2 KB `Apple2_Video.rom` uses bit 7
 //      of each byte as the inverse/flash range marker; the catalogued Videx dump
@@ -142,9 +140,8 @@ int main()
                "on a stock ROM the 'a' slot repeats the special char at $A1");
         std::printf("  ok: the stock 2 KB generator reports no lowercase\n");
 
-        // And the RENDERER draws what the ROM holds (bug hunt #10): it used
-        // to fold a-z onto A-Z, drawing 'A' at $E1 where the 2513 shows the
-        // glyph at $21 — the rule this very test asserts one layer down.
+        // And the RENDERER draws what the ROM holds: no folding of a-z onto
+        // A-Z. At $E1 the 2513 shows the glyph at $21, not 'A'.
         Apple2Display d;
         d.setAuxMemory(mem.auxData());
         d.setHiResMode(Apple2Display::HiResMode::MonoWhite);

@@ -14,9 +14,6 @@ fujinet-firmware a42569f and 8fde0c2c, libslirp v4.9.6 and FujiNet's TNFSlib.
   - STATUS code $00 gives the device count (unchanged). Any other code gives $21 BADCTL.
   - CONTROL code $00/$01 gives $1F NOINT. Any other code gives $21.
   - Every other standard call gives $11 BADUNIT. A command past $09 gives $01.
-- What it did before: $28 for everything except the device count once the chain was known,
-  and before that it forwarded the call to the peer.
-- The old `deviceCountCall` exception and the dead unit-0 test in the STATUS case are gone.
 - `src/FujiNetLink.h`: new `SpError` constants `kSpBadUnit` ($11), `kSpNoInterrupt` ($1F)
   and `kSpBadCtl` ($21). **This header is included by the FujiNet targets** (the card, the
   link, the runtime and the tests).
@@ -35,8 +32,7 @@ fujinet-firmware a42569f and 8fde0c2c, libslirp v4.9.6 and FujiNet's TNFSlib.
     link makes no calls.
   - `testUnitPastTheChainIsAnsweredLocally`: CONTROL unit 0 code 0 now expects $1F
     instead of $28.
-- ctest `fujinet_card`: Passed. `sp_over_slip_link`: Passed.
-- DEV.md § FujiNet, "What the card answers itself": rewritten for unit 0 and for the $28
+- docs/dev/card-fujinet.md § FujiNet card: the guest side, "What the card answers itself": rewritten for unit 0 and for the $28
   past the chain (now [C]+[B]). It also records the AppleWin fork's $01 [D], so nobody
   "aligns" on it (C2).
 
@@ -88,7 +84,9 @@ Uthernet I (CS8900A), `Cs8900aDevice.cpp` lineStatus comment:
 - LinkOK = 0 with AUIonly: F -> **B (inferred)** (§ 3.10.4.2 p. 36 + Fig. 13).
 - 10BT/AUI bits with the cable out (C3): **comment only**. Both readings are written down,
   with how to settle it: a LineST read on a real Uthernet with the cable out after
-  LineCTL = $00D3 (measurement disk § 1). No behaviour change.
+  LineCTL = $00D3 (measurement disk § 1). The code has since taken a reading: auto mode with
+  no cable reports AUI, forced 10BASE-T reports 10BT once Tx or Rx is enabled; only that
+  enable boundary stays [F] (`Cs8900aDevice::lineStatus`).
 
 Uthernet II (W5100):
 - `W5100Device.cpp`:
@@ -149,23 +147,3 @@ Confidence too low / nothing to raise:
 - UthernetIICard.cpp:95 AppleWin CtrlReset: already overruled by [B].
 - FujiNetCard.cpp:265 `.byte $f7` from the fork's ROM: stays D.
 - FujiNetCard.cpp:1121, the fork's handle_prodos_status: stays D.
-
-Outside my files: nothing needed.
-
-## Tests and guards
-- Built `test_fujinet_card` and `test_sp_over_slip_link` (lock held for the build only).
-- ctest `fujinet_card` Passed (the new case prints "unit 0 answers as the Liron firmware").
-  `sp_over_slip_link` Passed.
-- Comment-only targets: see the build/run result appended below.
-- `check_file_sizes.sh`:
-  - W5100Device.cpp went to +14 over its ceiling with the citations. I shortened comments
-    back under the ceiling.
-  - None of my files fail.
-  - Failures in other agents' files: DiskImage, ImageWriter, M6502, Memory, Scc8530Device,
-    TMS9918.
-- `check_includes.sh`: clean.
-- `check_doc_refs.sh`: passed.
-- Second build: test_uthernet_cs8900, test_uthernet2_w5100, test_w5100_udp_recv, test_tnfs_client,
-  test_builtin_nat, test_slirp_loopback_fence, test_session_cards_net — rc=0. ctest
-  uthernet_cs8900_smoke, uthernet2_w5100_smoke, w5100_udp_recv, tnfs_client, builtin_nat,
-  slirp_loopback_fence, session_cards_net: 7/7 Passed.

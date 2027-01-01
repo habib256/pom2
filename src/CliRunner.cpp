@@ -14,11 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// CliRunner.cpp — Phase-C deferred-action runner. Split out of
-// CliDispatcher.cpp (2026-05-23) so the *parser* (`parseCli`) stays free of
-// any EmulationController dependency and can be unit-tested without linking
-// the whole emulation core. This TU is the only half that touches the live
-// machine, so it carries the EmulationController include.
+// CliRunner.cpp — Phase-C deferred-action runner, the half that touches the
+// live machine. Apart from CliDispatcher.cpp so that the parser (`parseCli`)
+// stays free of EmulationController and is unit-testable without the core.
 
 #include "CliDispatcher.h"
 
@@ -61,9 +59,8 @@ bool runPasteFile(const std::string& path, EmulationController& emu)
         pom2::log().error("CLI", "--paste cannot open " + path);
         return false;
     }
-    // Read at most the paste-queue cap so a huge/unbounded source (e.g.
-    // /dev/zero) can't exhaust memory before pasteText() applies its cap —
-    // pasteText discards anything beyond Memory::kPasteMaxChars anyway.
+    // At most the paste-queue cap: an unbounded source (/dev/zero) must not
+    // exhaust memory before pasteText() applies it.
     static constexpr size_t kMaxPaste = 4096;  // == Memory::kPasteMaxChars
     char buf[kMaxPaste];
     f.read(buf, sizeof(buf));
@@ -107,28 +104,20 @@ bool runLoad(const CliAction& a, EmulationController& emu)
 void runDeferredActions(const std::vector<CliAction>& actions,
                         EmulationController& emu)
 {
-    // ── The first failure ends the sequence ─────────────────────────────
-    // CliDispatcher.h has always said "the first fatal error short-circuits
-    // the rest"; nothing implemented it. `--load 2000:missing.bin --run 2000`
-    // logged "cannot open" and then jumped the CPU into whatever was at
-    // $2000 — on a cold machine, zeroed RAM, i.e. a BRK storm — while the
-    // user is looking at a window that shows a running Apple II. Every arm
-    // below reports its own outcome; `ok` is what stops the loop.
+    // The first failure ends the sequence (`ok`): `--load 2000:missing.bin
+    // --run 2000` must not jump the CPU into whatever is at $2000.
     //
-    // ── And nothing runs between the actions that rebuild the machine ───
-    // `--session-load s --load 6000:part5.bin --run 6000` is one gesture,
-    // not three: restore, overwrite, jump. The worker used to run between
-    // each of them — the restored code went on executing until the new bytes
-    // landed, and the half-written code at the old PC until the jump
-    // (ProgramLoad.h has the measurement). From the first action that
-    // replaces machine state to the --run / --step that hands it back, the
-    // machine is held; a sequence that ends (or fails) without one gives it
-    // back the way it was.
+    // And nothing runs between the actions that rebuild the machine:
+    // `--session-load s --load 6000:part5.bin --run 6000` is one gesture. The
+    // machine is held from the first action that replaces its state to the
+    // --run / --step that hands it back; a sequence that ends (or fails)
+    // without one gives it back the way it was. Otherwise the restored code
+    // runs on until the jump (ProgramLoad.h has the measurement).
     MachineHold hold(emu);
-    // `--stop` (Grouik, 2026-11-30): the sequence ends STOPPED, wherever the
-    // flag is written — so the machine is held from the very first action
-    // and a --run only points the PC. Order-free on purpose: written after
-    // a --run it would otherwise arrive once the program had already run.
+    // `--stop`: the sequence ends STOPPED, wherever the flag is written — so
+    // the machine is held from the very first action and a --run only points
+    // the PC. Order-free on purpose: in order, a --stop after a --run would
+    // arrive once the program had already run.
     const bool stopAtEnd = std::any_of(actions.begin(), actions.end(),
         [](const CliAction& act) { return act.kind == CliAction::Kind::Stop; });
     if (stopAtEnd) hold.engage();
@@ -347,15 +336,11 @@ void runDeferredActions(const std::vector<CliAction>& actions,
             case CliAction::Kind::SnapshotSave: {
                 // Same machinery as the AI server's POST /snapshot/save
                 // (AiControlServer::handleSnapshotSave): CPU + 64 KiB RAM
-                // + MEX, captured under the state lock. These two actions
-                // were parser-accepted and documented in --help but were
-                // silent no-ops for a while ("not yet wired").
-                //
-                // Serialise under the lock, WRITE outside it. The capture is
-                // RAM-only and takes microseconds; the file write and its two
-                // fsyncs are what would otherwise hold `stateMutex` (30 ms for
-                // 4 MB on the measured host), freezing the CPU worker and the
-                // window mid-frame.
+                // + MEX.
+                // Serialise under the lock, WRITE outside it: the capture
+                // takes microseconds, the file write and its two fsyncs 30 ms
+                // for 4 MB on the measured host, which would freeze the CPU
+                // worker and the window mid-frame.
                 std::vector<uint8_t> blob;
                 bool captured = false;
                 {
@@ -384,12 +369,10 @@ void runDeferredActions(const std::vector<CliAction>& actions,
             }
             case CliAction::Kind::SnapshotLoad: {
                 hold.engage();
-                // Read the whole file BEFORE taking the lock, then parse from
-                // memory. The file-backed reader pulls its bytes lazily from
-                // inside restoreMachineState(), so constructing it here and
-                // restoring under the lock would still put the disk read
-                // (64 KiB MEM + a MEX section capped at 16 MiB) inside the
-                // critical section.
+                // Read the whole file BEFORE taking the lock. The file-backed
+                // reader pulls its bytes lazily inside restoreMachineState(),
+                // so it would put the disk read (64 KiB MEM + a MEX section
+                // capped at 16 MiB) inside the critical section.
                 std::vector<uint8_t> blob;
                 if (std::string readError;
                     !pom2::readSnapshotFileBytes(a.pathS, blob, readError)) {
@@ -405,21 +388,15 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                     ok = false;
                     break;
                 }
-                // Machine identity BEFORE any state is touched. CPU, MEM and
-                // MEX all restore unconditionally, so a snapshot taken on
-                // another Apple lands PC and 64 KB of RAM against a different
-                // ROM and memory map — a freeze or silent wrong execution
-                // with no diagnostic. A snapshot file is also the one thing
-                // users hand to each other, so the mismatch is not
-                // hypothetical. Legacy files (identity 0) still load: they
-                // predate the field and refusing them would break every
-                // snapshot taken before this build.
+                // Machine identity BEFORE any state is touched: CPU, MEM and
+                // MEX restore unconditionally, and on another Apple's ROM and
+                // memory map that is a freeze or silent wrong execution.
+                // Legacy files (identity 0, before the field) still load.
                 // Read under the lock, and refused while a rebuild runs: a
                 // profile switch takes the lock in separate scopes and moves
                 // machineId at its end, so a check against the OLD machine
-                // passed and the switch's reset then wiped the restore (bug
-                // hunt 2026-12-09, the same rule POST /snapshot/load got on
-                // 2026-12-08).
+                // would pass and the switch's reset then wipe the restore.
+                // POST /snapshot/load has the same rule.
                 auto st = emu.lockState();
                 if (emu.machineRebuilding()) {
                     pom2::log().error("CLI", std::string("--snapshot-load: ") +
@@ -478,9 +455,8 @@ void runDeferredActions(const std::vector<CliAction>& actions,
         char buf[64];
         std::snprintf(buf, sizeof(buf), "--stop: stopped at $%04X", pc);
         pom2::log().info("CLI", buf);
-        // "Show where": the Debugger comes forward on this PC, as at a
-        // breakpoint (main.cpp opened it; opening alone left it behind
-        // another tab of its dock).
+        // The Debugger comes forward on this PC, as at a breakpoint (main.cpp
+        // opened it; opening alone leaves it behind another tab of its dock).
         emu.announceDebuggerStop();
     }
 }

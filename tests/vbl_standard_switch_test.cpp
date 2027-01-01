@@ -27,18 +27,17 @@
 // The rollover branch cannot notice the change on its own: 17030 and 20280
 // sit within a factor of two of each other, so `sinceBase` always lands in
 // the "ordinary rollover" case and carries the stale residue forward
-// forever. Booting NTSC and then switching to //c PAL used to put the VBL
-// edge on scanline 252 instead of 192 — permanently, and out of step with
-// `$C019`, `pushVideoEventLocked` and `Apple2Display::frameCycleToPos`,
-// which all take a true modulo. Residues are multiples of
-// gcd(17030, 20280) = 130, so the error is arbitrary rather than benign.
+// forever: NTSC then //c PAL can put the VBL edge on scanline 252 instead of
+// 192, out of step with `$C019`, `pushVideoEventLocked` and
+// `Apple2Display::frameCycleToPos`, which all take a true modulo. Residues
+// are multiples of gcd(17030, 20280) = 130: arbitrary rather than benign.
 //
 // This matters most on the //c PAL profile, whose 50 Hz VBL interrupt is
 // what the French Touch / DIX demos use as their frame sync.
 //
-// The existing `pal_timing`, `vbl_smoke` and `vbl_edge_phase` tests all call
+// `pal_timing`, `vbl_smoke` and `vbl_edge_phase` cannot see this: they call
 // `setVideoStandard` on a FRESH `Memory` (cycleCounter == 0, base trivially
-// aligned to anything), which is why none of them saw this.
+// aligned to anything).
 //
 // Observation channel: a //c-class machine is the only one whose VBL edge is
 // externally visible — `advanceCycles` drives the real CPU IRQ line there

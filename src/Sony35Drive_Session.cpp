@@ -55,8 +55,8 @@ bool Sony35Drive::loadSessionWriteState(const uint8_t* data, size_t len, bool co
     writeCursorTick_ = tick; writeCursorCell_ = int(cell);
     writeArcTick_ = arcTick; writeArcBits_ = arcBits; writeArcWhole_ = false;
     // The arc's aim is not in this record (v1.3.0 reads it to its exact
-    // length). The live drive's was latched in the abandoned timeline and
-    // spliced the rest of a restored field elsewhere on the track; cleared,
+    // length), and the live drive's belongs to the abandoned timeline: it would
+    // splice the rest of a restored field elsewhere on the track. Cleared,
     // the next flush takes the RESTORED disk's angle (the mechanism record's
     // tail, else the IWM's seed) — the one writeStart latched unless the
     // motor stopped or the head crossed a zone since.

@@ -1,17 +1,13 @@
 // The Phasor's AY clock SCALE is a timeline quantity, like every other AY
 // event on the card.
 //
-// `PhasorCard::AudioSrc::render` used to snapshot `parent->clockScale()`
-// once per fill and apply it to the whole buffer. The render cursor
-// deliberately trails the producer by two 20 ms bursts (the jitter buffer
-// the Mockingboard's design brought over on 2026-09-09), so the ~40 ms of
-// register writes still queued when the guest hits $C0(8+s)D got rendered
-// with the NEW chip clock: a 1997 Hz tone written in Mockingboard-compat
-// mode came out at 3996 Hz for 27.8 ms BEFORE the switch's own cycle was
-// reached, and the mirror an octave down on the way back.
-//
-// The mode switch is stamped like any other event now (kRegClockScale), so
-// the octave lands where the guest put it.
+// The render cursor deliberately trails the producer by two 20 ms bursts (the
+// jitter buffer of the Mockingboard's design), so ~40 ms of register writes
+// are still queued when the guest hits $C0(8+s)D. The mode switch is therefore
+// stamped like any other event (kRegClockScale). Reading
+// `parent->clockScale()` once per fill would render that backlog with the NEW
+// chip clock: a 1997 Hz compat-mode tone an octave up (measured: 3996 Hz for
+// 27.8 ms) before the switch's own cycle, and the mirror an octave down on the way back.
 
 #include "M6502.h"
 #include "Memory.h"

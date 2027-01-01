@@ -20,9 +20,8 @@
 // Apple IIGS Hardware Reference (Second Edition, OCR): ch. 6 is the Apple
 // Desktop Bus, and ch. 7 names the lines stepper motor phases. MAME's is
 // `mac_floppy_device::seek_phase_w` and `::wpt_r` in
-// `src/devices/imagedev/floppy.cpp:3242-3395 @ mame0289`. Where MAME would consult the loaded `floppy_image` for
-// per-track state (write-protect tab, disk-in-drive switch, etc.), POM2
-// queries the attached `Disk35Image`.
+// `src/devices/imagedev/floppy.cpp:3242-3395 @ mame0289`. Per-track state
+// (write-protect tab, disk-in switch) comes from the attached `Disk35Image`.
 //
 // Register table, both directions indexed by { SEL/HDSEL, CA2, CA1, CA0 }
 // (bit 3 is the drive's SEL line, which is also its HEAD select — NOT the
@@ -71,8 +70,6 @@
 // Registers 4 and C carry the read data on the real drive; POM2 serves flux
 // to the IWM whatever the address (the //c Plus ROM selects 4/C before it
 // reads: bank 1 $E4E5-$E4E8).
-//
-// `senseR()` returns the raw line level exactly as MAME's wpt_r does.
 
 #include "Sony35Drive.h"
 
@@ -107,12 +104,9 @@ constexpr uint8_t kBitLSTRB = 0x08;
 //     00 to track 15 : 394 RPM / 16-31 : 429 / 32-47 : 472 / 48-63 : 525 /
 //     64-79 : 590", ±2.5 %: the kRpm table below, from Apple's drive spec.
 //
-// Five concentric speed zones cover the 80 tracks. Each zone keeps the
-// IWM bit-cell rate constant (489.6 kHz) by spinning the platter slower
-// at the outer zones. Cells per revolution × RPM × 60 / 1 µs ≈ constant.
-//
-// kCellsPerRev[zone] = 60 x 489600 / RPM: the formatter's bit rate over the
-// zone's turn. kRpm[zone] = nominal spindle RPM at this zone.
+// Five speed zones cover the 80 tracks; the platter turns slower at the outer
+// ones, so the bit-cell rate stays 489.6 kHz. kRpm[zone] = nominal RPM,
+// kCellsPerRev[zone] = 60 x 489600 / RPM.
 //
 // [B] Apple memo "Macintosh versus IIgs Sector Sizes and Two-to-One
 // Interleave" (2 May 1988; bitsavers pdf/apple/disk/sony/
@@ -127,7 +121,7 @@ constexpr uint8_t kBitLSTRB = 0x08;
 // 40, 60 and 79, side 0 — this table within 0.2 %; sectors 6106 to 6124
 // cells apart, address mark to data mark 160.
 // [D] MAME flopimg.cpp:2021 @ mame0289 has 60 / 1.979 us and 6208 cells a
-// sector, which is neither machine's; followed here until 2026-12-25.
+// sector, which is neither machine's: not followed.
 constexpr int kSonyCellNumerator = 60 * 489600;
 constexpr int kCellsPerSector = 762 * 8;                    // 6096, the memo's
 constexpr int kRpm[5]         = {   394,   429,   472,   525,   590 };
@@ -139,8 +133,8 @@ constexpr int kCellsPerRev[5] = {
     kSonyCellNumerator / kRpm[4],   // 49 789
 };
 
-// Per-zone CPU cycles per revolution. (60 / RPM) seconds × CPU clock.
-// Pre-computed because the integer division is sensitive to ordering.
+// Per-zone CPU cycles per revolution. The integer division is sensitive to
+// ordering: setStandardClock must use the same one.
 constexpr int64_t kCyclesPerRev[5] = {
     static_cast<int64_t>(POM2_CPU_CLOCK_HZ) * 60 / kRpm[0],   // 155 745
     static_cast<int64_t>(POM2_CPU_CLOCK_HZ) * 60 / kRpm[1],   // 143 038
@@ -163,13 +157,8 @@ constexpr int zoneForTrack(int track) {
 // Maps 6-bit values to the 8-bit "disk bytes" the IWM writes (always
 // has bit 7 set, at most ONE pair of adjacent zero bits: $96 has one —
 // the 6-and-2 rule of DOS 3.3 too, sources in DiskFormatMap.h).
-//
-// This file needs only the WRITE side. The read-side inverse table and the
-// 4-disk-bytes → 3-raw-bytes decode that goes with it live in
-// `Sony35Gcr.cpp` (`sony35::decodeSectors`), the only caller that ever
-// wanted them. A second copy of both sat here entirely unused — a dead
-// duplicate of a MAME-cited routine is worse than none, because it is the
-// copy nobody remembers to correct when the original is.
+// The read-side inverse and decode live in `Sony35Gcr.cpp`
+// (`sony35::decodeSectors`).
 
 constexpr uint8_t kGcr6fw[0x40] = {
     0x96, 0x97, 0x9a, 0x9b, 0x9d, 0x9e, 0x9f, 0xa6,
@@ -198,9 +187,8 @@ inline uint32_t gcr6Encode(uint8_t va, uint8_t vb, uint8_t vc)
 }
 
 // [D] MAME `flopimg.cpp:326 @ mame0289 raw_w` — append `n` bit cells (MSB first) from
-// `value` to the cell stream. For GCR every cell is the same period
-// (the `size` parameter MAME passes is irrelevant on constant-rate
-// zones), so we ignore it and just push 0/1 bits.
+// `value` to the cell stream. MAME's `size` parameter is dropped: every GCR
+// cell has the same period.
 inline void rawW(std::vector<uint8_t>& cells, int n, uint32_t value)
 {
     for (int i = n - 1; i >= 0; --i) {
@@ -211,10 +199,9 @@ inline void rawW(std::vector<uint8_t>& cells, int n, uint32_t value)
 // Build the bit-cell stream for one (track, head) pair using the
 // Sony 800K GCR layout. [B] Fields, order and the running checksum (steps
 // 1-7): Apple 699-0452-A 800K ERS (1986) App. B, sheets 40-42 (page images).
-// Port of [D] MAME `flopimg.cpp:2019-2107
-// build_mac_track_gcr` @ mame0289, except the sector order and the format
-// byte, which come from the image (see the per-sector loop). The output is
-// one bit per cell, total = kCellsPerRev[zone].
+// Port of [D] MAME `flopimg.cpp:2019-2107 build_mac_track_gcr` @ mame0289,
+// except the sector order and the format byte, which come from the image (see
+// the per-sector loop). One bit per cell, total = kCellsPerRev[zone].
 // `sectorData`: the track's blocks in physical order (12 x 512 bytes).
 void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
                      const std::array<uint8_t, 12 * 512>& sectorData,
@@ -244,10 +231,9 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
         rawW(cells, 24, 0xf3fcff);
     }
 
-    // Per-sector loop. Sectors are laid out in physical order 0..ns-1
-    // on disk; the address-field "sector number" carries the LOGICAL
-    // sector that lives at this physical slot. The order and the format
-    // byte are the FORMAT's, decided from the image (Disk35Image::gcrFormat,
+    // Per-sector loop, in physical order; the address field carries the
+    // LOGICAL sector that lives in the slot. The order and the format byte
+    // are the FORMAT's, decided from the image (Disk35Image::gcrFormat,
     // sources in Sony35Gcr.h): an Apple II disk is 4:1 with $24 — [B] Apple
     // II Tech Note UniDisk 3.5 #4; [C] UniDisk 3.5 ROM $E7BC / $E3F0-$E460,
     // //c Plus ROM bank 1 $E603 / $E54F-$E598 — a Macintosh one 2:1 with
@@ -297,10 +283,8 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
         rawW(cells, 8,  kGcr6fw[sec & 0x3f]);
 
         const uint8_t* secBytes = sectorData.data() + s * 512;
-        // MAME pre-pends 12 tag bytes (zero on Apple GCR loads — there
-        // is no tag region in the .po format). Iterate 175 nibble
-        // groups of 3 in 4-out; the first 4 groups consume the (zero)
-        // tag bytes, the rest the 512-byte data payload.
+        // 12 tag bytes come first, as in MAME; zero, since .po has no tag
+        // region. 175 groups of 3 bytes: 4 for the tags, the rest the data.
         std::array<uint8_t, 12 + 512 + 1> dataWithTag{};
         std::memcpy(dataWithTag.data() + 12, secBytes, 512);
         // dataWithTag[524] is the implicit `vc = 0` for i==174.
@@ -333,10 +317,8 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
         rawW(cells, 32, 0xdeaaffff);
     }
 
-    // The pregap was sized so the sum of pregap + N × 6096 equals
-    // cellsRev exactly — but the prepregap rounding above can leave
-    // the stream a few cells shy. Pad with self-sync if needed; trim
-    // if a rounding accident overshot.
+    // pregap + N × 6096 is cellsRev exactly, but the prepregap rounding above
+    // can leave the stream a few cells off: pad or trim.
     while (static_cast<int>(cells.size()) < cellsRev) {
         cells.push_back(1);     // pad bit (single $FF cell)
     }
@@ -500,11 +482,8 @@ namespace {
 
 int Sony35Drive::decodeAndCommit(int track, int head) const
 {
-    // The GCR walk itself lives in `Sony35Gcr` — shared with the WOZ loader
-    // in `Disk35Image`, which has to turn the same cells into the same
-    // blocks when a flux image is mounted. What stays here is the part that
-    // is about THIS drive: which track the head is on, and how a decoded
-    // sector meets the mounted image.
+    // The GCR walk lives in `Sony35Gcr`, shared with the WOZ loader in
+    // `Disk35Image`; here is only what is about THIS drive.
     if (!image_ || !image_->isLoaded()) return 0;
     if (cells_.empty()) return 0;
     if (track < 0 || track >= 80) return 0;
@@ -518,21 +497,15 @@ int Sony35Drive::decodeAndCommit(int track, int head) const
             // Same argument as `expectTrack` (Sony35Gcr.h): the head is where
             // this drive physically IS, and a sector whose address field
             // claims the OTHER side cannot have been written by it. Without
-            // this test a garbled side byte committed the far side's blocks —
-            // 11 of them at track 20 — over data the guest could not reach,
-            // while the side actually under the head kept its old contents.
-            // `ensureCacheFor(track, head)` stamps every address field in
-            // `cells_` with `head`, so for well-formed data this is a no-op,
-            // exactly like the track filter.
+            // this test a garbled side byte commits over the far side's
+            // blocks. `ensureCacheFor(track, head)` stamps every address field
+            // with `head`: a no-op for well-formed data, like the track filter.
             if (sideByte != head) return;
-            // Accepted: every check above passed, so this sector really was
-            // read back out of what the head just wrote.
             ++sectorsDecoded_;
             const int blkIdx = image_->blockIndexFor(tr, head, sec);
             if (blkIdx < 0 ||
                 blkIdx >= static_cast<int>(image_->blockCount())) return;
-            // Only write if the block actually differs — avoids dirtying
-            // the image when the firmware just re-writes the same data.
+            // Rewriting the same data must not dirty the image.
             uint8_t existing[Disk35Image::kBlockBytes];
             if (image_->readBlock(blkIdx, existing) &&
                 std::memcmp(existing, data, Disk35Image::kBlockBytes) == 0) {
@@ -546,15 +519,13 @@ int Sony35Drive::decodeAndCommit(int track, int head) const
 void Sony35Drive::writeStart()
 {
     // [D] MAME `floppy_image_device::write_start` (floppy.cpp:1261-1279 @ 7870bf4b4a), reached
-    // from `iwm_device::write_clock_start` (iwm.cpp:336-344 @ c690a9ed43). Two things
-    // happen there and both were missing here: the gate
-    // `if(!m_image || m_mon) return;` (floppy.cpp:1263-1264 @ 7870bf4b4a) — no medium or
-    // motor stopped means no write at all — and the LATCH of the destination
+    // from `iwm_device::write_clock_start` (iwm.cpp:336-344 @ c690a9ed43). The gate
+    // `if(!m_image || m_mon) return;` (floppy.cpp:1263-1264 @ 7870bf4b4a): no medium or
+    // motor stopped means no write at all. The LATCH of the destination
     // (`m_write_cyl = m_cyl; m_write_ss = m_ss;`, floppy.cpp:1273-1274 @ 7870bf4b4a) that
-    // `write_do_flush` then commits to (floppy.cpp:1345 @ 7870bf4b4a). A phase strobe
+    // `write_do_flush` commits to (floppy.cpp:1345 @ 7870bf4b4a): a phase strobe
     // reaches `seekPhaseW` without flushing the IWM, so without the latch a
-    // head step between the last written flux and the flush spliced track 0's
-    // bit stream into track 1's cells.
+    // head step before the flush splices one track's bits into the next.
     writeCursorTick_ = INT64_MIN;   // a new arc: no cursor to continue
     writeVoid_ = !isInserted() || !motorOn_;      // a write to nothing, to its end
     if (writeVoid_) { writeActive_ = false; return; }
@@ -571,10 +542,8 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
                             int64_t revStartTick, int64_t bitPeriodTicks)
 {
     if (!isInserted() || writeVoid_) return;
-    // The destination is the (track, side) latched at write start, not the
-    // one the head has reached by the time the controller flushes — see
-    // `writeStart`. A caller that never armed one (a bench test splicing a
-    // track by hand) gets the live head position.
+    // The destination latched by `writeStart`. A caller that never armed one
+    // (a bench test splicing a track by hand) gets the live head position.
     const int trk  = writeActive_ ? writeTrack_ : track_;
     const int head = writeActive_ ? writeHead_  : (side1_ ? 1 : 0);
     // And the angle it was aimed with (writeAnchorTick_).
@@ -617,17 +586,13 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
     // The controller's bit period. It is NOT the medium's cell period: the
     // IWM lays one bit every `2 × half_window_size()` ticks ([D] MAME iwm.cpp:335-347 @ mame0289
     // → 14/16/28/32) while an outer-zone Sony cell is period/n = 14.62 ticks
-    // wide. Rounding each flux stamp onto the cell grid therefore folded two
-    // consecutive bits into one cell every ~23 bits — 4 % of every byte
-    // ever written to a 3.5" disk silently deleted, and the sector it landed
-    // in unreadable afterwards. A head lays bits down one after another; so
-    // do we. Fall back to the cell period only for a caller with no
-    // controller behind it.
+    // wide. Rounding each flux stamp onto the cell grid would fold two
+    // consecutive bits into one cell every ~23 bits and make the sector
+    // unreadable, so bits are laid one after another, by counting.
     // A caller with no controller behind it (a bench harness splicing a
     // track it encoded itself) hands us stamps that ARE on the medium's cell
-    // grid, and `period / n` truncates 14.62 to 14, which would drift a cell
-    // every 23 bits — the very failure this argument exists to remove. So
-    // that case keeps the exact grid mapping instead of counting bits.
+    // grid; `period / n` truncates 14.62 to 14 and counting would drift a cell
+    // every 23 bits, so that case keeps the exact grid mapping.
     const bool    countBits = bitPeriodTicks > 0;
     const int64_t bitTicks  = countBits ? bitPeriodTicks
                                         : std::max<int64_t>(1, period / n);
@@ -646,11 +611,9 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
     };
 
     // A continuous write reaches us as several windows (`IWMDevice::
-    // flushWrite` sets `fluxWriteStart_ = when` and starts the next one
-    // there). Re-anchoring each window on its start tick would make them
-    // overlap, because bits advance at `bitTicks` and the anchor advances at
-    // the cell period. Continue the arc instead whenever the window abuts
-    // the previous one.
+    // flushWrite`). Re-anchoring each one on its start tick would make them
+    // overlap, because bits advance at `bitTicks` and the anchor at the cell
+    // period: a window that abuts the previous one continues its arc.
     const bool continued = writeCursorTick_ == startTick;
     int cellStart = continued ? writeCursorCell_ : cycleToCell(startTick);
 
@@ -672,11 +635,11 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
     // A write of a whole turn or more leaves nothing of the old track: the
     // track is now as many cells as the controller lays in one turn, 77878 at
     // 14 ticks against the nominal 74558 of zone 0. Kept at the nominal count,
-    // the write ended ~3300 cells away from the head's real angle.
+    // the write would end ~3300 cells away from the head's real angle.
     // [C] //c Plus ROM bank 1 (roms/apple2cp.rom) and the UniDisk 3.5 ROM
     // (roms/unidisk.bin) format a track in one write longer than a turn
     // (81427 bits on the UniDisk's track 0); the //c Plus checks it at once
-    // from where the head is ($ECCF), so its FORMAT failed with $27.
+    // from where the head is ($ECCF), and a wrong angle fails FORMAT with $27.
     // Pinned by `iicplus_format35` and `unidisk_control`.
     if (countBits && writeArcBits_ + span >= (period + bitTicks / 2) / bitTicks) {
         writeArcWhole_ = true;
@@ -715,8 +678,8 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
             cells_[static_cast<std::size_t>(cycleToCell(fluxes[i]))] = 1;
             continue;
         }
-        // The IWM's flux is half a bit into its cell. Rounded up, the last
-        // one of a window fell in the next window's first cell, erased by it.
+        // The IWM's flux is half a bit into its cell: round DOWN, or the last
+        // one of a window lands in the next window's first cell, erased by it.
         const int64_t k = (fluxes[i] - startTick) / bitTicks;
         // Past a turn, the head writes over the start of its own write.
         if (k < span - n || k >= span) continue;
@@ -756,9 +719,8 @@ void Sony35Drive::ensureCacheFor(int track, int head) const
     // The same three kinds as cellsPerRev() / cyclesPerRevFor(): a Woz35
     // track has its captured cells too. A track the capture does NOT have
     // (TMAP $FF: a blank or partial image) gets a zone-sized blank, as those
-    // two fall back to the zone: an empty cache made writeFlux() return
-    // without a word, so formatting a blank track of a MOOF never took, and
-    // neither did a WOZ's once it joined this branch (bug hunt 2026-11-07).
+    // two fall back to the zone: on an empty cache writeFlux() returns
+    // silently, and formatting a blank track would never take.
     if (image_->kind() == Disk35Image::ImageKind::Moof35 ||
         image_->kind() == Disk35Image::ImageKind::Moof400k ||
         image_->kind() == Disk35Image::ImageKind::Woz35) {
@@ -805,31 +767,27 @@ int64_t Sony35Drive::nextTransition(int64_t fromTick,
     ensureCache();
     if (transitionCells_.empty()) return INT64_MAX;
 
-    // IWM ticks, seven per CPU cycle (CpuClock.h). At CPU-cycle resolution
-    // this arithmetic quantised a 2.02-cycle cell to 2 or 3 whole cycles,
-    // and the IWM's window walker lost the byte boundary within a sector.
+    // IWM ticks, seven per CPU cycle (CpuClock.h). CPU-cycle resolution would
+    // quantise a 2.02-cycle cell to 2 or 3 whole cycles, and the IWM's window
+    // walker would lose the byte boundary within a sector.
     const int64_t period = static_cast<int64_t>(cachedCyclesPerRev_) *
                            POM2_IWM_TICKS_PER_CPU_CYCLE;
     const int     ncells = cachedCellsPerRev_;
     if (period <= 0 || ncells <= 0) return INT64_MAX;
 
-    // Anchor the head: cell 0 was under the head at `revStartTick`. Find
-    // the relative time inside the current revolution.
+    // Cell 0 was under the head at `revStartTick`.
     int64_t rel = fromTick - revStartTick;
     int64_t revIdx = rel >= 0 ? (rel / period) : -((-rel + period - 1) / period);
     int64_t relInRev = rel - revIdx * period;
     if (relInRev < 0) { relInRev += period; --revIdx; }
 
-    // Convert to cell space. We want the next transition STRICTLY
-    // after `fromTick`, so look for the cell with `cellTime > relInRev`.
+    // The next transition STRICTLY after `fromTick`: `cellTime > relInRev`.
     auto cycleForCell = [period, ncells](int cellIdx) -> int64_t {
         // period × cellIdx stays inside 64-bit: period ≤ ~1.1 M ticks,
         // ncells ≤ ~77 k.
         return (static_cast<int64_t>(cellIdx) * period) / ncells;
     };
 
-    // Binary-search the transition list for the first cell whose
-    // cycle-time exceeds relInRev.
     int lo = 0, hi = static_cast<int>(transitionCells_.size());
     while (lo < hi) {
         const int mid = (lo + hi) / 2;
@@ -846,9 +804,8 @@ int64_t Sony35Drive::nextTransition(int64_t fromTick,
 
 void Sony35Drive::reset(bool newMechanism)
 {
-    // The spin loop only stops on an explicit motor(false): a reset during
-    // 3.5" activity left it looping for the session (DiskIICard::reset has
-    // the same guard; bug hunt 2026-10-16).
+    // The spin loop only stops on an explicit motor(false) (DiskIICard::reset
+    // has the same guard).
     if (motorOn_ && sound_) sound_->motor(false, image_ && image_->isLoaded());
     motorOn_       = false;
     if (writeActive_) writeVoid_ = true;
@@ -878,9 +835,8 @@ void Sony35Drive::reset(bool newMechanism)
 
 void Sony35Drive::setImage(Disk35Image* image)
 {
-    // image_ is the drive *slot* — a stable Disk35Image instance owned
-    // by EmulationController. Mounting / ejecting media is a separate
-    // event signalled via `notifyMediaChange()`.
+    // image_ is the drive *slot*, a stable instance owned by
+    // EmulationController; media changes go through `notifyMediaChange()`.
     image_ = image;
     if (writeActive_) writeVoid_ = true;      // the rest of it is not the next disk's
     writeActive_     = false;
@@ -910,8 +866,7 @@ void Sony35Drive::monW(bool enableHigh)
 {
     // /ENBL low (enable) starts nothing: the motor is a CA/LSTRB command, and
     // the //c+ probes /MOTORON on the external Sony before issuing MotorOn
-    // (register 2); starting it on /ENBL made that probe mistake the drive
-    // for a SmartPort device.
+    // (register 2). Started on /ENBL, the drive passes for a SmartPort device.
     // /ENBL high (disable) presets the latches:
     // [B] Apple 699-0452-A 800K ERS (1986), page images: sheet 18 § 3.2.2
     //     "When the /ENBL is high (drive disabled) ... the control latches
@@ -957,9 +912,9 @@ void Sony35Drive::setSel(bool sel)
 uint8_t Sony35Drive::regSelect() const
 {
     // MAME: `m_reg = (phases & 7) | (m_actual_ss ? 8 : 0)` — bit 3 is
-    // the HEAD-SELECT line (ssW / MIG HDSEL), NOT the IWM drive-select.
-    // Wiring SEL here meant the head-1 register bank (disk present, WP,
-    // track 0…) was only addressable while switching the active drive.
+    // the HEAD-SELECT line (ssW / MIG HDSEL), NOT the IWM drive-select: from
+    // SEL, the head-1 bank (disk present, WP, track 0…) would only be
+    // addressable while switching the active drive.
     uint8_t r = (phases_ & (kBitCA2 | kBitCA1 | kBitCA0));
     if (side1_) r |= 0x08;
     return r;
@@ -967,11 +922,9 @@ uint8_t Sony35Drive::regSelect() const
 
 void Sony35Drive::seekPhaseW(uint8_t phases, uint64_t emuCycles, bool enabled)
 {
-    // [D] MAME `mac_floppy_device::seek_phase_w` (floppy.cpp:3317 @ mame0289): latch the phases,
-    // then if LSTRB transitioned 0→1 fire `strobeWriteRegister` with
-    // the current `regSelect()` address. The IWM is free to change
-    // CA0/CA1/CA2 while LSTRB is held — MAME only fires the strobe on
-    // the rising edge.
+    // [D] MAME `mac_floppy_device::seek_phase_w` (floppy.cpp:3317 @ mame0289):
+    // the strobe fires on LSTRB's rising edge only; the IWM is free to change
+    // CA0/CA1/CA2 while LSTRB is held.
     prevPhases_ = phases_;
     phases_     = static_cast<uint8_t>(phases & 0x0F);
     lastStrobeCycle_ = emuCycles;
@@ -992,8 +945,8 @@ void Sony35Drive::completeEject()
 {
     if (!image_) return;
     image_->eject();
-    // The flux under the head left with the disk: a cache keyed on track and
-    // side alone kept serving it to the IWM until the head moved.
+    // The flux left with the disk, and the cache is keyed on track and side
+    // alone: it would keep serving it until the head moved.
     invalidateCache();
     ejectAt_ = kNoAnchor;   // the rising edge of /CSTIN
     dskchg_ = false;
@@ -1031,11 +984,10 @@ void Sony35Drive::queueEjectWriteBack(Disk35Image::PendingWriteBack&& pending)
                 return;
             }
             // A block written while the queued commit ran re-dirtied the
-            // medium after the capture (bug hunt 2026-10-06). That capture
-            // is the WHOLE image, and this callback runs under the machine
-            // lock, which the sink contract forbids holding across file I/O
-            // — so it goes back on the queue, and the medium stays until it
-            // lands. It used to be committed right here, inline.
+            // medium after the capture. This callback runs under the machine
+            // lock, which must not be held across file I/O, so the new capture
+            // (the WHOLE image) goes back on the queue and the medium stays
+            // until it lands.
             if (auto late = image_->takeWriteBack(); late.valid) {
                 queueEjectWriteBack(std::move(late));
                 return;
@@ -1051,12 +1003,9 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
         std::fprintf(stderr, "[STROBE] drv=%p reg=%X motor=%d trk=%d\n",
                      static_cast<const void*>(this), reg, motorOn_ ? 1 : 0,
                      track_);
-    // Decode per the MAME `mac_floppy_device::seek_phase_w` table at the
-    // top of this file. An earlier "boot-tuned" mapping put MotorOff on
-    // reg 0x3 (MAME: EjectOff, a no-op — real MotorOff is 0x6) and used
-    // strobes 0x8/0x9 as head select (the head is the ssW LINE, not a
-    // register; MAME 0x9 is MFMModeOn). Firmware strobing the real
-    // registers was silently ignored — or worse, killed the motor.
+    // Decode per the table at the top of this file. Traps: 0x3 is EjectOff,
+    // not MotorOff (0x6); 0x8/0x9 are not head selects (the head is the ssW
+    // LINE, not a register).
     switch (reg) {
         case 0x0: directionIn_ = false; break;       // DirNext: step toward cyl+1 (inward, away from track 0)
         case 0x1: {                                   // StepOn
@@ -1112,27 +1061,21 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
                     guestEjectHeld_ = true;
                     break;
                 }
-                // Flush guest write-back blocks before dropping the image —
-                // Disk35Image::eject() clears blocks_ + dirty_ with no file
-                // write, so without this a firmware-issued eject silently
-                // loses everything written since the last save (the UI eject
-                // path in EmulationController::eject35 already does this).
+                // Flush before dropping the image: Disk35Image::eject() clears
+                // blocks_ + dirty_ with no file write (EmulationController::
+                // eject35 does the same for the UI).
                 //
                 // Two-phase, because THIS path runs on the CPU worker inside
-                // `stateMutex` (the IWM strobed it) and that lock must never
-                // be held across file I/O — 800 KB and two fsyncs here froze
-                // the machine and the window together. Phase 1 is a memcpy;
-                // the host's sink commits it with the lock released. A drive
-                // with no sink (headless, tests) writes inline, which is
-                // correct there: nothing else is waiting on a lock.
+                // `stateMutex` (the IWM strobed it), never to be held across
+                // file I/O. Phase 1 is a memcpy; the host's sink commits it
+                // with the lock released. A drive with no sink (headless,
+                // tests) writes inline: nothing else is waiting on a lock.
                 Disk35Image::PendingWriteBack pending = image_->takeWriteBack();
                 if (pending.valid && writeBackSink_) {
                     // Queued, NOT saved. The medium stays in the bay until
-                    // the sink reports: the pre-fix code ejected right here,
-                    // so a commit that failed (disk full, read-only parent)
-                    // only logged a line — the disk was already gone and its
-                    // writes with it, while the sinkless branch below has
-                    // always refused the eject for exactly that case.
+                    // the sink reports: a commit that fails (disk full,
+                    // read-only parent) must refuse the eject, as the
+                    // sinkless branch below does, or the writes are lost.
                     queueEjectWriteBack(std::move(pending));
                     break;
                 }
@@ -1161,9 +1104,8 @@ bool Sony35Drive::senseR(uint64_t nowCycles) const
 {
     const uint8_t reg = regSelect();
     const bool    v   = senseValue(reg, nowCycles);
-    // Diagnostic: POM2_TRACE_IWM_SENSE=1 logs each (register, value)
-    // CHANGE — the firmware polls sense in tight loops, so unconditional
-    // logging would melt the console.
+    // Diagnostic: POM2_TRACE_IWM_SENSE=1 logs each (register, value) CHANGE
+    // only, since the firmware polls sense in tight loops.
     static const bool trace = std::getenv("POM2_TRACE_IWM_SENSE") != nullptr;
     if (trace) {
         static const void* lastDrive = nullptr;
@@ -1192,11 +1134,8 @@ bool Sony35Drive::ejectLatch(uint64_t nowCycles) const
 bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
 {
     // [D] MAME `mac_floppy_device::wpt_r`, floppy.cpp:3242-3315 @ mame0289 — raw line
-    // level per register (see the table at the top of this file). Notable deltas from the old
-    // boot-tuned map: DIRTN polarity is `m_dir` (1 after DirPrev), 0x3 is
-    // the eject latch and not MAME's disk change, and a write-protect sense (0x9)
-    // exists at all (it used to be missing entirely, so a WP image was
-    // invisible to firmware and writes were silently dropped).
+    // level per register (see the table at the top of this file). Divergence:
+    // 0x3 is the eject latch and not MAME's disk change.
     switch (reg) {
         case 0x0:                                       // DIRTN
             return directionIn_;                        // 1 after DirPrev
@@ -1223,7 +1162,8 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             return !(image_ && image_->isLoaded());
         case 0x9:                                       // /WRTPRT — 1 = not protected
             // [B] 699-0452-A § 3.2.4.9 (sheet 20, page image). Low for
-            // a protected disk or an empty drive.
+            // a protected disk or an empty drive. Without it the firmware
+            // cannot see a protected image and its writes are silently dropped.
             // [A] A2M2053 M1 captures (audit 2026-12-20).
             return isInserted() && !image_->isWriteProtected();
         case 0xA:                                       // NOT track 0
@@ -1233,9 +1173,7 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             return track_ != 0;
         case 0xB: {                                     // tachometer
             // MAME floppy.cpp:3293-3301 @ mame0289: 120 inversions per rotation while a
-            // disk spins, and FALSE with no medium or the motor stopped —
-            // POM2 answered a hard-wired 1 in every state, i.e. "the platter
-            // is turning" to anything that polls the tach on an empty bay.
+            // disk spins, and FALSE with no medium or the motor stopped.
             // [B] Apple 699-0452-A 800K ERS (1986) § 3.2.4.11 (sheet 20,
             //     page image) "/TACH …
             //     Number of pulse per rotation: 60" and Inside Macintosh
@@ -1245,8 +1183,8 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             //     turn. With the motor off its line rests at either level
             //     (docs/build_log/m1.md); 0 here.
             // [B] Both that sheet and 699-0321 sheet 21 give 60 pulses
-            // and ±0.2% (STD). Dividing the turn into 60 truncated periods
-            // left the remainder on one pulse. Scale the disk angle instead.
+            // and ±0.2% (STD). Scale the disk angle: 60 truncated periods
+            // would leave the remainder on one pulse.
             // [A] robertrico/a2m2053_controller @ 9eb1d0f7, docs/build_log/m2.md
             // step 1: 48.9% duty on one drive at track 0. [F] POM2 rounds
             // to 50% in every zone and starts high at cell zero. Compare
@@ -1276,12 +1214,9 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             // [C] //c+ ROM (roms/apple2cp.rom, bank 1, read 2026-12-10): its
             //     three /READY waits ($E4C7, no timeout, from $E0C1, $E7C4 and the seek at $EA7A)
             //     come after $E9C5, which reads /MOTORON (reg 2) and strobes MotorOn when it reads
-            //     1 — the motor is
-            //     on before any wait. From 2026-09-08 (bug hunt #9) to
-            //     2026-12-10 POM2 answered READY on the medium alone, after
-            //     a reading that the ROM strobes MotorOff and then waits;
-            //     that reading is not in the ROM, and iicplus_boot35 boots
-            //     both the protected and the writable medium with this gate.
+            //     1 — the motor is on before any wait (it never strobes
+            //     MotorOff and then waits). iicplus_boot35 boots both the
+            //     protected and the writable medium with this gate.
             // [F] Spin-up (ERS sheet 28 § 3.4.4: READY ≤ 600 ms after MOTORON,
             //     ≤ 1.0 s after disk-in) and the step settle (sheet 27
             //     § 3.4.3.3; both page images) take no time here. [A] One
@@ -1312,22 +1247,20 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
 
 namespace {
 constexpr uint32_t kSonySnapMagic   = 0x594E4F53u;   // 'SONY'
-/// Written as version 1 on purpose. The revolution anchor (2026-12-02) is an
-/// optional TAIL after the v1 fields, present only while the disk turns:
-/// v1.3.0 and older check `version <= 1` and a minimum length, and ignore
-/// what follows (Sony35Drive.cpp `loadSnapshotState` @ v1.3.0, and its
-/// commit=false probe in MemorySnapshotValidation.cpp), so they load this
-/// record — a version 2 made them refuse every session and snapshot, since
-/// the //c Plus hub's internal drive is in every MEX. Pinned by
-/// `smartport_35_smoke` (a v1-shaped reader takes the new record).
+/// Written as version 1 on purpose. The revolution anchor is an optional TAIL
+/// after the v1 fields, present only while the disk turns: v1.3.0 and older
+/// check `version <= 1` and a minimum length, and ignore what follows
+/// (`loadSnapshotState` @ v1.3.0, and its commit=false probe in
+/// MemorySnapshotValidation.cpp), so they load this record. A version 2 would
+/// make them refuse every session and snapshot, since the //c Plus hub's
+/// internal drive is in every MEX. Pinned by `smartport_35_smoke` (a
+/// v1-shaped reader takes the new record).
 constexpr uint16_t kSonySnapVersion = 1;
-/// Highest version this reader understands. The reader is TOLERANT — it
+/// Highest version this reader understands. The reader is TOLERANT: it
 /// accepts anything in [1, kSonySnapVersionMax] and gates every field added
-/// after v1 on `r.has()` — because a strict `!= kSonySnapVersion` makes the
-/// NEXT bump reject every .pom2snap written by the shipped build, and the
-/// user sees "MEX truncated" on a file that is not truncated. The cards
-/// already read this way; the two device sections did not. 2: the records a
-/// build of 2026-12-02 (main 8c6b8892) wrote, the anchor always present.
+/// after v1 on `r.has()`, so a bump does not reject older .pom2snap files
+/// (the user would see "MEX truncated"). 2: the records a build of 2026-12-02
+/// (main 8c6b8892) wrote, the anchor always present.
 constexpr uint16_t kSonySnapVersionMax = 2;
 }  // namespace
 
@@ -1337,9 +1270,8 @@ void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out, bool withAngle)
     byteio::putU16(out, kSonySnapVersion);
     uint8_t flags = 0;
     if (motorOn_)      flags |= 0x01;
-    // Bit 1 held a `writeProtect_` cache that no longer exists (it is asked
-    // of the medium now — see the header). The bit still travels, carrying
-    // the derived value, so v1 blobs stay byte-compatible in both directions.
+    // Derived from the medium, and ignored on load; it travels so that v1
+    // blobs stay byte-compatible in both directions.
     if (isWriteProtected()) flags |= 0x02;
     if (side1_)        flags |= 0x04;
     if (sel_)          flags |= 0x08;
@@ -1381,14 +1313,13 @@ bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
 
     const uint8_t flags = r.u8();
     motorOn_      = (flags & 0x01) != 0;
-    // flags & 0x02 was the write-protect cache; the medium answers now.
+    // flags & 0x02 (write protect) is ignored: the medium answers.
     side1_        = (flags & 0x04) != 0;
     sel_          = (flags & 0x08) != 0;
     directionIn_  = (flags & 0x10) != 0;
     dskchg_       = (flags & 0x20) != 0;
-    // 80 cylinders. Every cell-stream helper already bails on an
-    // out-of-range track, but a restored 200 would silently make the drive
-    // read nothing for the rest of the session.
+    // 80 cylinders: a restored 200 would silently make the drive read nothing
+    // for the rest of the session.
     const int t = static_cast<int>(r.u8());
     track_       = (t >= 0 && t < 80) ? t : 0;
     phases_      = r.u8();
@@ -1396,7 +1327,7 @@ bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
     lastStrobeCycle_ = r.u64();
     // The optional tail: the disk's angle. A record without it (a stopped
     // disk, or an older build) has none: the IWM's restored attach cycle
-    // seeds it at the next read (revolutionAnchor), as before.
+    // seeds it at the next read (revolutionAnchor).
     revAnchor_ = kNoAnchor;
     if (r.has(8)) {
         const int64_t a = static_cast<int64_t>(r.u64());

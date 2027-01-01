@@ -1,4 +1,4 @@
-// NMOS indexed-access dummy READ — bug hunt #8.
+// NMOS indexed-access dummy READ.
 //
 // A 6502 adds the index to the low byte first and performs a real bus READ
 // at that un-fixed address before correcting the high byte: on every
@@ -10,10 +10,8 @@
 // on its way past. The 65C02 fixed the wrong-PAGE read only: an indexed
 // store with no page crossing still reads its target first (silicon, see
 // M6502::cmosIndexDummyRead), a crossing one and `STA (zp),Y` re-read
-// an operand / pointer byte, and a crossing load re-reads PC+2. Cycle counts
-// were already right, so the
-// speaker toggle counter is the bus witness here, and the cycle totals are
-// asserted unchanged so the pin guards the timing too.
+// an operand / pointer byte, and a crossing load re-reads PC+2. The speaker
+// toggle counter is the bus witness here; the cycle totals are asserted too.
 
 #include "M6502.h"
 #include "Memory.h"

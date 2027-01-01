@@ -52,14 +52,13 @@ struct DiskCommander_ImGui::State {
         void finishCatalogImport(bool replace, const CommitCatalogImport& commitImport);
         void updateCatalogRows();
         bool renderCatalogFiles(bool keyboard);
-        // Opening an image or an archive (CatalogOpenJob.h): `openCatalog`
-        // reads and decodes it off the UI thread and the pane shows
-        // "Opening…" until `pollOpen` (each frame, State::renderCatalog)
-        // swaps the finished catalog in; then `afterOpen_` places the view.
-        // Opening something else, a host folder, Cancel or closing the
-        // window drops the result. `openCatalogNow` is the same at once,
-        // for `refresh` after an edit, whose callers read the new catalog
-        // on the next line (the file was just written: it is in the cache).
+        // `openCatalog` reads and decodes off the UI thread (CatalogOpenJob.h);
+        // the pane shows "Opening…" until `pollOpen` (each frame) swaps the
+        // catalog in and `afterOpen_` places the view. Opening something else,
+        // a host folder, Cancel or closing the window drops the result.
+        // `openCatalogNow` is synchronous, for `refresh` after an edit: its
+        // callers read the new catalog on the next line, and the file, just
+        // written, is in the host's cache.
         struct AfterOpen {
             std::string directory, jump;
             int view = -1;

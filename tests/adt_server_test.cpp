@@ -278,8 +278,8 @@ int main()
     w = request(2, 7);
     w.insert(w.end(), data.begin(), data.begin() + 95);
     sendAll(master, w);
-    // Until the server SAYS it dropped it (a sleep of a fixed length raced the
-    // server on a loaded machine).
+    // Until the server SAYS it dropped it: a fixed sleep races it on a loaded
+    // machine.
     waitUntil([&] { return server.status().dropped != 0; });
     sendAll(master, request(5, 2));              // read drive 2, block 2
     reply = readN(master, 522);

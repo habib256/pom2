@@ -151,7 +151,7 @@ void testBus()
     touch(mem, 0x3);
     CHECK(mem.memRead(0xD000) == 0x33);
 
-    // Power-off is not RESET: the 128 KB go (bug hunt 2026-11-18 round 2).
+    // Power-off is not RESET: the 128 KB go.
     mem.slotBus().reset(true);
     CHECK(card->block() == 0 && card->bank2());
     CHECK(!card->inhibitsRead() && !card->inhibitsWrite());
@@ -169,8 +169,8 @@ void testBus()
 // reading RAM with its writes off, it does not pull INH' on the write, and the
 // machine's language card takes it when write-enabled (a reset leaves it so).
 // [B] Apple's Language Card schematic 050-0019-01 and Sather UTAII p. 5-31;
-// MemoryLanguageCard.cpp has the gates. From 2026-11-01 to 2026-12-20 POM2
-// followed MAME and DROPPED that write; this test pinned the drop.
+// MemoryLanguageCard.cpp has the gates, and MAME's reading, which DROPS that
+// write: do not align on it.
 void testProtectedWritePassesInh()
 {
     for (int iie = 0; iie < 2; ++iie) {
@@ -390,8 +390,8 @@ int testRamTest()
         mem.pasteText("BRUN RAMTEST128K\r");
         if (until("ENTER SLOT NUMBERS TO TEST", 20)) {
             // The prompt shows before the program clears the keyboard and
-            // asks: a "5" typed at once was lost, and the empty line that
-            // followed started its own search for a card (2026-12-13).
+            // asks: a "5" typed at once is lost, and the empty line that
+            // follows starts its own search for a card.
             run(kSecond);
             mem.pasteText("5\r");
             started = true;

@@ -88,15 +88,12 @@ uint8_t GrapplerCard::deviceSelectRead(uint8_t /*low4*/)
     // every device-select offset returns the same status byte —
     //   bit 7 IRQ pending · bits 6-4 DIP switches · bit 3 BUSY ·
     //   bit 2 PE (paper empty) · bit 1 SELECT · bit 0 ACK latch.
-    // PE and SELECT follow setOnline / setPaperOut / setPrinterConnected
-    // (lineBits; by default on line with paper: PE=0,
-    // SELECT=1); bits 6-4 report the S1 printer-type switches, which
-    // default to 101 = Apple Dot Matrix, not MAME's 000 = Epson (see
-    // `PrinterType` — POM2's printer IS an ImageWriter). The live lines
-    // are BUSY and the ACK latch, both driven by the host-side printer
-    // through
-    // `setPrinterBusy`: a printer whose input buffer is full has not
-    // acknowledged the byte yet, so the latch reads back clear.
+    // PE and SELECT: see lineBits. Bits 6-4 report the S1 printer-type
+    // switches, default 101 = Apple Dot Matrix, not MAME's 000 = Epson (see
+    // `PrinterType` — POM2's printer IS an ImageWriter). BUSY and the ACK
+    // latch follow the host-side printer through `setPrinterBusy`: a printer
+    // whose input buffer is full has not acknowledged the byte yet, so the
+    // latch reads back clear.
     //
     // [C] grappler_plus.bin (4 KB dump), low $C800 bank — that bit, not
     // BUSY, is what the genuine firmware's output routine spins on:
@@ -106,9 +103,6 @@ uint8_t GrapplerCard::deviceSelectRead(uint8_t /*low4*/)
     //     $CD95  BEQ $CD89      ; spin until the printer acknowledges
     // so holding it clear is what makes a printing guest wait for the
     // paper instead of blasting a page into a host queue.
-    //
-    // The previous $FF read decoded for real firmware as "busy AND out
-    // of paper" — the worst possible value for that poll.
     // BUSY as the printer's mechanism stands at THIS instruction, never as
     // of the CPU slice's end (MachineTimeDevice.h, `pacing_invisible`).
     syncHostPrinter(-1);
@@ -128,18 +122,12 @@ uint8_t GrapplerCard::lineBits() const
     if (!printerConnected()) return 0x08 | 0x04 | 0x02;
     const bool out = paperOut();
     // [B] Epson FX manual, Table K-1: BUSY "goes HIGH ... 3) When Off-Line",
-    // and Table K-2 (OFF-LINE -> ERROR low, BUSY high, no ACKNLG). BUSY is
-    // therefore raised by being off line, not only by being busy or out of
-    // paper — otherwise a driver following Epson's own note 4 ("transfer
-    // only ... when the level of the BUSY signal is LOW") decides an
-    // off-line printer is ready, sends the byte and waits forever for an
-    // /ACK that never comes. The repo already had it right one file over:
-    // `CentronicsPrinter::busyLine` (the Grappler 1981 and the PIC) reads
-    // `!connected || busy || paperOut || !online`, so the same
-    // `--printer-port N:online=off` gave two different BUSY levels
-    // depending on which card was plugged.
-    // `docs/audits/parite-grappler-2026-11-01.md`. The Grappler+ 3.1
-    // firmware is unaffected: it tests SELECT at $CD8C, never BUSY.
+    // and Table K-2 (OFF-LINE -> ERROR low, BUSY high, no ACKNLG). Without the
+    // off-line term, a driver following Epson's note 4 ("transfer only ...
+    // when the level of the BUSY signal is LOW") sends the byte and waits
+    // forever for an /ACK. Same levels as `CentronicsPrinter::busyLine`.
+    // The Grappler+ 3.1 firmware tests SELECT at $CD8C, never BUSY (audit
+    // parite-grappler-2026-11-01.md).
     return static_cast<uint8_t>(((printerBusy() || out || !online()) ? 0x08 : 0x00) |
                                 (out ? 0x04 : 0x00) |
                                 (online() ? 0x02 : 0x00));
@@ -202,10 +190,6 @@ void GrapplerCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     // the strobe edge has no observer; and MAME's ack-input gate on
     // clearing the latch (grappler.cpp:558-570 @ mame0289) — with an instant printer
     // /ACK is never held asserted across a data write.
-    // The previous decode spooled offset 1 ONLY — on real hardware that's
-    // the bank select, so the genuine firmware's `STA $C0n0` printed into
-    // the void. The synthetic printer consumes the byte and ACKs
-    // instantly, so the ACK latch is re-set on the spot.
     if (!(low4 & 0x03)) {
         {
             // [D] MAME `data_latched` (grappler.cpp:795-808 @ mame0289): S1:1 ON drops
@@ -285,8 +269,7 @@ void GrapplerCard::onReset()
     // (grappler.cpp:777-787 @ mame0289) disables the IRQ flip-flop and releases the
     // line. Neither touches the ROM bank — the U2D bank flip-flop is not
     // wired to bus RESET, so a reset mid-graphics-dump leaves the high
-    // $C800 bank selected until the next $CnXX fetch drops it (an earlier
-    // POM2 revision cleared it here, a silent divergence).
+    // $C800 bank selected until the next $CnXX fetch drops it.
     ackLatch_    = true;
     irqDisable_  = true;
     pendingByte_ = false;   // a reset abandons the strobe no printer took
@@ -317,11 +300,9 @@ void GrapplerCard::updateIrq()
     irqAsserted_ = want;
     // Published against the LINE the bus holds for this card, not against
     // `irqAsserted_`: unplugging releases the line (SlotPeripheral::
-    // detachFromBus) but cannot clear this flip-flop, so a card moved from
-    // one bus to another — a session reconstruct restores the card on a
-    // candidate machine, then moves it to the live one — kept `true` here,
-    // the re-derive saw no change, and the IRQ it owed was never raised
-    // (session_cards, 2026-11-29). assertIrq is idempotent.
+    // detachFromBus) but leaves `irqAsserted_` set, so a card moved to
+    // another bus (a session reconstruct does) would never raise the IRQ it
+    // owes. assertIrq is idempotent. Pinned by session_cards.
     if (want != slotIrqAsserted()) assertIrq(want);
 }
 
@@ -381,8 +362,7 @@ void GrapplerCard::buildStubRom()
     // is $EA (NOP) so a sloppy probe walking through doesn't hit garbage.
     stubRom_.fill(0xEA);
     // Data port = $C0(8+s)0 — the MAME-faithful data latch offset
-    // (!(offset & 3)). The stub used to print through offset 1, which on
-    // the real card (and now in deviceSelectWrite) is the ROM bank select.
+    // (!(offset & 3)). Offset 1 is the ROM bank select.
     const uint8_t dataLo = static_cast<uint8_t>(0x80 + slot_ * 16);
 
     pom2::SlotRomAsm a(stubRom_, slot_, "GrapplerCard stub");
@@ -417,9 +397,10 @@ void GrapplerCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(romBankHigh_ ? 1 : 0);
     out.push_back(ackLatch_    ? 1 : 0);
     out.push_back(irqDisable_  ? 1 : 0);
-    // Tail (2026-09-29): the byte held for an offline printer. The ACK latch
-    // above waits on it, so without it a rewind across a Ctrl-Reset hung the
-    // firmware, and a rewind to before the strobe printed a phantom byte.
+    // Tail (absent from older blobs): the byte held for an offline printer.
+    // The ACK latch above waits on it: without it a rewind across a
+    // Ctrl-Reset hangs the firmware, and one to before the strobe prints a
+    // phantom byte.
     out.push_back(pendingByte_ ? 1 : 0);
     out.push_back(pendingValue_);
 }

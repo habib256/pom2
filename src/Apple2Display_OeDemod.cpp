@@ -74,8 +74,7 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     // trap in this pipeline (fs/4 of the dot clock = 3.56 MHz on a PAL //e), so
     // such a line takes a kernel without it: three taps {k, 1-2k, k}, whose
     // response at fs/4 is 1-2k = pom2::kTrapOutStripeContrast (BurstMonitor.h,
-    // which carries the measurement and its grade; 0.6 since 2026-12-04, a
-    // 1-2-1 binomial's 0.5 before). Sum 1, like lumaK.
+    // which carries the measurement and its grade). Sum 1, like lumaK.
     static const float lumaWideSide = 0.5f * (1.0f - pom2::kTrapOutStripeContrast);
     static const float lumaWide[N + 1] = { pom2::kTrapOutStripeContrast, lumaWideSide,
                                            0, 0, 0, 0, 0, 0, 0 };
@@ -101,10 +100,9 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     // below — matching [D] MAME's rotl4(absX + offset) (apple2video.cpp:517, :941
     // @ mame0289: DHGR is_80_column → absX+1) and the AppleWin LUT path
     // (AppleWinNtsc.cpp renderLine: `lut[(n + phase) & 3]`). Baking the
-    // offset into the table AND the index applied it twice (2·po) and
-    // rotated every DHGR hue by 90° (N=1 demodulated green, not the MAME
-    // dark blue). Probe-verified against the MAME-LUT render for the four
-    // aligned nibble patterns (see dhgr_phase_signal_test).
+    // offset into the table too would apply it twice and rotate every DHGR
+    // hue by 90° (N=1 green, not MAME's dark blue). Checked against the
+    // MAME-LUT render for the four aligned nibbles (dhgr_phase_signal_test).
     float sinP[4], cosP[4];
     for (int k = 0; k < 4; ++k) {
         const float ph = kPi * 0.5f * static_cast<float>(k);
@@ -124,11 +122,9 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     // out of step the two lines cancel or invert — each line signed by the
     // burst model's switch (LineColour::relative, in demodRel_) before the
     // average. The line above the picture is blanking: no chroma.
-    // THE KILLER IS TAKEN TO ACT AFTER THE DELAY LINE (2026-12-05) — an
-    // inference, the two readings below — so a line's gain multiplies the
-    // average, not what goes into it: the first killed line
-    // is grey, as in the other pipelines, where it used to keep half of the
-    // line above's chroma (the gain was applied before the average).
+    // THE KILLER IS TAKEN TO ACT AFTER THE DELAY LINE — an inference, the two
+    // readings below — so a line's gain multiplies the average, not what goes
+    // into it: the first killed line is grey, as in the other pipelines.
     // [B] Panasonic "ICs for TV", AN5625N p. 292 (page image): pin 7 ->
     //     band-pass amp -> colour control -> pin 5 -> the 1H delay line ->
     //     pin 1, with pin 3 the direct signal, both into the "Delay Line
@@ -148,15 +144,13 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     //     READING: the TDA3560, the analogy the burst model's saturation
     //     ramp comes from (BurstMonitor.h), kills by pulling the saturation
     //     control down, and that control is BEFORE its delay line — the
-    //     first killed line would then keep half of the line above, as this
-    //     demod drew it until today. Settled by: a scope on the AN5625N's
+    //     first killed line would then keep half of the line above's
+    //     chroma. Settled by: a scope on the AN5625N's
     //     direct and delayed inputs (pins 3 and 1) while the killer acts.
     //     The colour CONTROL is before the delay line on it ([B] above), so a
     //     saturation that ramps would be averaged over two lines — the
     //     model's returning ramp and fade are applied after, with the kill:
     //     half a line's difference at most, inside the fit's error.
-    // Until 2026-11-28 this knob flipped V on odd rows of a signal that never
-    // alternated — every other row R-Y inverted (DEV § Colour burst).
     const bool delayLine = oeDemod_.palMode;
     const bool palEnc = palEncoder_;
     const pom2::palenc::ChromaMatrix em = pom2::palenc::chromaMatrix();
@@ -176,8 +170,8 @@ void Apple2Display::renderCompositeOeCpu(int rows)
         const std::uint64_t cut = demodChromaCut_[yi];
         // A line cut in every column (a whole PAL text line) has no chroma to
         // demodulate: skip its taps instead of testing the mask 17 times a
-        // sample (a full TEXT screen with Sharp text off cost 15-30 % more
-        // once whole lines were cut: a reviewer's measurement, 2026-12-05).
+        // sample (15-30 % more on a full TEXT screen, Sharp text off: measured
+        // 2026-12-05).
         const bool noChroma = cut == ((std::uint64_t{1} << 40) - 1u);
         const float uGain = demodUGain_[yi];
         const float vGain = demodVGain_[yi];
@@ -187,7 +181,7 @@ void Apple2Display::renderCompositeOeCpu(int rows)
         // demodulator on the pattern left in the luminance. Through
         // palCrossColour's own delay line, whatever `delayLine` says; scaled
         // by the line's chroma gain; graphics columns only, as the other
-        // pipelines (a text column's glyph strokes got coloured fringes).
+        // pipelines (else a text column's glyph strokes get coloured fringes).
         const bool xc = palEnc && demodLumaWide_[yi] && uGain != 0.0f && xcAmount > 0.0f &&
                         sw <= kSignalWidth;
         std::array<float, kSignalWidth> xcU{}, xcV{};   // read only where filled; {} for GCC

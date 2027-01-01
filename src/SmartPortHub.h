@@ -41,20 +41,17 @@
 //      2       0       0      →  floppy[1]  (5.25" S6D2; 2nd external)
 //      2       1       0      →  floppy[4]  (3.5"  external #2; MAME: null)
 //
-// The hub maintains the three Sony drive pointers (the two 5.25" stay with
-// DiskIICard) and recalculates the active
-// drive on any of the state inputs changing. The active drive's
-// `seekPhaseW` and `ssW` receive the IWM strobes. The IWM's `setFloppy`
-// gets the new target so its bit-cell walker drains/restarts at the
-// transition.
+// The hub holds the three Sony drive pointers (the two 5.25" stay with
+// DiskIICard) and recalculates the active drive when any state input changes.
+// The active drive's `seekPhaseW` and `ssW` receive the IWM strobes; the IWM's
+// `setFloppy` gets the new target so its bit-cell walker drains/restarts at
+// the transition. Its state also routes the Sony35Drive sense reads to the
+// active 3.5" drive.
 //
-// This file:
-//   * Tracks state + active 3.5" routing for Sony35Drive sense reads.
-//   * Forwards IWM phases callback to the active 3.5" drive.
-//   * The 3.5" data path is the IWM's own bit-cell walker on the selected
-//     Sony35Drive (7.16 MHz clock; the //c+ boots its internal bay through it
-//     — iicplus_boot35). The IWM's `setFloppy(DiskImage*)` keeps the 5.25"
-//     on DiskIICard's LSS.
+// The 3.5" data path is the IWM's own bit-cell walker on the selected
+// Sony35Drive (7.16 MHz clock; the //c+ boots its internal bay through it —
+// iicplus_boot35). The IWM's `setFloppy(DiskImage*)` keeps the 5.25" on
+// DiskIICard's LSS.
 
 #ifndef POM2_SMARTPORT_HUB_H
 #define POM2_SMARTPORT_HUB_H
@@ -92,10 +89,9 @@ public:
     // NOTE deliberately no motor-broadcast helper here: [D] MAME's IWM fires
     // `mon_w` on m_cur_floppy ONLY, and moves the motor with the
     // selection in `set_floppy` (iwm.cpp:99-115 @ mame0289) — POM2 mirrors that in
-    // IWMDevice::setSony35/notifyMonW. A previous `onIwmMotor` that
-    // forwarded motor state to BOTH Sony drives made an idle external
-    // drive report /MOTORON "running" and broke the //c+ firmware's
-    // boot drive-scan.
+    // IWMDevice::setSony35/notifyMonW. Motor state forwarded to BOTH Sony
+    // drives makes an idle external drive report /MOTORON "running" and
+    // breaks the //c+ firmware's boot drive-scan.
 
     /// True when the currently-active drive is one of the 3.5" Sony
     /// drives (otherwise the active drive is a 5.25" Disk II under
@@ -117,10 +113,10 @@ public:
     /// a Sony drive has no RESET line on its connector, and the IWM is not
     /// reset either (MAME `reset_w` touches no floppy state), so the drives
     /// keep head and motor and the routing is recomputed from the devsel
-    /// the IWM is still driving. The former reset sent the heads to track 0
-    /// under a running ProDOS, and left the hub at devsel 0 with the IWM at
-    /// 2 — its callback fires on a change only, so the internal drive was
-    /// unreachable until the next motor cycle (bug hunt 2026-10-25).
+    /// the IWM is still driving. Traps: heads sent to track 0 here would move
+    /// under a running ProDOS; and the IWM's devsel callback fires on a
+    /// change only, so a hub zeroed here while the IWM stays at 2 cannot reach
+    /// the internal drive until the next motor cycle.
     void warmReset();
 
 private:

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate every committed icon raster from packaging/POM2.svg.
 #
-# The repository ships four icon artefacts and, until this script existed,
-# all four were hand-made binaries that could (and did) drift from the SVG:
+# The committed artefacts, never edited by hand (they would drift from the SVG):
 #
 #   packaging/POM2-{16,32,48,64,128,256}.png   hicolor theme (Linux install)
 #   packaging/macos/POM2.icns                  CFBundleIconFile of the .app
@@ -81,9 +80,9 @@ python3 "$here/tools/png2ico.py" "$here/packaging/windows/POM2.ico" "${ico_input
 echo "  packaging/windows/POM2.ico"
 
 # ── macOS .icns ─────────────────────────────────────────────────────────────
-# The full modern iconset, @2x included — the previous .icns stopped at 256
-# and carried non-standard 48/64 slots, so Retina Finder and the Dock had to
-# upscale. iconutil only accepts these exact names.
+# The full modern iconset, @2x included: without the slots above 256, Retina
+# Finder and the Dock upscale. iconutil only accepts these exact names (48 and
+# 64 are not standard slots).
 if command -v iconutil >/dev/null 2>&1; then
     set="$tmp/POM2.iconset"
     mkdir -p "$set"

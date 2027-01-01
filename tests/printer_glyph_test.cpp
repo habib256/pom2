@@ -14,27 +14,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// ImageWriter character-ROM rendering test — pins the Phase-A work in
-// src/ImageWriter.cpp against src/ImageWriterRom.h.
+// ImageWriter character-ROM rendering test — pins src/ImageWriter.cpp against
+// src/ImageWriterRom.h:
 //
-// Before the ROM banks landed, POM2 drew every printed glyph with a bundled
-// 8x8 CP437 font. Three consequences, all of which this file exists to keep
-// fixed:
+//   1. `ESC a` changes the INK, not only the host pacing: draft,
+//      correspondence and NLQ differ (NLQ is an 18-row cell, draft 9).
+//   2. `ESC p` / `ESC P` advance by the glyph's own escapement, not by a
+//      fixed cell.
+//   3. The ten alternate-language code points use the ROM's real
+//      substitutions, not the nearest CP437 glyph: £ is a £ and not a #.
 //
-//   1. `ESC a` DID NOTHING TO THE PAGE. Quality was a host *pacing* knob, so
-//      draft, correspondence and NLQ printed identical ink. They must now
-//      differ — NLQ in particular is an 18-row cell against draft's 9.
-//   2. PROPORTIONAL WAS MONOSPACED. `ESC p` / `ESC P` selected the pitch and
-//      then advanced by a fixed cell anyway, so an 'i' occupied as much paper
-//      as an 'M'. The advance must now come from the glyph's own escapement.
-//   3. INTERNATIONAL SETS WERE APPROXIMATIONS. The ten alternate-language
-//      code points were mapped to the nearest CP437 glyph; the ROM carries
-//      the real substitutions, so £ is a £ and not a #.
-//
-// The assertions are deliberately structural (ink counts, extents, advances)
-// rather than golden rasters: a golden would also pin the dot plotter, the
-// page DPI and the ribbon encoding, and would then fail for reasons that have
-// nothing to do with the fonts.
+// The assertions are structural (ink counts, extents, advances) rather than
+// golden rasters: a golden would also pin the dot plotter, the page DPI and the
+// ribbon encoding, and fail for reasons that have nothing to do with the fonts.
 
 #include "ImageWriter.h"
 #include "ImageWriterRom.h"
@@ -169,7 +161,7 @@ void testQualityChangesOutput()
     assert(draft.count > 0);
     assert(nlq.count   > 0);
 
-    // THE assertion: the three qualities are no longer the same page.
+    // THE assertion: the three qualities are not the same page.
     assert(draft.count != corr.count);
     assert(nlq.count   != corr.count);
     assert(nlq.count   != draft.count);
@@ -214,7 +206,7 @@ void testProportionalAdvance()
     assert(fixedNarrow > 0 && fixedWide > 0);
 
     // THE assertion: on a proportional face, ten 'i's take markedly less
-    // paper than ten 'M's. Before the ROMs, these were equal.
+    // paper than ten 'M's.
     assert(propWide > propNarrow);
     assert(propWide - propNarrow > (propWide / 4));
 
@@ -263,13 +255,8 @@ void testFallbackForUnmappedCode()
     auto iw = makePrinter();
     // $7F is outside the ROM range ($20-$7E), so it takes the bundled CP437
     // fallback — and row $7F of `hgrpaint::kBBFontCp437` is ALL ZEROS, so the
-    // correct outcome is a blank. The old assertion was `k.count >= 0` on an
-    // `int` that starts at 0 and is only ever ++'d: a tautology that asserted
-    // nothing, under a comment claiming "the bundled font has a glyph, so
-    // something must still print" — which is simply false, as the font table
-    // shows. Assert what is true, with the font as the oracle, and keep a
-    // positive control beside it so "inks nothing" cannot pass for a printer
-    // that inks nothing at all.
+    // correct outcome is a blank. The positive control below keeps "inks
+    // nothing" from passing for a printer that inks nothing at all.
     const uint8_t del = 0x7F;
     iw->printBytes(&del, 1);
     const Ink blank = measure(*iw);

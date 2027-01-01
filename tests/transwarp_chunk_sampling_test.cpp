@@ -1,13 +1,8 @@
-// The TransWarp's multiplier is sampled per chunk, not per frame — 2026-09-09.
-//
-// A slow window that opens mid-frame (a program that starts hammering a
-// stock-speed slot) used to leave the whole frame at 3.3× because the
-// frame's cycle budget had been fixed from the multiplier read at its
-// start. The frame is budgeted in base cycles now and the multiplier is
-// re-read per 4096-cycle chunk. Three frames through the single-threaded
-// tickFrame() path: no window (full 3.3×), a window open from the first
-// cycle (1× throughout), and a window opening a third of the way in — the
-// case per-frame sampling got wrong by a factor of ~2.6.
+// The TransWarp's multiplier is sampled per chunk, not per frame: the frame
+// is budgeted in base cycles and the multiplier re-read per 4096-cycle chunk,
+// so a slow window that opens mid-frame (a program hammering a stock-speed
+// slot) slows the rest of it. Per-frame sampling is wrong by ~2.6 there.
+// Driven through the single-threaded tickFrame() path.
 
 #include "EmulationController.h"
 #include "M6502.h"
@@ -99,7 +94,7 @@ int main()
     }
     // 3. Window opening a third of the way in: 7000 CPU cycles of NOPs at
     //    3.3× (2000 base), then 1× for the remaining ~15045 base cycles.
-    //    Per-frame sampling answered ~56 470; per-chunk lands near 22 000
+    //    Per-frame sampling answers ~56 470; per-chunk lands near 22 000
     //    (the chunk in which the window opens finishes at 3.3×, up to ~4096
     //    CPU cycles of slack).
     {
@@ -110,7 +105,7 @@ int main()
         assert(n > 18000 && n < 30000 && "the multiplier is still sampled once per frame");
     }
     // 4. A paddle times out once: the $C070 that starts it also opens the
-    //    card's 1 MHz window, and the axis used to charge again at its end.
+    //    card's 1 MHz window, whose end must not charge the axis again.
     {
         EmulationController& c = *make(h);
         loadPureNops(c);

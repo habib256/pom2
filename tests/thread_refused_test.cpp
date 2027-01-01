@@ -1,13 +1,12 @@
 // POM2 — GPL-3.0-or-later
 //
 // The system can refuse a thread (std::thread's constructor throws EAGAIN).
-// Every start that meets it must say so and leave nothing half started (bug
-// hunt 2026-12-23): the floppy autosave kept a job no worker would run and the
-// quit waited for it for ever; the others threw into the frame or the CPU
-// slice with a "running" flag, a listening socket or a served volume left on.
+// Every start that meets it must say so and leave nothing half started: no
+// autosave job the quit waits on for ever, no throw into the frame or the CPU
+// slice, no "running" flag, listening socket or served volume left on.
 // The on-board 3.5" eject is in disk35_eject_pending, the media request in
-// media_source. NOT covered here: the
-// PostScript interpreter (needs Ghostscript) and the ROM download (network).
+// media_source. NOT covered here: the PostScript interpreter (needs
+// Ghostscript) and the ROM download (network).
 // The CLI's start-up threads (main.cpp) and pom2_adt's still throw.
 
 #include "TestTempPath.h"

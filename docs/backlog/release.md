@@ -8,7 +8,6 @@ each tag — a box ticked for an earlier release is not sign-off for the next.
 Past gate completions remain in the
 [historical report](../archive/todo-2026-10-05.md#the-road-to-10).
 Old estimates and CI claims require revalidation against the candidate build.
-Implementation status was reconciled with the working tree on 2026-10-19.
 Recorded CI results below are dated evidence, not a claim that the current
 candidate or local changes have passed those remote jobs.
 
@@ -97,24 +96,27 @@ supplied photo but does not establish the photographer or redistribution
 terms. All three require the provenance record described in THIRD-PARTY.md.
 The separately bundled `pic/retro/` illustration license and notice are
 already present; those do not establish rights for these photographs.
+THIRD-PARTY.md § Photographs records the owner's statement of 2026-10-29 that the
+About photo and the keyboard photos are his own; the redistribution terms are not
+spelled out there.
 
 <a id="g2"></a>
 
 ## G2
 
-Closed implementation details remain in the [original gate report](../archive/todo-2026-10-05.md#g2--the-three-defects-that-reach-a-users-data--2026-09-06). Use the candidate checks below to validate the release.
+Closed: [original gate report](../archive/todo-2026-10-05.md#g2--the-three-defects-that-reach-a-users-data--2026-09-06). Validate with the candidate checks below.
 
 <a id="g3"></a>
 
 ## G3
 
-Closed implementation details remain in the [original gate report](../archive/todo-2026-10-05.md#g3--make-the-words-true-). Use the candidate checks below to validate the release.
+Closed: [original gate report](../archive/todo-2026-10-05.md#g3--make-the-words-true-). Validate with the candidate checks below.
 
 <a id="g4"></a>
 
 ## G4
 
-Closed implementation details remain in the [original gate report](../archive/todo-2026-10-05.md#g4--a-release-that-can-be-rehearsed-). Use the candidate checks below to validate the release.
+Closed: [original gate report](../archive/todo-2026-10-05.md#g4--a-release-that-can-be-rehearsed-). Validate with the candidate checks below.
 
 <a id="g5"></a>
 
@@ -124,32 +126,21 @@ Closed implementation details remain in the [original gate report](../archive/to
 
 ### RELEASE-003 — G5-9 · Notify on a red nightly
 
-**Priority:** 🟠 · **State:** Shipped (verify) — see the 2026-10-06 note below.
+**Priority:** 🟠 · **State:** Shipped; acceptance evidence recorded, to close.
 
 **Evidence:** [original report](../archive/todo-2026-10-05.md#source-450).
 
 **Acceptance criterion:** Attach evidence that a scheduled sanitizer failure creates an issue and a later failure updates the existing issue.
 
-- ◑ **G5-9 · Notify on a red nightly** *(2026-09-16)*. `ci.yml` job
-  `sanitizers-alert` (`needs: sanitizers`, `if: failure()` on `schedule`,
-  `issues: write`) opens an issue titled "Nightly sanitizers are red", or
-  comments on the open one, with the run URL — `gh` on the runner, no new
-  action to pin. The YAML parses and the lookup query was run against the
-  repository; **the create/comment path itself has not run**, and will first
-  run on the next red night. Close the issue once it has fired once.
+`ci.yml` job `sanitizers-alert` (`needs: sanitizers`, `if: failure()` on `schedule`,
+`issues: write`) opens an issue titled "Nightly sanitizers are red", or comments on the
+open one, naming the failed jobs/steps with test or sanitizer excerpts and the run URL.
 
-**Revalidation 2026-10-06 — acceptance evidence exists (Shipped, verify):**
-both paths have run. Issue [#12](https://github.com/habib256/pom2/issues/12)
-"Nightly sanitizers are red" was opened by `github-actions[bot]` on
-2026-09-17, and the bot commented on it after the red nightlies of
-2026-09-28, 09-29, 10-01 and 10-04. The sanitizer legs it reports were red on those nights (green again on
-10-05 and 10-06), which is a separate matter from this alert item.
-Rechecked 2026-10-12: the last five scheduled runs passed, including both
-sanitizer legs in run 38238133924. The last reported failure was the audio
-mixer assertion fixed by 5bb1ffa. Alert messages now name failed jobs/steps
-and include available test or sanitizer excerpts. No CHANGELOG entry
-records the first firing; the 2026-09-16 "G5-9: a red nightly opens an issue"
-entry covers the implementation.
+**Acceptance evidence:** both paths have run. Issue
+[#12](https://github.com/habib256/pom2/issues/12) was opened by `github-actions[bot]` on
+2026-09-17, and the bot commented on it after the red nightlies of 2026-09-28, 09-29,
+10-01 and 10-04. No CHANGELOG entry records the first firing; the 2026-09-16 entry
+covers the implementation.
 
 <a id="release-004"></a>
 
@@ -161,35 +152,16 @@ entry covers the implementation.
 
 **Acceptance criterion:** Record a green Linux software-GL run without skipped rendering checks and drive panel frames while cards are replugged.
 
-- ◑ **G5-10 · A CI leg with software GL** *(2026-09-17, first run
-  pending)*. `crt_barrel_view` is a ctest now (skips without GL; its mask
-  pitch and bandwidth checks had no pin), and the CI `gl-software` job runs
-  it and `crt_glass_resample` under Xvfb + Mesa llvmpipe, failing if either
-  skips. Both pass on a local GPU; **the Linux job has not run yet**. Still
-  open from this entry: the headless ImGui frame driven while cards are
-  replugged (`frontend_device_panel_concurrency`), which this leg makes
-  possible.
+The CI `gl-software` job runs `crt_barrel_view` and `crt_glass_resample` under Xvfb +
+Mesa llvmpipe and fails on any `Skipped` line.
 
-**Revalidation note 2026-10-06:** the first half has evidence — the CI job
-"GL tests on Mesa llvmpipe (Xvfb)" passed on the push runs of 2026-10-05
-(`e8f3ce1`) and 2026-10-06 (`ca7abcb`); the job fails on any `Skipped` line
-(`.github/workflows/ci.yml` `gl-software`). `frontend_device_panel_concurrency`
-still does not exist in `tests/` (owned by
-[ARCH-009](architecture-tooling.md#arch-009)).
-
-**Implementation 2026-10-17:** The new headless ImGui Ethernet panel test
-renders 120 frames while Uthernet cards are replugged; five local runs pass.
-The [software-GL job at `0243edc`](https://github.com/habib256/pom2/actions/runs/39061181410/job/117479619496)
-passed under Xvfb with its skip check enabled.
-Scope and remaining frontend routes are recorded in
+**CI evidence 2026-10-17:** the
+[software-GL job at `0243edc`](https://github.com/habib256/pom2/actions/runs/39061181410/job/117479619496)
+passed with its skip check enabled. In
+[run 39063373838](https://github.com/habib256/pom2/actions/runs/39063373838) the Mesa/Xvfb job passed
+without skips and the full Linux job ran `frontend_device_panel_concurrency` (120
+frames while Uthernet cards are replugged). Other panel routes belong to
 [ARCH-009](architecture-tooling.md#arch-009).
-
-**CI evidence 2026-10-17:** In [run 39063373838](https://github.com/habib256/pom2/actions/runs/39063373838),
-the Mesa/Xvfb job passed without skips and the full Linux job ran
-`frontend_device_panel_concurrency` successfully. Other panel routes warrant
-separate coverage under ARCH-009; the release gate's Ethernet seam is covered.
-The overall run was red because two card catalog tests omitted `cffa3`, fixed
-in the following change.
 
 <a id="release-006"></a>
 
@@ -201,31 +173,14 @@ in the following change.
 
 **Acceptance criterion:** Run libslirp transport checks in a CI environment that installs libslirp; skips do not count as passes.
 
-- ◑ **G5-13 · The transports at 0 %** *(2026-09-17, two of three)*.
-  `ssc_tcp_transport` opens the Super Serial Card's real listener on
-  127.0.0.1 — both directions in raw mode, a reconnect, `stop()` with a client
-  attached, a restart on the same port, a port in use — and
-  `sp_serial_transport` drives the FujiNet serial transport through a pty —
-  refusal with a reason, open/no-reopen, both directions, the read timeout,
-  `shutdown()` waking a parked reader, drop and reopen. Both mutation-checked.
-  **Still open:** `SlirpNetworkBackend`, which needs libslirp — the CI image
-  does not install it, so its one test (`slirp_loopback_fence`) skips there.
+`ssc_tcp_transport` covers the Super Serial Card's real listener and
+`sp_serial_transport` the FujiNet serial transport through a pty. `slirp_loopback_fence`
+covers `SlirpNetworkBackend`: the push CI Linux job and the release `quality` job both
+install `libslirp-dev` and `libglib2.0-dev`, check the pkg-config module, and reject
+either CTest skip shape for it.
 
-**Revalidation note 2026-10-06:** push CI still skips it (allowlisted in
-`tools/check_ctest_skips.sh:25`). The release workflow's `quality` job does
-install `libslirp-dev` (`.github/workflows/release.yml:144`) and runs the full
-ctest, so the test runs at release time — without a skip guard there.
-
-**Implementation 2026-10-17:** the push CI Linux job now installs
-`libslirp-dev` and `libglib2.0-dev`, checks the pkg-config module, and rejects
-either CTest skip shape for `slirp_loopback_fence`. The release `quality` job
-now does the same. The skip guard's self-test and the real loopback test pass
-locally with libslirp 4.9.3. The CI result is recorded below.
-
-**CI evidence 2026-10-17:** [Run 39063373838](https://github.com/habib256/pom2/actions/runs/39063373838)
-installed libslirp and GLib, then ran `slirp_loopback_fence` successfully in
-2.04 seconds. The overall run was red on unrelated `cffa3` catalog test
-omissions, fixed in the following change.
+**CI evidence 2026-10-17:** [run 39063373838](https://github.com/habib256/pom2/actions/runs/39063373838)
+installed libslirp and GLib, then ran `slirp_loopback_fence` in 2.04 seconds.
 
 <a id="release-005"></a>
 
@@ -245,29 +200,11 @@ release candidate's own run is the remaining check (candidate checklist).
 
 **Acceptance criterion:** Boot the browser module, write a setting, persist it, reload and recover the value in an automated check.
 
-**Local follow-up 2026-10-20:** The untagged checkout also implements direct
-disk-image import. The Chrome smoke passed import/boot from File, same-name
-import into an empty second drive without rebooting, preservation of the
-first image and both media in the session archive. The existing persistence
-and exact session-reload checks passed in the same run. DOM/FS import tests
-and native/WebAssembly Release builds passed separately. This is local
-evidence; the candidate CI evidence gate remains open. See
-[WASM-001](wasm.md#wasm-001) for existing GLFW/Emscripten file drops and
-the separately added selector. A later local Chrome check confirmed canvas
-drop/boot and empty-drive drop insertion without rebooting.
-
-**Implementation 2026-10-18:** `tools/wasm_persistence_smoke.mjs` serves the
-built bundle to headless Chrome, waits for the first frame, writes a setting
-to `state.cfg`, waits for the IDBFS flush, reloads the page, and reads it
-back. The local browser run passes; the check now runs in the WASM CI job.
-CI evidence from the new workflow run is pending.
-
-**Current scope 2026-10-19:** The smoke also checks text upload, tab
-pause/resume, default //c Mockingboard, automatic session resume, reconstruction
-of a saved //c from a different startup profile, and byte-identical writable
-floppy/HDV checkpoints after deleting source files. The WASM job invokes it
-after building the bundle. This closes the former compile-only implementation
-gap; record the candidate run result rather than scheduling a new smoke tool.
+The smoke builds on `tools/wasm_persistence_smoke.mjs`: it serves the built bundle to
+headless Chrome, writes a setting to `state.cfg`, waits for the IDBFS flush, reloads and
+reads it back. It also checks reconstruction of a saved //c from a different startup
+profile, and byte-identical writable floppy/HDV checkpoints after deleting source files.
+Canvas file drops: [WASM-001](wasm.md#wasm-001).
 
 <a id="g6"></a>
 
@@ -295,19 +232,10 @@ not covered by either.
 
 **Acceptance criterion:** Record a passing MSVC core test subset, or accurately document Windows as build-verified only.
 
-**Revalidation 2026-10-17:** CI at `fe429ca` configures
-`POM2_ENABLE_TESTS=ON` and `POM2_PORTABLE_TESTS_ONLY=ON` under MSVC, then
-builds and runs the portable core subset. The [Windows job in run
-39058911350](https://github.com/habib256/pom2/actions/runs/39058911350/job/117472621424)
-passed **11/11 tests, no skips**. This satisfies the core subset criterion;
-the release packaging job still builds the shipping binary with tests off,
-so each release package needs its candidate smoke check.
-
-**Current subset 2026-10-19:** `tests/cmake/Pom2PortableTests.cmake` now
-registers twelve cases, adding `session_machine` to the eleven-case set.
-The Windows CI target list includes it. The historical 11/11 result does
-not validate this expanded subset or the untagged changes; rerun both the
-candidate tests and the shipping package's launch checks.
+`POM2_ENABLE_TESTS=ON` with `POM2_PORTABLE_TESTS_ONLY=ON` builds the subset
+(`tests/cmake/Pom2PortableTests.cmake`, 20 cases now; the 12/12 above predates eight of
+them). The release packaging job builds the shipping
+binary with tests off, so each release package needs its own candidate smoke check.
 
 <a id="release-010"></a>
 
@@ -319,23 +247,17 @@ candidate tests and the shipping package's launch checks.
 
 **Acceptance criterion:** Verify the fast Linux build and define whether a pre-push check and GL-call guard are still needed.
 
-- 🟠 **"It builds here" is a macOS-only statement, and it has now turned CI red
-  twice.** Development happens on macOS, where libc++ pulls in transitive
-  includes the other two standard libraries do not and Apple's `gl3.h`
-  declares desktop GL entry points POM2 otherwise reaches through its own
-  loader. 2026-08-22 was the include story; 2026-09-07 was
-  `CrtEffectStack.cpp` calling `glDeleteProgram` directly instead of
-  `pom2::deleteShaderProgram`, which built clean locally and broke Linux,
-  Windows **and** the coverage job (`4c3b97d`). The class is narrow enough to
-  grep for — GL names outside `OpenGLShader.h`, POSIX-only calls, missing
-  transitive includes — and a Linux container build before pushing costs
-  minutes. Worth a pre-push hook or a fast Linux compile-only CI leg that runs
-  before the full matrix.
-  **◑ 2026-09-17:** a `linux-quick` CI job (GCC, `-Werror`, the three
-  application targets, no tests) answers in minutes instead of after the
-  full leg; `tools/check_includes.sh` already covers the transitive-include
-  class. Not done: a pre-push hook, and a grep for GL calls outside
-  `OpenGLShader.h`.
+Development happens on macOS, where libc++ pulls in transitive includes the other two
+standard libraries do not, and Apple's `gl3.h` declares desktop GL entry points POM2
+otherwise reaches through its own loader (a direct `glDeleteProgram` instead of
+`pom2::deleteShaderProgram` builds clean locally and breaks Linux, Windows and
+coverage). The class is narrow enough to grep for: GL names outside `OpenGLShader.h`,
+POSIX-only calls, missing transitive includes.
+
+**In place:** the `linux-quick` CI job (GCC, `-Werror`, the three application targets, no
+tests) answers in minutes; `tools/check_includes.sh` covers the transitive-include class.
+**Not done:** a pre-push hook (a Linux container build before pushing costs minutes), and a
+grep for GL calls outside `OpenGLShader.h`.
 
 <a id="release-008"></a>
 
@@ -399,47 +321,15 @@ notes open with the first-launch warning. v1.1.2 gets the "Apple could not verif
 
 ### RELEASE-012 — Fix the ][+ dump's IRQ vector at the source
 
-**Priority:** 🟡 · **State:** POM2's sources fixed 2026-11-19 (`pom2_firm_202611`, `pom2_media_20261119_1827`), RetroBIOS's 2026-12-30 (PR #90). Done; to archive.
+**State:** Done 2026-12-30. The ROM archive and the test media carry the corrected
+`apple2p.rom` since 2026-11-19 (`$FFFE/$FFFF` = `$40 $FA`, sha256 `a0598e89…`; the old dump
+is `92c4bef6…`), RetroBIOS since its PR #90 (CHANGELOG 2026-11-19 and 2027-01-01).
 
-`roms/apple2p.rom` (sha256 `92c4bef6…`, from RetroBIOS and `pom2_firm.zip`)
-carries `$FF59` at `$FFFE/$FFFF` where Apple's Autostart Monitor
-341-0020-00 has `$FA40`: every IRQ and BRK on a ][+ fell into the Monitor's
-reset entry. POM2 now puts the two bytes back as the ROM is mapped
-(`src/RomErrata.h`, pinned `rom_errata`), only on that exact dump. The
-evidence (Apple's Service Disk copy, MAME's `341-0020-00.f8`, AppleWin's
-current `Apple2_Plus.rom`, the 2005 comp.sys.apple2 thread) is in
-`RomErrata.h` and the 2026-11-07 CHANGELOG entry.
-
-The file itself is still wrong, for every user and in every other emulator
-that takes it from the same places. To fix it at the source:
-
-- [x] `pom2_firm.zip` rebuilt with the corrected `apple2p.rom` (2 bytes:
-      `$FFFE/$FFFF` = `$40 $FA`; F8 page CRC `ecffd453` → `079589c4`; sha256
-      `a0598e89…`), the other 62 members unchanged; uploaded 2026-11-19 as the
-      new item `pom2_firm_202611`. The test media carry the same file (new
-      item `pom2_media_20261119_1827`).
-- [x] Corrected upstream: RetroBIOS PR #90, merged 2026-12-30. POM2's pin
-      moved to that merge on 2027-01-01, so the fallback serves it too.
-- [x] Digests moved in ONE commit (2026-11-19): `src/RomFetch.cpp`,
-      `kPom2RomArchiveUrl` / `Page` (`RomFetch.h`), `tools/test_media.sha256`
-      and `fetch_test_media.py`'s URL. Measured first: with the corrected
-      ROM and the catalog moved, the whole suite passes; with the catalog
-      moved and the OLD file in the test tree, `rom_fetch`,
-      `rom_fetch_archive_down` and `rom_import` fail — hence both archives in
-      the same step. The emulation is unchanged (bench identity, corpus,
-      `rom_errata`). The cost accepted then, a RetroBIOS fallback that failed
-      the gate for this one entry, ended with PR #90.
-- [x] `RomErrata.h` kept: a tree with the old file keeps working (ROM Status
-      shows it red and "Download missing" replaces it, with a backup).
-
-The repaired copy of Apple's Service Disk No.1
-(`disks_5.4/diagnostics/apple-service-disk-1-fixed.do`, sha256 `b8dd1898…`)
-is in `pom2_media.zip` and `tools/test_media.sha256` since 2026-11-19
-(RELEASE-015's upload), so the corpus title `service-disk-1` runs.
-
-**Acceptance criterion:** a fresh clone fetches an `apple2p.rom` whose
-`$FFFE` is `$FA40` with no errata applied (the `ROM:` log line about the
-vector no longer appears), and CI is green.
+`src/RomErrata.h` (pinned `rom_errata`) holds the evidence and stays: a tree with the old
+file keeps working, ROM Status shows it red and "Download missing" replaces it, with a
+backup. **Trap for the next corrected dump:** the catalog digest, the archive URL and the
+test media move in ONE commit, else `rom_fetch`, `rom_fetch_archive_down` and
+`rom_import` fail.
 
 <a id="release-013"></a>
 
@@ -594,7 +484,7 @@ the historical completions.
       //c + //e base in the browser's; docs/distribution.md) still holds, and README + RomStatus_ImGui +
       MainWindow_Welcome + packaging/roms_README.txt all agree with the candidate payload
 - [ ] THIRD-PARTY.md exists (MAME, AppleWin, Dear ImGui, GLFW, DejaVu,
-      Font Awesome, the two pic/ photos — the photos' provenance still owed)
+      Font Awesome, the three pic/ photos — RELEASE-002)
 - [ ] fonts/ ships its two license files
 
 ### Version
@@ -603,16 +493,14 @@ the historical completions.
 - [ ] docs/releases/v<x.y.z>.md (or v<x.y>.md) written, opening with two
       short paragraphs for a stranger, then the first-launch warning copied
       from the previous notes
-- [ ] All version locations listed in CLAUDE.md and vcpkg.json agree with the
+- [ ] All [version locations](../distribution.md#version-string-locations) and vcpkg.json agree with the
       release; tools/check_version_strings.sh passes (it also checks README's
       "What's new" link)
 
 ### archive.org media — NOT a per-release chore; CI says when
 
-**This used to read "before EVERY release". It should not, and nobody should
-be tracking it by hand** *(corrected 2026-11-01)*. An upload is needed when,
-and only when, the **manifest or the ROM catalogue gains an entry the
-published zip does not have** — and the machine already detects exactly that:
+An upload is needed when, and only when, the **manifest or the ROM catalogue gains an
+entry the published zip does not have**. For the test media the machine detects it:
 
 - Every CI build/test job runs `tools/fetch_test_media.py --strict`
   (`.github/actions/fetch-test-media`), which checks every manifest entry
@@ -626,9 +514,7 @@ published zip does not have** — and the machine already detects exactly that:
 - Everything is SHA-256 gated in `fetch_test_media.py` and `RomFetch.h`, so a
   substituted or corrupted file cannot be used silently either.
 
-So the release check for the TEST-MEDIA item is just: **is CI green?** If
-it is, that archive matches the tree. There is nothing to upload "just in
-case".
+So the release check for the TEST-MEDIA item is just: **is CI green?**
 
 The ROM archive (`pom2_firm.zip`) is read by no CI job. After adding a
 `RomFetch.cpp` entry, check the item's member list:

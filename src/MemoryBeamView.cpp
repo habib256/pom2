@@ -17,16 +17,12 @@
 // Memory — the beam view (Memory.h § Beam view). One concern: describing the
 // picture on the tube at THIS cycle instead of the last completed frame.
 //
-// The display normally paints the PUBLISHED frame: its start state, its
-// soft-switch events, and RAM walked back to what each line fetched. That is
-// right at full speed and useless to someone stopped at a breakpoint in the
-// middle of a frame, or running at a thousandth of the speed: the picture
-// then lags by up to a whole frame — twenty seconds at 0.1 %.
+// The display normally paints the PUBLISHED frame, which lags by up to a whole
+// frame: useless at a breakpoint or in slow motion (twenty seconds at 0.1 %).
 //
 // On a tube, at cycle T of a frame, the lines above the beam show the frame
 // in progress and the lines from the beam down still show the previous one.
-// The beam view hands the display exactly that, as ONE synthetic frame in the
-// same vocabulary:
+// The beam view hands the display that, as ONE synthetic frame:
 //
 //   start state   the frame in progress's (displayAtFrameStart_)
 //   events        the frame in progress's, up to now
@@ -107,9 +103,8 @@ std::vector<Memory::VideoEvent> Memory::beamViewEventsLocked(bool inspectBlankin
     }
     // In vertical blanking the frame in progress is complete on the tube.
     // The blanking lines the monitor saw BEFORE it are the published
-    // frame's (below: why the burst needs them); a list without them showed
-    // a PAL //e's top lines in colour when the beam stood in blanking and
-    // grey when it stood in the picture (bug hunt 2026-12-05).
+    // frame's, and the burst needs them (below): without them a PAL //e's top
+    // lines change colour with the beam's place.
     if (!inspectBlanking && rel >= kLineCycles * kVisibleLines) {
         for (const VideoEvent& e : publishedEvents_)
             if (e.scanline >= kVisibleLines)
@@ -142,12 +137,11 @@ std::vector<Memory::VideoEvent> Memory::beamViewEventsLocked(bool inspectBlankin
 
     // The rest of the previous frame, one frame later on the clock so the
     // list stays in order; its position on the line (cycle mod 65) is kept.
-    // Its vertical blanking too (bug hunt 2026-12-05): no picture line, but
-    // the colour burst of the blanking lines is what the monitor's killer and
-    // identification have just seen when the picture starts — a program that
-    // holds TEXT over the burst from above the picture had its top lines in
-    // colour in this view and grey on the screen. They are the published
-    // frame's own events, where a frame's list has them: after its picture.
+    // Its vertical blanking too: no picture line, but the colour burst of the
+    // blanking lines is what the monitor's killer and identification have just
+    // seen when the picture starts, and a program that holds TEXT over the
+    // burst from above the picture has its top lines grey. They go where a
+    // frame's list has them: after its picture.
     for (const VideoEvent& e : publishedEvents_) {
         if ((inspectBlanking || e.scanline < kVisibleLines) && e.emuCycle - videoPublishedStart_ < rel) continue;
         out.push_back({e.emuCycle + frame, e.scanline, e.kind, e.value, e.pc});
@@ -164,8 +158,8 @@ const auto applies = [](int c) { return c < 0 ? 0 : (c > 40 ? 40 : c); };
 // (Apple2Display::eventByteColumn, where each kind's evidence is), which not
 // every target that links this file can call: TEXT and MIXED one column
 // after the others, ALTCHAR one before, AN3 one before while 80COL is off.
-// One rule for all of them showed the byte under the mouse in the wrong
-// mode. `beam_view` holds the two against each other at every cycle.
+// One rule for all would show the byte under the mouse in the wrong mode.
+// `beam_view` holds the two against each other at every cycle.
 int Memory::DisplayFrame::eventColumn(const VideoEvent& e, bool eightyCol)
 {
     const int c = static_cast<int>(e.emuCycle % kLineCycles) - kVideoAccessColumnOffset;

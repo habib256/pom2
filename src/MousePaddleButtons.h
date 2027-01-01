@@ -7,65 +7,43 @@
 // (GitHub issue #26).
 //
 // One concern: deciding, frame by frame, which host mouse button holds which
-// game-port button down. Reading the mouse (ImGui) and writing the result to
-// Memory live in `MainWindow::pollJoystickAndPushToMemory`; this header only
-// answers the questions, so the rules stay pinnable by a headless test that
-// links no windowing stack (`tests/mouse_paddle_buttons_test.cpp`) — the same
-// contract as `MouseGrab.h` and `KeyChord.h`.
+// game-port button down. Reading the mouse and writing to Memory live in
+// `MainWindow::pollJoystickAndPushToMemory`, so a headless test that links no
+// windowing stack pins the rules (`tests/mouse_paddle_buttons_test.cpp`).
 //
-// WHICH WIRE. The buttons go to the GAME-PORT side of PB0-PB2
-// (`PaddleInputs::setPaddleButton`, OR'd there with the pad's buttons and the
-// keyboard joystick's), not to `AppleKeyLatch.h`. The two meet on the same
-// $C061/$C062 bit 7 on a //e, but they are not the same input:
-//   • a ][ / ][+ has no Apple keys — `PaddleInputs::button0(iiPlus)` ignores
-//     the Apple-key side there — while its PB0 / PB1 are exactly what a
-//     paddle's fire button presses. A mouse standing in for the paddle's
-//     button must reach a ][+ game; through the Apple-key latch it never
-//     would.
-//   • `game_port_connected = off` says nothing is plugged into the game port,
-//     so the //e reads the game-port side as released and a ][+ reads it as
-//     its floating pull-downs — the mouse, standing in for a controller, has
-//     to obey that too, and on the game-port side it does for free.
-//   • PB2 has no Apple key at all; the game-port side carries it (with
-//     `button_[2]`'s grounding convention, PaddleInputs.h).
-// Each frame the game-port side gets ONE write of the OR of every source, so
-// no source can release another — the property AppleKeyLatch.h exists for is
-// kept by construction.
+// WHICH WIRE. The GAME-PORT side of PB0-PB2 (`PaddleInputs::setPaddleButton`),
+// not `AppleKeyLatch.h`, though the two meet on $C061/$C062 bit 7 on a //e:
+// that side reaches a ][ / ][+ (no Apple keys: `button0(iiPlus)` ignores
+// theirs), obeys `game_port_connected = off`, and carries PB2, which has no
+// Apple key (`button_[2]`'s grounding convention, PaddleInputs.h). Each frame
+// it gets ONE write of the OR of every source (pad, keyboard joystick, mouse),
+// so no source can release another.
 //
 // WHEN. The buttons are paddle buttons only when all of this holds:
-//   • the setting allows it: `On`, or `Auto` with no game controller plugged
-//     (the reporter's case) — or with "Mouse drives paddles 0/1" on, where
-//     the mouse IS the paddle, so its buttons are the paddle's (that option
-//     always pressed PB0/PB1; `Auto` keeps it doing so);
+//   • the setting allows it: `On`, or `Auto` with no game controller plugged,
+//     or with "Mouse drives paddles 0/1" on (the mouse IS the paddle);
 //   • the pointer is NOT captured: captured, every click belongs to the
 //     Mouse Card / //c mouse (MouseGrab.h);
 //   • the guest has NOT switched an emulated mouse on (the firmware's mode
 //     bit 0). On a //e PB0 / PB1 are also Open- / Solid-Apple, and a mouse
-//     program reads Open-Apple+click as a modified click (extend a
-//     selection): pressing PB0 on every click would turn every click into
-//     one. So while a mouse program runs the buttons are the mouse's, even
-//     uncaptured — and a paddle game, which never turns the mouse on, gets
-//     them with a Mouse Card in the slot (the default map has one in slot 4);
+//     program reads Open-Apple+click as a modified click: PB0 on every click
+//     would modify every click. A Mouse Card merely plugged (the default map
+//     has one in slot 4) is no reason to step aside: a paddle game never
+//     turns the mouse on;
 //   • nothing else owns the game port this frame (kiosk menu, SNES MAX).
-// And per PRESS: a press counts only if it BEGAN on the Apple II screen —
-// ImGui's z-order-aware hover verdict, never a rect test (MouseGrab.h
-// `Context::screenHovered` says why). A click on a panel, a menu drawn over
-// the screen, or a drag that starts on a panel and crosses into the screen
-// is not fire. A press that began on the screen stays down until RELEASED,
-// even if the pointer leaves the screen meanwhile: in "Mouse drives paddles"
-// the pointer runs off the edge to hold the knob at its stop, and a fire
-// button that let go there would be a bug. If the feature turns off while a
-// button is held (capture, a mouse program, the menu), the press is dropped
-// and does not come back until a new press.
+// And per PRESS: it counts only if it BEGAN on the Apple II screen, by ImGui's
+// z-order-aware hover verdict, never a rect test (MouseGrab.h
+// `Context::screenHovered`). It then stays down until RELEASED, even off the
+// screen: in "Mouse drives paddles" the pointer runs off the edge to hold the
+// knob at its stop. If the feature turns off while a button is held, the press
+// is dropped and does not come back until a new press.
 //
 // WHICH BUTTON. Left → PB0 and right → PB1 by default; PB2 unmapped (it is
 // the //e Shift-key mod's wire and a pad's third button, and few games read
-// it). Each PB can take none / left / right / middle. The MIDDLE button is
-// the pointer-capture toggle whenever a Mouse Card is plugged (MouseGrab.h)
-// and pans the camera under the 3D voxel view; those jobs win, so with
-// either present a middle mapping stays inert rather than firing PB-n AND
-// capturing the pointer on the same click. With no Mouse Card a middle click
-// toggles nothing, and a middle mapping works. A button may feed two PBs.
+// it). The MIDDLE button toggles pointer capture whenever a Mouse Card is
+// plugged (MouseGrab.h) and pans the camera under the 3D voxel view; those
+// jobs win, so with either present a middle mapping is inert. A button may
+// feed two PBs. See docs/dev/input-mouse-fire-buttons.md
 
 #ifndef POM2_MOUSE_PADDLE_BUTTONS_H
 #define POM2_MOUSE_PADDLE_BUTTONS_H

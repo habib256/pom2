@@ -16,21 +16,16 @@
 
 // Print-history test — pins src/PrinterHistory.cpp.
 //
-// POM2 could already export a PDF but forgot everything on quit. This is the
-// durable half, so what matters is that it SURVIVES — and that its failure
-// modes are boring:
-//
 //   1. IT RELOADS. A store written by one session must come back intact in
-//      the next, with metadata attached. That is the entire point.
+//      the next, with metadata attached.
 //   2. A PARTIAL WRITE DOES NOT POISON IT. The index is rewritten whole on
-//      every change; if that is interrupted, the previous index must still be
-//      the one on disk (hence the write-to-temp-then-rename), and a truncated
-//      or foreign index must yield an EMPTY history rather than rows pointing
-//      at files that mean something else.
-//   3. IT IS BOUNDED. An emulator left running must not quietly fill a disk
-//      with printouts.
+//      every change, to a temp file then renamed, so an interrupted write
+//      leaves the previous one. A foreign index yields an EMPTY history rather
+//      than rows pointing at files that mean something else; a truncated one
+//      keeps the rows that parsed.
+//   3. IT IS BOUNDED. An emulator left running must not fill a disk.
 //   4. PAGES OF ONE DOCUMENT GROUP. Sheets ejected back to back are one job;
-//      otherwise "re-preview this job" restores a single page and is useless.
+//      otherwise "re-preview this job" restores a single page.
 
 // This TU provides the stb implementations. The GUI's single non-static copy
 // lives in Pom2HgrPaintHost.cpp, which is not linked here — same arrangement
@@ -141,10 +136,9 @@ void testPersistsAcrossSessions()
 }
 
 // ── 1b. A long tractor form reopens ───────────────────────────────────────
-// Bug hunt #7: the decompression-bomb caps in loadRgba were a flat 8192 px
-// per side, below what the head itself puts on paper (kMaxPaperLengthIn at
-// kMaxDpi). addPage archived a 57" printout at the default 144 dpi, the row
-// went into the index, and the panel then refused to reopen it for good.
+// The decompression-bomb caps in loadRgba must not fall below what the head
+// itself puts on paper (kMaxPaperLengthIn at kMaxDpi): a flat 8192 px a side
+// would archive a 57" printout at 144 dpi and then refuse to reopen it.
 void testTractorFormReopens()
 {
     const fs::path dir = scratch("tractor");
@@ -179,9 +173,9 @@ void testPagesGroupIntoJobs()
     assert(h.open(dir.string(), err));
 
     // Three sheets ejected back to back, as a three-page document does.
-    // flushPending lands each PNG before the next sheet: the interleaving
-    // in which the merge used to walk the job number past the highest file
-    // on disk and split the document (flaky on macOS CI, 2026-11-23).
+    // flushPending lands each PNG before the next sheet: the interleaving in
+    // which a merge that walks the job number past the highest file on disk
+    // would split the document.
     for (int i = 0; i < 3; ++i) {
         assert(h.addPage(makePage(32, 24, static_cast<uint8_t>(i)), 0, 0,
                          8.0, 11.0, err));
@@ -216,7 +210,7 @@ void testTrimsToCap()
     h.flushPending();
 
     // The evicted PNGs are gone from disk too — a cap that only trimmed the
-    // index would leak files forever, which is the bug worth pinning.
+    // index would leak files forever.
     size_t pngs = 0;
     for (const auto& e : fs::directory_iterator(dir))
         if (e.path().extension() == ".png") ++pngs;
@@ -226,9 +220,9 @@ void testTrimsToCap()
                 PrinterHistory::kMaxPages);
 }
 
-// ── The queue: sheets copied under the printer's lock, stored after it
-//    (bug hunt 2026-12-09: the history's file work held that lock, which
-//    the CPU thread waits on at its next strobe) ──────────────────────────
+// ── The queue: sheets copied under the printer's lock, stored after it ───
+// The history's file work must not hold that lock: the CPU thread waits on it
+// at its next strobe.
 void testQueuedPages()
 {
     const fs::path dir = scratch("queued");
@@ -255,7 +249,7 @@ void testQueuedPages()
     std::printf("  ok: queued sheets are stored after, in order, a refusal kept\n");
 }
 
-// ── 4. A foreign or truncated index yields an EMPTY history ──────────────
+// ── 4. A foreign index yields an EMPTY history, a truncated one its intact rows
 void testBadIndexIsIgnored()
 {
     {   // Foreign format.
@@ -274,13 +268,10 @@ void testBadIndexIsIgnored()
         // Better an empty history than rows pointing at files whose meaning
         // POM2 cannot vouch for.
         assert(h.size() == 0);
-        // ...but an index POM2 cannot READ is not permission to DELETE. The
-        // sweep that removes unreferenced PNGs used to run behind the empty
-        // page list a failed parse leaves, so one unrecognised index erased
-        // up to 200 printouts on open — silently, with the size()==0 above
-        // as its only visible trace. The bytes must still be there, and the
-        // index that could not be read must be kept aside, not overwritten.
-        // (Bug hunt 2026-09-06 #H1.)
+        // ...but an index POM2 cannot READ is not permission to DELETE: the
+        // sweep of unreferenced PNGs must not run behind the empty page list a
+        // failed parse leaves (up to 200 printouts erased on open). The bytes
+        // must still be there, and the unreadable index kept aside.
         assert(fs::exists(dir / "p000001.png"));
         int aside = 0;
         std::error_code ec;
@@ -430,10 +421,10 @@ void testFileCounterSurvivesReload()
 //
 // addPage is reached from MainWindow::pumpImageWriter on the ImGui RENDER
 // thread, once per ejected sheet. Encoding a real Letter page at 144 dpi
-// measured 99-143 ms — six to eight dropped frames, and ImageWriter::tick
-// allows four ejects in one tick, so a form feed froze the UI for half a
-// second. So the conversion and the PNG deflate live on a writer thread. What
-// that must NOT cost:
+// measured 99-143 ms (six to eight dropped frames), and ImageWriter::tick
+// allows four ejects in one tick (half a second of frozen UI), so the
+// conversion and the PNG deflate live on a writer thread. What that must NOT
+// cost:
 //
 //   * the panel seeing the row (pages_ is updated synchronously);
 //   * browsing a sheet before its file exists (served from the queue);
@@ -497,9 +488,8 @@ void testEncodeFailureRemovesDanglingRow()
 
     // The encoder writes a temp file and RENAMES it over the page. A
     // directory sitting at the page's own path makes that rename fail
-    // deterministically and without privileges — and, unlike planting
-    // something at the temp name, it does not depend on what that temp name
-    // is (it is now unique per process + per call; see tempSiblingPath).
+    // deterministically, without privileges and without depending on the temp
+    // name (unique per process + per call; see tempSiblingPath).
     fs::create_directory(dir / "p000001.png");
     assert(h.addPage(makePage(16, 16, 1), 0, 0, 8.0, 11.0, err));
     h.flushPending();
@@ -580,10 +570,8 @@ void testIndexFailureRollsBackAndRetries()
     PrinterHistory h;
     assert(h.open(dir.string(), err));
 
-    // Make the index COMMIT fail, without relying on permissions and without
-    // assuming the temp file's name (it is unique per process + per call now;
-    // see pom2::tempSiblingPath). A directory at the index's own path makes
-    // the rename fail deterministically.
+    // Make the index COMMIT fail the same way: a directory at the index's own
+    // path makes the rename fail (see testEncodeFailureRemovesDanglingRow).
     fs::create_directory(dir / "index.txt");
     assert(!h.addPage(makePage(16, 16, 1), 0, 0, 8.0, 11.0, err));
     assert(h.size() == 0);
@@ -677,13 +665,10 @@ void testOversizedEncodedPageIsRejectedBeforeDecode()
 
 // ── 16. A bad or missing index does not let the next print overwrite ─────
 // Two paths refuse to sweep — a Bad index and a Missing one — and both leave
-// `p000001.png…` on disk with nothing describing them. The file counter used
-// to come ONLY from the index, so it stayed at 1: the next print reused
-// p000001, destroyed the oldest printout, and committed a fresh index naming
-// that one file. The following open() then read a PARSED index, found every
-// other PNG unreferenced, and swept them all. The deletion was deferred by
-// exactly one print, which is why nothing caught it.
-// (Bug hunt 3 R1.)
+// `p000001.png…` on disk with nothing describing them. The file counter must
+// therefore resume from the files too: taken from the index alone it restarts
+// at 1, the next print overwrites the oldest printout, and the open() after
+// that reads a PARSED index and sweeps every other PNG.
 void testCounterResumesWithoutAnIndex()
 {
     for (const bool badRatherThanMissing : { true, false }) {
@@ -728,7 +713,7 @@ void testCounterResumesWithoutAnIndex()
         {   // The index is good again, so the orphan sweep runs — and the two
             // older printouts ARE unreferenced now, so they go. What must not
             // happen is the older one being overwritten and then presented as
-            // the new page, which is what the missing counter produced.
+            // the new page.
             PrinterHistory h;
             assert(h.open(dir.string(), err));
             assert(h.size() == 1);
@@ -741,9 +726,9 @@ void testCounterResumesWithoutAnIndex()
 
 } // namespace
 
-// Two POM2 windows share the per-user history. Each wrote its own view as the
-// whole index and picked the same next file name, and the next launch's
-// sweep deleted every PNG the surviving index did not name.
+// Two POM2 windows share the per-user history. Neither may write its own view
+// as the whole index or pick the other's next file name: the next launch's
+// sweep deletes every PNG the surviving index does not name.
 void testTwoInstancesShareTheHistory()
 {
     const fs::path dir = scratch("two_instances");
@@ -768,11 +753,10 @@ void testTwoInstancesShareTheHistory()
     std::printf("  ok: two instances keep each other's printouts\n");
 }
 
-// The same two windows, printing AT THE SAME MOMENT (bug hunt 2026-11-18).
-// Merge → pick the next pNNNNNN → write the index was three separate steps:
-// both instances read one index, took one number, and the later index write
-// dropped the earlier row — whose PNG was overwritten by the other page of
-// that name, or swept at the next launch.
+// The same two windows, printing AT THE SAME MOMENT. Merge → pick the next
+// pNNNNNN → write the index must be one step across instances: otherwise both
+// take one number, and the later index write drops the earlier row, its PNG
+// overwritten or swept at the next launch.
 void testTwoInstancesPrintingAtOnce()
 {
     const fs::path dir = scratch("two_at_once");
@@ -821,9 +805,8 @@ void testTwoInstancesPrintingAtOnce()
                 2 * kEach);
 }
 
-// What one instance erases, the other must not write back: its copy of the
-// row came back into the index on its next print — a dead entry in both
-// windows until a restart. And a clear takes the other's pages too, files
+// What one instance erases, the other must not write back from its own copy of
+// the row on its next print. And a clear takes the other's pages too, files
 // included, instead of leaving them as orphans.
 void testEraseAndClearAcrossInstances()
 {

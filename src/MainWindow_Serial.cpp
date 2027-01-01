@@ -47,9 +47,7 @@ void MainWindow::renderSscPanelWindow()
     // One panel hosts every plugged SSC under a tab bar. //c boots with
     // two (printer + modem); other profiles typically run zero or one.
     // Renders ONE tab from an immutable snapshot and returns what the user
-    // asked for. It touches no card: the panel used to read eight fields and
-    // perform four mutations straight through a card pointer, unlocked, from
-    // a tab body that a slot rebuild could invalidate mid-frame.
+    // asked for. It touches no card: a slot rebuild may free one mid-frame.
     using Serial = pom2::DevicePanelCoordinator::SerialSnapshot;
     using SerialCmd = pom2::DevicePanelCoordinator::SerialCommand;
     auto renderOne = [&](const Serial& ssc) -> SerialCmd {
@@ -139,9 +137,8 @@ void MainWindow::renderSscPanelWindow()
                 // The host telnet bridge is compiled out under WASM
                 // (SuperSerialCard::startListening() is a no-op — no TCP sockets in
                 // the browser sandbox, see SuperSerialCard.cpp). The ACIA itself is
-                // still emulated, so PR#n output still flows into the TX counter /
-                // recent traffic below. Grey out the listener controls rather than
-                // hide them, so the panel reads honestly.
+                // still emulated, so PR#n output still reaches the TX counter and
+                // the traffic view. Greyed out rather than hidden.
                 (void)listening; (void)connected;
                 ImGui::BeginDisabled();
                 ImGui::SetNextItemWidth(120);
@@ -217,8 +214,8 @@ void MainWindow::renderSscPanelWindow()
                 }
 
                 // POM2's ADTPro server (VSDrive, the client's transfers,
-                // Speediboot) has its own window since 2026-12-08: this
-                // card's panel only says when it is the port's transport.
+                // Speediboot) has its own window: this card's panel only
+                // says when it is the port's transport.
                 // Not in the browser: no host serial port and no worker
                 // thread there, so neither server can start (the panel is
                 // hidden from the menus for the same reason).
@@ -305,11 +302,6 @@ void MainWindow::renderSscPanelWindow()
             ImGui::EndTabBar();
         }
         ImGui::PopID();
-        // Falling off the end of a value-returning lambda is UB. It has been
-        // doing so since this panel got its snapshot/command boundary, and it
-        // worked only because NRVO happened to build `cmd` in the caller's
-        // return slot — the panel's start/stop, port, raw-mode and printer-tap
-        // commands all rode on that. -Werror is what turned it up.
         return cmd;
     };
 

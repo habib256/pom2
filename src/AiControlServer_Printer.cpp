@@ -74,13 +74,11 @@ constexpr long kSlotLogPageMax     = 262144;
 /// What a GET /slot-log drained from the bus and has not handed out yet, per
 /// slot. Touched only by the server's single worker thread.
 ///
-/// It is the head of the bus's own log, and keeps going across a machine
-/// change the way that log does: SlotBus::clear() leaves the ring and its
-/// enable alone, so entries from before a re-plug or a profile switch are
-/// served after it anyway, each with its cycle stamp. Throwing away only this
-/// half (it used to follow attach/detach, which the panel's Start also calls)
-/// lost up to a whole log with no count in "dropped", after a reply had just
-/// promised it as "remaining". POST enable is the clean break: it clears both.
+/// It is the head of the bus's own log, and survives a machine change as that
+/// log does (SlotBus::clear() leaves the ring and its enable alone). Do not
+/// clear it on attach/detach, which the panel's Start also calls: entries a
+/// reply promised as "remaining" would go with no count in "dropped". POST
+/// enable is the clean break: it clears both.
 struct AiControlServer::SlotLogBacklog {
     struct Pending {
         std::vector<SlotBus::SlotAccess> entries;
@@ -203,7 +201,7 @@ void AiControlServer::handleSlotLog(socket_t fd, const Request& req)
         // The bus is drained only once the previous drain has been handed
         // out whole: the backlog never exceeds one log's capacity, entries
         // keep their order, and what accrues meanwhile waits in the bus's
-        // own ring (whose overflow `dropped` counts, as before).
+        // own ring (whose overflow `dropped` counts).
         if (pending.next >= pending.entries.size()) {
             pending.entries = bus.takeAccessLog(static_cast<int>(slot));
             pending.next = 0;
@@ -271,8 +269,7 @@ void AiControlServer::handlePrinterSpool(socket_t fd, const Request& req)
             card = "parallel";
             next = cp->drainSpoolFrom(f, bytes);
         } else if (p && p->drainPrinterSpool(f, bytes, next)) {
-            // The FujiNet printer unit (it used to be a 404) or the CCS 7710,
-            // which this answered "fujinet" for until 2026-12-08.
+            // The FujiNet printer unit or the CCS 7710: the card names itself.
             card = p->printerSpoolCard();
         }
     }

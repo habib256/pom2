@@ -16,7 +16,7 @@
 # Cycle convention, everywhere: POM2's hpos 0-64 of a 65-cycle line, the
 # cycle of the bus ACCESS (the last cycle of LDA/STA abs). HBL = hpos 0-24,
 # colour burst states hpos 13-16, first visible byte fetched at hpos 25
-# (ColourBurst.h, DEV.md § Beam-racing). A kind's cycle `c` may exceed 64:
+# (ColourBurst.h, docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes). A kind's cycle `c` may exceed 64:
 # c - 65 on the next line (only the free bench F1 uses that).
 #
 # Run from anywhere: python3 tools/calibration/patterns.py OUTDIR
@@ -126,7 +126,7 @@ class Pattern:
         return f"{self.letter}{self.number}"
 
 
-# ── picture commands (see calib.s, "Picture command lists") ─────────────────
+# ── picture commands (see draw.s, "picture command lists") ──────────────────
 def FILL(pg, y0, y1, x0, x1, col):
     return [0x01, pg, y0, y1, x0, x1, col[0], col[1]]
 

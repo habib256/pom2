@@ -163,8 +163,8 @@ void testDamagedFileAllocation()
 
 // A VTOC out of step with the catalog: AAA is catalogued, but its sectors
 // are marked free. DOS's own allocator would hand them out; this tool
-// promised not to damage a file, and `put BBB` overwrote AAA (bug hunt
-// 2026-12-09). Same for two files cross-linked on one sector, one removed.
+// promises not to damage a file, so `put BBB` must not overwrite AAA.
+// Same for two files cross-linked on one sector, one removed.
 void testBitmapOutOfStep()
 {
     const auto setFreeBit = [](std::vector<uint8_t>& img, int t, int s) {
@@ -264,8 +264,6 @@ void testCaseOfNames()
     CHECK(disk.readFile("game", raw, error) && raw[4] == 0x11);   // one spelling: any case
 }
 
-// Leftover pairs past a binary's length (Beagle Bros' Extra K) and a title
-// line pointing at the catalog: the file reads, and a put goes through.
 // A sector beside track 0 is nothing: the list ends, the pair is a hole.
 void testTrackZeroEndsAList()
 {
@@ -287,6 +285,8 @@ void testTrackZeroEndsAList()
     CHECK(std::equal(track0Map.begin(), track0Map.end(), sec(img, 17, 0) + 0x38));
 }
 
+// Leftover pairs past a binary's length (Beagle Bros' Extra K) and a title
+// line pointing at the catalog: the file reads, and a put goes through.
 void testLeftoverPairs()
 {
     Dos33Disk disk;
@@ -372,9 +372,8 @@ void testVolume()
     CHECK(!d.writeFile("1ABC", FileType::Text, {}, 0, err));
     CHECK(!d.writeFile("A,B", FileType::Text, {}, 0, err));
     CHECK(!d.writeFile(std::string(31, 'A'), FileType::Text, {}, 0, err));
-    // Bug hunt 2026-11-17: a byte the 7-bit catalog cannot hold. "CAFé"
-    // was stored as "CAFC)" — a second put added a second entry DOS never
-    // reaches, and the typed name found neither. Refused, nothing changed.
+    // A byte the 7-bit catalog cannot hold ("CAFé" would be stored as
+    // "CAFC)", which the typed name never finds): refused, nothing changed.
     const std::vector<uint8_t> clean = d.image();
     const std::size_t entries = d.list().size();
     CHECK(!d.writeFile("CAF\xC3\xA9", FileType::Text, { 'X' }, 0, err));
@@ -396,9 +395,9 @@ void testProdosOrder()
 }
 
 // A DOS-order disk named `.po` (and a ProDOS-order one named `.dsk`): the
-// VTOC passes in both orders, so only the catalog chain can tell, and the
-// extension's order used to lose every entry past catalog sector 17/14 and
-// WRITE each sector to the wrong place (bug hunt 2026-11-07).
+// VTOC passes in both orders, so only the catalog chain can tell. Trusting
+// the extension would lose every entry past catalog sector 17/14 and WRITE
+// each sector to the wrong place.
 void testWrongExtension()
 {
     Dos33Disk a;
@@ -432,8 +431,8 @@ void testWrongExtension()
 }
 
 // A random-access text file: fixed-length records, $00 between them and
-// 0/0 holes for sectors never written. `payload` used to stop at the first
-// $00 and keep record 0 alone (bug hunt 2026-11-07).
+// 0/0 holes for sectors never written. `payload` must not stop at the first
+// $00, which would keep record 0 alone.
 void testRandomAccessText()
 {
     Dos33Disk d;
@@ -463,7 +462,7 @@ void testRandomAccessText()
 }
 
 // "FOO " is FOO: the catalog's names are right-trimmed, so the asked-for
-// one must be too, or `put` added a second FOO that DOS never sees.
+// one must be too, or `put` adds a second FOO that DOS never sees.
 void testTrailingBlank()
 {
     Dos33Disk d;
@@ -498,9 +497,8 @@ void testListing()
     CHECK(pom2::applesoft::keyword(0xEB) == nullptr);
 
     // A control character inside a string is part of the program: DOS 3.3's
-    // PRINT "<Ctrl-D>CATALOG" idiom. LIST types it as it is; it used to come
-    // out as '?', and the listing typed back was another program. Only CR and
-    // LF, which would cut the line in two, keep the '?'.
+    // PRINT "<Ctrl-D>CATALOG" idiom. LIST types it as it is, and so does the
+    // listing. Only CR and LF, which would cut the line in two, come out as '?'.
     const std::vector<uint8_t> ctl = {
         0x0D, 0x08, 0x1E, 0x00, 0xBA, '"', 0x04, 'C', 'A', 'T', 0x07, 0x0D, '"', 0x00,
         0x00, 0x00 };
@@ -509,13 +507,12 @@ void testListing()
     }, ctl.size());
     CHECK(t2 == "30 PRINT \"\x04" "CAT\x07?\"\n");
 
-    // ── A listing typed back must rebuild the program (2026-11-05) ──────
+    // ── A listing typed back must rebuild the program ───────────────────
     // The tokeniser STORES the spaces of a REM and of a DATA statement
     // (Applesoft ROM $D559: blanks are only eaten outside them), so the
     // bytes below are what `10 REM HELLO`, `20 DATA 1, 2 ` and the rest
-    // become. The listing used to write a space after EVERY keyword, REM and
-    // DATA included — one more stored space per trip — and to strip every
-    // trailing space, the program's own with it.
+    // become. A space added after REM or DATA would be stored on each trip,
+    // and the program's own trailing spaces must stay.
     const auto listOf = [](const std::vector<uint8_t>& body,
                            pom2::applesoft::ListReport* report = nullptr) {
         std::vector<uint8_t> bytes = { 0x01, 0x08, 0x0A, 0x00 };   // link, line 10
@@ -661,11 +658,9 @@ int main()
         return 1;
     }
     if (master == 77) {
-        // RETURN it: the skip code used to decorate a string and the test
-        // exited 0, so a missing System Master read as a full pass — and the
-        // word was lowercase and mid-line, so neither half of
-        // tools/check_ctest_skips.sh could see it either. The fixture is in
-        // tools/test_media.sha256, so on CI this is never taken.
+        // RETURN 77 and start the line with SKIP (tools/check_ctest_skips.sh):
+        // exiting 0 would make a missing System Master read as a full pass.
+        // The fixture is in tools/test_media.sha256, so CI never takes this.
         std::printf("SKIP dos33_disk_fs: disks_5.4/dsk/dos33_master.dsk absent\n");
         return 77;
     }

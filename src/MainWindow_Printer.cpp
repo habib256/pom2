@@ -31,17 +31,14 @@ void MainWindow::restorePrinterSettings()
                             pom2::ImageWriter::PaperSize::Count))
             imageWriter->setPaperSize(
                 static_cast<pom2::ImageWriter::PaperSize>(paper));
-        // Mechanical sound. Its LEVELS come from
-        // `audioCoordinator_->restore()` further up (volume, mute and —
-        // new — the pan that persist() had always written and nobody
-        // read). Only the WIRING is done here; the audio-source
-        // REGISTRATION lives at the end of plugSlotsFromSettings()
-        // instead, because both slot-rebuild paths (profile switch, Slot
-        // Config "Apply") call unregisterAllAudioSources() and then only
-        // re-register card-owned sources. Registering here meant the
-        // printer went permanently silent after the first profile switch
-        // — including the one the constructor itself performs when the
-        // saved profile differs from the ROM auto-probe.
+        // Mechanical sound: only the WIRING is done here. Volume, mute and pan
+        // come from `audioCoordinator_->restore()`; the audio-source
+        // REGISTRATION lives at the end of plugSlotsFromSettings(), because
+        // every slot rebuild (profile switch, Slot Config "Apply") calls
+        // unregisterAllAudioSources() and re-registers card-owned sources
+        // only: registered here, the printer would go silent after the first,
+        // which the constructor itself performs when the saved profile differs
+        // from the ROM auto-probe.
         imageWriter->setSoundSink(printerSound.get());
 
         // Durable printouts, alongside the spool and trace files POM2
@@ -113,8 +110,8 @@ void MainWindow::restorePrinterSettings()
         imageWriter->setDotShape(settings->getInt("imagewriter_dot_shape", 0) == 1
                                      ? pom2::ImageWriter::DotShape::Square
                                      : pom2::ImageWriter::DotShape::Round);
-        // Fanfold with no end unless the user chose otherwise (2026-12-09):
-        // what every earlier POM2 printed on.
+        // Fanfold with no end unless the user chose otherwise: what POM2
+        // printed on before the setting existed.
         {
             const int kind = settings->getInt("imagewriter_paper_kind", 0);
             imageWriter->setPaperKind(
@@ -145,8 +142,7 @@ void MainWindow::finishPrinterAtQuit()
 {
     // What the printer still holds goes to the history before it dies with
     // the window: at Draft speed the guest is done minutes before the head
-    // is, and a LIST with no form feed leaves its sheet on the platen —
-    // neither reached printouts/history on quit (bug hunt 2026-11-18). The
+    // is, and a LIST with no form feed leaves its sheet on the platen. The
     // LaserWriter's jobs are not waited for: that is an external interpreter.
     if (imageWriter && printerHistory && printerHistory->isOpen()) {
         pumpImageWriter();

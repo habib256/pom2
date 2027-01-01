@@ -16,9 +16,9 @@
 
 // The AY-3-8913 voicing (AUDIO-014, AyPsgSynth.h `Voicing`).
 //
-// 1. The 8910 path is the code that was there before, tick for tick: a
-//    generator-state hash over a long register stream, recorded from the
-//    tree at d5875c51 (before the voicing existed), must not move.
+// 1. Both tick models are pinned tick for tick: a generator-state hash over
+//    a long register stream must not move unless the model is changed on
+//    purpose (testIdentity).
 // 2. The 8913's counters fire on EQUALITY: a period lowered below the
 //    running count holds the output for exactly the wrap, for a tone
 //    (12 bits) and for the envelope (16 bits + the /2 prescaler).
@@ -108,12 +108,12 @@ uint64_t identityScript(Voicing v)
 void testIdentity()
 {
     // The default sound of every Mockingboard, Phasor and Echo+: moving it is
-    // a decision. It was 0xed27c532ae982dfc, the generators of d5875c51 from
-    // before the voicing, until 2026-12-14: the owner chose the dies over MAME
-    // for the envelope (any R13 write restarts its period, EP 0 = EP 1).
-    // 0xebd7754186c60139 until 2026-12-25: a tone match clears the count and
-    // toggles once, as on the die, not by MAME's remainder and parity.
-    // 0x7f19a5a32aeab9b9 until 2026-12-30: the tone outputs start high, as on the die.
+    // a decision. Where it follows the dies and not MAME:
+    //  - any R13 write restarts the envelope's period, and EP 0 = EP 1 (owner
+    //    ruling 2026-12-14);
+    //  - a tone match clears the count and toggles once (MAME: remainder and
+    //    parity);
+    //  - the tone outputs start high.
     constexpr uint64_t k8910 = 0x9a5cae1d84e357d7ull;
     const uint64_t h8910 = identityScript(Voicing::Ay8910);
     if (h8910 != k8910)

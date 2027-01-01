@@ -130,8 +130,8 @@ bool readFile(const fs::path& p, std::vector<std::uint8_t>& out)
 
 /// The recorded frames, line endings as '\n'. Only an ABSENT file is an empty
 /// baseline (the first bless): one that is there and cannot be read whole is
-/// false. Taken as empty, a bless replaced it with the titles that ran and
-/// lost every other line.
+/// false. Taken as empty, a bless would replace it with the titles that ran
+/// and lose every other line.
 bool readExpected(const fs::path& p, std::string& text)
 {
     text.clear();
@@ -511,9 +511,8 @@ TitleResult runTitle(const Title& t, const Options& opt,
                                  std::to_string(vt.cyclesPerFrame);
         const std::string mp4 = pom2::utf8(opt.video / pom2::fsPath(t.id + ".mp4"));
         // Each path quoted for the shell that std::system runs: POSIX single
-        // quotes (a ' closes, escapes, reopens) — a --video directory holding
-        // " $ or ` broke or expanded the command (bug hunt 2026-11-19);
-        // Windows double quotes (a Windows path cannot hold a ").
+        // quotes (a ' closes, escapes, reopens), since a --video directory may
+        // hold " $ or `; Windows double quotes (a Windows path cannot hold a ").
         auto quote = [](const std::string& p) {
 #if defined(_WIN32)
             return "\"" + p + "\"";
@@ -524,8 +523,7 @@ TitleResult runTitle(const Title& t, const Options& opt,
 #endif
         };
         // ffmpeg reads the whole -i string as a printf pattern: a '%' in the
-        // directory is doubled, or the MP4 was silently not made (bug hunt
-        // 2026-12-09).
+        // directory is doubled, or the MP4 is silently not made.
         std::string dirText = pom2::utf8(videoDir);
         for (std::size_t at = 0; (at = dirText.find('%', at)) != std::string::npos; at += 2)
             dirText.insert(at, 1, '%');
@@ -537,9 +535,9 @@ TitleResult runTitle(const Title& t, const Options& opt,
 #else
         const char* probe = "ffmpeg -version > /dev/null 2>&1";
 #endif
-        // UTF-8 to the OS (CLAUDE.md § paths): the CRT's narrow system()
-        // read the command in the ANSI code page on Windows, and a path with
-        // an accent gave ffmpeg no frames (bug hunt 2026-12-09).
+        // UTF-8 to the OS (CLAUDE.md § paths): on Windows the CRT's narrow
+        // system() reads the command in the ANSI code page, and a path with an
+        // accent gives ffmpeg no frames.
 #if defined(_WIN32)
         const auto run = [](const std::string& utf8Cmd) {
             const int n = MultiByteToWideChar(CP_UTF8, 0, utf8Cmd.c_str(), -1, nullptr, 0);
@@ -737,9 +735,9 @@ int main(int argc, char** argv)
             }
         }
         if (recorded) {
-            // Through a flushed sibling and a rename: truncating the baseline
-            // in place lost every title's lines to a full disk or a kill,
-            // those that had not run included (bug hunt 2026-11-18).
+            // Through a flushed sibling and a rename: truncated in place, a full
+            // disk or a kill would lose every title's lines, those that had not
+            // run included.
             const std::string text = pom2::corpus::formatExpectations(next);
             std::error_code writeEc;
             if (!pom2::writeFileAtomic(opt.expected, text.data(), text.size(), writeEc)) {

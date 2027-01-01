@@ -1,13 +1,13 @@
-// EmulationController run-control pins — bug hunt #11.
+// EmulationController run-control pins.
 //
 //  1. A worker that DIED inside the exception barrier is still joinable; the
 //     next start() — and the next setMode(Running) or Step, which is what
 //     every UI resume calls — must reap it and spawn a replacement, and the
-//     next stop() must return (it used to spin on the UI thread for ever: the window
-//     wedged, every unflushed disk write lost).
+//     next stop() must return (spinning on the UI thread wedges the window
+//     and loses every unflushed disk write).
 //  2. The worker's Step retirement must not clobber a concurrent Run.
-//  3. A Stop cancels the queued single-steps (a `--step 20000` interrupted by
-//     Stop used to leave its remainder for the next Step press).
+//  3. A Stop or a Run cancels the queued single-steps (the rest of a
+//     `--step 20000` must not wait for the next Step press).
 //  4. bootFromSlot() from a paused machine un-suspends the audio bus.
 
 #include "AudioDevice.h"
@@ -92,10 +92,9 @@ bool stepsRetired(EmulationController& ctrl, uint64_t from, uint64_t atLeast)
 
 // One dead-worker case: the barrier catches a throw, then the user resumes
 // the machine through `play`. Every UI resume (toolbar, Machine > Run, the
-// palette, the kiosk menu) is a bare setMode(Running), not start(): until
-// the bug hunt of 2026-12-22 only start() revived the worker, so Play stored
-// Running for a thread that no longer existed and the next stop() (Quit
-// included) spun for ever.
+// palette, the kiosk menu) is a bare setMode(Running), not start(): it too
+// must revive the worker, or Running is stored for a thread that no longer
+// exists and the next stop() (Quit included) spins for ever.
 template <typename Play>
 void deadWorkerCase(const char* how, Play play, uint64_t minCycles)
 {
@@ -191,8 +190,7 @@ void testStopCancelsQueuedSteps()
     stepsRetired(ctrl, b0, 8);
     ctrl.stop();
     assert(cycles(ctrl) - b0 == 8 && "four NOP steps must burn eight cycles");
-    // Run abandons them too (`--step N --run ADDR`): the backlog used to wait
-    // for the next debugger Step press.
+    // Run abandons them too (`--step N --run ADDR`).
     ctrl.requestStep(20000);
     ctrl.setMode(EmulationController::Mode::Running);
     std::this_thread::sleep_for(std::chrono::milliseconds(50));

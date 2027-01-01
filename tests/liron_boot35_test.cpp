@@ -19,12 +19,10 @@
 //
 // `LironCard` plugs the actual 4 KB EPROM, an `IWMDevice`, and Sony 3.5"
 // mechanisms; nothing is served from the host through a substitute ROM
-// (that is `SmartPortCard`'s job, and it stays). The plan in TODO § Storage
-// was that with the //c+ booting, this card was small — "the risk was never
-// the card". The card was indeed small. The risk was the DRIVE.
+// (that is `SmartPortCard`'s job).
 //
-// What the firmware's device scan actually does, read off the dump with
-// POM2's own disassembler at $C800:
+// The firmware's device scan, read off the dump with POM2's own disassembler
+// at $C800:
 //
 //     JSR $CA05      ; LDA $C083,X — PH1 high
 //                    ; LDA $C087,X — PH3/LSTRB high
@@ -38,24 +36,23 @@
 //     DEY / BNE poll ; fifty tries
 //     SEC            ; → "no device connected" ($28)
 //
-// Holding **LSTRB high** through a status read is the giveaway: on a dumb
-// Sony mechanism that line is the write strobe, never asserted while
-// reading. This is the SmartPort *bus* handshake, and only an INTELLIGENT
-// device — a UniDisk 3.5, which carries its own 65C02 — answers it. There is
-// no fallback path in this dump's scan: the timeout decrements the device
-// count and the scan ends, so ProDOS is told $28 and the //e drops to the
-// monitor. POM2 does not emulate that 65C02; `SmartPortBusDevice` answers
-// the protocol at the byte level instead, and this test is what says the
-// answer is right: the firmware's INIT scan, then its boot READ, then
-// ProDOS 8 on the text page.
+// LSTRB held high through a status read is the SmartPort *bus* handshake (on
+// a dumb Sony mechanism that line is the write strobe, never asserted while
+// reading), and only an INTELLIGENT device — a UniDisk 3.5, with its own
+// 65C02 — answers it. This dump's scan has no fallback: the timeout
+// decrements the device count and ends the scan, so ProDOS is told $28 and
+// the //e drops to the monitor. POM2 does not emulate that 65C02;
+// `SmartPortBusDevice` answers the protocol at the byte level, and this test
+// says the answer is right: INIT scan, boot READ, then ProDOS 8 on the text
+// page.
 //
-// Two things about the card itself are still load-bearing and pinned below:
+// Also pinned, about the card itself:
 //   * the dump's per-slot page and ProDOS identity bytes reach the bus;
 //   * the firmware's probe reaches the drive — motor enabled, SEL asserted.
-//     Not a formality: the first version of the card forwarded phases only
-//     to a *selected* drive, and the firmware sets the register address up
-//     before it enables one, so every sense read answered for register 0
-//     and the probe never even strobed.
+//     The card must forward the phases to an UNSELECTED drive too: the
+//     firmware sets the register address up before it enables one, and
+//     otherwise every sense read answers for register 0 and the probe never
+//     strobes.
 // The head never moves: an intelligent drive seeks inside itself and the
 // host sees blocks. `POM2_TRACE_SMARTPORT_BUS=1` prints every byte.
 
@@ -201,10 +198,9 @@ int main()
     }
     screen = scrapeTextPage(mem.data());
 
-    // The probe reached the drive. Both of these come from the firmware's
-    // own sequence above, so a regression in the card's wiring shows here
-    // rather than as a silent "still does not boot".
-    // No motor check: since 2fbff64 `Sony35Drive::monW` is a no-op, as in
+    // The probe reached the drive: a regression in the card's wiring shows
+    // here rather than as a silent "does not boot".
+    // No motor check: `Sony35Drive::monW` is a no-op, as in
     // MAME's mac_floppy_device::mon_w — /ENBL selects a Sony, only the
     // MotorOn command starts it, and this boot never sends one. The SEL
     // check below still proves the IWM devsel reaches the drive.
@@ -214,10 +210,9 @@ int main()
              "Sony35Drive::ssW, and on a Sony that line is also bit 3 of the "
              "register address, so every probe would answer for the wrong "
              "register");
-    // Since 2026-09-01 the card's SmartPort bus responder answers the
-    // firmware's packets, so the boot IS the assertion. The head never
-    // moves: an intelligent drive seeks inside itself, the host only sees
-    // blocks — `maxTrack` stays 0 by design and is reported, not asserted.
+    // The card's SmartPort bus responder answers the firmware's packets, so
+    // the boot IS the assertion. `maxTrack` stays 0 by design (see the file
+    // header) and is reported, not asserted.
     if (bootCycle < 0 && screen.find("ProDOS 8") == std::string::npos)
         fail("ProDOS never reached the text page — the firmware found the "
              "device (motor + SEL above) but the bus exchange did not carry "

@@ -16,30 +16,25 @@
 
 // Memory viewer write-path locking-contract test.
 //
-// Pins the 2026-08-02 whole-emulator freeze: MainWindow::renderMemoryViewerWindow
-// called MemoryViewer_ImGui::render() while HOLDING EmulationController's
-// stateMutex, and a byte edit (or Undo / Redo) reached the write callback
-// from inside that render — a callback whose first statement re-locks the
-// SAME mutex. EmulationController::stateMutex() is a plain NON-recursive
-// std::mutex, so the same-thread re-lock is UB and hangs on glibc: the UI
-// thread blocks forever holding the lock the CPU worker needs, and the
-// emulator stops dead. Trigger was View → Memory viewer, double-click a
-// byte, type two hex digits, Enter.
+// The contract (DebugCoordinator, several viewers at once): the machine is
+// COPIED under the lock (captureMemoryViewerFrame), each viewer draws from the
+// copy with no lock held, and a byte typed in is only STAGED; the host drains
+// it with flushPendingWrites(), whose callback takes the lock itself.
 //
-// The contract that replaced it, as the viewers work since 2026-11-30
-// (several at once, DebugCoordinator): the machine is COPIED under the lock
-// (captureMemoryViewerFrame), each viewer draws from the copy with no lock
-// held, and a byte typed in is only STAGED; the host drains it with
-// flushPendingWrites(), whose callback takes the lock itself. This test
-// drives a real headless Dear ImGui frame: a click selects a byte, two hex
-// digits typed over it commit it (the viewer moves on to the next byte),
-// and asserts:
+// The trap: EmulationController::stateMutex() is a plain NON-recursive
+// std::mutex. A write callback (edit, Undo, Redo) entered from a render() that
+// holds it re-locks it on the same thread: UB, and on glibc the UI thread hangs
+// forever holding the lock the CPU worker needs — the whole emulator freezes.
+//
+// This test drives a real headless Dear ImGui frame: a click selects a byte,
+// two hex digits typed over it commit it (the viewer moves on to the next
+// byte), and asserts:
 //
 //   * the write callback is never entered while render() is on the stack
 //     (checked by try_lock on the stand-in state mutex);
 //   * the staged byte does reach Memory, exactly once, after the flush;
-//   * the wheel moves the view by LINES, three a notch (Grouik's request:
-//     it used to move by whole blocks).
+//   * the wheel moves the view by LINES, three a notch, not by whole blocks
+//     (Grouik's request).
 //
 // Headless ImGui: no backend, no GL. NewFrame/Render work as long as the
 // atlas is built and DisplaySize/DeltaTime are set.
@@ -420,8 +415,8 @@ int main()
     assert(shows("main", 0x3200) && "back where it was in the RAM");
     pick("CPU");
     assert(viewer.source().kind == pom2::DebugBank::Any);
-    // Bug hunt of 2026-12-31. A bank picked after a scroll keeps the view, not
-    // the cursor left behind; the button already lit does nothing.
+    // A bank picked after a scroll keeps the view, not the cursor left behind;
+    // the button already lit does nothing.
     const auto wheel = [&](float notches) {
         io.AddMousePosEvent(kWinW * 0.5f, kWinH * 0.6f); frame();
         io.AddMouseWheelEvent(0.0f, notches); frame();

@@ -25,11 +25,10 @@
 // 2." [D] MAME models this
 // as `use_page_2() = m_page2 && !m_80store` (apple2video.cpp).
 //
-// Regression: floatingBus computed `Page2 = page2` unconditionally, so any
-// 80-column / DHGR program (80STORE on) saw the floating bus read the
-// wrong DRAM page. This test fills the two HGR pages in MAIN RAM with
-// distinct sentinels and checks which page floatingBus samples under the
-// 80STORE on/off combinations.
+// Guards against a floatingBus that takes PAGE2 unconditionally: any
+// 80-column / DHGR program (80STORE on) would then read the wrong DRAM page.
+// The two HGR pages in MAIN RAM hold distinct sentinels, so the byte names
+// the page sampled.
 //
 // Core test: no ImGui, no CPU — drives Memory directly.
 
@@ -65,11 +64,11 @@ int main()
     mem.memWrite(0xC057, 0);    // HIRES on
     mem.memWrite(0xC055, 0);    // PAGE2 on
 
-    // 80STORE OFF + PAGE2 on → scanner uses page 2 → 0xB2 (unchanged by fix).
+    // 80STORE OFF + PAGE2 on → scanner uses page 2 → 0xB2.
     mem.memWrite(0xC000, 0);    // 80STORE off
     CHECK(mem.peekFloatingBus() == 0xB2, "80STORE off + PAGE2 -> page 2 (0xB2)");
 
-    // 80STORE ON + PAGE2 on → scanner forced to page 1 → 0xA1 (the fix).
+    // 80STORE ON + PAGE2 on → scanner forced to page 1 → 0xA1.
     mem.memWrite(0xC001, 0);    // 80STORE on
     CHECK(mem.peekFloatingBus() == 0xA1, "80STORE on + PAGE2 -> page 1 (0xA1)");
 

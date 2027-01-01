@@ -13,8 +13,8 @@
 // ── 15. The host's resolver says "no" ────────────────────────────────────
 //
 // It says so for a name that does not exist, for one with no IPv4 address and
-// for a network that is down. The guest used to hear "no such name" each time.
-// Now the DNS server is asked, and what it says is passed on.
+// for a network that is down, so its "no" must not reach the guest as "no such
+// name" each time: the DNS server is asked, and what it says is passed on.
 void testNoIsCheckedOnTheWire()
 {
     std::printf("[15] a name the host cannot resolve: the server's own answer\n");

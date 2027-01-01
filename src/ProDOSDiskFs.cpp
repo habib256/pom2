@@ -657,36 +657,14 @@ bool ProDOSDisk::fileBlocks(const uint8_t* e, std::vector<uint32_t>& blocks,
         return true;
     }
     if (storage == kPascalArea) {
-        // [B] TN #25: key_pointer is the first block of the area (TOTAL_BLOCKS
-        // - 2 as created), blocks_used is 2, and "when PPM expands or
-        // contracts the Pascal area, blocks_used and key_pointer are updated
-        // accordingly". [B] The same note (Apple II Technical Notes, March
-        // 1993 CD, docs/Apple 2 Tech Notes 1993 03.pdf p. 674-675): "As
-        // ProDOS stores files non-contiguously up from the bottom, PPM
-        // creates pseudo-volumes contiguously down from the end of the
-        // ProFile" — so the area is the contiguous run key .. key +
-        // blocks_used - 1. [B] Apple II Pascal ProFile Manager Manual
-        // (archive.org a2ppfmm), p. 18 Figure 2-2 and p. 19 (page images
-        // read): "ProDOS uses file space at one end of the ProFile, and
-        // Pascal uses space at the other end"; a new pseudo-volume is made
-        // by "moving the volume directory into the unused space" (down).
-        // [C] An area PPM EXPANDED still ends at TOTAL_BLOCKS - 1: Willi
-        // Kusche's PPMEXAMP.ZIP (Asimov, images/programming/pascal/, 2016),
-        // member PDUCSD12.PO (sha256 a8630521…26f2bf), whose
-        // PASCAL.AREA PPM grew to four 280-block pseudo-volumes: key 64413,
-        // blocks_used 1122, last block 65534 of 65535; the header at key
-        // reads PSEUDO_DEVICE_LENGTH 1122, CUR_NUM_VOLS 4, "PPM", and the
-        // four volumes run back to back from key + 2 to the last block.
-        // [B] TN #25: VDIR[0] is that header, "PPM" its "special validity
-        // check", and each REGULAR entry holds START "and LENGTH" (the
-        // prose; the image shows 8-byte entries, LENGTH the second word).
-        // So `verify` refuses an area that does not end on the last block,
-        // carries no "PPM" header, or lists a pseudo-volume outside its
-        // own blocks: ProDOS could hand those blocks to a new file. [F]
-        // Still unseen: an area after a PPM contract or Krunch (the end is
-        // presumed to stay put — TN #25 updates key_pointer and blocks_used
-        // together). Settled by: such an image, or PPM's code. A refusal
-        // leaves the image byte-identical; reading is never refused.
+        // [B] TN #25: the contiguous run key .. key + blocks_used - 1, built
+        // down from the volume's end; VDIR[0] is its header, "PPM" its
+        // validity check, each 8-byte entry START then LENGTH.
+        // [C] An area PPM expanded (PDUCSD12.PO) still ends on the last block.
+        // Any other shape is refused: ProDOS could hand those blocks to a new
+        // file. [F] An area after a PPM contract or Krunch is unseen. Settled
+        // by: such an image, or PPM's code.
+        // Detail: docs/dev/storage-host-tools.md § ProDOSDiskFs: evidence for the Pascal area layout
         const uint32_t used = rd16(e + eBlocks);
         if (used < 2 || key + used > totalBlocks_) {
             error = name + ": Pascal area of " + std::to_string(used) + " blocks from " +
@@ -804,9 +782,8 @@ bool ProDOSDisk::scan(std::string& error, std::vector<uint32_t>* lost, std::vect
                     stack.push_back({key, false, path});
                 } else if (storage == kSeedling || storage == kSapling || storage == kTree ||
                            storage == kExtended || storage == kPascalArea) {
-                    // $5 and $4 are TN #25's (fileBlocks): an IIgs System
-                    // disk holds extended files, and refusing them blocked
-                    // every write to it (bug hunt 2026-11-07).
+                    // $5 and $4 are TN #25's (fileBlocks): refusing them would
+                    // block every write to an IIgs System disk.
                     if (!fileBlocks(e, blocks, error)) return false;
                     if (lost && blocks.size() != rd16(e + eBlocks)) { error = "Block count mismatch in " + path; return false; }
                     if (fragmented && !blocks.empty()) {

@@ -24,8 +24,8 @@
 // not the //c's IOU), sets 2 MHz at $C05D and locks it ($A5), and the
 // machine runs at 2 MHz.
 //
-// Fails before 2026-12-22: Core::setAccelerator refused the Zip on a //c,
-// and Memory::activeAccel never decoded one there.
+// Guards two gates: Core::setAccelerator must accept the Zip on a //c, and
+// Memory::activeAccel must decode one there.
 //
 // Needs roms/apple2c-32Kv0.rom, roms/apple2e_char.rom and the test media
 // (disks_5.4/dsk/dos33_master.dsk): exits 77 without them.

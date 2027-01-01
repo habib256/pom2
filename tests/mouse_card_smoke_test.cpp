@@ -14,39 +14,28 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// MouseCard wiring smoke test — pins the verbatim port of MAME
-// `bus/a2bus/mouse.cpp` against the structural invariants the firmware
-// relies on, even without the actual Apple-copyright ROMs (which we
-// can't bundle).
+// MouseCard wiring smoke test: the verbatim port of MAME `bus/a2bus/mouse.cpp`
+// against what the firmware relies on. Synthetic ROMs, the Apple ones being
+// unbundlable; the pacing case prefers the real ones, the last two need them.
 //
-// What is pinned:
+//   * loadRoms refuses missing files and wrong sizes.
+//   * Slot ROM bank-select via PIA Port B bits 1..3, a 256-byte slice at
+//     $C(s)00: MAME's `m_rom_bank = (data & 0x0e) << 7`.
+//   * A pending slot IRQ (MCU PB6 driven low) survives a snapshot round trip.
+//     PB6 is the card's ONLY IRQ source (MAME mouse.cpp:55 @ mame0289 +
+//     `mcu_port_b_w`). Do not re-derive the line from the PIA's irqa/irqb, whose
+//     MAME handlers are empty stubs: the interrupt would be lost for good, the
+//     firmware rewriting PB6 only after the host services the request.
+//   * MCU pacing, 0.5 MCU cycle per stock CPU cycle: `M68705P3::run` finishes
+//     the instruction that straddles the budget edge, so the overshoot must be
+//     billed to the next tick (MAME's `m6805_base_device::execute_run` leaves
+//     `m_icount` negative and the scheduler charges the device
+//     `cycles_running - m_icount`). Discarding it clocks the 68705 26-50 %
+//     above its 2043600 Hz.
+//   * With the real ROMs: the VBL interrupt's rate, and INITMOUSE's beam sync.
 //
-//   * Construction with a synthetic 2 KB slot ROM + a synthetic 2 KB
-//     MCU ROM works without crashing.
-//   * Slot ROM bank-select via PIA Port B bits 1..3: writing $00, $02,
-//     $04, ..., $0E to the PIA's port B (with CRA bit 2 enabled) maps
-//     the corresponding 256-byte slice of the EPROM into $C(s)00..
-//     $C(s)FF. Verifies MAME's `m_rom_bank = (data & 0x0e) << 7`.
-//   * Quadrature edge synthesis: setHostMouse with X delta produces
-//     CLK toggles on PB1, with DIR on PB0 reflecting motion direction;
-//     same for Y on PB3 / PB2.
-//   * Button bit on PB7 (active LOW: 0 = pressed).
-//   * Without ROMs the card refuses to load (loadRoms returns false on
-//     missing files).
-//   * A pending slot IRQ (MCU PB6 driven low) survives a snapshot
-//     save/restore round trip. PB6 is the card's ONLY IRQ source (MAME
-//     mouse.cpp:55 @ mame0289 + `mcu_port_b_w`); re-deriving the line from the PIA's
-//     irqa/irqb — whose MAME handlers are empty stubs — silently dropped
-//     every interrupt that was outstanding at snapshot time, and nothing
-//     re-arms it because the firmware only rewrites PB6 after the host
-//     services the request.
-//   * MCU pacing: the retired/budget cycle ratio converges on 0.5 over
-//     many small per-instruction budgets. `M68705P3::run` finishes the
-//     instruction that straddles the budget edge, so the overshoot must
-//     be billed to the next tick (MAME's `m6805_base_device::execute_run`
-//     leaves `m_icount` negative and the scheduler charges the device
-//     `cycles_running - m_icount`). Discarding it clocked the 68705
-//     26-50 % above its 2043600 Hz.
+// Quadrature and button pins: mouse_card_quadrature_smoke_test.cpp; pin map in
+// MouseCard.h.
 
 #include "M6502.h"
 #include "MouseCard.h"
@@ -67,7 +56,6 @@
 
 namespace {
 
-// Drop a 2 KB blob to a temp file. Returns the path.
 std::string writeTempBlob(const std::vector<uint8_t>& bytes,
                            const std::string& nameSuffix)
 {
@@ -81,7 +69,6 @@ std::string writeTempBlob(const std::vector<uint8_t>& bytes,
 void test_missing_roms_refuses_to_load()
 {
     MouseCard card(4);
-    // Neither file exists.
     assert(!card.loadRoms(pom2test::tempPath("pom2_does_not_exist_slot.bin"),
                           pom2test::tempPath("pom2_does_not_exist_mcu.bin")));
     assert(!card.isReady());
@@ -90,7 +77,6 @@ void test_missing_roms_refuses_to_load()
 void test_size_mismatch_refuses_to_load()
 {
     MouseCard card(4);
-    // 1024-byte ROMs (half the right size).
     std::vector<uint8_t> half(0x400, 0xAA);
     const auto p1 = writeTempBlob(half, "half_slot.bin");
     const auto p2 = writeTempBlob(half, "half_mcu.bin");
@@ -100,8 +86,7 @@ void test_size_mismatch_refuses_to_load()
     std::remove(p2.c_str());
 }
 
-// Build a slot ROM where each 256-byte bank is filled with a unique
-// signature byte (bank 0 = $A0, bank 1 = $A1, ..., bank 7 = $A7).
+// Each 256-byte bank is filled with its own signature byte, $A0..$A7.
 std::vector<uint8_t> buildBankSignatureRom()
 {
     std::vector<uint8_t> rom(0x800, 0);
@@ -113,9 +98,7 @@ std::vector<uint8_t> buildBankSignatureRom()
     return rom;
 }
 
-// Build a 2 KB MCU image whose reset vector ($07FE/$07FF) lands on a
-// safe BRA $00FE infinite loop ($20 $FE = BRA -2). This way the MCU
-// won't run amok during tests.
+// A 2 KB MCU image that parks at once in a BRA self-loop.
 std::vector<uint8_t> buildHaltMcuRom()
 {
     std::vector<uint8_t> rom(0x800, 0xFF);
@@ -143,22 +126,16 @@ void test_slot_rom_bank_select()
     mem.slotBus().plug(4, std::move(card));
     raw->onReset();
 
-    // The PIA's CRA bit 2 must be 1 for offset 2 to write port B (data),
-    // not DDR. Same for CRB bit 2. We program both via the device-select
-    // window at $C0C0 (slot 4, low4=0 → PRA/DDRA, low4=1 → CRA, low4=2 →
-    // PRB/DDRB, low4=3 → CRB).
+    // CRA / CRB bit 2 selects data (1) or DDR (0) at offsets 0 / 2. Device
+    // select at $C0C0: low4 = 0 PRA/DDRA, 1 CRA, 2 PRB/DDRB, 3 CRB.
     const uint16_t devBase = 0xC0C0;     // slot 4
     mem.memWrite(devBase + 1, 0x04);     // CRA = 0x04: data port at offset 0
     mem.memWrite(devBase + 3, 0x04);     // CRB = 0x04: data port at offset 2
 
-    // Set DDR B = $FF first (all output) by clearing CRB bit 2, writing
-    // DDR, then re-setting CRB bit 2.
     mem.memWrite(devBase + 3, 0x00);     // CRB = 0: access DDR at offset 2
     mem.memWrite(devBase + 2, 0xFF);     // DDRB = all output
     mem.memWrite(devBase + 3, 0x04);     // CRB = 0x04: back to data port
 
-    // Now write each bank value to PRB and verify the slot ROM at
-    // $C400 reflects the corresponding signature byte.
     const struct { uint8_t prb; uint8_t expected; } cases[] = {
         { 0x00, 0xA0 },
         { 0x02, 0xA1 },
@@ -185,9 +162,8 @@ void test_slot_rom_bank_select()
 
 void test_signature_passes_through_to_slot_rom()
 {
-    // Build a slot ROM with the canonical Apple Mouse Card signature
-    // bytes at offsets 0x05 / 0x07 / 0x0B / 0x0C (per Apple II Mouse
-    // Technical Notes — these are also the ProDOS-style probe points).
+    // The canonical Apple Mouse Card signature bytes at 0x05 / 0x07 / 0x0B /
+    // 0x0C (Apple II Mouse Technical Notes), also the ProDOS-style probe points.
     std::vector<uint8_t> slotBytes(0x800, 0xEA);
     // Bank 0 only — offset within bank = same as low byte of Cn00.
     slotBytes[0x05] = 0x38;   // Pascal-style "device firmware" sig
@@ -204,8 +180,7 @@ void test_signature_passes_through_to_slot_rom()
     mem.slotBus().plug(4, std::move(card));
     raw->onReset();
 
-    // After reset the bank-select is 0 (firmware hasn't run; PIA Port B
-    // output starts at 0). So slot ROM reads should hit bank 0.
+    // After reset Port B's output is 0: bank 0.
     assert(mem.memRead(0xC405) == 0x38);
     assert(mem.memRead(0xC407) == 0x18);
     assert(mem.memRead(0xC40B) == 0x01);
@@ -227,10 +202,10 @@ std::string firstExisting(const std::vector<std::string>& cands)
     return {};
 }
 
-// Build a 2 KB MCU image that drives PB6 low (= slot IRQ asserted, MAME
-// mouse.cpp:342-352 @ mame0289 `if (!BIT(data, 6)) raise_slot_irq();`) and then parks
-// in a BRA self-loop, exactly as the real firmware parks while waiting for
-// the host to service the request it just raised.
+// A 2 KB MCU image that drives PB6 low (= slot IRQ asserted, MAME
+// mouse.cpp:342-352 @ mame0289 `if (!BIT(data, 6)) raise_slot_irq();`) and then
+// parks in a BRA self-loop, as the real firmware does while waiting for the
+// host to service the request.
 std::vector<uint8_t> buildIrqAssertingMcuRom()
 {
     std::vector<uint8_t> rom(0x800, 0xFF);
@@ -276,9 +251,8 @@ void test_pending_irq_survives_snapshot()
     }
     assert(b.slotIrqAsserted());
 
-    // ...and it must still be visible without the firmware writing PB6
-    // again: the restored MCU is parked, so nothing re-runs the port-write
-    // callback.
+    // ...and stays so: the restored MCU is parked, so nothing re-runs the
+    // port-write callback.
     for (int i = 0; i < 64; ++i) b.advanceCycles(4);
     assert(b.slotIrqAsserted());
 
@@ -297,7 +271,7 @@ void test_pending_irq_survives_snapshot()
 
 // `accel` > 1 seats an accelerator: the CPU clock rises, the bus clock does
 // not. The 68705 has its own crystal, so per CPU cycle it must run 1/accel as
-// much — under a 4x Zip it used to run 4x fast, and its VBL interrupt too.
+// much, and its VBL interrupt with it.
 void test_mcu_pacing_ratio(double accel = 1.0)
 {
     // Prefer the real 341-0269 firmware: its idle loop is all 10-cycle
@@ -351,11 +325,11 @@ void test_mcu_pacing_ratio(double accel = 1.0)
 
 }  // namespace
 
-// The rate the firmware's VBL-mode interrupt actually fires at (2026-09-17).
-// The Mouse Card has no VBL input on a ][+: the MCU times the 60 Hz itself,
-// so the MCU clock IS the interrupt rate. At the old 2:1 ratio this measured
-// 240 Hz. INITMOUSE, SETMOUSE $09 (on + VBL interrupt), then SERVEMOUSE on
-// every IRQ for four emulated seconds.
+// The rate the firmware's VBL-mode interrupt fires at. The Mouse Card has no
+// VBL input on a ][+: the MCU times the 60 Hz itself, so the MCU clock IS the
+// interrupt rate (a 2:1 MCU:CPU ratio gives 240 Hz). INITMOUSE, SETMOUSE
+// $09 (on + VBL interrupt), then SERVEMOUSE on every IRQ for four emulated
+// seconds.
 void test_vbl_interrupt_rate()
 {
     const std::string rom     = firstExisting({"roms/apple2p.rom"});

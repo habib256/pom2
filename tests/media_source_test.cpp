@@ -55,6 +55,7 @@
 //     so a set cached whole keeps every disk; with older cache names kept,
 //     a shared name is filled with the disk an older POM2 put there, never
 //     with another read before it
+// 14. downloads: redirects, hosts that resolve to this machine, proxies
 
 #include "TestTempPath.h"
 #include "Disk35Image.h"
@@ -239,11 +240,10 @@ int main()
         CHECK(get(trackstar.string()) == bytes);
     }
 
-    // 0. Hostile zip offsets (bug hunt 2026-11-17). The bounds were `cd + 46
-    //    > n`, which wraps on wasm32 for a uint32 offset near 4 GiB and read
-    //    before the buffer (ASan, browser build). On 64-bit the old form held,
-    //    so this pins that every walk REFUSES them cleanly; the subtraction
-    //    form is what keeps a 32-bit size_t honest.
+    // 0. Hostile zip offsets: every walk REFUSES them cleanly. A bound written
+    //    `cd + 46 > n` wraps on wasm32 for a uint32 offset near 4 GiB and reads
+    //    before the buffer; the subtraction form keeps a 32-bit size_t honest.
+    //    On 64-bit both forms hold, so this test cannot tell them apart there.
     {
         std::string err;
         std::vector<std::string> names;
@@ -288,7 +288,7 @@ int main()
     }
 
     // 0b. A copy an older POM2 cached under the 32-bit FNV key is not
-    //     adopted (bug hunt 2026-11-17): that key collides, and the query it
+    //     adopted: that key collides, and the query it
     //     ignores is free padding. Seeded under this URL's own legacy name;
     //     the URL itself is unreachable (local port 9), so nothing leaves
     //     the machine and the only way to "succeed" is to serve the seed.
@@ -386,9 +386,9 @@ int main()
 
     // 3b. '#' and '?' belong to a URL's query and fragment only. In a local
     //     path, a zip member or a gzip name they are part of the name: cut
-    //     there, a FNAME-less "a#b.dsk.gz" threw std::out_of_range (the
-    //     ".gz" erase ran past a one-letter name), a zip's "Disk #1.dsk" was
-    //     "no disk image", and the cache copy lost its extension.
+    //     there, a FNAME-less "a#b.dsk.gz" leaves a one-letter name for the
+    //     ".gz" erase (std::out_of_range), a zip's "Disk #1.dsk" is "no disk
+    //     image", and the cache copy loses its extension.
     {
         auto endsWith = [](const std::string& s, const std::string& x) {
             return s.size() >= x.size() && s.compare(s.size() - x.size(), x.size(), x) == 0;
@@ -520,8 +520,8 @@ int main()
 
     // 4b'. A download that is an archive POM2 cannot open (a truncated zip, a
     //      server's error text that is not HTML) is dropped from the cache:
-    //      a cache hit opens no socket, and it refused the URL for good
-    //      (bug hunt 2026-12-03). A local archive the user gave stays.
+    //      a cache hit opens no socket, so a kept copy would refuse the URL
+    //      for good. A local archive the user gave stays.
     {
         const std::vector<uint8_t> zipped = zipStored({ { "a.dsk", disk } });
         const std::vector<uint8_t> cut(zipped.begin(), zipped.begin() + 40);   // a cut-off zip
@@ -545,10 +545,10 @@ int main()
         fs::remove(local, ec);
     }
 
-    // 4c. The cache key (bug hunt 2026-11-07). Two URLs with one last
-    //     segment and one 32-bit FNV-1a: the old key gave them one cache
-    //     copy, and a hit opens no socket, so whichever came first was
-    //     served as the other for good.
+    // 4c. The cache key. Two URLs with one last segment and one 32-bit
+    //     FNV-1a (the key before 2026-11-07) must not share a cache copy: a
+    //     hit opens no socket, so whichever came first would be served as the
+    //     other for good.
     {
         auto fnv32 = [](const std::string& s) {
             uint32_t h = 2166136261u;
@@ -816,13 +816,12 @@ int main()
         CHECK(sevenSet.size() == 2 && pom2::mediaDisplayName(sevenSet.back()) == "Side A.dsk");
     }
 
-    // 8. What one archive may write into the cache (bug hunt 2026-12-01).
-    //    Every disk of a set is unpacked at mount, so a 3 KB zip whose
-    //    thousands of entries all named one compressed block wrote 40 MB.
-    //    Entries sharing their data are refused by the zip reader itself,
-    //    and nothing lands in the cache. A set past 100 images or 128 MiB
-    //    declared mounts its first disk, as it always did, and stops at the
-    //    cap: nothing past it is written.
+    // 8. What one archive may write into the cache. Every disk of a set is
+    //    unpacked at mount, so a 3 KB zip whose thousands of entries all name
+    //    one compressed block could write 40 MB. Entries sharing their data are
+    //    refused by the zip reader itself, and nothing lands in the cache. A
+    //    set past 100 images or 128 MiB declared mounts its first disk and
+    //    stops at the cap: nothing past it is written.
     {
         auto cdAt = [](const std::vector<uint8_t>& z) {
             const std::size_t e = z.size() - 22;
@@ -921,10 +920,10 @@ int main()
         }
     }
 
-    // 9. Two members with one leaf (bug hunt 2026-12-01): the cache name was
-    //    the member's last segment, so side2/game.dsk was served side 1, and
-    //    "GAME.DSK" / "game.dsk" shared a file on a case-insensitive host.
-    //    Each takes its folder into the name; a name still shared a "~N".
+    // 9. Two members with one leaf: named by the last segment alone,
+    //    side2/game.dsk would be served side 1, and "GAME.DSK" / "game.dsk"
+    //    would share a file on a case-insensitive host. Each takes its folder
+    //    into the name; a name still shared a "~N".
     {
         auto endsWith = [](const std::string& s, const std::string& x) {
             return s.size() >= x.size() && s.compare(s.size() - x.size(), x.size(), x) == 0;
@@ -971,8 +970,8 @@ int main()
         // A folder member listed BEFORE a root member of the same name: the
         // older POM2's shared file held the folder's disk (unpacked first),
         // while the root disk now keeps the bare name. The file goes to the
-        // folder's new name and the root disk is unpacked from the archive —
-        // it used to stay put and serve the root member side 2 for good.
+        // folder's new name and the root disk is unpacked from the archive;
+        // left in place, it would serve the root member side 2 for good.
         {
             put(dir / "rootlast.zip", zipStored({ { "side2/game.dsk", side2 }, { "game.dsk", disk } }));
             const fs::path oldCache = dir / "rootlast-cache";
@@ -1019,8 +1018,8 @@ int main()
         std::vector<uint8_t> other = disk;
         other[2] ^= 0xFF;
         // Two ShrinkIt disks "ULTIMA.V.1" and "ULTIMA.V.2": one stem,
-        // "ULTIMA.V.po". The second shared the first's cache file and could
-        // never be mounted; the first keeps the name, the second is tagged.
+        // "ULTIMA.V.po". The first keeps the name, the second is tagged, or it
+        // would share the first's cache file and never be mounted.
         put(dir / "ultima.shk", nufxDisks({ { "ULTIMA.V.1", disk }, { "ULTIMA.V.2", other } }));
         const auto shk = pom2::resolveMediaSource((dir / "ultima.shk").string(), cache);
         CHECK(shk.ok && endsWith(shk.localPath, "-ULTIMA.V.po") && get(shk.localPath) == disk);
@@ -1032,8 +1031,7 @@ int main()
         }
 
         // A ShrinkIt archive of 150 disk records: the set stops at the cap
-        // the zip and 7z paths have (100 disks), and the note says so. It
-        // used to write every one (bug hunt 2026-12-08).
+        // the zip and 7z paths have (100 disks), and the note says so.
         {
             std::vector<std::pair<std::string, std::vector<uint8_t>>> many;
             const std::vector<uint8_t> tiny(512, 0x11);
@@ -1046,8 +1044,8 @@ int main()
         }
 
         // A zip member named in CP437 (no UTF-8 flag): "\x90nigme.dsk" is
-        // "Énigme.dsk" there and not UTF-8 here. Windows threw on it and
-        // APFS refused it; the byte becomes '_'. A UTF-8 name is kept.
+        // "Énigme.dsk" there and not UTF-8 here. Windows throws on it and
+        // APFS refuses it; the byte becomes '_'. A UTF-8 name is kept.
         put(dir / "cp437.zip", zipStored({ { "\x90nigme.dsk", disk }, { "\xC3\x89nigme 2.dsk", other } }));
         const auto cp437 = pom2::resolveMediaSource((dir / "cp437.zip").string(), cache);
         CHECK(cp437.ok && endsWith(cp437.localPath, "-_nigme.dsk") && get(cp437.localPath) == disk);
@@ -1076,8 +1074,8 @@ int main()
 
         // Two names a host stores as one file: "Été.dsk" composed and
         // decomposed (APFS, HFS+), "été.dsk" and "ÉTÉ.DSK" (APFS, NTFS).
-        // Folding ASCII alone, both kept their bare names, and there the
-        // second disk was never written; the second is tagged on every host.
+        // Folding ASCII alone would leave both their bare names, and there the
+        // second disk would never be written: it is tagged on every host.
         {
             const std::string nfc = "\xC3\x89t\xC3\xA9.dsk", nfd = "E\xCC\x81te\xCC\x81.dsk";
             put(dir / "forms.zip", zipStored({ { nfc, disk }, { nfd, other } }));
@@ -1103,8 +1101,8 @@ int main()
 #ifndef _WIN32
         // The other names a cache copy takes from outside — a gzip's, a
         // ShrinkIt disk's, a URL's last segment — are cut like a member's:
-        // uncut past about 200 bytes the copy could not be written and the
-        // disk was refused. A copy already cached under a whole name that
+        // uncut past about 200 bytes the copy cannot be written and the disk
+        // is refused. A copy already cached under a whole name that
         // fitted keeps it, with the guest's writes.
         {
             const std::string longGz(230, 'G');
@@ -1150,9 +1148,9 @@ int main()
     }
 
     // 11. The one-time move of an older POM2's shared copy, while a drive
-    //     holds that copy (restored at launch from its cache path). It was
-    //     renamed under the mount: the drive went on saving into a name the
-    //     cache no longer served, and every later open lost those saves.
+    //     holds that copy (restored at launch from its cache path). Renamed
+    //     under the mount, the drive would go on saving into a name the cache
+    //     no longer serves, and every later open would lose those saves.
     {
         auto endsWith = [](const std::string& s, const std::string& x) {
             return s.size() >= x.size() && s.compare(s.size() - x.size(), x.size(), x) == 0;
@@ -1240,9 +1238,8 @@ int main()
         }
 
         // A copy an older POM2 made under the 32-bit key of before
-        // 2026-11-07, in a drive: the move to the new key renamed it under
-        // the mount, whose saves then failed (a sector image's source gone).
-        // It is served where it stands, and moves once the drive lets go.
+        // 2026-11-07, in a drive: it is served where it stands, and moves to
+        // the new key once the drive lets go (never renamed under the mount).
         {
             const fs::path legacyCache = dir / "legacy-cache";
             fs::create_directories(legacyCache, ec);
@@ -1327,9 +1324,9 @@ int main()
 
         // An older POM2's shared copy that is a ShrinkIt archive. Its disk is
         // converted under a key taken from the copy's PATH, and that disk is
-        // what a drive holds: the move to the new name did not see the drive,
-        // and converted the archive afresh under the new path's key — every
-        // later open served the disk without the guest's saves.
+        // what a drive holds: nothing moves while it does, and the disk then
+        // moves with the archive — converted afresh under the new path's key,
+        // every later open would serve it without the guest's saves.
         {
             std::vector<uint8_t> diskB = disk;
             diskB[21] ^= 0xFF;
@@ -1393,8 +1390,8 @@ int main()
         // A cache written by the builds of 2026-12-01 and 12-02: one file per
         // member already, and the marker. They told names apart by ASCII case
         // alone, so "Été.dsk" and "Ete.dsk" each kept a bare name; POM2 tags
-        // the second now ("Ete~4.dsk"), and with the marker present nothing
-        // moved: that disk was unpacked afresh beside the file with its saves.
+        // the second now ("Ete~4.dsk"). That file must move despite the marker,
+        // or the disk is unpacked afresh beside the file with its saves.
         {
             const std::string ete = "\xC3\x89t\xC3\xA9.dsk";
             std::vector<uint8_t> eDisk = disk, plainE = disk;
@@ -1505,7 +1502,7 @@ int main()
 
     // 12. A .7z's solid blocks. Reading one member decodes its whole block,
     //     and the reader keeps one: a few KB of archive naming blocks of
-    //     zeros (SevenZipFixtures.h's writer) made the UI thread decode
+    //     zeros (SevenZipFixtures.h's writer) could make the UI thread decode
     //     gigabytes. Each block decoded counts against 256 MiB.
     {
         using pom2test::SevenZipFile;
@@ -1525,9 +1522,9 @@ int main()
             if (capped.ok) CHECK(!fs::exists(blockCache / (keyOf(capped.localPath) + "-b.dsk")));
         }
         // A playlist alternating between two blocks of 50 MiB, six disks:
-        // read in its order the blocks were decoded six times (300 MiB, past
-        // the bound); read block by block, twice. Every disk lands, in the
-        // playlist's order.
+        // read in its order the blocks would be decoded six times (300 MiB,
+        // past the bound); read block by block, twice. Every disk lands, in
+        // the playlist's order.
         {
             put(dir / "alternate.7z", pom2test::sevenZipBlocks({
                 { "game.m3u", 0, 0, { 'a', '0', '.', 'd', 's', 'k', '\n', 'b', '0', '.', 'd', 's', 'k', '\n',
@@ -1552,9 +1549,9 @@ int main()
             }
         }
         // The playlist in a block of 130 MiB, the disks in another: reading
-        // the playlist decoded its block, which the set did not count, so
-        // the archive decoded 260 MiB. Now the mounted disk is refused, and
-        // nothing of it lands in the cache.
+        // the playlist decodes its block too, and that counts (260 MiB in
+        // all). The mounted disk is refused, and nothing of it lands in the
+        // cache.
         {
             put(dir / "listed-big.7z", pom2test::sevenZipBlocks({
                 { "padM.txt", 0, 130, {} }, { "game.m3u", 0, 0, { 'd', '1', '.', 'd', 's', 'k', '\n' } },
@@ -1577,9 +1574,9 @@ int main()
         auto text = [](const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); };
         // A disk whose copy is cached is not read, so it decodes nothing: a
         // set cached whole before the bound on solid blocks — two disks each
-        // beside 130 MiB of zeros — kept both. Counted, the next open cut
-        // its playlist to the first disk, and the second, saves and all,
-        // left the drive's menu.
+        // beside 130 MiB of zeros — keeps both. Counted, the next open would
+        // cut its playlist to the first disk, and the second, saves and all,
+        // would leave the drive's menu.
         {
             put(dir / "cached-set.7z", pom2test::sevenZipBlocks({
                 { "game.m3u", 0, 0, text("d0.dsk\nd1.dsk\n") },
@@ -1607,8 +1604,8 @@ int main()
         // the command line's): s1/save.dsk and s2/save.dsk share the bare
         // name, whose copy is missing, and the older POM2 filled it with s1,
         // the first in the playlist. Read block by block, s2 (in an earlier
-        // block) filled it, and the next open moved s2's disk to s1's name
-        // for good. It is left for that open to unpack.
+        // block) must not fill it, or the next open moves s2's disk to s1's
+        // name for good. s2 is left for that open to unpack.
         {
             put(dir / "shared.7z", pom2test::sevenZipBlocks({
                 { "game.m3u", 0, 0, text("boot.dsk\ns1/save.dsk\ns2/save.dsk\nx/game.dsk\ny/game.dsk\n") },
@@ -1647,11 +1644,10 @@ int main()
         }
     }
 
-    // 14. Redirects (bug hunt 2026-12-22). curl's -L followed a redirect to any
-    //     host: a server could send POM2 to its own AI control server on
-    //     127.0.0.1. The hops are followed by hand now, never to a local host
-    //     the user did not name; and an archive by URL weighs what it may weigh
-    //     as a local file.
+    // 14. Redirects. The hops are followed by hand, never to a local host the
+    //     user did not name: curl's -L goes anywhere, so a server could send
+    //     POM2 to its own AI control server on 127.0.0.1. And an archive by URL
+    //     weighs what it may weigh as a local file.
     {
         CHECK(pom2::mediaDownloadCeiling("http://x/a.dsk") == 34u * 1024u * 1024u);
         CHECK(pom2::mediaDownloadCeiling("http://x/a.zip?dl=1") == 4u * 34u * 1024u * 1024u);
@@ -1677,7 +1673,7 @@ int main()
             HttpStub inside;                                   // what must not be reached
             inside.answer = [&](const std::string&) { return std::string("HTTP/1.0 200 OK\r\n\r\nsecret"); };
             HttpStub server;
-            // Hosts no check knew, that curl decodes to this computer's (2026-12-23).
+            // Odd spellings that curl decodes to this computer's host.
             const std::vector<std::string> oddHosts = {
                 "127.0.0.%31", "%6cocalhost", "[::1%25lo0]", "127.0.0.\xEF\xBC\x91", "a b.test" };
             const fs::path redirCache = dir / "redirect-cache";
@@ -1721,9 +1717,9 @@ int main()
             }
             CHECK(!leftover);
 
-            // The first hop too (2026-12-22): a NAME that resolves to this
-            // machine — "127.1" is one to getaddrinfo, not to inet_pton — is
-            // refused before curl runs; the old code let curl reach `inside`.
+            // The first hop too: a NAME that resolves to this machine —
+            // "127.1" is one to getaddrinfo, not to inet_pton — is refused
+            // before curl runs, so `inside` is never reached.
             const auto rebound = pom2::resolveMediaSource(
                 "http://127.1:" + std::to_string(inside.port) + "/x.dsk", redirCache);
             CHECK(!rebound.ok && rebound.error.find("refused to download") != std::string::npos);
@@ -1732,8 +1728,8 @@ int main()
             CHECK(inside.connections.load() == 0);
 
             // An extensionless link serving a zip larger than a disk: the
-            // body's magic gives it the archive's ceiling. It got the disk's
-            // 34 MiB from the URL and was refused as too large.
+            // body's magic gives it the archive's ceiling, not the disk's
+            // 34 MiB its URL alone would give.
             std::vector<uint8_t> pad(35u * 1024u * 1024u, 0);
             const std::vector<uint8_t> bigZip = zipStored({ { "game.dsk", disk }, { "pad.bin", pad } });
             pad.clear();
@@ -1749,11 +1745,11 @@ int main()
             CHECK(zipped.ok && get(zipped.localPath) == disk);
             if (!zipped.ok) std::fprintf(stderr, "  extensionless zip: %s\n", zipped.error.c_str());
 
-            // Behind a proxy (2026-12-23): it is asked only when it is the one
-            // way there. A name that resolves on no server of this network
-            // goes to it, first hop or redirect; a host that answers directly
-            // never does (`own`, below); an address that cannot be reached falls back on it;
-            // and what leads to this machine is still refused.
+            // Behind a proxy: it is asked only when it is the one way there. A
+            // name that resolves on no server of this network goes to it,
+            // first hop or redirect; a host that answers directly never does
+            // (`own`, below); an address that cannot be reached falls back on
+            // it; and what leads to this machine is still refused.
             HttpStub proxy;
             std::string asked;
             proxy.answer = [&](const std::string& target) {
@@ -1771,8 +1767,9 @@ int main()
             const std::string proxyUrl = "http://127.0.0.1:" + std::to_string(proxy.port);
             setVar("NO_PROXY", "");
             // The odd spellings, first hop and redirect: with no proxy, with
-            // one (it was asked for 127.0.0.1), and with a no_proxy that curl
-            // matched against the host it had decoded, going there directly.
+            // one (which must not be asked for 127.0.0.1), and with a no_proxy
+            // that curl matches against the host it has decoded, which would
+            // send it there directly.
             for (const char* exceptions : { "none", "", "localhost,127.0.0.1,::1" }) {
                 const bool named = std::string(exceptions) != "none";
                 setVar("http_proxy", named ? proxyUrl : "");
@@ -1878,8 +1875,8 @@ int main()
             setVar("no_proxy", "");
             setVar("http_proxy", "");
 
-            // A `location` line in the user's .curlrc made curl follow the
-            // redirect itself, past the host check (2026-12-23).
+            // A `location` line in the user's .curlrc must not make curl
+            // follow the redirect itself, past the host check.
             const fs::path curlHome = dir / "curlhome";
             fs::create_directories(curlHome, ec);
             { std::ofstream(curlHome / ".curlrc") << "location\n"; }
@@ -1944,7 +1941,7 @@ int main()
         CHECK(pom2::mediaResolvedHostAllowed("h.test", "80", { "93.184.216.34", "2001:db8::1", "93.184.216.34" },
                                              pin, why) &&
               pin == "h.test:80:93.184.216.34,[2001:db8::1]");
-        // An IPv6-only host: refused as "does not resolve (IPv4)" until 2026-12-22.
+        // An IPv6-only host is allowed.
         CHECK(pom2::mediaResolvedHostAllowed("v6.test", "443", { "2001:db8::2" }, pin, why) &&
               pin == "v6.test:443:[2001:db8::2]");
         CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", { "93.184.216.34", "::1" }, pin, why) &&
@@ -1952,8 +1949,8 @@ int main()
         CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", { "::ffff:127.0.0.1" }, pin, why));
         CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", {}, pin, why));
         // A router's multicast DNS adds this machine's fe80:: address to a
-        // name's others: left out of the pin, not a refusal (2026-12-23). Any
-        // other local range still refuses, and so does fe80:: alone.
+        // name's others: left out of the pin, not a refusal. Any other local
+        // range still refuses, and so does fe80:: alone.
         CHECK(pom2::mediaResolvedHostAllowed("h.test", "80", { "fe80::1", "93.184.216.34", "FEBF::2" }, pin, why) &&
               pin == "h.test:80:93.184.216.34");
         CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", { "fe80::1", "169.254.1.1", "93.184.216.34" }, pin, why) &&
@@ -1967,7 +1964,7 @@ int main()
     }
 
     {   // The system refuses the worker its thread: this request's error, not
-        // an exception for the frame that called (2026-12-23).
+        // an exception for the frame that called.
         pom2::MediaRequest request;
         std::string source;
         pom2::MediaSourceResult result;

@@ -16,18 +16,12 @@
 
 // Apple II NTSC composite artifact-decode primitives — the MAME-ported core
 // shared by every hi-res colour path (HGR 280, DHGR 560, the composite
-// signal generator). Factored out of Apple2Display.cpp so the bit-stream
-// builders and the artifact LUT live in one place instead of being copied
-// between renderHiRes / renderDhgr / fillCompositeSignal.
+// signal generator: renderHiRes / renderDhgr / fillCompositeSignal).
 //
-// Header-only on purpose: these are tiny, hot, per-scanline primitives that
-// benefit from inlining, and keeping them header-only avoids threading a new
-// .cpp through the ~12 build targets that compile Apple2Display.cpp. All
-// definitions are `inline` / `inline constexpr` (C++17) → single definition
-// across translation units, no ODR violation, no duplicated storage.
+// Header-only on purpose: tiny, hot, per-scanline primitives that benefit from
+// inlining, and no extra .cpp for the ~12 targets that compile Apple2Display.cpp.
 //
-// Source of truth: [D] MAME `apple2video.cpp` @ mame0289 (PR #10773 by benrg). Citations
-// preserved verbatim from the original Apple2Display.cpp block.
+// Source of truth: [D] MAME `apple2video.cpp` @ mame0289 (PR #10773 by benrg).
 //
 // Convention: bit 0 of an HGR byte is the LEFTMOST pixel, bit 6 the
 // RIGHTMOST, bit 7 the per-byte half-dot delay flag.
@@ -72,10 +66,9 @@ inline constexpr uint8_t kArtifactColorLut[2][128] = {
     0x00,0x00,0x44,0x44,0xcc,0xcc,0xcc,0xcc,0x11,0x11,0x55,0x55,0x99,0x99,0xdd,0xdd,
     0x00,0x22,0x66,0x66,0xee,0xaa,0xee,0xee,0xff,0xff,0xff,0x77,0xff,0xff,0xff,0xff,
 }, {
-    // composite_color_mode = 1: medium-color biased variant. 4 entries
-    // differ from row 0, $06 $30 $4F $79 (highlighted by MAME's comment: 0110000 maps
-    // to a permutation of 0110 instead of black; counterparts under
-    // the symmetries do the same).
+    // composite_color_mode = 1. 4 entries differ from row 0, $06 $30 $4F $79
+    // (MAME's comment: 0110000 maps to a permutation of 0110 instead of
+    // black; counterparts under the symmetries do the same).
     0x00,0x00,0x00,0x00,0x88,0x00,0xcc,0x00,0x11,0x11,0x55,0x11,0x99,0x99,0xdd,0xff,
     0x22,0x22,0x66,0x66,0xaa,0xaa,0xee,0xee,0x33,0x33,0x33,0x33,0xbb,0xbb,0xff,0xff,
     0x00,0x00,0x44,0x44,0xcc,0xcc,0xcc,0xcc,0x55,0x55,0x55,0x55,0x99,0x99,0xdd,0xff,
@@ -173,9 +166,8 @@ inline void buildSevenMLoresRow(const uint8_t* ram, uint16_t textRowAddr, int y,
 
 // ── The column in flight at a mid-line change of shift rate ──
 //
-// [B] Sather, *Understanding the Apple IIe*, pp. 8-12..8-15 (page images of 8-12 and 8-14): every
-// byte
-// column reaches the 74LS166 as an 8-bit pattern from the video ROM (the
+// [B] Sather, *Understanding the Apple IIe*, pp. 8-12..8-15 (page images of 8-12
+// and 8-14): every byte column reaches the 74LS166 as an 8-bit pattern from the video ROM (the
 // RAM pattern inverted, shifted out inverted again, LSB first), loaded when
 // LDPS' falls near the end of PHASE 1; between loads the register rotates
 // end around; it loads or shifts on each 14M rise when VID7M is low, which

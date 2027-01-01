@@ -92,14 +92,11 @@ bool readBank(In& in, DebugAddress& at)
     const uint8_t kind = in.u8();
     at.bank.index   = in.u8();
     at.bank.segment = in.u8();
-    // The Debugger keeps every breakpoint under its physical cell
-    // (physicalCell) and this writer puts down nothing else, so an older
-    // POM2 reading a file written now meets only kinds it knows. The first
-    // build that knew the A15 flip (2026-12-02) kept an `aux0a15` key naming
-    // no cell as it was typed and wrote it as kind AuxA15: that kind is read
-    // here (the caller files a reachable one under its cell and skips the
-    // rest), so those sessions still load. Anything beyond is not a record
-    // any POM2 wrote.
+    // This writer puts down physical cells only (physicalCell), so an older
+    // POM2 meets only kinds it knows. Kind AuxA15 is still read: the first
+    // build that knew the A15 flip (2026-12-02) wrote it for an `aux0a15` key
+    // naming no cell. The caller files a reachable one under its cell and skips
+    // the rest. Anything beyond is not a record any POM2 wrote.
     if (!in.ok || kind > uint8_t(DebugBank::AuxA15)) return false;
     at.bank.kind = DebugBank::Kind(kind);
     // The qualifier must be one the debugger itself writes and reads back:
@@ -303,9 +300,8 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         bp.at = physicalCell(bp.at);
         // A session written before the $E000 fold (2026-12-16) may name one
         // cell twice (lc1:$E000 and lc2:$E000, now lc0): the first entry is
-        // kept whole and the later one dropped, extensions included — merged
-        // in record order, an unconditional second entry erased the first
-        // one's condition (bug hunt 2026-12-16, pass 4).
+        // kept whole and the later one dropped, extensions included. Merging
+        // would let an unconditional second entry erase the first's condition.
         const bool keep = namesCell(bp.at) && seenBreakpoints.insert(bp.at).second;
         breakpointAt.push_back(keep ? int(staged.breakpoints.size()) : -1);
         if (keep) staged.breakpoints.push_back(bp);
@@ -323,8 +319,7 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         // The same rule, but the access modes are merged: the watch is one
         // per cell and its access a mask, so "lc1:$E000 Read" and
         // "lc2:$E000 Write" are a Read+Write watch on lc0:$E000, under the
-        // first entry's gate. Dropping the second lost its mode (bug hunt
-        // 2026-12-17, pass 9).
+        // first entry's gate.
         const bool names = namesCell(wp.at);
         const auto [seen, fresh] = names ? seenWatchpoints.emplace(wp.at, staged.watchpoints.size())
                                          : std::pair{seenWatchpoints.end(), false};
@@ -400,8 +395,8 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         // Version 1 only; a later version is not guessed and not refused, as
         // DEBUGEXT and RUNSTATE: the breakpoints then keep their simple
         // register condition, which is what an older reader gives them.
-        // (v1.3.3 refuses the whole session there — the trap DEBUGEXT was
-        // made to avoid for DEBUGGER; this build stops extending it.)
+        // Trap: v1.3.3 refuses the whole session on a later version here, as
+        // older builds do for DEBUGGER (which is why DEBUGEXT exists).
         const uint8_t expressionsVersion=expr.u8();
         if (!expr.ok) return bad();
         int previous=-1;

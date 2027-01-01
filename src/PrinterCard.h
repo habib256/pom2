@@ -16,40 +16,29 @@
 
 // PrinterCard — synthetic Apple Parallel-style printer interface card.
 // Captures every byte the Apple II "prints" through PR#n into a host-side
-// spool buffer, which the UI saves to .txt / .pdf to match the macOS
-// print-to-PDF workflow.
+// spool buffer, which the UI saves to .txt / .pdf.
 //
 // Slot 1 by convention (the slot DOS / ProDOS / Pascal scan for the
-// canonical printer device), but any slot 1-7 works; the slot ROM bakes
-// the slot number into the CSWL/CSWH redirection and the device-select
-// address inside the output trampoline.
+// canonical printer device), but any slot 1-7 works.
 //
-// Wire model
-// ----------
-// Data port at $C0(8+s)0 AND $C0(8+s)1 — write = enqueue the byte to the
-// spool; read = always 0xFF (printer permanently "ready"). All other
-// device-select offsets read 0xFF / writes ignored.
+// Data port at $C0(8+s)0 AND $C0(8+s)1: write = enqueue the byte to the
+// spool. Every offset reads 0xFF (printer permanently "ready"); writes to the
+// others are ignored. TWO offsets, because there are two ways in:
+//   offset 1  our own slot ROM's trampoline (the `PR#n` + COUT path below);
+//   offset 0  the data latch on the real Apple Parallel Printer Interface,
+//             which software that drives the card DIRECTLY writes. The Print
+//             Shop's "Apple Parallel Interface" driver never reads our ROM:
+//             character to offset 0, same byte to offset 2 as the strobe,
+//             poll offset 4 for ready. Not taking offset 0 fails silently:
+//             offset 4 still reads ready, the job reports printed, nothing
+//             comes out.
+// Offset 2 stays ignored on purpose: the strobe carries a copy of the byte,
+// and taking it too would double every character.
 //
-// TWO offsets, because there are two ways in. Offset 1 is what our own slot
-// ROM's trampoline writes (the `PR#n` + COUT path below). Offset 0 is the
-// data latch on the real Apple Parallel Printer Interface, and it is what
-// software that drives the card DIRECTLY writes — which is what graphics
-// programs do instead of going through COUT. The Print Shop's "Apple
-// Parallel Interface" driver never reads our ROM at all: character to
-// offset 0, same byte to offset 2 as the strobe, poll offset 4 for ready.
-// With offset 1 alone, its whole `ESC G` page went into the void while
-// offset 4 kept answering "ready", so it reported the job printed and
-// nothing came out (bug hunt, 2026-08-18). Offset 2 stays ignored on
-// purpose: the strobe carries a copy of the byte, and taking it too would
-// double every character.
-//
-// PR#n protocol (minimal — DOS/BASIC works, no Pascal driver needed)
-// ------------------------------------------------------------------
 // `PR#n` points CSW at $Cn00; the next COUT then jumps there with the first
 // character in A. Our slot ROM hooks CSWL/CSWH ($36/$37) to the output
-// handler at $Cn31 — which stores A into the data port and RTSes — and
-// prints that first character through it. A is preserved (STA doesn't
-// clobber it), so callers that re-read A after COUT keep working.
+// handler at $Cn31 and prints that first character through it. A is
+// preserved, so callers that re-read A after COUT keep working.
 //
 // Slot ROM layout (s = slot number, slotHi = $C0+s):
 //
@@ -71,22 +60,17 @@
 // Everything else is $EA (NOP) padding so a sloppy probe falling
 // through doesn't trip on stale bytes.
 //
-// Why synthetic (no PROM dump)
-// ----------------------------
-// The real Apple Parallel Printer Card ROM had hardware-specific
-// strobe/ACK handshake (an output latch and two flip-flops, no PIA: [B] Apple
-// schematic 050-0003-01 "Parallel Printer Circuit Schematic" (rev 01 "added
-// C4"; D. T. Craig Document 511, mirrors.apple2.org.za Apple II Documentation
-// Project, read on the page image) — a 74LS174 (A4) and a 74LS298 (B3) hold
-// the data, a 74LS74 (B2) its two flip-flops, a 6309 PROM (B4), a 74LS00
-// (A1), no PIA; [D] MAME a2parprn.cpp @ 048fffe1, m_printer_out + B2/B3,
-// reads it the same) that doesn't translate to a
-// host-side spool. Following the `ProDOSHardDiskCard` model (DEV.md §
-// "ProDOSHardDiskCard"), we ship a synthetic ROM whose only job is to
-// thread COUT bytes into our C++ buffer — no MAME parity to chase
-// (MAME `a2parprn` exists but emulates a real bit-banged port that
-// can't be observed without a physical printer). PDF rendering and
-// raw .txt dump live in the UI, not in the card.
+// Why synthetic (no PROM dump): the real card's ROM drives a hardware
+// strobe/ACK handshake that doesn't translate to a host-side spool, so ours
+// only threads COUT bytes into the C++ buffer. No MAME parity to chase:
+// `a2parprn` emulates a real bit-banged port that can't be observed without a
+// physical printer. The real card:
+// [B] Apple schematic 050-0003-01 "Parallel Printer Circuit Schematic" (rev 01
+//     "added C4"; D. T. Craig Document 511, mirrors.apple2.org.za Apple II
+//     Documentation Project, read on the page image) — a 74LS174 (A4) and a
+//     74LS298 (B3) hold the data, a 74LS74 (B2) its two flip-flops, a 6309
+//     PROM (B4), a 74LS00 (A1), no PIA.
+// [D] MAME a2parprn.cpp @ 048fffe1, m_printer_out + B2/B3 — reads it the same.
 
 #ifndef POM2_PRINTER_CARD_H
 #define POM2_PRINTER_CARD_H
@@ -119,8 +103,8 @@ public:
     uint8_t deviceSelectRead (uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
     uint8_t slotRomRead(uint8_t low8) override { return rom_[low8]; }
-    // Side-effect-free view for the debugger (bug hunt 2026-11-18: without
-    // it the stepper read $00 here and F8 over a call into this ROM ran away).
+    // Side-effect-free view for the debugger: without it the stepper reads $00
+    // here and F8 over a call into this ROM runs away.
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override { out = rom_[low8]; return true; }
 
     void    onReset() override {}   // spool survives Ctrl-Reset (user clears)

@@ -231,10 +231,9 @@ CassetteDeck_ImGui::render(const char* title,
             : "Clear captured output");
     }
 
-    // VOL- / VOL+ stack.
-    // The device's own level and mute, which the Audio Mixer shows and the
-    // settings keep. MUTE used to set the level to 0 and remember the old one
-    // in this window: quitting muted saved 0 %, and the level was lost.
+    // VOL- / VOL+ stack: the device's own level and mute, which the Audio
+    // Mixer shows and the settings keep. MUTE never writes the level: set to
+    // 0, it would be saved as 0 % on quitting muted, and the real one lost.
     volume_ = snap.volume;
     ImGui::SameLine();
     constexpr float kVolBtnW = kActionBtnSize;
@@ -264,9 +263,7 @@ CassetteDeck_ImGui::render(const char* title,
         out.statusMessage = msg;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Volume - 10%%");
-    // The scale reset belongs HERE, after both buttons. It sat between VOL+
-    // and VOL-, so the two halves of one control drew their icons at
-    // different sizes.
+    // Reset the scale only after both buttons, so their icons match in size.
     ImGui::SetWindowFontScale(1.0f);
     ImGui::EndGroup();
 
@@ -403,11 +400,11 @@ CassetteDeck_ImGui::render(const char* title,
     }
     // A held REW or FF winds faster the longer it is held, as a deck's
     // reels pick up speed: 30x at first, 240x after about three seconds
-    // (a ten-minute side used to take twenty seconds at a flat 30x).
+    // (at a flat 30x a ten-minute side takes twenty seconds).
     const double scrubSpeedX = std::min(240.0, 30.0 * (1.0 + 2.5 * windHeldSeconds_));
     // One frame's worth at most: a UI stall (a file dialog, a slow frame)
     // must not turn into a jump of minutes of tape at 240x, nor into a
-    // ramp that skips ahead (bug hunt 2026-11-25).
+    // ramp that skips ahead.
     const float windSeconds = std::min(deltaSeconds, 0.1f);
     if (rewHeld && snap.audioStreamMode && snap.loadedTape) {
         out.commands.push_back({Command::Stop});
@@ -789,8 +786,8 @@ std::string CassetteDeck_ImGui::onRewind(FrameResult& out,
                                          const DeckSnapshot& snap)
 {
     // Audio-stream tapes scrub: the press steps back 5 s (FF's +5 s mirror)
-    // and holding REW keeps winding back. Jumping to 0 on the press left the
-    // hold scrubbing from the start of the tape, i.e. nowhere.
+    // and holding REW keeps winding back. Not a jump to 0: the hold would
+    // then scrub from the start of the tape, i.e. nowhere.
     out.commands.push_back({Command::Resume});
     if (snap.audioStreamMode && snap.loadedTape) out.commands.push_back({Command::Seek, -5.0});
     else                                         out.commands.push_back({Command::Rewind});

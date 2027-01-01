@@ -1,9 +1,11 @@
 # Video generation and display — sources found to raise F / E / D claims
 
+Outcome: [video_applied.md](video_applied.md). "What the code does" below is the
+tree of 2026-12-10, before that pass; the raised citations are in the code comments.
+
 Research of 2026-12-10, video domain (input: `research/video.txt`, 72 F/E + 73 D claims).
 Everything below was read by me in the downloaded document (text layer or page image) unless
-it is marked "inferred". Downloads are under
-`(local download folder) video/`.
+it is marked "inferred".
 OCR is flagged where a quote comes from an OCR text layer.
 
 Summary: 12 claims improved (5 raised in grade, 7 refined or contradicted with a better source),
@@ -37,12 +39,6 @@ What the sources say:
   times P31's. A P31 decay is about 0.03 per 60 Hz frame (0.001^(16.7/32)), i.e. nearly none.
 - Certainty: high on the numbers. Whether the long afterglow is a deliberate look rather than a
   model of P31 is the owner's call; the comment as written claims P31.
-- Ready-to-paste:
-  ```
-  // [B] Apple Monitor II User's Manual (Apple, 1982), Specifications A.5: "Phosphor: P31 (green)".
-  // [B] Phosphor Technology Ltd, CRT phosphor table: P31-GH (ZnS:Cu) CIE x 0.287, y 0.521 — ~#3DFF6F in sRGB.
-  // [B] Tektronix C-50 camera manual 070-1011-03, Table 3-1: P31 decays to 0.1 % in 32 ms (peak 530 nm).
-  ```
 - The amber: the Monitor II manual's features list says "Choice of amber or green display"
   but the spec block names only P31; no amber phosphor type found (P3 per the EIA list is
   "medium", ~13 ms; a long-persistence amber would be P134 — no Apple document found naming it).
@@ -63,11 +59,6 @@ describes; MAME's is not. Which codes U27/U28/U34 select is not in the text (the
 Appendix S, is a blank page in this scan — the fold-out was not scanned). Certainty: high
 on the rule, medium on "codes below $20".
 
-```
-// [B] Videx UltraTerm manual, App. Y § Y.5 (p. Y.3): "The ninth dot is normally off ...
-//     certain characters (the line drawing and graphics characters) ... have the eighth dot
-//     duplicated into the ninth dot position." [D] MAME repeats it for every glyph.
-```
 The Videoterm manual says only "7 by 9 ... (the full matrix is actually 9 by 9)" — nothing on
 the ninth dot; the Videoterm rule stays [D].
 
@@ -92,13 +83,6 @@ reports a ColecoVision test where "the collision bit was not affected by offscre
 Both readings stand; settled by the test POM2 already names (a pair overlapping only in the
 left or right border, on a real TMS9918A).
 
-```
-// [B] TI TMS9918A Data Manual (Nov 1982) § 2.3.2 p. 2-11: off-screen sprites "are also
-//     considered"; "checks each pixel position ... regardless of where it is located on the
-//     screen" — read literally, border pixels collide. [D] openMSX SpriteChecker.cc @ 998806a7
-//     :193-197: in-screen pixels only, with no test cited. Conflict kept; [F] settled by a
-//     pair overlapping only in the border on a real chip.
-```
 
 ### C5 (a document against itself, not against POM2). Videx Soft Video Switch: $C058/$C059 swapped in the manual's prose
 
@@ -126,14 +110,14 @@ scans) or a write-then-read test on a card.
 
 ## 2. Table — claims improved
 
-| # | file:line | was | now | source | says | effect | citation line |
-|---|---|---|---|---|---|---|---|
-| 8 | `VidexUltratermCard.h:59` (ninth dot) | D (MAME) | **B** | UltraTerm manual App. Y § Y.5 | see C2 | CONTRADICTS MAME's rule; supports izapple2's | see C2 |
-| 9 | `VidexUltratermCard.h:36` ($C0n0-$C0nF decode "unknown") | F | **B (partial)** | UltraTerm manual ch. 8 pp. 8-9/8-10 (PDF p. 72-73, OCR) and App. Y § Y.1 (PDF p. 146) | I/O table: read $C0B0/$C0B4/$C0B8/$C0BC = select character-RAM page 0-3 (512-byte mode); write $C0B0 = CRTC register select ("Select UltraTerm video" also printed there), $C0B1 = CRTC data, $C0B2 = Mode Control Port, $C0B3 = Video Attribute Register; every other cell "No Effect", defined as "no predictable effect ... it may have unpredictable effects!". § Y.1: "The CRTC and the video refresh memory are selected by strobe outputs from Videx1 and Videx2 ... **The device selected is determined by the two low-order address bits from the Apple.**" | REFINES: the strobe decode uses A0-A1 (which leans toward izapple2's mirroring, against MAME's exact decode), but the table leaves $C0B4-$C0BF writes undefined, so POM2's choice to keep `STA $C0n6` off the MCP is not excluded. The PAL equations (Videx1/2, ULT-VXP-003/004) settle it; not published | `// [B] Videx UltraTerm manual pp. 8-9/8-10: $C0B0-$C0B3 W = CRTC addr, CRTC data, MCP, attributes; R $C0B0/4/8/C = block 0-3; others "No Effect" (undefined). § Y.1: device chosen by A0-A1 (PALs Videx1/2). [F] the mirror itself.` |
-| 10 | `VidexVideotermCard.h:52` (`ownsScreen` = TEXT + AN0, [D] izapple2) | D | **B** | *Videx Videoterm Installation and Operation Manual*, § 6 "Soft Video Switch Theory of Operation" p. 6-6; same text in Videx *The Soft Video Switch* leaflet p. 2 (page image) | "The Soft Video Switch is controlled by two conditions: the state of annunciator zero and the color killer signal. If the color killer is off, the Apple ][ is in its color graphics mode and the Soft Video Switch will always display 40 columns ... If the color killer is on, the Soft Video Switch follows the state of annunciator zero (set to off by Autostart on power up and reset) ... If the annunciator is on, 80 columns is displayed. The firmware on the Videoterm sets annunciator zero on as EACH character is output." | CONFIRMS the rule. Note the switch looks at the COLOR KILLER line (= TEXT on Rev 1+), so on a Revision 0 ][ (no killer) it would never show 80 columns — an edge POM2 can ignore. See C5 for the $C058/$C059 typo | `// [B] Videx Videoterm manual § 6 p. 6-6 (Soft Video Switch theory): 80 columns when the color killer is on (TEXT) and AN0 is on; 40 otherwise; AN0 off at Autostart reset. Its "$C058 turns it on" is a typo: the firmware's SETEXIT is STA $C059.` |
-| 11 | `PalColourEncoder.h:166` (kTtlSwingVolts = 3.0, "VOH ~3.3 V sourcing 1-2 mA, VOL ~0.3 V") | F | **B (refined)** | TI *SN54LS174/175, SN74LS174/175* data sheet SDLS068A (Dec 1972, rev. Oct 2001) p. 5 (page image) | SN74LS175: VOH min 2.7 V, **typ 3.5 V** at IOH = -400 µA; VOL typ 0.25 V / max 0.4 V at IOL = 4 mA (0.35/0.5 V at 8 mA); recommended IOH max -400 µA | REFINES: typical light-load swing is 3.25 V; at the 1-2 mA the comment assumes, the output runs past the recommended IOH, where VOH drops (no curve in the sheet). 3.0 V sits inside the band | `// [B] TI SN74LS175 data sheet SDLS068A p. 5: VOH typ 3.5 V (min 2.7) at -0.4 mA, VOL typ 0.25 V at 4 mA. [F] VOH at the 1-2 mA these loads draw (beyond the rated -0.4 mA).` |
-| 13 | `TMS9918.cpp:1717-1721` (5th-sprite number when 5S = 0: "last sprite walked") | D | D (no raise; B bounds it) | TI Data Manual § 2.3.3 p. 2-11; Nouspikel, *TI-99/4A Tech Pages — Video Display Processor* (unige.ch, via scrapling) | Manual: the number "is valid whenever the 5S flag is 1" — silent otherwise. Nouspikel: "only meaningful if bit 2 is set as 1 (else it may contain the number of the last displayed sprite, but no guaranty)" | CONFIRMS that no primary document defines the 5S = 0 value; meisei/openMSX remain the only source | `// [B] TI TMS9918A Data Manual § 2.3.3: the 5th-sprite number is "valid whenever the 5S flag is 1" — undefined otherwise; [D] meisei/openMSX: the last sprite walked.` |
-| 14 | `TMS9918.cpp:226-233` (R1 bit 7 4K/16K remap) | D/F | D/F (bounded) | TI Data Manual § 3.1.2-3.1.3 and Table 3-1 p. 3-1 | gives only the PIN wiring: 4116: AD1→A6, AD2..AD7→A5..A0; 4027: AD1 "data only" and CE grounded; "A jumper can be used to select the VRAM type". Nothing on which VA bits the chip puts on RAS/CAS in each mode | no raise: the internal VA→row/column split is undocumented by TI; openMSX stays [D] | `// [B] TI TMS9918A Data Manual Table 3-1: pin wiring only (4116 A6 on AD1); the VA→RAS/CAS order per mode is not documented. [D] openMSX change4k8kMapping.` |
+| # | file:line | was | now | source | says | effect |
+|---|---|---|---|---|---|---|
+| 8 | `VidexUltratermCard.h:59` (ninth dot) | D (MAME) | **B** | UltraTerm manual App. Y § Y.5 | see C2 | CONTRADICTS MAME's rule; supports izapple2's |
+| 9 | `VidexUltratermCard.h:36` ($C0n0-$C0nF decode "unknown") | F | **B (partial)** | UltraTerm manual ch. 8 pp. 8-9/8-10 (PDF p. 72-73, OCR) and App. Y § Y.1 (PDF p. 146) | I/O table: read $C0B0/$C0B4/$C0B8/$C0BC = select character-RAM page 0-3 (512-byte mode); write $C0B0 = CRTC register select ("Select UltraTerm video" also printed there), $C0B1 = CRTC data, $C0B2 = Mode Control Port, $C0B3 = Video Attribute Register; every other cell "No Effect", defined as "no predictable effect ... it may have unpredictable effects!". § Y.1: "The CRTC and the video refresh memory are selected by strobe outputs from Videx1 and Videx2 ... **The device selected is determined by the two low-order address bits from the Apple.**" | REFINES: the strobe decode uses A0-A1 (which leans toward izapple2's mirroring, against MAME's exact decode), but the table leaves $C0B4-$C0BF writes undefined, so POM2's choice to keep `STA $C0n6` off the MCP is not excluded. The PAL equations (Videx1/2, ULT-VXP-003/004) settle it; not published |
+| 10 | `VidexVideotermCard.h:52` (`ownsScreen` = TEXT + AN0, [D] izapple2) | D | **B** | *Videx Videoterm Installation and Operation Manual*, § 6 "Soft Video Switch Theory of Operation" p. 6-6; same text in Videx *The Soft Video Switch* leaflet p. 2 (page image) | "The Soft Video Switch is controlled by two conditions: the state of annunciator zero and the color killer signal. If the color killer is off, the Apple ][ is in its color graphics mode and the Soft Video Switch will always display 40 columns ... If the color killer is on, the Soft Video Switch follows the state of annunciator zero (set to off by Autostart on power up and reset) ... If the annunciator is on, 80 columns is displayed. The firmware on the Videoterm sets annunciator zero on as EACH character is output." | CONFIRMS the rule. Note the switch looks at the COLOR KILLER line (= TEXT on Rev 1+), so on a Revision 0 ][ (no killer) it would never show 80 columns — an edge POM2 can ignore. See C5 for the $C058/$C059 typo |
+| 11 | `PalColourEncoder.h:166` (kTtlSwingVolts = 3.0, "VOH ~3.3 V sourcing 1-2 mA, VOL ~0.3 V") | F | **B (refined)** | TI *SN54LS174/175, SN74LS174/175* data sheet SDLS068A (Dec 1972, rev. Oct 2001) p. 5 (page image) | SN74LS175: VOH min 2.7 V, **typ 3.5 V** at IOH = -400 µA; VOL typ 0.25 V / max 0.4 V at IOL = 4 mA (0.35/0.5 V at 8 mA); recommended IOH max -400 µA | REFINES: typical light-load swing is 3.25 V; at the 1-2 mA the comment assumes, the output runs past the recommended IOH, where VOH drops (no curve in the sheet). 3.0 V sits inside the band |
+| 13 | `TMS9918.cpp:1717-1721` (5th-sprite number when 5S = 0: "last sprite walked") | D | D (no raise; B bounds it) | TI Data Manual § 2.3.3 p. 2-11; Nouspikel, *TI-99/4A Tech Pages — Video Display Processor* (unige.ch, via scrapling) | Manual: the number "is valid whenever the 5S flag is 1" — silent otherwise. Nouspikel: "only meaningful if bit 2 is set as 1 (else it may contain the number of the last displayed sprite, but no guaranty)" | CONFIRMS that no primary document defines the 5S = 0 value; meisei/openMSX remain the only source |
+| 14 | `TMS9918.cpp:226-233` (R1 bit 7 4K/16K remap) | D/F | D/F (bounded) | TI Data Manual § 3.1.2-3.1.3 and Table 3-1 p. 3-1 | gives only the PIN wiring: 4116: AD1→A6, AD2..AD7→A5..A0; 4027: AD1 "data only" and CE grounded; "A jumper can be used to select the VRAM type". Nothing on which VA bits the chip puts on RAS/CAS in each mode | no raise: the internal VA→row/column split is undocumented by TI; openMSX stays [D] |
 
 Also confirmed, no code change, useful as second sources:
 - [B] Gayler pp. 40-41: in MIXED mode on a ][ the four text lines are fringed ("most tv sets

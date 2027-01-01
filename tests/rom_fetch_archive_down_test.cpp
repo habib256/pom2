@@ -115,8 +115,7 @@ int main()
     // dir), before the sandbox moves away from it. Missing dumps leave the
     // "up" shape out, with a line saying so: the members cannot be
     // synthesised, installFetchedRom gates each one on its SHA-256.
-    // fetch_test_media.py brings them all since 2026-12-23
-    // (tools/test_firmware.sha256).
+    // fetch_test_media.py brings them all (tools/test_firmware.sha256).
     std::vector<std::pair<std::string, std::vector<std::uint8_t>>> members;
     std::vector<std::string> absent;
     for (const auto& e : pom2::romFetchCatalog()) {
@@ -224,12 +223,9 @@ int main()
                    std::string("up: archive-only dump installed: ") + e.destRel);
         }
 
-        // The archive down, RetroBIOS up but for one dump (bug hunt pass 9,
-        // 2026-12-17): it fails, and the summary NAMES it
-        // instead of repeating the archive's sentence as the error — it read
-        // "Saved 59, failed 2, skipped 0 — POM2's ROM archive on archive.org
-        // is unavailable (…) POM2's ROM archive on archive.org is unavailable
-        // (…); RetroBIOS was used instead."
+        // The archive down, RetroBIOS up but for one dump: it fails, and the
+        // summary NAMES it instead of repeating the archive's "is unavailable"
+        // sentence as the error.
         std::map<std::string, std::vector<std::uint8_t>> local(members.begin(), members.end());
         auto retroBios = [&](const std::string& url, const fs::path& d, std::string& err) {
             std::vector<std::pair<std::string, std::vector<std::uint8_t>>> zipped;

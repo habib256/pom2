@@ -1,16 +1,12 @@
-// The Phasor's AY writes land at their cycle stamp — 2026-09-09.
+// The Phasor's AY writes land at their cycle stamp.
 //
-// Until today the Phasor's audio thread took a snapshot of the four
-// register banks per buffer, so a register change landed wherever the
-// buffer boundary fell (5-10 ms of jitter) — the one thing that kept the
-// card *Partial* in the MAME parity dashboard while the Mockingboard has
-// replayed a cycle-stamped queue since 2026-08-01. Same pin as the
-// Mockingboard's: toggle channel A's volume every 1000 cycles, a 511 Hz
-// square wave written by the CPU; measure the frequency the audio thread
-// renders. Quantised to the buffer, the writes collapse onto buffer edges
-// and the measured frequency is off by a wide margin; stamped, it is the
-// written one. Mockingboard-compat mode (VIA 0 → AY 0) and Phasor-native
-// mode (both chips of VIA 0, doubled clock) are both pinned.
+// Same pin as the Mockingboard's cycle-stamped queue: toggle channel A's
+// volume every 1000 cycles, a 511 Hz square wave written by the CPU; measure
+// the frequency the audio thread renders. Quantised to the buffer (5-10 ms of
+// jitter), the writes collapse onto buffer edges and the measured frequency is
+// off by a wide margin; stamped, it is the written one. Mockingboard-compat
+// mode (VIA 0 → AY 0) and Phasor-native mode (both chips of VIA 0, doubled
+// clock) are both pinned.
 
 #include "M6502.h"
 #include "Memory.h"

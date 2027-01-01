@@ -142,21 +142,18 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
         bool inString = false;
         bool inRem    = false;
         // Whether what was written last already ends in a space. A keyword
-        // needs one either side or a constant runs into it — the table's
-        // "THEN " has a trailing space and no leading one, so
-        // `IF PEEK (-16640)=141 THEN 200` listed as `…=141THEN 200`. Same
-        // rule, and same reason, as ApplesoftListing.
+        // needs one either side: the table's "THEN " has no leading one, and
+        // `=141 THEN 200` would list as `=141THEN 200`. Same rule as
+        // ApplesoftListing.
         bool spaced = true;
         bool literalTrailingSpace = false;
         uint32_t p = at + 3;
         while (p < lineEnd) {
             const uint8_t b = byteAt(p);
-            // $01 ends the line in EVERY mode. Inside a REM it is the
-            // only thing that does, and leaving it to the character path
-            // appended a literal $01 to the text (`appendChar` keeps the
-            // control characters on purpose) — caught by
-            // `integer_basic_listing`, which has a REM; the real programs
-            // POM2's format notes came from have none.
+            // $01 ends the line in EVERY mode, and is the only thing that ends
+            // a REM: `appendChar` keeps control characters on purpose and would
+            // append a literal $01 (pinned by `integer_basic_listing`; the real
+            // programs POM2's format notes came from have no REM).
             if (b == kEol) break;
             literalTrailingSpace = (inRem || inString) && (b & 0x7F) == ' ';
             if (inRem) { appendChar(out, b); ++p; spaced = (b & 0x7F) == ' '; continue; }

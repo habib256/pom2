@@ -247,21 +247,20 @@ public:
     /// `$C0F0`; `$C70F-$C73F`). In another slot the board gets no sync and
     /// no colour reference, and nothing writes its registers.
     static constexpr int kRvbGraphSlot = 7;
-    /// Can this model work in `slot`? False only for the RVB Graph outside
-    /// slot 7. Slot Config, the Chat Mauve panel and the card shortcut menu
-    /// refuse that combination (2026-11-29).
+    /// Can this model work in `slot`? Slot Config, the Chat Mauve panel and
+    /// the card shortcut menu refuse a combination this says false to.
     static bool variantFitsSlot(Variant v, int slot)
     {
         return v != Variant::RvbGraph || slot == kRvbGraphSlot;
     }
     /// The model a card plugged in `slot` is BUILT as when the saved
-    /// `chatmauve_variant` asks for `requested`: the request itself when it
-    /// fits; the Féline (the slotted default) for an RVB Graph saved outside
-    /// slot 7 — a configuration from before the refusal, or a hand-edited
-    /// state.cfg. The setting is not rewritten: the plug logs the fallback,
-    /// Slot Config shows it, and putting the card back in slot 7 restores
-    /// the RVB Graph. [F] What a real RVB Graph does in slot 3 (no SYNC, no
-    /// COLOR REF) is not modelled; the Féline is a choice, not the silicon.
+    /// `chatmauve_variant` asks for `requested`: the request when it fits,
+    /// else the Féline (the slotted default) — an RVB Graph saved outside
+    /// slot 7 by an old or hand-edited state.cfg. The setting is not
+    /// rewritten: the plug logs the fallback, Slot Config shows it, and slot 7
+    /// restores the RVB Graph. [F] What a real RVB Graph does in slot 3 (no
+    /// SYNC, no COLOR REF) is not modelled; the Féline is a choice, not the
+    /// silicon.
     static Variant variantForSlot(Variant requested, int slot)
     {
         return variantFitsSlot(requested, slot) ? requested : Variant::Feline;
@@ -293,8 +292,8 @@ public:
     /// ([B] manual p. 119). CPREG is not a switch and keeps its value [E].
     void onReset() override;
     /// A power-off is not Ctrl-Reset: LOCKRES and the RVB Graph's K hold
-    /// state against the RESET key, not against the supply (bug hunt
-    /// 2026-11-18). Power-on: [B] the Eve's switches all off (manual p. 117);
+    /// state against the RESET key, not against the supply. Power-on:
+    /// [B] the Eve's switches all off (manual p. 117);
     /// [B] the RVB Graph's registers «indéterminé» (manual p. 9), but [B] FR
     /// 2 509 560 A1 (page image): «Un système parallèle permet de remplacer ces
     /// registres par des informations couleur prédéfinies à l'allumage» — the
@@ -304,9 +303,9 @@ public:
     /// The machine's clock jumped (a .pom2snap load by the CLI or the AI
     /// server restores CPU and memory only, never this card): every latch
     /// edge in the ring is then stamped in the FUTURE and would win each
-    /// latchBefore() scan, painting beam-raced frames in a stale mode. The
-    /// same clear onPowerCycle and loadSnapshotState make (bug hunt 2026-11-07);
-    /// onReset keeps the ring, as it keeps the latch.
+    /// latchBefore() scan, painting beam-raced frames in a stale mode.
+    /// onPowerCycle and loadSnapshotState clear it too; onReset keeps the
+    /// ring, as it keeps the latch.
     void onTimeJump() override { latchRingHead_ = latchRingSize_ = 0; }
     /// Leaving the bus disarms the aux shadow it may have programmed into
     /// Memory (a slot rebuild must not leave two RAM pages diverted).
@@ -336,12 +335,10 @@ public:
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
     /// A replay's check: the whole blob — the mode FIFO and the levels it
-    /// samples, the Eve's switches and CPREG, the RVB Graph's control byte
-    /// and colour registers. Nothing on the card drives the data bus, but
-    /// this is what chooses the picture (and the Eve's CPREG is what TXT16
-    /// deposits in aux RAM); all of it moves only on the guest's accesses
-    /// and comes back exactly from a frame, so a replay that latched other
-    /// values would land on a screen the machine never showed. The beam
+    /// samples, the Eve's switches and CPREG, the RVB Graph's registers.
+    /// Nothing on the card drives the data bus, but this state chooses the
+    /// picture (and the Eve's CPREG is what TXT16 deposits in aux RAM), moves
+    /// only on the guest's accesses and comes back exactly from a frame. The
     /// ring of latch edges is a render cursor and is not in it.
     void appendReplayWitness(std::vector<uint8_t>& out) const override
     {
@@ -378,9 +375,9 @@ public:
     /// The latch value in force just BEFORE `cycle` — served from a small
     /// ring of (cycle, fifo) pairs appended at every clock edge (timestamped
     /// through `mem_`; without a Memory the ring stays empty and the current
-    /// latch is returned, which is the pre-P6 behaviour). This is what lets
-    /// a mid-frame `$C05E/$C05F` land on the right scanline: the replay asks
-    /// for the frame-start value and walks the same logged edges forward.
+    /// latch is returned). This lets a mid-frame `$C05E/$C05F` land on the
+    /// right scanline: the replay asks for the frame-start value and walks
+    /// the same logged edges forward.
     RenderMode latchBefore(uint64_t cycle) const;
 
     /// UI override: force a latch value independent of the bus. The next AN3
@@ -396,18 +393,10 @@ public:
     void setEveSwitch(EveSwitch s, bool on);
     void setCpreg(uint8_t v);
 
-    // Dragon Wars compatibility: a handful of titles encode their DHGR
-    // mixed-mode bit 7 the other way round from the patent (colour where the
-    // hardware expects mono, and vice-versa). XORs bit 7 at decode time in
-    // the mixed mode; matches [D] AppleWin's `-rgb-card-invert-bit7`
-    // (`RGB_SetInvertBit7`, RGBMonitor.cpp @ 7fd7fd7c) — a convenience, not
-    // the hardware: [A] on real //c adapters Dragon Wars' title shows in B&W
-    // (nicolho, AppleWin #631; fenarinarsa, #764). Off = strict patent
-    // semantics (default). Not applied to the HGR bank bit.
     /// The Video-7's text colour outside F/B — DIP switches on the board: a
     /// setting (`chatmauve_video7_text`) and, like every card's switches, in
-    /// the session identity (SessionIIc.cpp, 2026-11-30), not in the rewind
-    /// blob. [B] Video-7 64K RGB Interface Manual p. 3 and Apple's
+    /// the session identity (SessionIIc.cpp), not in the rewind blob.
+    /// [B] Video-7 64K RGB Interface Manual p. 3 and Apple's
     /// Extended 80-Column Text/AppleColor Adaptor Card manual Fig. 2-1: two
     /// switches give green, blue, amber or white 40/80-column text. [D]
     /// AppleWin `RGB_SetVideocard` @ 7fd7fd7c: blue, amber, green or white =
@@ -433,6 +422,14 @@ public:
     /// inverse cell's background too, is CT; manual p. 10.
     uint8_t textTintColour() const { return variant_ == Variant::Video7 ? video7TextColour_ : rvb_.textColour; }
     bool    tintKeepsInverseWhite() const { return variant_ == Variant::Video7; }
+    /// Dragon Wars compatibility: a handful of titles encode their DHGR
+    /// mixed-mode bit 7 the other way round from the patent (colour where the
+    /// hardware expects mono, and vice-versa). XORs bit 7 at decode time in
+    /// the mixed mode; matches [D] AppleWin's `-rgb-card-invert-bit7`
+    /// (`RGB_SetInvertBit7`, RGBMonitor.cpp @ 7fd7fd7c) — a convenience, not
+    /// the hardware: [A] on real //c adapters Dragon Wars' title shows in B&W
+    /// (nicolho, AppleWin #631; fenarinarsa, #764). Off = strict patent
+    /// semantics (default). Not applied to the HGR bank bit.
     void setInvertBit7(bool v) { invertBit7_ = v; }
     bool invertBit7() const    { return invertBit7_; }
 
@@ -450,13 +447,12 @@ private:
     uint8_t    cpreg_           = 0;
     RvbGraphState rvb_;                     // RVB Graph registers
     uint16_t   rvbGeneration_   = 0;        // bumped on every RVB write (frame key)
-    // Rolling latch history for beam-raced replay (latchBefore). A mode set
-    // is TWO AN3 clocks, a PAL frame has 312 lines, and the CPU is already
-    // in the next frame when this one is painted: 2 x 2 x 312 = 1248 edges.
-    // 512 overflowed on a per-line mode switcher and painted the top band in
-    // the wrong DHGR mode (bug hunt 2026-10-27). 2048 still overflowed on a
-    // guest clocking AN3 every 8 cycles (about 2535 rising edges in a PAL
-    // frame, two frames to keep): 8192, on the heap (bug hunt 2026-12-19).
+    // Rolling latch history for beam-raced replay (latchBefore), on the heap.
+    // Sized for the worst guest, one clocking AN3 every 8 cycles: about 2535
+    // rising edges in a PAL frame, and two frames to keep (the CPU is already
+    // in the next one when this one is painted). An overflow paints the top
+    // band in the wrong DHGR mode. A per-line mode switcher needs 1248
+    // (2 clocks x 2 frames x 312 lines).
     struct LatchEdge { uint64_t cycle; uint8_t before; uint8_t after; };
     bool       mixedWarned_ = false;   // one log per plug/variant change
     static constexpr int kLatchRing = 8192;
@@ -467,11 +463,10 @@ private:
     bool isEve() const { return variant_ == Variant::Eve; }
     void clockFifo(bool dataBit);
     /// Every latch move that is not a bus clock (the panel's override and
-    /// re-arm, a model change) goes through here: the ring gets an edge at
-    /// the machine's present, or latchBefore() — which a beam-raced frame
-    /// asks INSTEAD of currentMode() — kept answering the value from before
-    /// the move until the program clocked the latch again (bug hunt
-    /// 2026-11-28).
+    /// re-arm, a model change) goes through here, so the ring gets an edge at
+    /// the machine's present: without it latchBefore(), which a beam-raced
+    /// frame asks INSTEAD of currentMode(), answers the value from before the
+    /// move until the program clocks the latch again.
     void setLatch(uint8_t value);
     void recordLatchEdge(uint64_t cycle, uint8_t before);
     void eveDecode(uint16_t addr);

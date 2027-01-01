@@ -216,8 +216,8 @@ void testShrinkItSqueezeThread()
 }
 
 // A "bad Mac" record (Mac MFS, separator '?') names its path with ':' —
-// [D] NufxLib Record.c:1057-1066 (nulib2 @ 27bcfcc8) splits it there. POM2
-// split it on '?' (bug hunt 2026-12-22).
+// [D] NufxLib Record.c:1057-1066 (nulib2 @ 27bcfcc8) splits it there, not
+// on the '?'.
 void testShrinkItBadMacPath()
 {
     const Bytes body = {'H', 'I'};
@@ -230,7 +230,7 @@ void testShrinkItBadMacPath()
     CHECK(records.size() == 1 && records[0].path == "A:B");
 }
 
-// Records a real archiver could write that cost the whole archive, or a name.
+// Records a real archiver could write: none may cost the whole archive, or a name.
 void testShrinkItOddRecords()
 {
     std::vector<pom2::nufx::Record> records;
@@ -581,17 +581,15 @@ void testBinSCII()
 
 // ── Bounds on what a downloaded text or archive may cost ────────────────
 
-// bug hunt 2026-12-22: BinSCII matched each segment to its file by a linear
-// search (32 000 one-segment files: 9 s) and had no file cap; DiskCatalog
-// read an archive member by a linear search, so every all-files action was
-// quadratic; a chain of one-disk .sdk archives held 64 MiB a level.
+// Guards against quadratic costs (a linear search per BinSCII segment: 9 s for
+// 32 000 one-segment files; a linear search per archive member read), a missing
+// file cap, and a chain of one-disk .sdk archives holding 64 MiB a level.
 void testCatalogBounds()
 {
     std::string error;
     std::vector<pom2::binscii::File> files;
     // One more file than a catalog lists: refused by the decoder itself. Each
-    // segment is its own file (the aux type differs). Before the cap this
-    // decoded all of them, quadratically, past the test's timeout.
+    // segment is its own file (the aux type differs).
     {
         std::string many;
         many.reserve(size_t(65537) * 215);
@@ -945,7 +943,7 @@ void testLegacyCatalogs()
 // A CP/M directory that reads the same in the DOS and the ProDOS sector
 // orders refuses writes (CpmDiskFs.h, cpm_disk_fs's testOrderAmbiguity: the
 // same image); the Commander shows the note in the catalog header
-// (DiskCatalog::warning) instead of listing the disk with no word.
+// (DiskCatalog::warning).
 void testCpmAmbiguityWarning()
 {
     Bytes amb(143360, 0xE5);

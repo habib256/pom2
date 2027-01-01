@@ -13,10 +13,9 @@ struct EchoPlusTMS5220Card::AudioSrc : AudioSource, RateAware {
     void setSampleRate(uint32_t hz) override { card.setSampleRate(hz); }
     // The CPU side makes exactly rate_ samples per emulated second and this
     // side eats one per output sample, so a backlog built while emulation ran
-    // ahead (disk turbo, --cpu-max, speed > 1x) never drained: speech and the
-    // AYs stayed ~186 ms (the 8192 cap) late for the rest of the session.
-    // Snap a backlog past 100 ms back to 50 ms, the way Dac8Audio re-anchors
-    // a producer that got 2x its lead ahead.
+    // ahead (disk turbo, --cpu-max, speed > 1x) never drains by itself: up to
+    // ~186 ms (the 8192 cap) of lasting delay. Snap one past 100 ms back to
+    // 50 ms, as Dac8Audio re-anchors a producer 2x its lead ahead.
     void trimBacklog() {
         const std::size_t maxLead = card.rate_ / 10, keep = card.rate_ / 20;
         if (card.pcm_.size() > maxLead)
@@ -52,11 +51,10 @@ void EchoPlusTMS5220Card::resetCard(bool powerCycle) {
     std::lock_guard<std::mutex> lock(mtx_);
     // RESET between two instructions: Memory has already counted the last
     // one, M6502 still carries its cycles, so getCycleCountNow() overshoots
-    // "now" by them — the correction advanceCycles applies (same fix as
-    // MockingboardCard::resetCard). The 6522 keeps its counters through RES
-    // ([B] W65C22 data sheet § 3.9), so a warm reset catches it up to the
-    // TRUE now first and re-anchors there; the overshoot left a free-running
-    // T1/T2 2-7 cycles behind the CPU for good (bug hunt 2026-11-17).
+    // "now" by them (as MockingboardCard::resetCard). [B] W65C22 data sheet
+    // § 3.9 — the 6522 keeps its counters through RES: a warm reset catches it
+    // up to the TRUE now and re-anchors there; with the overshoot a
+    // free-running T1/T2 stays 2-7 cycles behind the CPU for good.
     const uint64_t now = cpu_ ? cpu_->getCycleCountNow() -
         static_cast<uint64_t>(std::max(0, cpu_->getCurrentInstructionCycles())) : 0;
     if (cpu_ && !powerCycle) syncAt(now);
@@ -81,11 +79,11 @@ void EchoPlusTMS5220Card::resetCard(bool powerCycle) {
     assertIrq(false);
 }
 void EchoPlusTMS5220Card::onUnplug() { resetCard(true); }
-// A snapshot whose counter is AHEAD and brings no blob for this card left
-// lastCycle_ in the past: the next access rendered the whole gap sample by
-// sample under the machine lock — 14 s of host time per ten emulated minutes
-// — and ran the 6522 through it (bug hunt 2026-11-18; MockingboardCard has
-// the same anchor). At the instruction boundary, as resetCard.
+// A snapshot whose counter is AHEAD and brings no blob for this card would
+// leave lastCycle_ in the past: the next access then renders the whole gap
+// under the machine lock (14 s of host time per ten emulated minutes) and runs
+// the 6522 through it. Same anchor in MockingboardCard. At the instruction
+// boundary, as resetCard.
 void EchoPlusTMS5220Card::onTimeJump() {
     std::lock_guard<std::mutex> lock(mtx_);
     pcm_.clear();
@@ -103,17 +101,15 @@ void EchoPlusTMS5220Card::setCpuClock(double hz) {
     std::lock_guard<std::mutex> lock(mtx_);
     // No sync() here: the setters run BETWEEN instructions (setVideoStandard,
     // applyAcceleratorClock per chunk, Slot Config Apply), where
-    // getCycleCountNow() still counts the last instruction, so a sync pushed
-    // the VIA, speech and PSG past "now" and the next advanceCycles re-counted
-    // the overlap (bug hunt 2026-11-01). advanceCycles has already brought the
-    // card to the instruction boundary; the new clock applies from there, as
-    // on the Mockingboard and the Phasor.
-    // The paced clock for the host side (k and the host-sample spacing) is
-    // taken at ANY pacing: the 100 kHz floor below refused slow motion at
-    // 1 %, 0.25 % and 0.1 % (10 227 / 2 557 / 1 023 Hz), k stayed 1 and the
-    // card spoke in x1-pitch fragments (PorteParoleCard keeps its paced
-    // clock the same way). The floor still guards cpuHz_, the clock a host
-    // that never gives a machine clock times the 6522 and the speech by.
+    // getCycleCountNow() still counts the last instruction: a sync would push
+    // the VIA, speech and PSG past "now" and the next advanceCycles re-count
+    // the overlap. advanceCycles has already brought the card to the boundary;
+    // the new clock applies from there, as on the Mockingboard and the Phasor.
+    // pacedHz_ (k and the host-sample spacing) is taken at ANY pacing: slow
+    // motion at 1 %, 0.25 % and 0.1 % is 10 227 / 2 557 / 1 023 Hz, and under
+    // a floor k would stay 1 (x1-pitch fragments; PorteParoleCard alike). The
+    // 100 kHz floor guards cpuHz_ only, the clock a host that never gives a
+    // machine clock times the 6522 and the speech by.
     if (std::isfinite(hz) && hz > 0) pacedHz_ = hz;
     if (std::isfinite(hz) && hz >= 100000 && hz <= 1000000000) {
         cpuHz_ = hz; if (!busClockSet_) busHz_ = hz;
@@ -176,30 +172,26 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     // parallel with RV3 500k ("FREQ") to -5 V. [F] Actual trim requires
     // counting ROMCLK on an untouched board.
     // So its 8 kHz steps count the MACHINE clock — an accelerator's, never
-    // the speed menu's pacing (2026-11-30: under x2 the chip ran at half the
-    // guest's time, and a session saved at one pacing was another timeline at
-    // the next). The host samples stay on the paced clock: they are output.
+    // the speed menu's pacing, or a session's timeline would depend on it.
+    // The host samples stay on the paced clock: they are output.
     const double speechHz = machineCpuHz_ > 0 ? machineCpuHz_ : cpuHz_;
     // The speed menu's pacing k (HostPacing.h): a host sample spans k times
     // the emulated time it spans at x1, so the AYs advance k times as many
     // ticks per sample and the TMS5220's 8 kHz steps are averaged over it
     // rather than picked (one pick in k would fold the steps' images into
     // the audible band). x2 is then twice the tempo and an octave up for
-    // the whole card — the TMS5220 already was, the AYs kept their pitch
-    // until 2026-11-30. At x1 (k exactly 1) every sample is what it was.
+    // the whole card.
     // The paced clock as given (pacedHz_, any pacing) once a machine clock
     // says what it paces; a host that gives only setCpuClock keeps cpuHz_.
     const double hostHz = machineCpuHz_ > 0 ? pacedHz_ : cpuHz_;
     const double pacing = pom2::hostPacing(hostHz, machineCpuHz_);
     const bool squeeze = pacing > 1.0;
     // MACHINE time first, on its own: the chip's 8 kHz steps at the cycle
-    // offsets they fall on in this span. Until 2026-11-30 (pacing_invisible)
-    // one loop cut the span at both the speech steps and the HOST samples,
-    // whose spacing is the paced clock's: the phase accumulated in different
-    // pieces at x1 and x2, and the guest-visible chip (TALK STATUS, BUFFER
-    // LOW / EMPTY, /READY, /INT) could step at another instant. Its steps now
-    // depend on the machine's cycles alone; the host pass below only reads
-    // where they fell.
+    // offsets they fall on in this span. Cutting the span at the HOST samples
+    // too would accumulate the phase in different pieces at x1 and x2, and the
+    // guest-visible chip (TALK STATUS, BUFFER LOW / EMPTY, /READY, /INT) could
+    // step at another instant (pinned by pacing_invisible). The host pass
+    // below only reads where the steps fell.
     steps_.clear();
     const auto stepSpeech = [&](double offset) {
         const int16_t before = lastSpeech_;
@@ -230,15 +222,12 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     auto levelNow = [&] { return k < steps_.size() ? steps_[k].second : lastSpeech_; };
     constexpr std::size_t kMaxQueue = 8192;
     while (left > 0) {
-        // A full queue takes nothing more until the audio thread drains it.
-        // Rendering on would only push its oldest samples out, and under slow
-        // motion that is unbounded work: at 0.1 % one CPU cycle spans ~43
-        // host samples, so the disk turbo's million cycles a tick rendered
-        // ~43 million of them under the machine lock, all but the last 8 192
-        // thrown away. The phase still moves on, so the samples made once
-        // there is room again fall where they would have; only the AYs'
-        // generators and the DC blockers wait. Host side: nothing here
-        // reaches the chip or the record.
+        // A full queue takes nothing more until the audio thread drains it:
+        // rendering on is unbounded work under the machine lock (at 0.1 % one
+        // CPU cycle spans ~43 host samples, so a disk-turbo tick is ~43
+        // million). The phase still moves on, so later samples fall where
+        // they would have; only the AYs' generators and the DC blockers wait.
+        // Host side only: nothing here reaches the chip or the record.
         if (pcm_.size() >= kMaxQueue) {
             const double ahead = samplePhase_ + left * rate_ / hostHz;
             if (ahead >= 1) {
@@ -347,9 +336,8 @@ void EchoPlusTMS5220Card::applyPsgControl() {
     // Only a READ drives the AY bus; after any other function (and with
     // neither chip selected, or in reset) it floats back high at once —
     // mb-audit TestAYReadHiZ, the rule MockingboardCard and PhasorCard
-    // follow. Holding the last READ forever made a later DDRA=0 port-A read
-    // return a stale register (bug hunt 2026-11-01). Both selected: the
-    // OR of the two, [A] on a Phasor (tomcw, AppleWin issue #1192), [F] on this
+    // follow: held, a later DDRA=0 port-A read would return a stale register.
+    // Both selected: the OR of the two, [A] on a Phasor (tomcw, AppleWin issue #1192), [F] on this
     // card. Settled by: that read on an Echo+. ([D] MAME: the last one wins,
     // a2mockingboard.cpp:462 @ mame0289, a TODO there.)
     // PB4 selects ay_[0] (left), PB3 ay_[1] (right), ACTIVE LOW. [B] GI 1982

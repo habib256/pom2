@@ -24,7 +24,7 @@ them, or their bytes changed). A line that cannot be a whole
 instruction is shown as its bytes, `.BYTE $A9`. The wheel, Page Up / Down
 and the arrows move along the lines already drawn, so scrolling back returns
 to the same lines; Shift+Up / Down moves the listing by one byte by hand.
-Details and measured figures: DEV.md § Debugger, *Scrolling*.
+Details and measured figures: [docs/dev/debugger-listing.md](dev/debugger-listing.md#walking-back-is-a-guess-what-is-known-wins).
 
 | Qualifier | Physical memory |
 |---|---|
@@ -518,8 +518,8 @@ stop on that flipped `$D123`, which never touches the language card's RAM.
 breakpoint list and the session show the physical form only. An `aux0a15`
 address no flipped access can have — `$C000-$CFFF`, or `$D000-$DFFF` without
 `lc1`/`lc2` — names no cell and is refused, with a message, rather than kept
-as a breakpoint that never fires; a session that holds one (written by the
-first build that knew the flip) loads with that entry left out. Go to
+as a breakpoint that never fires; a session that holds one loads with that
+entry left out. Go to
 refuses such an address the same way. Run To Cursor stops on the cell its
 line names, whichever address the CPU fetches it at, and a breakpoint or
 Watch row clicked under the flip (`aux0:$8123`) puts the listing on the

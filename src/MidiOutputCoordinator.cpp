@@ -47,7 +47,7 @@ double usableBusHz(double hz)
 
 // The browser build is single-threaded and has no host MIDI port (the null
 // backend): no sender thread there, and nothing is queued for one. The .mid
-// recording, which never needed the thread, works the same.
+// recording needs no thread and works the same.
 MidiOutputCoordinator::MidiOutputCoordinator()
 {
 #ifndef __EMSCRIPTEN__
@@ -108,10 +108,8 @@ void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPrese
         if (thread_.joinable() && (!openPort_.empty() || !wantPort_.empty()))
             queue_.push_back({ std::move(m), portHz });
     }
-    // A queue the port drains too slowly must not grow without bound (with
-    // no port chosen nothing is queued at all).
-    // The note-ons go first: dropping the oldest messages blindly dropped
-    // note-offs, and their notes rang on.
+    // A queue the port drains too slowly must not grow without bound. The
+    // note-ons go first: a dropped note-off leaves its note ringing.
     if (queue_.size() > 4096)
         queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
                                     [](const Timed& t) { return isSoundingNoteOn(t.msg); }),
@@ -313,10 +311,9 @@ void MidiOutputCoordinator::run()
         const double hz = next.hz > 0.0 ? next.hz : 1022727.0;
         // Behind for good: under MAX or the disk turbo the pacing k stays 1,
         // so the machine queues music faster than it can play, one gap after
-        // the other — no single message is ever late enough to re-anchor, and
-        // the queue only overflowed. Once the backlog spans more than
-        // kMaxAhead, send at once all of it but the note-ons, drop those, and
-        // start again from the next message the card sends.
+        // the other, and no single message is ever late enough to re-anchor.
+        // Once the backlog spans more than kMaxAhead, send at once all of it
+        // but the note-ons, drop those, and start again from the next message.
         if (!queue_.empty() &&
             double(int64_t(queue_.back().msg.cycle - next.msg.cycle)) / hz >
                 std::chrono::duration<double>(kMaxAhead).count()) {

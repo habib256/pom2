@@ -17,8 +17,7 @@
 // Mat4 — minimal column-major 4×4 matrix + Vec3 math for the 3D voxel view.
 // Header-only, no GL, no dependency (the repo has no glm). Column-major to
 // match OpenGL's uniform layout, so the float[16] can be handed straight to
-// glUniformMatrix4fv with transpose=GL_FALSE. Pure CPU → unit-testable
-// (voxel3d_math_test); the GL renderer just consumes the resulting matrix.
+// glUniformMatrix4fv with transpose=GL_FALSE. Tested by voxel3d_math_test.
 
 #ifndef POM2_MAT4_H
 #define POM2_MAT4_H
@@ -115,13 +114,12 @@ struct Mat4 {
 };
 
 // Orbit camera: spherical position around `target`, producing a view-proj
-// matrix. Azimuth/elevation in radians, distance/fov in world units. This is
-// the camera state the UI mutates (mouse drag → azimuth/elevation, scroll →
-// distance) in later phases; here it's already testable.
+// matrix. Azimuth/elevation in radians, distance/fov in world units. The UI
+// mutates it (mouse drag → azimuth/elevation, scroll → distance).
 struct OrbitCamera {
     // Defaults frame the upright 4:3 "monitor" nearly head-on with a gentle
     // 3/4 turn, so the uniform voxel depth reads as relief without the screen
-    // tipping onto its back (the old floor-map angle). Drag/scroll mutate these.
+    // tipping onto its back.
     float azimuth   = 0.32f;         // around +Y — slight turn to the right
     float elevation = 0.20f;         // up from the horizon — slight look-down
     float distance  = 2.8f;

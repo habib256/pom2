@@ -42,13 +42,13 @@
 
 namespace pom2::aictl {
 
-// 127.0.0.1 alone left [::1]:<port> free, and `localhost` resolves to ::1
-// FIRST on most hosts: any local process could bind [::1]:6503 and collect
-// the X-POM2-Token of every client that dials `http://localhost:6503`
-// (curl, a browser-less agent) before it ever fell back to IPv4. So the
-// server holds both. The v6 one is a best effort — a host with no IPv6 (or
-// with it disabled on loopback) runs on v4 as before — but a port someone
-// else already holds on ::1 is said loudly, because that is the attack.
+// The server holds 127.0.0.1 AND [::1]: `localhost` resolves to ::1 FIRST on
+// most hosts, so with [::1]:<port> free any local process could bind it and
+// collect the X-POM2-Token of every client that dials
+// `http://localhost:6503` before it falls back to IPv4. The v6 one is a best
+// effort — a host with no IPv6 (or with it disabled on loopback) runs on v4
+// alone — but a port someone else already holds on ::1 is said loudly,
+// because that is the attack.
 inline bool errAddressTaken(int e)
 {
 #ifdef _WIN32
@@ -242,12 +242,12 @@ inline void appendLateBytes(pom2::socket_t fd, std::string& buf, int waitMs)
 /// reason and the status, on the ones POM2 refuses.
 /// [B] RFC 9112 § 7.1 makes chunked a MUST for HTTP/1.1 recipients; POM2
 /// refuses it deliberately (one parser, one framing), with a 411 ([B] RFC
-/// 9112 § 6.3, last paragraph; RFC 9110 § 15.5.12). Ignored, the header read
-/// an empty body: a chunked soft reset ran HARD (bug hunt 2026-09-17).
+/// 9112 § 6.3, last paragraph; RFC 9110 § 15.5.12). Ignoring the header
+/// would read an empty body: a chunked soft reset would run HARD.
 /// [B] RFC 9112 § 6.3 item 5, § 6.1 (was RFC 7230 § 3.3.3) — differing or
 /// invalid Content-Length is a 400; POM2 also refuses identical duplicates
 /// and any Transfer-Encoding (both permitted). headerValue() reads the FIRST
-/// of two, so `Content-Length: 2` + `Content-Length: 30` truncated the body.
+/// of two: accepting `Content-Length: 2` + `Content-Length: 30` truncates the body.
 /// [B] RFC 9112 § 3.2 requires a 400 for an HTTP/1.1 request with no Host or
 /// with two; POM2 rejects two but deliberately accepts a missing one on any
 /// version (a browser always sends Host, so it cannot be a rebound page).

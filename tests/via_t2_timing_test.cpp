@@ -30,10 +30,10 @@
 //    (`Via6522::irqOut`). A Timer-2-synced beam-racer (French Touch DIX:
 //    `T2 = 7512 − latency`, the latency folding this delay + the IRQ
 //    sequence) lands its mid-scanline effect on the intended byte only with
-//    the interrupt at N+3 — POM2 once fired at N+1, two bytes early.
+//    the interrupt at N+3; at N+1 it lands two bytes early.
 //
-// Before 2026-10-31 both edges were N+3, which kept the interrupts right and
-// read IFR one cycle late; mb-audit stopped at 11:0F:00.
+// Both edges at N+3 keeps the interrupts right but reads IFR one cycle late:
+// mb-audit then stops at 11:0F:00.
 //
 // ORA / IFR.CA1: MAME's `CLR_PA_INT()` (`6522via.cpp:99`) runs on ANY access
 // to register 1 (ORA) — read (:676) or write (:875) — clearing IFR.CA1 and,
@@ -108,23 +108,11 @@ void testT1FirstShotTiming()
     // Continuous mode: IFR at N+2, then every **N+2** — the hardware
     // free-run period (the pin trails each flag by the one cycle above).
     //
-    // This assertion used to demand N+3 for the reload too, copying MAME's
-    // `t1_tick` (:536-543), which adds IFR_DELAY on every reload. That is a
-    // MAME divergence, not hardware: IFR_DELAY is the one-off underflow→IFR
-    // latency, and folding it into the recurring period stretches every
-    // interval by a cycle. Harmless for a music tick; fatal when T1 is used
-    // as a frame clock, because the error accumulates.
-    //
-    // Ground truth is French Touch "MAD EFFECT", which arms T1 as its PAL
-    // frame clock and states the arithmetic in `Sources/main.a` (GPLv3,
-    // shipped in disks_5.4/demo/madef/):
-    //     ; PAL delay = 65*(192+70+50) = 20280
-    //     ; -2 (6522 takes 2 cycles to generate INT)
-    //     ; = 20278 = $4F36
-    // period == latch + 2. Under N+3 its 192-line beam-raced loop slid one
-    // cycle per frame until scanlines fell into VBL and were dropped — and
-    // MAME, which keeps N+3, renders the demo wrong for the same reason.
-    // Detailed period coverage lives in `via_t1_continuous_period`.
+    // MAME's `t1_tick` (:536-543) adds IFR_DELAY on every reload (N+3). That
+    // is a MAME divergence, not hardware: ground truth is French Touch "MAD
+    // EFFECT" (`Sources/main.a`, disks_5.4/demo/madef/), which MAME renders
+    // wrong for that reason. Its arithmetic, and the detailed period
+    // coverage, live in `via_t1_continuous_period` (via_t1_period_test.cpp).
     {
         constexpr int n = 100;
         Via6522 via;
@@ -195,13 +183,10 @@ void testOraAccessClearsCa1()
 }
 }  // namespace
 
-// Bug hunt #8: an ACR write in the two cycles before a T1 underflow used to
-// throw the interrupt 65536 cycles into the future. The re-arm un-biased a
-// RUNNING counter by 2 and masked to 16 bits, so counters 0 and 1 wrapped to
-// $FFFE / $FFFF and the fire landed 64 ms late — once per ~period/2 ACR
-// writes for any driver that re-writes ACR while T1 free-runs. Whatever cycle
-// the ACR write lands on, and whether T1 started one-shot or continuous, the
-// first IFR.T1 must still latch at N+2.
+// Whatever cycle an ACR write lands on, and whether T1 started one-shot or
+// continuous, the first IFR.T1 must still latch at N+2. The trap is the two
+// cycles before an underflow: un-biasing a RUNNING counter by 2 and masking to
+// 16 bits wraps 0 and 1 to $FFFE / $FFFF, and the fire lands 64 ms late.
 void testAcrWriteNeverMovesALiveT1()
 {
     const int N = 100;
@@ -231,7 +216,7 @@ void testAcrWriteNeverMovesALiveT1()
 // IFR bit 7 is the OR of the ENABLED flags — the same node that drives /IRQ
 // on the chip, so it rises with the flag. Only the pin is held one cycle
 // (irqOut(), the 6502's penultimate-cycle sampling); a register read at
-// N + 2 sees $C0 / $A0 (bug hunt 2026-10-31: bit 7 followed the held pin).
+// N + 2 sees $C0 / $A0.
 void testIfrBit7RisesWithTheFlag()
 {
     constexpr uint8_t IFR_REG = 0xD, IER_REG = 0xE;
@@ -486,8 +471,8 @@ int main(int argc, char** argv)
     // ── T2 read-back: the hardware line `written + 1 - elapsed` ─────────
     // Same rule as T1 (commit c58528a, measured on real hardware via
     // TRIBU): the counter loads on the phi2 AFTER the CxH write, and T2 is
-    // the identical silicon. MAME's -2 bias read one LOW — the drift class
-    // that made DIX rasters crawl on T1. The line must also be continuous
+    // the identical silicon. MAME's -2 bias reads one LOW — the drift class
+    // that makes DIX rasters crawl on T1. The line must also be continuous
     // through the one-shot underflow (free-running counter afterwards).
     {
         Via6522 via;
@@ -516,7 +501,7 @@ int main(int argc, char** argv)
     testOraAccessClearsCa1();
 
     // A restore re-derives the one-cycle hold from the restored state, not
-    // from the live object (bug hunt 2026-12-09).
+    // from the live object.
     {
         Via6522 src;
         src.write(0xE, 0x80 | IFR_T1);
@@ -540,7 +525,7 @@ int main(int argc, char** argv)
         assert(holder.irqOut() && "an old flag is on the pin after a restore");
     }
     // Entering T2 pulse counting with the counter on 0 wraps it: the state
-    // stays inside the snapshot bounds (bug hunt 2026-12-09).
+    // stays inside the snapshot bounds.
     {
         Via6522 via;
         via.write(ACR, 0x00);

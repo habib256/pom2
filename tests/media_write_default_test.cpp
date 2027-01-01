@@ -2,11 +2,10 @@
 //
 // Policy since 2026-09-08: a peripheral writes unless the user protects it,
 // and that protection is visible and editable in every media panel (Disk II,
-// 3.5", HDV, SmartPort units, the Slot Config media rows). Before, every
-// medium came up write-protected and the guest's saves silently stayed in
-// memory until the user found the "Write-back" opt-in — a DOS SAVE answered
-// I/O ERROR, a ProDOS save "succeeded" and vanished on quit. This pins the
-// default at every storage leaf and card the panels reach.
+// 3.5", HDV, SmartPort units, the Slot Config media rows). Why: protected by
+// default, a DOS SAVE answers I/O ERROR and a ProDOS save "succeeds" in
+// memory only and vanishes on quit. This pins the default at every storage
+// leaf and card the panels reach.
 
 #include "TestTempPath.h"
 #include "Block512Backing.h"

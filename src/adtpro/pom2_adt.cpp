@@ -204,8 +204,8 @@ int main(int argc, char** argv)
                 if (where.empty()) return bad("--udp=ADDRESS[:PORT]: the address is missing");
                 udpConfig.bindAddress = where;
             } else if (i + 1 < argc && looksLikeEndpoint(argv[i + 1])) {
-                // `--udp 192.168.1.5` used to serve on 127.0.0.1 and take
-                // the address for a VSDrive volume.
+                // Accepted, `--udp 192.168.1.5` would serve on 127.0.0.1 and
+                // take the address for a VSDrive volume.
                 return bad(std::string("write --udp=") + argv[i + 1] + " (with =, no space)");
             }
         } else if (a == "--udp-any-peer") udpConfig.privatePeersOnly = false;

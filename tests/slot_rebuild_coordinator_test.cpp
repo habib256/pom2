@@ -174,8 +174,7 @@ int main()
     EmulationController controller;
     std::vector<std::string> events;
 
-    // No lifecycle edge is optional: a partially-wired coordinator would
-    // make the apparent transaction less safe than the explicit old code.
+    // No lifecycle edge is optional: a partially wired coordinator is refused.
     expectLogicError([] {
         pom2::SlotRebuildCoordinator invalid({});
     });
@@ -187,9 +186,8 @@ int main()
         [&] { events.push_back("detach-frontend"); },
         [&] { events.push_back("reset-printer"); },
         [&] {
-            // The whole point of the phase: the join runs with the machine
-            // lock RELEASED. A future move of this hook back inside
-            // beginLocked fails here.
+            // The point of the phase: the join runs with the machine lock
+            // RELEASED. Moving this hook into beginLocked fails here.
             assert(controller.stateMutex().try_lock());
             controller.stateMutex().unlock();
             events.push_back("stop-network");
@@ -250,7 +248,7 @@ int main()
             "detach-audio",
             "detach-frontend",
             "reset-printer",
-            "detach-display",     // before the cards are freed (bug hunt 2026-12-09)
+            "detach-display",     // before the cards are freed
             "clear-slot-bus",
         };
         assert(events == expected);

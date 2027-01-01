@@ -17,32 +17,24 @@
 //
 // snapshot_partial_apply_test — bug hunt #13.
 //
-// `card_snapshot_contract_test` asserts P1..P4 for every card in the
-// CATALOG. The objects BELOW a card — the ones that travel nested inside a
-// card blob or inside Memory's MEX trailer — had no such gate, and two of
-// them broke the same two rules the cards are held to:
+// `card_snapshot_contract_test` asserts P1..P4 for every card in the CATALOG.
+// This test holds the objects BELOW a card — nested inside a card blob or
+// Memory's MEX trailer — to two of the same rules:
 //
-//   1. SmartPortBusDevice reaches a live state its own snapshot cannot
-//      carry. `serveCommand`'s INIT arm recorded the packet's destination
-//      byte as the unit's chain number WITHOUT excluding 0 — and 0 is the
-//      host's own number on this wire, the value `unitFor` documents as
-//      "never assigned" and refuses to match. `loadSnapshotState` then
-//      reads `ids_[assigned_ - 1] == 0` as a truncated id table and
-//      renumbers from scratch, so `assigned_` came back 0 where the capture
-//      had 1 — and the restored chain answered the host's NEXT INIT scan
-//      differently from the chain that was captured.
+//   1. No live state the snapshot cannot carry. SmartPortBusDevice: an INIT
+//      to destination 0 (the host's own number on this wire, "never assigned"
+//      to `unitFor`) must not take a chain number. `loadSnapshotState` reads
+//      `ids_[assigned_ - 1] == 0` as a truncated id table and renumbers, so
+//      the restored chain would answer the next INIT scan differently.
 //
-//   2. Two loaders applied part of a blob and then refused it, against
-//      their own documented "false / 0 ⇒ nothing changed" contract:
-//        * SmartPortBusDevice: `rx_` (and `reply_`) were assigned before
-//          the reply framing could fail, so a blob truncated right after
-//          the rx payload left the device holding the FILE's half-received
-//          frame on an otherwise reset chain — the next host byte joined a
-//          packet from another timeline.
-//        * Scc8530Device: `wr9_`, the WR0 pointer bits and both 6-entry
-//          interrupt vectors were written into the members before the
-//          per-channel budget could refuse the blob, mixing file bytes with
-//          two live channels.
+//   2. A refused blob leaves none of its bytes behind:
+//        * SmartPortBusDevice (left RESET on a refusal): a blob truncated
+//          right after the rx payload must not leave the FILE's half-received
+//          frame in `rx_` (nor `reply_`), or the next host byte joins a packet
+//          from another timeline.
+//        * Scc8530Device (left UNCHANGED): `wr9_`, the WR0 pointer bits and
+//          both 6-entry interrupt vectors are applied only once both channels
+//          parse, or file bytes mix with two live channels.
 //
 // These are reachable from a FILE, not only from the rewind ring: the SCC
 // rides in a WorkstationCard SLOTn blob and the bus device rides inside the
@@ -130,9 +122,7 @@ void testInitZeroIsRoundTrippable()
            "an INIT to device 0 left a chain state the snapshot cannot carry");
 
     // …and the behavioural consequence: the host's next INIT scan must get
-    // the same answer from both. Before the fix the captured chain had its
-    // one slot taken (so it recorded nothing more) while the restored one
-    // had assigned_ == 0 and took the number.
+    // the same answer from both.
     sendFrame(a, frame(0x01, 0x80, { 0x05, 0, 1, 0, 0, 0, 0 }));
     sendFrame(b, frame(0x01, 0x80, { 0x05, 0, 1, 0, 0, 0, 0 }));
     assert(cap(a) == cap(b) &&

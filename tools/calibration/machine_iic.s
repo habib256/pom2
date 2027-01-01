@@ -18,7 +18,7 @@
 ; each pass clears the latch mid-frame and reads it one cycle earlier than
 ; the last, until a read lands just before the edge. In POM2 the first read
 ; that sees the latch set is at line 191 hpos 64 ([A] arekkusu42's BEAMPOS on
-; a //c, DEV.md § Beam-racing; pinned ft_loader_sync), so the exit read is at
+; a //c, docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes; pinned ft_loader_sync), so the exit read is at
 ; hpos 63 and PRE starts at line 192 hpos 4, as on the //e.
 ;
 ; What this file also does once, before the first screen (docs/

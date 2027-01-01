@@ -10,7 +10,7 @@
 //   - Another CPU makes a Custom with that CPU and the machine's memory; a ][
 //     with a 65C02 keeps its own board's colour-burst gate
 //     (ColourBurstBoard::AppleIIBeforeRevision7) — a Custom otherwise draws
-//     with the //e's. Dropping that line used to fail no test.
+//     with the //e's.
 #include "TestTempPath.h"
 #include "machine_profile.hpp"
 

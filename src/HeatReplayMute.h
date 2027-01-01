@@ -22,10 +22,10 @@
 namespace pom2 {
 
 /// While one lives, every MemoryHeatmap fed on THIS thread records nothing:
-/// a Step Back / Run Back replay (MemoryHeatmap.h, header comment). The replay runs on
-/// the caller's thread with the CPU worker parked, so a thread-local count
-/// mutes exactly the replay's accesses and no other machine's. In its own
-/// header, below the heatmap's layer, so the runtime's time-travel code
+/// a Step Back / Run Back replay (why: MemoryHeatmap.h, header comment). It runs
+/// on the caller's thread with the CPU worker parked, so a thread-local count
+/// mutes exactly the replay's accesses and no other machine's. In its
+/// own header, below the heatmap's layer, so the runtime's time-travel code
 /// raises it without including or linking the heatmap (a frontend file).
 /// Nests.
 class HeatReplayMute {

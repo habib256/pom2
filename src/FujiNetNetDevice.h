@@ -16,19 +16,16 @@
 
 // FujiNetNetDevice — POM2's OWN `N:` network device.
 //
-// The FujiNet's headline feature is `N:`: a deported TCP/IP stack the guest
-// drives with simple commands, so an Apple II gets HTTP without running a byte
-// of TCP/IP itself. POM2 normally relays that to a real FujiNet — but the
-// desktop firmware build answers the guest's open with success and then never
-// opens a socket at all ([C] observed 2026-08-21 on the peer's own descriptors;
-// the same firmware opens real TCP for TNFS on the same machine), so on that
-// peer `N:` is inert and no amount of relaying helps.
+// `N:` is a deported TCP/IP stack the guest drives with simple commands. POM2
+// normally relays it to a real FujiNet, but the desktop firmware build answers
+// the guest's open with success and never opens a socket ([C] observed
+// 2026-08-21 on the peer's own descriptors; the same firmware opens real TCP
+// for TNFS on the same machine), so relaying to that peer cannot work.
 //
-// This is the answer: when the built-in network device is enabled, POM2 serves
-// the `N:` unit itself, out of host sockets. The rest of the chain — disks,
-// CONFIG, the clock — still goes to the peer, which handles them well. See
-// TODO § [Network] for the "native + relay coexisting" decision this
-// implements.
+// When the built-in network device is enabled, POM2 serves the `N:` unit
+// itself, out of host sockets. The rest of the chain — disks, CONFIG, the
+// clock — still goes to the peer: the "native + relay coexisting" decision,
+// docs/backlog/network.md § NETWORK-001.
 //
 // ── Protocol ──────────────────────────────────────────────────────────────
 //
@@ -48,14 +45,12 @@
 //
 // ── Scope, deliberately ───────────────────────────────────────────────────
 //
-// HTTP over plain TCP, which is what the retro web actually serves (and what
-// theoldnet.com — the reason this exists — speaks). No TLS: that would mean
-// carrying a TLS stack, and `docs/fujinet_plan.md` § 2 is right that
-// reimplementing the firmware's whole network stack buys nothing. No SSH, no
-// JSON parser, no `N:` filesystem verbs. A peer whose own `N:` works
-// remains the way to get all of those (outside POM2's loopback fence: DEV.md
-// § FujiNet); this exists so that the machine can browse at all when the
-// peer's own `N:` cannot.
+// HTTP over plain TCP, which is what the retro web serves (theoldnet.com is
+// the reason this exists). No TLS (it would mean carrying a TLS stack, and
+// reimplementing the firmware's whole network stack buys nothing:
+// `docs/archive/fujinet_plan.md` § 2), no SSH, no JSON parser, no `N:`
+// filesystem verbs: a peer whose own `N:` works remains the way to get those
+// (outside POM2's loopback fence: docs/dev/card-fujinet.md § FujiNet card: the guest side).
 
 #ifndef POM2_FUJINET_NET_DEVICE_H
 #define POM2_FUJINET_NET_DEVICE_H
@@ -89,20 +84,16 @@ public:
     /// with STATUS/READ, which is exactly the shape its code expects and
     /// avoids holding a socket open across an emulated machine's lifetime.
     ///
-    /// THE FETCH DOES NOT HAPPEN HERE. This is called from a SmartPort call,
-    /// on the CPU thread, with the emulator's state mutex held, and a fetch
-    /// is DNS + connect + a whole HTTP body: bounded at 12 s by
-    /// `deadlineMs_`, which is 12 s of frozen machine and frozen window, with
-    /// the FujiNet panel's own controls unreachable because drawing them
-    /// needs the same mutex. So `open()` STARTS the fetch on a worker and
-    /// returns at once.
+    /// THE FETCH DOES NOT HAPPEN HERE: this runs on the CPU thread with the
+    /// emulator's state mutex held, and a fetch (DNS + connect + body) may
+    /// take the 12 s of `deadlineMs_`, freezing machine and window. `open()`
+    /// STARTS it on a worker and returns at once.
     ///
     /// The return value is therefore "accepted", not "succeeded": false only
     /// for a spec that cannot be served at all (not HTTP over plain TCP, no
-    /// host, a bad port). The verdict arrives through `status()` — which is
-    /// how the guest is meant to drive `N:` anyway (STATUS until bytes are
-    /// waiting, then READ), and it reads "connected, nothing waiting yet"
-    /// while the fetch is in flight, exactly as it does for a slow server.
+    /// host, a bad port). The verdict arrives through `status()` (the guest
+    /// polls STATUS until bytes are waiting, then READs), which says
+    /// "connected, nothing waiting yet" while the fetch is in flight.
     /// Refused too: an open `mode` that is not a GET, and a translation other
     /// than 0-3 (the .cpp). A 301/302 is followed, each hop behind the fence.
     bool open(const std::string& devicespec, uint8_t mode = 4,
@@ -131,22 +122,20 @@ public:
     uint8_t lastError() const { return error_; }
 
     /// Wall-clock budget for a whole fetch — DNS, connect, request and body
-    /// together. No longer "how long may the emulated machine freeze" (the
-    /// fetch is off the CPU thread now), but still a hard ceiling: a server
-    /// that drip-feeds one byte just inside a per-recv timeout would keep a
-    /// worker and a socket alive for ever. Lowered by the tests so the
-    /// truncation rule can be pinned in under a second.
+    /// together. A hard ceiling: a server that drip-feeds one byte just inside
+    /// a per-recv timeout would keep a worker and a socket alive for ever.
+    /// Lowered by the tests so the truncation rule can be pinned in under a
+    /// second.
     void setFetchDeadlineMs(int ms) { deadlineMs_ = ms; }
 
     /// Let the guest reach 127.0.0.0/8 through the built-in `N:`.
     ///
-    /// OFF by default, for exactly the reason W5100Device::setAllowLoopback
-    /// is: an `N:` OPEN is a HOST socket at a GUEST-CHOSEN address, so
-    /// `N:HTTP://127.0.0.1:6503/mem?...` reached POM2's own AI control
-    /// server, which reads a loopback peer with no Origin as native. This is
-    /// the third door onto the same escape (CLAUDE.md's loopback perimeter);
-    /// it takes the same `uthernet_allow_loopback` opt-in, because closing
-    /// two of three doors moves the escape rather than shutting it.
+    /// OFF by default, like W5100Device::setAllowLoopback: an `N:` OPEN is a
+    /// HOST socket at a GUEST-CHOSEN address, so
+    /// `N:HTTP://127.0.0.1:6503/mem?...` would reach POM2's own AI control
+    /// server, which reads a loopback peer with no Origin as native. Same
+    /// `uthernet_allow_loopback` opt-in as the other fences of CLAUDE.md's
+    /// loopback perimeter: they only hold together.
     void setAllowLoopback(bool allow) { allowLoopback_ = allow; }
 
     /// Tests only: let the first address, and no redirect after it, be on
@@ -161,14 +150,11 @@ public:
 private:
     /// A fetch in flight, shared with the worker that performs it.
     ///
-    /// Shared rather than owned so the DEVICE can be destroyed while the
-    /// fetch is still running — which it can be: `~FujiNetCard` runs inside
-    /// `SlotBus::plug()` with the emulator's state mutex held, and joining a
-    /// 12-second fetch there would be the very freeze this class moved the
-    /// fetch off the CPU thread to avoid. The device just sets `cancel` and
-    /// lets go; the worker notices at its next wait slice, frees its own
-    /// socket and exits. Same shape as SocketUtil.h's BoundedLookup, for the
-    /// same reason.
+    /// Shared rather than owned so the DEVICE can be destroyed mid-fetch:
+    /// `~FujiNetCard` runs inside `SlotBus::plug()` with the emulator's state
+    /// mutex held, and must not join a 12-second fetch there. The device sets
+    /// `cancel` and lets go; the worker notices at its next wait slice, frees
+    /// its own socket and exits. Same shape as SocketUtil.h's BoundedLookup.
     struct Fetch {
         std::mutex           mtx;
         bool                 done  = false;   ///< guarded by mtx
@@ -212,10 +198,10 @@ private:
     /// long as the device (the card's plug), never in a session record.
     bool                 specWarned_ = false;
     /// The same rule for a fetch's failures, one bit per cause (a name that
-    /// will not resolve, a fenced destination, the "failed" line): a guest
-    /// that re-OPENs a refused URL in a loop wrote a line per lap, and a
-    /// refused fetch ends in microseconds, so the worker cap never slowed
-    /// it. Folded in from each finished Fetch; same lifetime as specWarned_.
+    /// will not resolve, a fenced destination, the "failed" line): otherwise a
+    /// guest re-OPENing a refused URL in a loop writes a line per lap, and the
+    /// worker cap does not slow it (a refused fetch ends in microseconds).
+    /// Folded in from each finished Fetch; same lifetime as specWarned_.
     unsigned             fetchWarned_ = 0;
 };
 

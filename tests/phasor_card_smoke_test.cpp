@@ -324,13 +324,11 @@ void testAudioSynth4Chips()
     // Set the floor low enough to survive minor synth tweaks.
     assert(rms > 0.05);
 
-    // Mute silences the card — through a 5 ms FADE, not a cut (bug hunt
-    // #19). Muting mid-note used to drop the output to zero between two
-    // samples: a click at whatever amplitude the note was holding, and one
-    // no per-source click counter could attribute. The cost is measured in
-    // block RMS, which is blind to the square wave's own edges (they are
-    // larger than kClickThreshold by design): the first 64 samples still
-    // carry most of the note's energy, and the tail is exact silence.
+    // Mute silences the card — through a 5 ms FADE, not a cut: a cut clicks
+    // at whatever amplitude the note holds, and no per-source click counter
+    // can attribute it. Measured in block RMS, which is blind to the square
+    // wave's own edges (larger than kClickThreshold by design): the first 64
+    // samples still carry most of the energy, the tail is exact silence.
     card.setMuted(true);
     src->fillAudioBuffer(buf.data(), N);
     double headSq = 0.0;
@@ -436,24 +434,18 @@ void testTelemetry()
 
 // Contract: onReset() BUMPS ayResetCount_, it does not zero it.
 //
-// The audio thread re-seeds a chip's tone/noise/envelope generators only
-// when this counter CHANGES against its own `lastSeenResetCount`. The
-// pre-fix onReset assigned 0, which is a no-op on every reset that is not
-// preceded by an AY reset strobe — a second F12, or a cold boot on a driver
-// that never strobes PB2 low. The CPU-side ay_[i]->reset() then cleared the
-// register bank while the audio thread kept the old tone, and the card held
-// its last note through the reset: verbatim the symptom
-// MockingboardCard::onReset was fixed for, reintroduced in the sibling.
-//
-// Asserted from a counter that is ALREADY 0, because that is precisely the
-// state in which zeroing was invisible.
+// The counter is telemetry and stays monotonic, so a reader comparing it with
+// the last value it saw sees every reset. Assigning 0 is invisible on a reset
+// not preceded by an AY reset strobe (a second F12, or a cold boot on a driver
+// that never strobes PB2 low); an audio thread re-seeding its generators on
+// that change would hold the last note through the reset. Today the reset
+// reaches it through invalidateAyTimeline() (PhasorCard.cpp, resetCard).
+// Same contract as MockingboardCard::onReset.
 void testResetBumpsAyResetCount()
 {
-    // The constructor resets the card, so a fresh one is already at 1 with
-    // the fix and would sit at 0 forever without it. What the audio thread
-    // needs is not a particular value but a CHANGE on every reset, so assert
-    // exactly that — and assert it twice, since the pre-fix assignment was
-    // stable at 0 and would satisfy no step of this.
+    // The constructor resets the card, so a fresh one is already at 1. The
+    // contract is a CHANGE on every reset, not a particular value, so assert
+    // exactly that, twice.
     PhasorCard card(4);
     std::uint32_t before[4];
     for (int chip = 0; chip < 4; ++chip) {
@@ -466,7 +458,7 @@ void testResetBumpsAyResetCount()
         assert(card.getAyResetCount(chip) == before[chip] + 1);
 
     // Monotonic across further resets: a second reset with no AY strobe in
-    // between is exactly the case the pre-fix zeroing made invisible.
+    // between is exactly the case zeroing would make invisible.
     card.onReset();
     for (int chip = 0; chip < 4; ++chip)
         assert(card.getAyResetCount(chip) == before[chip] + 2);
@@ -474,14 +466,13 @@ void testResetBumpsAyResetCount()
     std::printf("  ok: onReset bumps ayResetCount (never zeroes it)\n");
 }
 
-// Regression for the end-of-step overshoot. Memory::advanceCycles folds
-// the slice into cycleCounter BEFORE dispatching to the card, yet
-// M6502::step() still holds cpu->cycles == that slice, so
-// getCycleCountNow() (= cycleCounter + cpu->cycles) overshoots "now" by
-// one instruction. Pre-fix PhasorCard::advanceCycles compensated with
-// syncToCpuCycleAt(now - cycles) but THEN also called via_->advance(cycles)
-// a second time, double-charging T1 by one slice per call. Drive the
-// same elapsed cycles two ways and require the T1 counter to match.
+// End-of-step overshoot. Memory::advanceCycles folds the slice into
+// cycleCounter BEFORE dispatching to the card, yet M6502::step() still holds
+// cpu->cycles == that slice, so getCycleCountNow() (= cycleCounter +
+// cpu->cycles) overshoots "now" by one instruction. PhasorCard::advanceCycles
+// compensates with syncToCpuCycleAt(now - cycles) and must NOT also call
+// via_->advance(cycles), which would double-charge T1 by one slice per call.
+// Drive the same elapsed cycles two ways and require the T1 counter to match.
 void testNoEndOfStepOvershoot()
 {
     constexpr uint16_t kLatch  = 1000;
@@ -592,9 +583,9 @@ void testT1MmioDataCycle()
     cpu.setProgramCounter(0x0300);
     while (cpu.getProgramCounter() != ldaPc) cpu.step();
 
-    // T1 as of the pre-instruction cycle — no sync. Since 2026-09-12 the
-    // peek answers what a GUEST read would (`counterReadback`, the -1
-    // bias), so the gap below is the cycle count alone.
+    // T1 as of the pre-instruction cycle — no sync. The peek answers what a
+    // GUEST read would (`counterReadback`, the -1 bias), so the gap below is
+    // the cycle count alone.
     const uint16_t peekBefore =
         static_cast<uint16_t>(card->peekViaRegister(0, 0x04)) |
         static_cast<uint16_t>(card->peekViaRegister(0, 0x05) << 8);
@@ -675,12 +666,10 @@ void testAdvanceCyclesGuard()
 
 // setStandardClock must retune the four AYs' input clock (their pin-22
 // CLOCK is the slot's phase-0 line, so a PAL machine really does run them
-// slower). Before this the synth derived its step rate from the
-// compile-time NTSC constant and PAL music came out 0.7 % sharp. A 0.7 %
-// delta is below the zero-crossing estimator's noise, so drive the
-// mechanism with a 2x clock and require a 2x tone — the same shape as
-// testClockScaleDoublesPitch. (Until 2026-09-29 this retune rode on
-// setCpuClock, which an accelerator also drives — see the next test.)
+// slower; on the NTSC constant PAL music is 0.7 % sharp). A 0.7 % delta is
+// below the zero-crossing estimator's noise, so drive the mechanism with a 2x
+// clock and require a 2x tone (as testClockScaleDoublesPitch). The retune must
+// not ride on setCpuClock, which an accelerator also drives — see the next test.
 void testSetStandardClockRetunesAy()
 {
     constexpr int N = 16384;
@@ -716,8 +705,8 @@ void testSetStandardClockRetunesAy()
 
 // An accelerator (TransWarp 3.5x, the //c+ 4x) raises the CPU clock the
 // controller hands `setCpuClock`, and leaves phase 0 alone: the four AYs
-// and the two 6522s must not notice. Before 2026-09-29 every note came out
-// 3.5x sharp and every VIA-T1-paced tune 3.5x fast under a TransWarp.
+// and the two 6522s must not notice (else notes are 3.5x sharp and
+// VIA-T1-paced tunes 3.5x fast under a TransWarp).
 void testAcceleratorKeepsBusClock()
 {
     constexpr int N = 16384;
@@ -774,8 +763,8 @@ void testAcceleratorKeepsBusClock()
 
 // The AY data bus is the VIA's port-A PINS: a bit whose DDRA says "input"
 // is undriven and floats HIGH ([D] MAME `6522via.cpp output_pa()` @ mame0289 hands its
-// handler `(m_out_a & m_ddr_a) | ~m_ddr_a`). Masking with ddrA alone fed
-// the chip zeros for every undriven bit.
+// handler `(m_out_a & m_ddr_a) | ~m_ddr_a`). Masking with ddrA alone would
+// feed the chip zeros for every undriven bit.
 void testAyBusUndrivenBitsFloatHigh()
 {
     PhasorCard card(4);
@@ -809,7 +798,7 @@ void testAyBusUndrivenBitsFloatHigh()
 }
 
 // Port B: PB3/PB4 are the ACTIVE-LOW chip selects and PB2 is /RESET, so
-// composing it as `portBOut & ddrB` read every undriven pin as 0 — "select
+// composing it as `portBOut & ddrB` would read every undriven pin as 0 — "select
 // BOTH chips" and "reset the pair" for a driver that drives only PB0..PB2.
 // With the pull-ups (MAME `output_pb()`) an undriven select is 1 = not
 // selected, and a strobe must reach NO chip.

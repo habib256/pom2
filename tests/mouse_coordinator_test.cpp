@@ -61,9 +61,8 @@ int main()
     assert(both.holes.mode == 0x5A);
     assert(mouse.routeHost(23, 197, true) == 2);
 
-    // Destroy the previously selected card and replace it with an unrelated
-    // device. The next operation must resolve fresh topology, never dereference
-    // a retained alias.
+    // Replace the selected card with an unrelated device: the next operation
+    // must resolve fresh topology, never dereference a retained alias.
     {
         auto state = controller.lockState();
         auto& bus = state.memory().slotBus();

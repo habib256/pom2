@@ -55,12 +55,10 @@ inline bool writeNewDisketteFile(const std::string& path, const std::vector<std:
         }
     }
     // Never over an existing file, and the test that says so must BE the
-    // create. The first version checked `exists` and then committed through
-    // writeFileAtomic, whose rename replaces whatever is at the target — so
-    // two POM2 instances picking the same stamped name in the same second,
-    // or a file copied into place between the check and the rename, lost the
-    // file that got there first (bug hunt 2026-09-16). O_EXCL is the atomic
-    // form of "only if it does not exist".
+    // create (O_EXCL). A check followed by writeFileAtomic, whose rename
+    // replaces whatever is at the target, loses the file that got there first:
+    // two POM2 instances picking the same stamped name in the same second, or
+    // a file copied into place between the check and the rename.
 #ifdef _WIN32
     const int fd = ::_wopen(p.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY,
                             _S_IREAD | _S_IWRITE);

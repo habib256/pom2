@@ -213,12 +213,11 @@ void testFormat()
 }
 
 // A layout names panels by their catalog command id, never a preset: the
-// presets are actions (View > Layout), and one that is removed (French Touch
-// Dev, 2026-11-30) leaves no trace in a kept layout. The extra Memory Viewers
-// are catalogued panels like any other ("panel.memviewer2" ...), so a layout
-// keeps which ones were open; an id this POM2 no longer knows survives the
-// file and is skipped when the layout is applied (MainWindow_Layouts.cpp
-// opens only what kPanelCatalog names).
+// presets are actions (View > Layout), and a removed one leaves no trace in a
+// kept layout. The extra Memory Viewers are catalogued panels like any other
+// ("panel.memviewer2" ...), so a layout keeps which were open; an id this POM2
+// no longer knows survives the file and is skipped when the layout is applied
+// (MainWindow_Layouts.cpp opens only what kPanelCatalog names).
 void testPanelIds()
 {
     std::printf("panel ids\n");
@@ -284,7 +283,7 @@ void testDanglingDockIds()
     check(lay::dropDanglingDockIds(badId).find("DockId=") == std::string::npos,
           "a window dock ID with trailing junk is removed");
     // A line ImGui skips (DockSettingsHandler_ReadLine @ b334d19b) defines no
-    // node: a window kept docked into it reached a node ImGui never built,
+    // node: a window kept docked into it reaches a node ImGui never built,
     // a null dereference in a release build.
     const char* const skipped[] = {
         "DockNode ID=0x00000007 Pos=10,10\n",                          // a root with no Size
@@ -457,9 +456,9 @@ void testStore()
           "no configuration folder: nothing saved, nothing listed");
 }
 
-// A dock tree ImGui cannot build is refused, or left out of imgui.ini: it only
-// asserts it, and a release build crashed on a file cut short and hung on a
-// node that was its own parent (2026-12-14).
+// A dock tree ImGui cannot build is refused, or left out of imgui.ini: ImGui
+// only asserts it, and a release build crashes on a file cut short and hangs
+// on a node that is its own parent.
 void testDamagedDockTree()
 {
     std::printf("damaged dock trees\n");
@@ -489,7 +488,7 @@ void testDamagedDockTree()
           "one name for two nodes");
     // The same trees in the other forms ImGui reads: a lone CR as line end,
     // text between the header's brackets, a type after "###". Taken for "no
-    // docking section", they reached ImGui and hung it (2026-12-23).
+    // docking section", they would reach ImGui and hang it.
     const auto withCr = [](std::string t) { for (char& c : t) if (c == '\n') c = '\r'; return t; };
     const auto header2 = [&](std::string t, const std::string& to) { return t.replace(t.find(header), header.size() - 1, to); };
     const std::string own = h + "DockNode ID=0x00000002 Parent=0x00000002" + leaf;

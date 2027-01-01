@@ -132,7 +132,7 @@ public:
         std::lock_guard<std::mutex> lk(m_);
         // The thread first: when the system refuses one, std::thread throws to
         // MediaAutosave::start, which keeps the capture and tries again. A job
-        // already queued then had no worker, and drain() waited for ever.
+        // queued before that would have no worker, and drain() waits for ever.
         if (!thread_.joinable())
             thread_ = guardedThread("MediaCommit", [this] { loop(); });
         queue_.push_back({std::move(work), std::move(promise)});

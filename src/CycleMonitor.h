@@ -48,8 +48,7 @@
 // claimants checked: the FASTChip's registers are $C06A-$C06F (FastChip.cpp),
 // the Zip Chip's $C05A-$C05F, PaddleInputs reads $C064-$C067 and $C068
 // mirrors the cassette input ON READ; none of them takes a write to
-// $C066-$C069. The heatmap only records while its window is open, and so
-// does this.
+// $C066-$C069. Like the heatmap, this records only while its window is open.
 //
 // Where POM2 differs from FT, deliberately:
 //   * The stamp is the write's own bus cycle (Memory::accessCycle). [D] FT

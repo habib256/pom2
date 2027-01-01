@@ -17,8 +17,7 @@
 // BlockVolumeMap — what each block of a block device HOLDS, for the Disk
 // Inspector's block map: the boot blocks, the directories, the volume bit
 // map, the index blocks, each file's data (by the kind of file), free space,
-// and how varied each block's bytes are. Until it existed a hard disk was a
-// flat slate until the guest read it (owner, 2026-12-03).
+// and how varied each block's bytes are — before the guest has read any.
 //
 // `BlockVolumeScan` builds one a little per window frame, so a 32 MiB volume
 // never holds the machine lock: `advance` (under the lock) follows a bounded

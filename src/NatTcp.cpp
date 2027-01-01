@@ -33,8 +33,7 @@ TcpConnection::TcpConnection(GuestSink& sink, const Key& key,
 
 void TcpConnection::onGuestSegment(const TcpSegment& segment, uint64_t nowMs)
 {
-    // A keep-alive with no data: sequence one below the next expected, on an
-    // established connection. Answered below, at most once per kProbeAckMs;
+    // A keep-alive with no data, answered below at most once per kProbeAckMs;
     // one left unanswered is no sign of life either.
     const bool probe = state_ == State::Established && segment.payload.empty() &&
                        !(segment.flags & (kTcpSyn | kTcpFin | kTcpRst)) &&
@@ -76,8 +75,7 @@ void TcpConnection::onGuestSegment(const TcpSegment& segment, uint64_t nowMs)
     // reuses the 4-tuple — uIP restarts its ports at 1024. [B] RFC 5961
     // § 4.2: answer with a challenge ACK; the guest, in SYN-SENT, resets it
     // ([B] RFC 793 § 3.9) and the RST arm above closes the stale entry.
-    // Swallowed, every retry was lost until the server timed out
-    // (bug hunt 2026-11-07).
+    // Swallowed, every retry would be lost until the server times out.
     if (segment.flags & kTcpSyn) { sendAck(); return; }
     // A keep-alive with no data (sequence one below the next expected) asks
     // for an ACK: [B] RFC 9293 § 3.8.4 and § 3.10.7.4. Unanswered, a live
@@ -252,10 +250,10 @@ void TcpConnection::pumpGuestSend(uint64_t nowMs)
 
 /// The oldest unacknowledged segment — data, or the FIN — with a timeout that
 /// doubles on each resend from kRetransmitMs up to kMaxRtoMs ([B] RFC 6298
-/// § 5.5), up to kMaxRetransmits times: the last resend at about three minutes, the reset at four,
-/// above RFC 1122 § 4.2.3.5's R2 floor of 100 s. A fixed 1 s timer reset
-/// the connection after ~9 s — a guest busy on a 5.25" overlay for that
-/// long lost its transfer (bug hunt 2026-11-07).
+/// § 5.5), up to kMaxRetransmits times: the last resend at about three
+/// minutes, the reset at four, above RFC 1122 § 4.2.3.5's R2 floor of 100 s.
+/// A fixed 1 s timer would reset after ~9 s, which a guest busy on a 5.25"
+/// overlay can exceed.
 void TcpConnection::pumpRetransmit(uint64_t nowMs)
 {
     if (guestWindow_ == 0) return;

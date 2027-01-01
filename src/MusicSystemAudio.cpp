@@ -77,8 +77,8 @@ bool MusicSystemAudio::fillAudioBufferStereo(float* left, float* right, int fram
     const uint32_t sr     = sampleRate_.load(std::memory_order_relaxed);
     const double   hz     = replayHz_.load(std::memory_order_relaxed);
     const double   cps    = hz / static_cast<double>(sr);        // bus cycles a sample
-    // Bounded by what the ring holds: above x10 pacing a tenth of a host second is
-    // more frames than that, and the output stood still (bug hunt 2026-12-30).
+    // Bounded by what the ring holds: above x10 pacing a tenth of a host second
+    // is more frames than that, and the output would stand still.
     const uint64_t lead   = static_cast<uint64_t>(std::min(kLeadSecs * hz, 0.75 * kMaxFrames * 32.0));
     uint64_t latest = 0;
     {

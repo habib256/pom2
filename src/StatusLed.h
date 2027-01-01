@@ -14,19 +14,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// StatusLed — one shared "media status" indicator for the slot-card panels.
-// Before this, three panels (Slot Configuration, SmartPort, …) each rolled
-// their own grey/yellow/green dot inline and none of them had a red "error"
-// state. This unifies the colour scheme and adds the error case so a failed
-// mount is visible at a glance ("lisibilité immédiate").
+// StatusLed — the one "media status" indicator shared by the slot-card panels.
 //
 //   grey   = empty / no media
 //   green  = loaded, writable
 //   yellow = loaded, write-protected
 //   red    = error (e.g. last mount attempt failed)
-//
-// Header-only: it's a thin wrapper over a coloured FontAwesome circle, used
-// from several translation units, so there's nothing worth a .cpp.
 
 #ifndef POM2_STATUS_LED_H
 #define POM2_STATUS_LED_H

@@ -15,12 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Offscreen harness: compile the CrtEffectStack shader and render a barrel +
-// scanline + shadow-mask test, to confirm the GLSL compiles and the moiré
-// fix works. Writes PPMs for both barrel-on and barrel-off.
+// scanline + shadow-mask test, to confirm the GLSL compiles and the picture
+// has no moiré. Writes PPMs for both barrel-on and barrel-off.
 //
-// It also CHECKS one property that has no ctest pin (the shader needs a GL
-// context, which CI has none of): the shadow-mask pitch must be a property of
-// the glass, not of the source resolution. Feeding the same picture as a
+// It also CHECKS that the shadow-mask pitch is a property of the glass, not
+// of the source resolution. Feeding the same picture as a
 // 280-wide framebuffer (Apple2Display's legacy `frame`: 40-col text, 40-col
 // HGR, lo-res) and as a 560-wide one (`frame80`: 80-col, DHGR, Chat Mauve, OE
 // demod) must put the same number of triads on the screen. Exit code 3 if not.
@@ -35,8 +34,8 @@
 #include "ProbeOutDir.h"
 
 #include <GLFW/glfw3.h>
-// Pom2GL.h, not a bare <GL/gl.h>: the latter does not exist on macOS (and is
-// frozen at GL 1.1 on Windows), so this harness only ever built on Linux.
+// Pom2GL.h, not a bare <GL/gl.h>: the latter does not exist on macOS and is
+// frozen at GL 1.1 on Windows.
 #include "Pom2GL.h"
 
 #include <algorithm>
@@ -179,8 +178,8 @@ static int countTriads(pom2::CrtEffectStack& stack, int sw, int sh,
 }
 
 int main(int argc, char** argv) {
-    // No context = no test, said as a SKIP (77) — since 2026-09-17 this runs
-    // under ctest, and in CI under Xvfb + Mesa's software rasteriser.
+    // No context = no test, said as a SKIP (77): this runs under ctest, and in
+    // CI under Xvfb + Mesa's software rasteriser.
     if (!glfwInit()) { std::printf("SKIP: glfwInit failed (no display)\n"); return 77; }
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);

@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // ScreenInspector_ImGui — the screen as it is really displayed, to be read
-// rather than watched (French Touch's request, 2026-11-25).
+// rather than watched.
 //
 // A program that changes mode or page during the frame has no page in RAM
 // that looks like its screen, so a page editor cannot answer "what is at this
@@ -25,13 +25,13 @@
 // With the beam view on (Memory.h) the picture is the tube at this cycle and
 // the beam is drawn on it — a CROSS over the whole picture in two tones (a
 // dark edge under a colour of the user's choice), because any single colour
-// is one the Apple II can put on screen (French Touch, 2026-11-27); in
-// blanking, an arrow on the edge the beam is behind. A right click on the
-// picture runs the machine until the beam reaches that point, and the frame's
-// soft-switch throws are listed with the V and H each was made at. The state is PER BYTE, not per line: French Touch's
-// demos flip TEXT, PAGE2 and HIRES inside scanlines and mix text, lo-res,
-// hi-res and the double modes in one frame, so a gutter on the left shows
-// each line's mode and page and marks the lines split inside. Two saves: the
+// is one the Apple II can put on screen; in blanking, an arrow on the edge
+// the beam is behind. A right click on the picture runs the machine until the
+// beam reaches that point, and the frame's soft-switch throws are listed with
+// the V and H each was made at. The state is PER BYTE, not per line: French
+// Touch's demos flip TEXT, PAGE2 and HIRES inside scanlines and mix text,
+// lo-res, hi-res and the double modes in one frame, so a gutter on the left
+// shows each line's mode and page and marks the lines split inside. Two saves: the
 // picture as a PNG, and the video pages "as fetched"
 // (`Memory::captureFetchedPages`: hi-res, text / lo-res, and their aux
 // halves), which the Paint editor and any Apple II tool can open.
@@ -94,8 +94,8 @@ private:
     unsigned texture_ = 0;
     int      texW_ = 0, texH_ = 0;
     std::vector<uint32_t> pixels_;
-    float    zoom_ = 2.5f;
-    bool     fit_  = true;      ///< size the picture to the panel      ///< screen pixels per Apple line
+    float    zoom_ = 2.5f;      ///< screen pixels per Apple line
+    bool     fit_  = true;      ///< size the picture to the panel
     std::string status_;            ///< what the last "pages as fetched" save did
     double   statusUntil_ = 0.0;    ///< ...shown under the toolbar until then (ImGui time)
     /// The line the band on top reads byte by byte: the last one under the

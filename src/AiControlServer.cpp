@@ -64,13 +64,11 @@
 #include <sstream>
 #include <string_view>
 #if POM2_HAS_SOCKETS
-// POSIX socket stack — the HTTP control endpoint is desktop-only. In a
-// WASM build the listener loop and every socket call are compiled out,
-// and start()/stop() become logged no-ops. The rest of the server's
-// state machine (attach, detach, handlers) stays linked so any callers
-// inside the binary still see a valid object.
-// Host socket stack for both families — POSIX and Winsock. SocketUtil.h
-// (included above) is built on it and carries the accept/SIGPIPE idioms.
+// The HTTP endpoint is desktop-only: a WASM build compiles out the listener
+// and every socket call, start() only logs and returns false, stop() is a
+// no-op, and attach()/detach() stay linked so callers still see a valid
+// object. SocketCompat.h is the host socket stack for POSIX and Winsock;
+// SocketUtil.h (above) is built on it and carries the accept/SIGPIPE idioms.
 #include "SocketCompat.h"
 #include "Utf8Path.h"
 #endif
@@ -86,35 +84,18 @@ constexpr size_t kMaxBodyBytes    = 1 << 20;   // 1 MiB hard cap on body
 constexpr size_t kMaxHeaderBytes  = 64 * 1024; // 64 KiB on the request preamble
 constexpr int    kRecvTimeoutMs   = 4000;      // per-recv SO_RCVTIMEO
 // Wall-clock cap on the whole readRequest call. The per-recv timeout above
-// only protects against an idle peer (no bytes at all); a slow-drip attacker
-// dribbling 1 byte every <kRecvTimeoutMs holds the single worker thread —
-// the entire AI bridge — for hours, because each recv() returns >0 and the
-// loop continues. With a deadline, the loop walks bytes up to a fixed wall-
-// clock budget regardless of drip rate.
+// only stops an idle peer: a client dribbling 1 byte every <kRecvTimeoutMs
+// would hold the single worker thread — the entire AI bridge — for hours.
 constexpr int    kRequestDeadlineMs = 10000;   // 10 s — generous for localhost
 constexpr int    kCloseDrainMs    = 200;       // the graceful close's bound
 
 // ─── Path safety ─────────────────────────────────────────────────────────
-// Canonicalise the caller-supplied path and require it to resolve in an
-// allowed folder (the rule is at the end of the function). The server is
-// localhost-only and token-gated, but a compromised agent (or a browser
-// hijacked via DNS-rebinding) could otherwise hand `/etc/passwd` or
-// `~/.ssh/id_rsa` to /disk, or have /snapshot/save overwrite arbitrary
-// files. `weakly_canonical` is the right tool: it resolves symlinks and
-// `..` for the existing prefix, and treats the rest lexically — so it
-// works for both load paths (file must exist) and save paths (file
-// doesn't exist yet). Caller decides which mode it needs via the
-// `mustExist` flag.
 /// True when `s` carries a byte that must never reach a filesystem call.
-///
-/// A NUL is the one that matters. Every path check in this file runs on a
-/// `std::string` (which happily holds a NUL) while the OS call underneath
-/// runs on `c_str()` (which stops at one), so the two see DIFFERENT paths:
+/// A NUL is the one that matters: the checks here run on a `std::string`
+/// (which holds it), the OS call on `c_str()` (which stops at it), so
 /// `"roms/apple2e.rom\0.pom2snap"` passes an "ends with .pom2snap" test and
-/// then opens `roms/apple2e.rom`. Every other control byte is refused with
-/// it — nothing legitimate names a file with a newline or an escape, and a
-/// path spliced into a log line or a JSON reply is one less thing to think
-/// about.
+/// then opens `roms/apple2e.rom`. The other control bytes go with it: no
+/// legitimate name has one, and paths are spliced into logs and JSON replies.
 bool pathHasControlBytes(const std::string& s)
 {
     for (unsigned char c : s)
@@ -122,6 +103,13 @@ bool pathHasControlBytes(const std::string& s)
     return false;
 }
 
+// Canonicalise the caller-supplied path and require it to resolve in an
+// allowed folder (the rule is at the end of the function). The server is
+// loopback-only and token-gated, but a compromised agent (or a browser
+// hijacked via DNS rebinding) could otherwise hand `~/.ssh/id_rsa` to /disk,
+// or have /snapshot/save overwrite arbitrary files. `weakly_canonical`
+// resolves symlinks and `..` for the existing prefix and treats the rest
+// lexically, so it serves load paths (`mustExist`) and save paths alike.
 std::optional<std::string> safeCwdRelativePath(const std::string& in,
                                                bool mustExist)
 {
@@ -145,24 +133,19 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
         physicallyReachesAutomount(pom2::utf8(here / pom2::fsPath(in)), here)) return std::nullopt;
     const fs::path cwd = fs::weakly_canonical(here, ec);
     if (ec) return std::nullopt;
-    // `weakly_canonical` only resolves the existing prefix of its argument;
-    // a relative path to a non-existent file (e.g. for /snapshot/save)
-    // would otherwise stay relative and fail the absolute-cwd prefix check
-    // even when the file lives right inside cwd. fs::absolute promotes
-    // relative inputs to <cwd>/<in> first so weakly_canonical then has a
-    // stable root to lexically normalise against.
+    // fs::absolute first: a relative path to a file that does not exist yet
+    // (/snapshot/save) would stay relative through weakly_canonical and fail
+    // the absolute-cwd prefix check even right inside cwd.
     const fs::path full = fs::weakly_canonical(fs::absolute(pom2::fsPath(in), ec), ec);
     if (ec) return std::nullopt;
-    // Reject a symlink as the resolved target. weakly_canonical can return a
-    // final-component symlink LEXICALLY (so the path looks inside cwd) while
-    // the caller's ofstream/open() then FOLLOWS it out of the jail. The load
-    // path's is_regular_file dereferences, but the save path (mustExist=false)
-    // would otherwise overwrite an arbitrary file via a planted symlink.
+    // Reject a symlink as the resolved target: weakly_canonical can return a
+    // final-component symlink LEXICALLY (the path looks inside cwd) while the
+    // caller's open() FOLLOWS it out of the jail — the save path
+    // (mustExist=false) would overwrite an arbitrary file through it.
     if (fs::is_symlink(fs::symlink_status(full, ec))) return std::nullopt;
     if (mustExist && !fs::is_regular_file(full, ec)) return std::nullopt;
-    // Component-wise prefix check on canonical paths. We can't use a
-    // string-level `starts_with` because `/foo/barbaz` would falsely
-    // match `/foo/bar`. fs::path iteration handles separator quirks.
+    // Component-wise, not a string prefix: `/foo/barbaz` is not under
+    // `/foo/bar`. fs::path iteration handles separator quirks.
     auto under = [](const fs::path& root, const fs::path& p) {
         if (root.empty()) return false;
         auto r = root.begin(), q = p.begin();
@@ -174,10 +157,9 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
     const auto approved = [&] { return approvedHostPathSpelling(in, full); };
     // The launch directory is a jail only when it is not above the user's
     // files: a Finder launch runs from `/`, an AppImage desktop launch from
-    // $HOME, and nothing chdirs — so "under cwd" let /disk and
-    // /snapshot/save reach ~/.ssh and any file the user can write. The
-    // per-user data directory always counts; the install tree (bundled
-    // disks) only for reading.
+    // $HOME, and nothing chdirs — "under cwd" would then reach ~/.ssh and any
+    // file the user can write. The per-user data directory always counts;
+    // the install tree (bundled disks) only for reading.
     // The WIDE environment on Windows (Utf8Path.h): a narrow getenv spells
     // C:\Users\Jérôme in the ANSI code page, and the fence would compare
     // that against a canonical path it can never equal.
@@ -194,9 +176,9 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
         // The install tree, for reading — its ASSET folders, not the whole
         // parent of the binary: on an FHS install that parent is /usr, on
         // Windows C:\Program Files, and a /disk image mounted from there is
-        // writable (bug hunt 2026-10-27). The bundle's own folder, the macOS
+        // writable. Allowed: the bundle's own folder, the macOS
         // Contents/Resources, the FHS share/POM2 and a source tree's disk
-        // folders remain.
+        // folders.
         const fs::path exe = fs::weakly_canonical(pom2::executableDir(), ec);
         if (under(exe, full)) return approved();
         for (const char* sub : { "Resources", "share/POM2", "bundled_disks",
@@ -209,9 +191,9 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
 void applyRecvTimeout(pom2::socket_t fd, int timeoutMs)
 {
 #ifdef _WIN32
-    // Winsock's SO_RCVTIMEO takes a DWORD of milliseconds, NOT a timeval —
-    // passing a timeval there is accepted and then read as garbage, which
-    // is how a 2-second timeout silently becomes minutes.
+    // Winsock's SO_RCVTIMEO takes a DWORD of milliseconds, NOT a timeval: a
+    // timeval is accepted and read as garbage, so a 2-second timeout
+    // silently becomes minutes.
     const DWORD ms = static_cast<DWORD>(timeoutMs);
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO,
                  reinterpret_cast<const char*>(&ms), sizeof(ms));
@@ -245,12 +227,10 @@ bool sendAll(pom2::socket_t fd, const char* buf, size_t n,
 {
     // One deadline for the whole response, as readRequest has for the
     // request: SO_SNDTIMEO bounds each send() alone, so a client draining a
-    // few bytes every 3 s held the single worker for as long as it liked.
-    // The caller computes it ONCE for the head and the body, and each send's
-    // own timeout is cut to what is left — until 2026-12-08 the deadline was
-    // per call (two per response) and only tested between sends, so a send
-    // could overrun it by a full SO_SNDTIMEO (the defect recvBounded fixed
-    // on the read side).
+    // few bytes every 3 s would hold the single worker for as long as it
+    // liked. The caller computes it ONCE for the head and the body, and each
+    // send's own timeout is cut to what is left, or a send could overrun the
+    // deadline by a full SO_SNDTIMEO (recvBounded: the read side).
     while (n > 0) {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now()).count();
@@ -336,8 +316,8 @@ void AiControlServer::noteAuthFailure()
 void AiControlServer::noteAuthSuccess()
 {
     // A success does NOT clear a live window: the count is shared by every
-    // peer, so the real agent's next good poll used to wipe a guesser's four
-    // failures and the brake never armed (~40 guesses/s instead of ~1/s).
+    // peer, so the real agent's next good poll would wipe a guesser's four
+    // failures and the brake never arm (~40 guesses/s instead of ~1/s).
     // The window still expires on its own (`authBackoffArmed`, noteAuthFailure).
     std::lock_guard<std::mutex> lk(authMtx_);
     const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -385,10 +365,9 @@ void AiControlServer::setAuthToken(const std::string& token)
                 "the configured token had leading/trailing whitespace; it was trimmed "
                 "(an HTTP header value cannot carry it)");
     }
-    // Changing the secret invalidates every guess made against the old
-    // one, so the penalty box is cleared with it — otherwise an operator
-    // who fixes a typo in the panel is locked out of their own emulator
-    // for the rest of the window.
+    // Changing the secret invalidates every guess made against the old one,
+    // so the penalty box goes with it — else an operator who fixes a typo in
+    // the panel stays locked out for the rest of the window.
     std::lock_guard<std::mutex> lk(authMtx_);
     authFailures_ = 0;
 }
@@ -410,27 +389,19 @@ void AiControlServer::attach(EmulationController* ctrl,
     // when the value is unchanged).
     if (ctrl_ != ctrl)       ctrl_    = ctrl;
     if (display_ != display) display_ = display;
-    // Release store: the card object was fully constructed before this
-    // call, and the server thread's acquire load must not be allowed to see
-    // the pointer ahead of the object it points at. Plain assignment made
-    // this a data race with the worker even when the caller honoured the
-    // stateMutex contract above — the worker reads `disk6_` outside the lock
-    // in the null-check that precedes it.
+    // Release store: the server thread's acquire load must not see the
+    // pointer ahead of the fully constructed card it points at. A plain
+    // pointer would be a data race (AiControlServer.h, the bound handles).
     disk6_.store(disk6, std::memory_order_release);
 }
 
 void AiControlServer::detach()
 {
-    // Pointer-only clear under caller-held stateMutex. Concurrent
-    // handlers either (a) blocked waiting on the lock and will see the
-    // null when they unblock and re-check, or (b) already past their
-    // null-check and inside the lock — in which case the caller is
-    // blocked behind them and applyProfile's actual card teardown
-    // hasn't happened yet, so the still-alive cards are safe to use.
-    // ctrl_ and display_ live across profile switches (members of
-    // MainWindow / EmulationController, not re-created) — only the
-    // slot cards get torn down and rebuilt, so only the Disk II's
-    // pointer needs clearing.
+    // Pointer-only clear under caller-held stateMutex. A concurrent handler
+    // either waits on the lock and sees the null when it re-checks, or is
+    // already inside it — then the caller is blocked behind it and the cards
+    // are not torn down yet. ctrl_ and display_ outlive a profile switch;
+    // only the slot cards are rebuilt.
     disk6_.store(nullptr, std::memory_order_release);
 }
 
@@ -441,10 +412,9 @@ bool AiControlServer::start(uint16_t port)
     pom2::log().info("AICtrl", "HTTP control listener disabled in WASM build");
     return false;
 #else
-    // One lock for the whole start/stop family: two threads racing here used
-    // to be able to join `worker_` twice (std::terminate) or close a listener
-    // fd the other had just published. `stopLocked()` is the body of stop()
-    // minus the lock, so the re-entry below is not a recursive acquisition.
+    // One lock for the whole start/stop family (why: lifecycleMtx_ in the
+    // header). `stopLocked()` is stop() minus the lock, so the re-entry below
+    // is not a recursive acquisition.
     std::lock_guard<std::mutex> life(lifecycleMtx_);
     stopLocked();
     if (!ctrl_) {
@@ -494,10 +464,8 @@ bool AiControlServer::start(uint16_t port)
     lastListenPort().store(boundPort, std::memory_order_relaxed);
     stopRequested_  = false;
     running_        = true;
-    // Outer barrier. The per-request handlers inside runWorker() already
-    // catch (a bad request must not kill the server); this covers the loop
-    // scaffolding around them, so no path out of this thread reaches
-    // std::terminate().
+    // Outer barrier: runWorker() already catches per request; this covers the
+    // loop around it, so no path out of this thread reaches std::terminate().
     if (!pom2::startGuardedThread(worker_, "AI", [this] {
             struct End { std::atomic<bool>& on; ~End() { on = false; } } end{running_}; runWorker(); })) { stopLocked(); return false; }
     pom2::log().info("AICtrl",
@@ -522,11 +490,9 @@ void AiControlServer::stopLocked()
 #else
     if (!running_ && !worker_.joinable()) return;
     stopRequested_ = true;
-    // shutdown() wakes the worker out of accept() without invalidating
-    // the fd. close() must happen AFTER join() — closing first lets the
-    // kernel recycle the descriptor while the worker still holds it in
-    // an in-flight accept(), creating a use-after-close window. Mirrors
-    // SuperSerialCard::stopListening() exactly.
+    // shutdown() signals the worker without invalidating the fd; close() must
+    // come AFTER join(), or the kernel can recycle the descriptor while the
+    // worker still holds it in an in-flight accept().
     pom2::shutdownBoth(listenFd_.load(std::memory_order_acquire));
     {
         // [::1] under the mutex the worker drops a failed one with
@@ -548,10 +514,9 @@ void AiControlServer::stopLocked()
 void AiControlServer::runWorker()
 {
     while (!stopRequested_) {
-        // poll-then-accept via SocketUtil (the macOS shutdown-vs-accept
-        // deadlock rationale lives there; it was first reproduced here as
-        // the ai_control_server_smoke ctest timeout — every assertion
-        // passed, then the binary died in stop()'s worker_.join()).
+        // poll-then-accept, never a bare accept(): on macOS shutdown() does
+        // not wake it and stop() would hang in join() (SocketUtil.h, rule 1;
+        // it shows as an ai_control_server_smoke timeout).
         // Both listeners (127.0.0.1 and, when the host has it, [::1]): one
         // worker, one client at a time, the same Host fence and token check
         // whichever family the client came in on.
@@ -579,9 +544,8 @@ void AiControlServer::runWorker()
             std::lock_guard<std::mutex> lk(mtx_);
             lastClient_ = std::move(peer);
         }
-        // A handler must never escape an exception out of the worker thread —
-        // that calls std::terminate() and kills the whole emulator. Catch all,
-        // log, and keep serving (the fd is still closed below).
+        // An exception out of the worker thread would std::terminate() the
+        // whole emulator: log it and keep serving (the fd is closed below).
         try {
             handleClient(fd);
         } catch (const std::exception& e) {
@@ -606,17 +570,15 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
 {
     applyRecvTimeout(fd, kRecvTimeoutMs);
 
-    // Wall-clock deadline for the whole request — see kRequestDeadlineMs
-    // comment. Independent of the per-recv timeout because a slow-drip
-    // attacker keeps every individual recv inside that budget.
+    // See kRequestDeadlineMs.
     const auto deadline = std::chrono::steady_clock::now() +
         std::chrono::milliseconds(kRequestDeadlineMs);
     auto pastDeadline = [&]() {
         return std::chrono::steady_clock::now() >= deadline;
     };
     // Each recv waits at most what is left of the deadline: checked only
-    // BETWEEN recvs, a stalled client held the single server thread for the
-    // deadline plus one more full per-recv timeout (~14 s, not 10).
+    // BETWEEN recvs, a stalled client would hold the single server thread for
+    // one more full per-recv timeout (~14 s, not 10).
     auto recvBounded = [&](char* buf, size_t n) -> iolen_t {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now()).count();
@@ -678,15 +640,15 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
         std::string name  = line.substr(0, colon);
         // [B] RFC 9112 § 5.1 (was RFC 7230 § 3.2.4) — whitespace between a field
         // name and its colon is a 400. Accepted, `Transfer-Encoding : chunked`
-        // slipped past the chunked refusal and a soft reset ran as a HARD one.
+        // would slip past the chunked refusal (a soft reset runs as HARD).
         if (name.empty() || name.back() == ' ' || name.back() == '\t') return false;
         std::string value = line.substr(colon + 1);
         size_t v = 0;
         while (v < value.size() && (value[v] == ' ' || value[v] == '\t')) ++v;
         value.erase(0, v);
         // [B] RFC 9112 § 5 (was RFC 7230 § 3.2) — OWS on both sides of a field
-        // value. Stripping only the leading half made `X-POM2-Token: SECRET ` a
-        // 401 that fed the brake and locked every other client out too.
+        // value. With only the leading half stripped, `X-POM2-Token: SECRET `
+        // is a 401 that feeds the brake and locks every other client out too.
         while (!value.empty() && (value.back() == ' ' || value.back() == '\t'))
             value.pop_back();
         req.headers.emplace_back(std::move(name), std::move(value));
@@ -706,7 +668,7 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
         req.framingError = "invalid Content-Length";
         if (clStr.size() > 9 ||
             clStr.find_first_not_of("0123456789") != std::string::npos)
-            return false;                    // "5abc" used to read as 5
+            return false;                    // stol reads "5abc" as 5
         try { cl = std::stol(clStr); } catch (...) { return false; }
         if (cl < 0 || static_cast<size_t>(cl) > kMaxBodyBytes) {
             req.framingError = "Content-Length over the 1 MiB limit"; return false;
@@ -726,9 +688,9 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
             req.body.resize(static_cast<size_t>(cl));
         }
     } else if (req.method == "POST" || req.method == "PUT" || req.method == "PATCH") {
-        // A body with no Content-Length: read as empty, it changed the
-        // request — `POST /reset {"kind":"soft"}` became the default HARD
-        // reset and answered 200. Refused when the bytes are here, or come
+        // A body with no Content-Length: read as empty, it would change the
+        // request — `POST /reset {"kind":"soft"}` becomes the default HARD
+        // reset, behind a 200. Refused when the bytes are here, or come
         // in a second write within the window (setLateBodyWait; a stray CRLF
         // is tolerated). Not when the bytes begin a request line: a PIPELINED
         // second request (unread: one per connection) — the first gets its answer.
@@ -784,11 +746,9 @@ void AiControlServer::sendResponse(socket_t fd,
         "Content-Length: %zu\r\n%s%s%s"
         "Connection: close\r\n"
         // Deliberately NO Access-Control-* header. A native client (curl, an
-        // MCP bridge, a CI step) needs none; the wildcard that used to sit
-        // here let ANY web page read every response, which is what turned a
-        // token guess into a cross-origin oracle. If a browser-hosted agent
-        // ever needs this back it must come as a CONFIGURED origin, echoed
-        // exactly, never `*`.
+        // MCP bridge, a CI step) needs none; `*` would let ANY web page read
+        // every response and turn a token guess into a cross-origin oracle. A
+        // browser-hosted agent would need a CONFIGURED origin, echoed exactly.
         "\r\n",
         status, reason, contentType.c_str(), body.size(), allow ? "Allow: " : "",
         allow ? allow : "", allow ? ", OPTIONS\r\n" : "");
@@ -807,9 +767,8 @@ void AiControlServer::sendJsonError(socket_t fd, int status, const std::string& 
 
 void AiControlServer::sendJsonOk(socket_t fd, const std::string& body)
 {
-    // `body` is expected to be either an empty JSON object `{}` or a body
-    // starting with `{` and ending with `}`. We inject `"ok":true` after
-    // the opening brace so every successful response shares the same shape.
+    // `"ok":true` goes in after the opening brace of a JSON object; any other
+    // `body` is wrapped as "data".
     if (body.size() < 2 || body.front() != '{' || body.back() != '}') {
         sendResponse(fd, 200, "application/json",
                      "{\"ok\":true,\"data\":" + body + "}");
@@ -848,10 +807,9 @@ bool AiControlServer::hostHeaderIsLoopback(const Request& req)
     if (host.empty()) return true;
     // A literal loopback address only. A NAME is refused even if it currently
     // resolves to 127.0.0.1: resolving it again is precisely the attack.
-    // `localhost` is the ONE exception, and the name users type (refusing it
-    // made `curl http://localhost:PORT/status` a 401).
+    // `localhost` is the ONE exception: it is the name users type.
     // [B] RFC 6761 § 6.3 items 3-4, 7 — localhost names stay on loopback. NOT
-    // "localhost." (2026-12-22): Safari sends no Sec-Fetch-* there (see
+    // "localhost.": Safari sends no Sec-Fetch-* there (see
     // requestFromBrowser), and a client sends the dot only when its URL has
     // one ([B] RFC 9110 § 7.2: Host is "from the target URI"; curl 8.7.1 too).
     return host == "127.0.0.1" || host == "::1" || host == "0:0:0:0:0:0:0:1" ||
@@ -860,8 +818,8 @@ bool AiControlServer::hostHeaderIsLoopback(const Request& req)
 
 // A browser made this request. `Origin` alone is not the test: per Fetch a
 // cross-site no-cors GET or HEAD — `<img src=http://127.0.0.1:6503/...>` on
-// any open page — carries no Origin and a real loopback Host (bug hunt
-// 2026-10-23), so the Fetch metadata headers are tested too.
+// any open page — carries no Origin and a real loopback Host, so the Fetch
+// metadata headers are tested too.
 // [B] W3C Fetch Metadata § 3 step 1 — Sec-Fetch-* are sent only to a
 // potentially trustworthy URL ([B] Secure Contexts § 3.1: 127/8, ::1, and
 // "localhost"/"localhost." only where the browser pins them to loopback).
@@ -886,28 +844,21 @@ bool AiControlServer::checkAuth(const Request& req) const
     // Token-less localhost access for native clients, never for a browser
     // page: a browser-marked request is refused with or without a token.
     //
-    // The Origin test alone is NOT enough, and only for reads. Per Fetch, a
-    // browser attaches Origin when the response tainting is `cors` or the
-    // method is anything other than GET/HEAD — so a SAME-ORIGIN GET carries no
-    // Origin at all. That is exactly the request a DNS-rebound page issues:
-    // the victim loads attacker.example, its name is re-pointed at 127.0.0.1,
-    // and the page then reads /mem, /screen.ppm and /status same-origin with
-    // no Origin header to give it away. POSTs were always safe (Origin is
-    // unconditional for non-GET); reads were not.
-    //
-    // Host is the discriminator: a rebound page sends the attacker's hostname,
-    // a native client sends the loopback address it dialled (or nothing at
-    // all, on HTTP/1.0).
-    // The Host test is UNCONDITIONAL — it used to apply only to the
-    // token-less branch, so configuring a token actively WEAKENED the
-    // rebinding defence: a page that guessed the secret got everything.
-    // A token is a secret, not an origin proof; both gates stand together.
+    // The Origin test alone is NOT enough for reads. Per Fetch, a browser
+    // attaches Origin when the response tainting is `cors` or the method is
+    // not GET/HEAD, so a SAME-ORIGIN GET carries none — exactly what a
+    // DNS-rebound page issues (attacker.example re-pointed at 127.0.0.1, then
+    // /mem, /screen.ppm and /status read same-origin). Host tells them apart:
+    // a rebound page sends the attacker's hostname, a native client the
+    // loopback address it dialled (or nothing at all, on HTTP/1.0).
+    // UNCONDITIONAL, token or not: a token is a secret, not an origin proof,
+    // and a page that guessed it would otherwise get everything.
     if (!hostHeaderIsLoopback(req)) return false;
     // A browser-marked request never authenticates, token or not: it is not
     // counted toward the 429 brake (so a web page cannot lock the agent out),
     // so it must not be able to SUCCEED either — a native caller adding
-    // `Sec-Fetch-Site: none` to its guesses used to get an unbraked 401/200
-    // oracle against a short, user-typed token (bug hunt 2026-10-27).
+    // `Sec-Fetch-Site: none` to its guesses would get an unbraked 401/200
+    // oracle against a short, user-typed token.
     if (requestFromBrowser(req)) return false;
     if (configured.empty()) return true;
     // Constant-time: `operator==` bails on the first differing byte, which
@@ -934,10 +885,9 @@ void AiControlServer::handleClient(socket_t fd)
                       req.framingError.empty() ? "malformed request" : req.framingError);
         return;
     }
-    // OPTIONS still answers — a client probing the method set gets a clean
-    // 204 — but it no longer advertises CORS. The old preflight said "any
-    // origin may send X-POM2-Token", which is exactly the permission a page
-    // needs to grind the secret; a native client never sends OPTIONS at all.
+    // OPTIONS answers a client probing the method set, without CORS headers:
+    // "any origin may send X-POM2-Token" is exactly the permission a page
+    // needs to grind the secret, and a native client never sends OPTIONS.
     if (req.method == "OPTIONS") {
         char head[256];
         const int n = std::snprintf(head, sizeof(head),
@@ -949,8 +899,8 @@ void AiControlServer::handleClient(socket_t fd)
                            std::chrono::steady_clock::now() + kSendDeadline);
         return;
     }
-    // Only the methods the endpoints implement: HEAD used to get a full
-    // body (RFC 9110 forbids one) and `DELETE /screen.ppm` a 200.
+    // Only the methods the endpoints implement: past here HEAD would get a
+    // full body (RFC 9110 forbids one) and `DELETE /screen.ppm` a 200.
     if (req.method != "GET" && req.method != "POST") {
         static const char kHead[] =
             "HTTP/1.1 405 Method Not Allowed\r\n"
@@ -973,8 +923,8 @@ void AiControlServer::handleClient(socket_t fd)
         // Only a token GUESS from a native client counts toward the brake: a
         // refusal that carried X-POM2-Token, on a loopback Host, unmarked by a
         // browser. A page cannot send that header without the CORS preflight
-        // this server never grants. Counting the rest let any open web page
-        // keep the agent at 429 (bug hunt 2026-09-17) — Safari's
+        // this server never grants. Counting the rest would let any open web
+        // page keep the agent at 429 — Safari's
         // `<img src="http://localhost.:6503/status">` carries no Origin and no
         // Sec-Fetch-* (requestFromBrowser), so it must not count either.
         if (hostHeaderIsLoopback(req) && !requestFromBrowser(req) &&
@@ -1043,23 +993,20 @@ void AiControlServer::dispatch(socket_t fd, const Request& req)
 
 void AiControlServer::handleStatus(socket_t fd, const Request& req)
 {
-    // A read: POST used to be answered like GET (UI-003).
+    // A read: GET only (UI-003).
     if (req.method != "GET") { sendJsonError(fd, 405, "GET only", "GET"); return; }
     std::string profile;
     {
         std::lock_guard<std::mutex> lk(mtx_);
         profile = profileLabel_;
     }
-    // Snapshot the CPU/memory state under stateMutex so we don't sample a
-    // half-written PC or A register mid-instruction.
     EmulationController::Mode mode = ctrl_->getMode();
     int cpf = ctrl_->getCyclesPerFrame();
 
-    // Sample CPU regs AND disk state under ONE lock so the /status JSON is a
-    // single coherent snapshot (the worker releases the lock between 4096-
-    // cycle chunks, so two separate lock scopes could straddle an emulated-
-    // time gap). Lock-then-check also serialises against a profile switch
-    // nulling disk6_ (see `detach()`).
+    // CPU regs AND disk state under ONE lock, for one coherent snapshot: the
+    // worker releases the lock between 4096-cycle chunks, so two scopes could
+    // straddle emulated time. Lock-then-check also serialises against a
+    // profile switch nulling disk6_ (see `detach()`).
     uint16_t pc; uint8_t a, x, y, p, sp; uint64_t cycles;
     std::string cpuMode;
     std::string disks = "[]";
@@ -1146,7 +1093,7 @@ void AiControlServer::handleReset(socket_t fd, const Request& req)
     }
     // No body (or `{}`) is the documented default, a hard reset. A body that
     // says something else without a readable "kind" — `{'kind':'soft'}`,
-    // `kind=soft` — is refused: it used to hard-reset and answer 200.
+    // `kind=soft` — is refused, not read as the default.
     std::string kind = jsonGetString(req.body, "kind");
     if (kind.empty()) {
         std::string bare;
@@ -1197,11 +1144,10 @@ void AiControlServer::handleCpuSet(socket_t fd, const Request& req)
 {
     if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "GET, POST"); return; }
     // Validate EVERY key before touching the CPU, and refuse what does not
-    // fit: `{"pc":1e3}` was dropped and `{"a":256}` / `{"pc":-1}` wrapped,
-    // all behind a 200 (bug hunt 2026-10-16). kAbsent survives an absent key.
-    // -1 = absent. Presence is read off the body, not off a sentinel value:
-    // LONG_MIN used to be the sentinel, so `{"a":-9223372036854775808}` was
-    // "absent" and answered 200.
+    // fit: `{"pc":1e3}` must not be dropped, nor `{"a":256}` / `{"pc":-1}`
+    // wrapped, behind a 200. -1 = absent, but presence is read off the body:
+    // no value a client can send may pass for an absent key (a LONG_MIN
+    // sentinel would: `{"a":-9223372036854775808}`).
     struct Reg { const char* key; long max; long value; };
     Reg regs[] = {{"pc", 0xFFFF, -1}, {"a", 0xFF, -1},
                   {"x", 0xFF, -1},    {"y", 0xFF, -1},
@@ -1231,9 +1177,6 @@ void AiControlServer::handleCpuSet(socket_t fd, const Request& req)
     if (ctrl_->machineRebuilding()) rebuilding = true;
     else {
     M6502& cpu = st.cpu();
-    // Full register set — the setters exist on M6502 (added for snapshot
-    // restore), so the documented POST /cpu API accepts every register,
-    // not just PC.
     if (regs[0].value >= 0 || regs[5].value >= 0) ctrl_->debugger().resetCalls();
     if (regs[0].value >= 0) cpu.setProgramCounter(static_cast<uint16_t>(regs[0].value));
     if (regs[1].value >= 0) cpu.setAccumulator   (static_cast<uint8_t>(regs[1].value));
@@ -1253,25 +1196,13 @@ void AiControlServer::handleMemGet(socket_t fd, const Request& req)
     if (req.method != "GET") { sendJsonError(fd, 405, "GET only", "GET, POST"); return; }
     const long addr = parseQueryNumber(queryParam(req.query, "addr"));
     long len        = parseQueryNumber(queryParam(req.query, "len"));
-    // `bank`: "main" (default, the raw main 64 KiB array), "aux" (the //e aux
-    // bank — the ACTIVE RamWorks bank), or "cpu" (what the 6502 would fetch
-    // right now, paging resolved).
-    //
-    // Two defects behind one parameter, both silent behind a 200:
-    //
-    //   * Anything that was not exactly "aux" fell through to main, so
-    //     `bank=lc`, `bank=AUX` or a typo answered with another bank's bytes.
-    //     Every sibling endpoint rejects an unknown value (`/speed`'s preset,
-    //     `/reset`'s kind); this one guessed.
-    //   * `main` is the raw array, so $D000-$FFFF is ALWAYS the ROM image and
-    //     Language-Card RAM was unreachable — there was no parameter value
-    //     that could reach it. A //e spends most of its life running out of
-    //     LC RAM (ProDOS, Pascal, Applesoft extensions), and the Debugger
-    //     panel and the Memory viewer both show it there (snapshotCpuView),
-    //     so the agent's view and the GUI's view of the same address
-    //     disagreed with nothing to say so. `bank=cpu` is that view:
-    //     `peekCpuView` resolves ALTZP / RAMRD / 80STORE / the LC latches
-    //     with no side effect — it is what the two panels already list from.
+    // `bank`: "main" (default, the raw main 64 KiB array, so $D000-$FFFF is
+    // ALWAYS the ROM image), "aux" (the //e aux bank — the ACTIVE RamWorks
+    // bank), or "cpu" (what the 6502 would fetch right now). `cpu` is the only
+    // way to Language Card RAM, where ProDOS and Pascal live, and the view the
+    // Debugger and Memory viewer show: `peekCpuView` resolves ALTZP / RAMRD /
+    // 80STORE / the LC latches with no side effect. Any other value is a 400,
+    // never a silent main.
     const std::string bank = queryParam(req.query, "bank");
     enum class Bank { Main, Aux, Cpu };
     Bank which = Bank::Main;
@@ -1327,23 +1258,16 @@ void AiControlServer::handleMemSet(socket_t fd, const Request& req)
     if (addr + static_cast<long>(bytes.size()) > 0x10000) {
         sendJsonError(fd, 400, "write overflows address space"); return;
     }
-    // /mem is a RAM editor, not an MMIO bus driver. Writes into $C000-$CFFF
-    // trigger soft switches and $D000-$FFFF is normally ROM-protected; the
-    // old endpoint nevertheless replied `written:N` for bytes that stayed
-    // unchanged. Refuse both ranges explicitly and report honestly.
+    // /mem is a RAM editor, not an MMIO bus driver: $C000-$CFFF triggers soft
+    // switches and $D000-$FFFF is normally ROM-protected, so both ranges are
+    // refused rather than reported `written` for bytes left unchanged.
     if (addr + static_cast<long>(bytes.size()) > 0xC000) {
         sendJsonError(fd, 400, "write targets I/O or ROM; RAM ends at $BFFF");
         return;
     }
-    // The same `bank` param the GET twin takes. Without it there was no way
-    // to address aux at all, and — worse — the two halves of the endpoint
-    // disagreed about where a byte had gone (see the store below).
-    // Same validation as the GET twin: an unknown value used to be served as
-    // `main`, so a poke meant for aux landed in main behind a 200 naming the
-    // bank it did NOT write. `cpu` is deliberately NOT accepted here — the
-    // $C000 refusal above means every address is plain RAM, and the whole
-    // point of this endpoint (bug hunt #7) is that a write is bank-EXPLICIT
-    // rather than routed through whatever paging the guest happens to hold.
+    // The GET twin's `bank`, validated as there. `cpu` is deliberately NOT
+    // accepted: a write is bank-EXPLICIT, never routed through whatever paging
+    // the guest happens to hold.
     const std::string wbank = queryParam(req.query, "bank");
     if (!(wbank.empty() || wbank == "main" || wbank == "aux")) {
         sendJsonError(fd, 400,
@@ -1366,14 +1290,10 @@ void AiControlServer::handleMemSet(socket_t fd, const Request& req)
         for (size_t i = 0; !rebuilding && i < bytes.size(); ++i) {
             const uint16_t a = static_cast<uint16_t>(addr + i);
             // NOT memWrite(): that is the CPU BUS, and below $C000 it routes
-            // to AUX whenever the guest happens to hold 80STORE/RAMWRT. An
-            // agent poking a loader into $0300 while the guest had RAMWRT set
-            // landed it in aux, was told `written:3`, and then read the OLD
-            // bytes back through the GET twin — which reads the raw main
-            // array. A silent failure behind a 200, and no way to say which
-            // bank you meant. Same defect and same fix as `--load` in
-            // CliRunner.cpp. The $C000 refusal above means every address here
-            // is plain RAM, so the unchecked store is the honest one.
+            // to AUX whenever the guest holds 80STORE/RAMWRT, while the GET
+            // twin reads the raw main array. Same rule as `--load` in
+            // CliRunner.cpp. The $C000 refusal above makes every address here
+            // plain RAM, so the unchecked store is safe.
             if (aux) aux[a] = bytes[i];
             else     mem.writeRamUnchecked(a, bytes[i]);
             ++written;
@@ -1400,11 +1320,9 @@ void AiControlServer::handleKeyboard(socket_t fd, const Request& req)
     }
     size_t n = 0;
     // Deliberately NOT under `lockState()`: the keyboard latch and paste
-    // queue have their own finer-grained mutex (`Keyboard::mtx_`), taken in
-    // Keyboard::pasteText / pasteRawKeys (the lock at the head of each).
-    // That is what lets the UI and this HTTP thread inject keys without
-    // contending with the worker on every keystroke — see the strobe /
-    // promote-next-byte note in Keyboard::clearStrobe. The raw
+    // queue have their own mutex (`Keyboard::mtx_`, taken in pasteText /
+    // pasteRawKeys), so the UI and this thread inject keys without contending
+    // with the worker (see the note in Keyboard::clearStrobe). The raw
     // `memory()` accessor is correct here and nowhere else in this file.
     if (!text.empty()) n += ctrl_->memory().pasteText(text);
     if (!raw.empty())  n += ctrl_->memory().pasteRawKeys(raw.data(), raw.size());
@@ -1414,10 +1332,9 @@ void AiControlServer::handleKeyboard(socket_t fd, const Request& req)
 void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
 {
     if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
-    // Parse the body BEFORE locking — these are pure JSON ops, no card
-    // access. Defer the disk6_ null-check to inside the lock so a
-    // concurrent profile switch (which detaches() before tearing down
-    // the card) can't slip a null past us.
+    // Parse the body BEFORE locking; the disk6_ null-check waits for the lock,
+    // or a concurrent profile switch (detach() before the card's teardown)
+    // could slip a null past it.
     long slot  = -1;                     // -1 = "the bound Disk II card"
     long drive = 0;
     if (!jsonOptionalIntOk(req.body, "slot", slot) ||
@@ -1436,30 +1353,23 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
             "or above), the user data folder or the install's disks (received \"" + path + "\")");
         return;
     }
-    // Two-phase mount: the file read stays OUT of stateMutex. An agent pushing
-    // a 32 MB image used to freeze the emulator and the window for the whole
-    // read, and the HTTP handler is exactly the caller with no way for the
-    // user to see why.
+    // Two-phase mount: the file read stays OUT of stateMutex.
     //
     // Spelled out here rather than through pom2::mountDiskII because this
-    // handler runs on the SERVER's thread, not the UI's. `disk6_` is a card
-    // pointer that a profile switch nulls under `stateMutex` (see
-    // MainWindow_Slots.cpp's applyProfile steps 3-4), so it may not be read
-    // once and trusted across an unlocked phase 1 — it is re-checked under the
-    // lock before the install. The UI callers get that guarantee for free from
-    // the SlotBus topology rule, being on the thread that does the swapping.
-    // `disk6_` is the PRIMARY (lowest-slot) Disk II, not necessarily slot
-    // 6: with cards in slots 5 AND 6 the old hard-coded `slot != 6` check
-    // accepted "slot 6" and then operated on the slot-5 card — the wrong
-    // medium touched, 200 returned. Validate against — and report — the
-    // bound card's REAL slot, read under the lock like the pointer itself.
+    // handler runs on the SERVER's thread: a profile switch nulls `disk6_`
+    // under `stateMutex` (MainWindow_Slots.cpp, applyProfile steps 3-4), so
+    // the pointer may not be trusted across the unlocked phase 1 and is
+    // re-checked under the lock before the install. The UI callers get that
+    // for free, being on the thread that does the swapping (SlotBus topology
+    // rule).
     //
-    // The 503 is composed OUTSIDE the lock. sendJsonError() writes to a
-    // socket with a 4 s SO_SNDTIMEO, so a client that stopped reading froze
-    // the CPU worker and the whole window for those four seconds — the exact
-    // "never block under stateMutex" rule CLAUDE.md states for file I/O, and
-    // a socket peer is less trustworthy than a disk. Every sibling handler
-    // already latches a flag and answers after the scope; this one didn't.
+    // `disk6_` is the PRIMARY (lowest-slot) Disk II, not necessarily slot 6:
+    // validate against — and report — the bound card's REAL slot, read under
+    // the lock like the pointer itself, or the wrong medium is touched.
+    //
+    // Replies are sent OUTSIDE the lock: sendJsonError() writes to a socket
+    // with a 4 s SO_SNDTIMEO, so a client that stopped reading would freeze
+    // the CPU worker and the window for as long.
     bool writeBack = false;
     int  boundSlot = -1;
     std::string current;             // what the target drive holds now
@@ -1481,11 +1391,10 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
         return;
     }
     // One image, one drive — the rule pom2::mountDiskII applies for the GUI,
-    // the CLI and the Library, which this handler cannot call (see above).
-    // An agent mounting the disk that is already in another drive made two
-    // copies that each wrote their own view back into one file (bug hunt
-    // 2026-09-16). Checked before the read; the window until the install is
-    // the same one every two-phase mount has.
+    // the CLI and the Library, which this handler cannot call (see above):
+    // two copies would each write their own view back into one file. Checked
+    // before the read; the window until the install is the same one every
+    // two-phase mount has.
     if (std::string e; pom2::imageMountedElsewhere(*ctrl_, *safe, current, e)) {
         sendJsonError(fd, 409, "insert refused: " + e);
         return;
@@ -1504,10 +1413,9 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
 
     // Save the OUTGOING disk now, unlocked, through the floppy autosave:
     // `installDisk` flushes a dirty outgoing medium inline, a sector
-    // re-encode + write + fsync with `stateMutex` held (CLAUDE.md's standing
-    // rule; bug hunt 2026-10-16). Normally a no-op; a failure here is not
-    // fatal — the inline flush stays the fallback and still refuses the
-    // swap when the medium cannot be saved.
+    // re-encode + write + fsync with `stateMutex` held. Normally a no-op; a
+    // failure here is not fatal — the inline flush stays the fallback and
+    // still refuses the swap when the medium cannot be saved.
     { std::string ignored; (void)ctrl_->syncFloppyMedia(ignored); }
 
     bool noCard  = false;
@@ -1515,11 +1423,10 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
     bool ok      = false;
     {
         auto lk = ctrl_->lockState();   // its deferral: the claim installDisk drops
-        // IDENTITY, not just null. A slot rebuild between the two locked
-        // scopes (profile switch, Slot Config apply) tears the old card down
-        // and plugs a new one; the null-check alone then let the mount land
-        // in a DIFFERENT card — or in the same slot number carrying another
-        // medium — while the 200 named the slot we measured in phase 1.
+        // IDENTITY, not just null: a slot rebuild between the two locked
+        // scopes (profile switch, Slot Config apply) plugs a new card, and the
+        // mount would land in a DIFFERENT one — or in the same slot number
+        // carrying another medium — than the 200 names.
         DiskIICard* const now = disk6_.load(std::memory_order_acquire);
         if (!now) {
             noCard = true;
@@ -1540,11 +1447,9 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
     ctrl_->noteFloppyLatch(true);   // the lid, as the GUI's insert plays it
     // The bay holds different media now: every rewind frame in the ring was
     // captured against the PREVIOUS disk, and scrubbing back would restore
-    // that RAM (DOS buffers, open-file state) on top of the new one. The 19
-    // host-side mount paths in StorageCoordinator all call
-    // invalidateRewindForMediaChange for exactly this; the AI server's two
-    // did not. Cleared AFTER the critical section — lockState() is
-    // non-recursive.
+    // that RAM (DOS buffers, open-file state) on top of the new one. Same rule
+    // as StorageCoordinator's invalidateRewindForMediaChange. Cleared AFTER
+    // the critical section — lockState() is non-recursive.
     {
         auto st = ctrl_->lockState();
         ctrl_->rewind().clear();
@@ -1558,11 +1463,8 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
 void AiControlServer::handleDiskEject(socket_t fd, const Request& req)
 {
     if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
-    // `slot` is documented and its sibling /disk validates it — this handler
-    // used to parse only `drive` and silently EJECT SLOT 6 whatever the caller
-    // asked for. An agent unmounting SmartPort media with {"slot":5,"drive":1}
-    // got a 200 saying so, while the Disk II in slot 6 was flushed to disk and
-    // dropped instead: the wrong medium written back, and nothing to see.
+    // `slot` is validated as in /disk: ignored, {"slot":5,"drive":1} meant for
+    // SmartPort media would eject the primary Disk II's disk behind a 200.
     long slot  = -1;                     // -1 = "the bound Disk II card"
     long drive = 0;
     if (!jsonOptionalIntOk(req.body, "slot", slot) ||
@@ -1578,11 +1480,10 @@ void AiControlServer::handleDiskEject(socket_t fd, const Request& req)
     bool wasEmpty = false;
     int  boundSlot = -1;
     std::string errMsg;
-    // Two-phase, like the insert path above: `ejectDisk` re-encodes the dirty
-    // tracks, writes the image and fsyncs twice, and doing that under
-    // `stateMutex` froze the CPU worker and the window for the whole
-    // round-trip. Phase 1 lifts the medium out (a memcpy), phase 2 writes it
-    // with the lock released, phase 3 puts it back if the write failed.
+    // Not `ejectDisk`, which re-encodes the dirty tracks, writes the image and
+    // fsyncs twice in one call: never under `stateMutex`. Phase 1 lifts the
+    // medium out (a memcpy), phase 2 writes it with the lock released, phase 3
+    // puts it back if the write failed.
     std::shared_ptr<DiskImage> pending;
     DiskIICard* card = nullptr;
     bool changed = false;
@@ -1591,16 +1492,13 @@ void AiControlServer::handleDiskEject(socket_t fd, const Request& req)
         card = disk6_.load(std::memory_order_acquire);
         if (!card) noCard = true;
         else {
-            // Same primary-vs-slot-6 rule as /disk/insert: validate the
-            // requested slot against the bound card's real one BEFORE
-            // touching a drive — a hard-coded "6" here ejected (and
-            // flushed) the slot-5 primary while confirming slot 6.
+            // The bound card's real slot, not "6", as in /disk: checked
+            // BEFORE touching a drive.
             boundSlot = card->getSlot();
             if (slot != -1 && slot != boundSlot) wrongSlot = true;
-            // A bay with nothing in it is not an eject. It used to answer
-            // 200 "ejected" — and then clear the rewind ring at the bottom
-            // of this handler, so a request that moved no medium at all
-            // destroyed the user's whole time-travel history.
+            // A bay with nothing in it is not an eject: it must not reach the
+            // rewind clear at the bottom of this handler and destroy the
+            // user's whole time-travel history for no medium moved.
             else if (!card->isDiskLoaded(static_cast<int>(drive))) wasEmpty = true;
             else {
                 pending = card->takeEjectWriteBack(static_cast<int>(drive));
@@ -1636,8 +1534,8 @@ void AiControlServer::handleDiskEject(socket_t fd, const Request& req)
     }
     if (changed) {
         // Its last owner is this request: the guest's writes go to a rescue
-        // copy beside the image (MediaRescue.h), never dropped (bug hunt
-        // 2026-12-09). File work: no lock held here.
+        // copy beside the image (MediaRescue.h), never dropped. File work: no
+        // lock held here.
         const std::string copy = pending ? pending->rescueUnsaved("Disk II") : std::string{};
         sendJsonError(fd, 503, "the Disk II card was replaced while this "
                                "request was writing the image back — the "
@@ -1662,21 +1560,16 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
     if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     const std::string path = jsonGetString(req.body, "path");
     if (path.empty()) { sendJsonError(fd, 400, "missing \"path\""); return; }
-    // BEFORE the extension test, because that test is exactly what a NUL
-    // defeats: `"roms/apple2e.rom\0.pom2snap"` ends with ".pom2snap" as far
-    // as std::string is concerned, and the write underneath — which goes
-    // through c_str() — lands on the ROM. See pathHasControlBytes.
+    // BEFORE the extension test, which a NUL defeats: see pathHasControlBytes.
     if (pathHasControlBytes(path)) {
         sendJsonError(fd, 400,
             "path contains a control byte (NUL or similar) — refused");
         return;
     }
-    // The save path must end with `.pom2snap`. Without this an agent with
-    // an empty / leaked auth token could `POST /snapshot/save {"path":
-    // "roms/apple2.rom"}` and shred a ROM, settings file, or disk image
-    // with snapshot bytes — `safeCwdRelativePath` only checks cwd
-    // containment, not extension. The load path is read-only and the
-    // magic-byte check rejects non-snapshots, so loads stay permissive.
+    // The extension is required: `safeCwdRelativePath` only checks the folder,
+    // so `{"path":"roms/apple2.rom"}` would shred a ROM, settings file or disk
+    // image. Loads stay permissive: read-only, and the magic-byte check
+    // rejects non-snapshots.
     const bool session = req.path == "/session/save";
     const std::string kSaveExt = session ? ".pom2session" : ".pom2snap";
     const size_t kSaveExtLen = kSaveExt.size();
@@ -1694,10 +1587,8 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
             "directory (not $HOME or above) or the user data folder (received \"" + path + "\")");
         return;
     }
-    // Re-check on the RESOLVED path. The test above ran on the request's
-    // string; `weakly_canonical` resolves symlinks and `..`, so what is
-    // actually about to be written is this, and it is what the extension
-    // rule has to hold for.
+    // Re-check on the RESOLVED path (symlinks and `..` gone): this is the one
+    // about to be written.
     if (safe->size() <= kSaveExtLen ||
         safe->compare(safe->size() - kSaveExtLen, kSaveExtLen, kSaveExt) != 0) {
         sendJsonError(fd, 400,
@@ -1724,14 +1615,10 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
         sendJsonOk(fd, "{\"path\":\"" + jsonEscape(*safe) + "\"}");
         return;
     }
-    // Serialise under the lock, WRITE outside it. The capture is RAM-only —
-    // CPU regs, 64 KiB main RAM, the MEX extended state — and takes
-    // microseconds; the file write and its two fsyncs are what used to hold
-    // `stateMutex` (30 ms for 4 MB on the measured host), freezing the
-    // emulator and the window for an agent's snapshot request.
-    //
-    // Disk state is deliberately excluded per CLAUDE.md. See MachineSnapshot
-    // for the exact section roster (shared with the rewind ring buffer).
+    // Serialise under the lock, WRITE outside it: the capture is RAM-only (CPU
+    // regs, 64 KiB main RAM, the MEX extended state) and takes microseconds,
+    // the file write and its two fsyncs 30 ms for 4 MB on the measured host.
+    // Disk state is deliberately excluded; section roster: MachineSnapshot.h.
     std::vector<uint8_t> blob;
     bool captured = false, rebuilding = false;
     {
@@ -1813,10 +1700,9 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
                        (endsStopped ? "true" : "false") + "," + notesJson(notes) + "}");
         return;
     }
-    // Read the whole file BEFORE taking the lock, then parse from memory. The
+    // Read the whole file BEFORE taking the lock, then parse from memory: the
     // file-backed reader pulls its bytes lazily from inside
-    // restoreMachineState(), so constructing it here and restoring under the
-    // lock still put the disk read inside the critical section.
+    // restoreMachineState(), which would put the disk read under the lock.
     std::vector<uint8_t> blob;
     if (std::string readError;
         !pom2::readSnapshotFileBytes(*safe, blob, readError)) {
@@ -1833,15 +1719,11 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
     // before the field existed, and still loads.
     // Checked UNDER the lock, with the rebuild gate: a profile switch takes
     // the lock several times and moves machineId only at its end, so a check
-    // made outside read the OLD machine's id and let the restore land on a
-    // half-switched one (bug hunt 2026-12-08).
-    // The restore under the lock, the HTTP reply outside it. Writing the reply
-    // is a socket write with a 4 s send timeout, and the state mutex is taken
-    // by the CPU worker every 4096-cycle chunk and by the UI thread to paint
-    // every frame — so answering from inside this scope made a slow or stalled
-    // client freeze the machine and the window together (CLAUDE.md, "never
-    // hold stateMutex across file I/O"; a socket is worse, since the far end
-    // decides when it drains).
+    // made outside could read the OLD machine's id and let the restore land on
+    // a half-switched one.
+    // The HTTP reply goes out after the lock: the CPU worker takes it every
+    // 4096-cycle chunk and the UI thread every frame, and the socket's far end
+    // decides when it drains (4 s send timeout).
     bool        ok = false;
     bool        rebuilding = false;
     std::string error;
@@ -1869,9 +1751,9 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
             // The restore usually rewinds mem's cycleCounter, which strands
             // every free-running audio device on the abandoned timeline (the
             // speaker's reconstruction cursor only snaps FORWARD; the
-            // cassette's stamps wrap under unsigned subtraction). This is the
-            // same call the rewind transport makes — hand-rolling
-            // `speaker().reset()` here missed the deck entirely.
+            // cassette's stamps wrap under unsigned subtraction). The same
+            // call the rewind transport makes, not `speaker().reset()`, which
+            // would miss the deck.
             ctrl_->noteTimeJump();
             // The rewind ring recorded the abandoned timeline — its stamps
             // would break indexForCycle's monotonicity — so drop it after
@@ -1891,13 +1773,10 @@ void AiControlServer::handleSpeed(socket_t fd, const Request& req)
     if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     long cpf = -1;
     if (jsonGetInt(req.body, "cycles_per_frame", cpf)) {
-        // The value becomes the per-"frame" worker cycle budget. An
-        // unbounded value freezes the UI (billions of cycles per frame
-        // holding the state lock), and values whose low 32 bits are ≤0
-        // truncate to a dead/negative budget when cast to int. Bound it
-        // to the shared POM2_MAX_CYCLES_PER_FRAME ceiling (CpuClock.h —
-        // the same constant the CLI --speed clamp uses) and reject
-        // anything outside [1, max] instead of silently casting.
+        // The per-"frame" worker cycle budget: unbounded it freezes the UI
+        // (billions of cycles per frame holding the state lock), and a value
+        // whose low 32 bits are ≤0 casts to a dead/negative int. The ceiling
+        // is shared with the CLI --speed clamp (CpuClock.h).
         constexpr long kMaxCpf = POM2_MAX_CYCLES_PER_FRAME;
         if (cpf <= 0 || cpf > kMaxCpf) {
             sendJsonError(fd, 400,
@@ -1941,9 +1820,8 @@ void AiControlServer::handleScreenText(socket_t fd, const Request& req)
 
 void AiControlServer::handleScreen(socket_t fd, const Request& req)
 {
-    // A read: `POST /screen.ppm` used to return the frame (UI-003, bug
-    // hunt #16). Checked before the display, so the contract does not
-    // depend on whether one is attached.
+    // A read: GET only (UI-003). Checked before the display, so the contract
+    // does not depend on whether one is attached.
     if (req.method != "GET") { sendJsonError(fd, 405, "GET only", "GET"); return; }
     if (!display_) { sendJsonError(fd, 503, "no display attached"); return; }
     // Render under stateMutex so we don't race the CPU thread mutating
@@ -1951,11 +1829,10 @@ void AiControlServer::handleScreen(socket_t fd, const Request& req)
     int w = 0, h = 0;
     std::vector<uint8_t> rgb;
     {
-        // demodMutex covers render + demod + pixel copy; stateMutex covers
-        // only render() (the guest-RAM snapshot). The UI thread runs the
-        // same phases under the same two locks in the same order
-        // (stateMutex → demodMutex) — without the shared demodMutex the
-        // two threads raced over the display-owned demod buffers.
+        // demodMutex covers render + demod + pixel copy, the display-owned
+        // demod buffers; stateMutex covers only render() (the guest-RAM
+        // snapshot). The UI thread runs the same phases under the same two
+        // locks in the same order (stateMutex → demodMutex).
         std::unique_lock<std::mutex> demodLk(display_->demodMutex(),
                                              std::defer_lock);
         {
@@ -1969,10 +1846,9 @@ void AiControlServer::handleScreen(socket_t fd, const Request& req)
         // oe_demod_gpu_cpu_parity) so the capture matches the display —
         // pixels() below runs it lazily. No-op in every other mode.
         display_->demodCompositeForCapture();
-        // Apple2Display packs pixels as `0xAABBGGRR` (RGBA in LE memory:
-        // R G B A bytes) — see Apple2Display.cpp ctor + the MainWindow
-        // upload site. We re-interpret as raw bytes and drop the alpha
-        // byte to produce a PPM-friendly RGB triplet stream.
+        // Apple2Display packs pixels as `0xAABBGGRR` (R G B A bytes in LE
+        // memory; see its ctor and the MainWindow upload site): drop the
+        // alpha byte for the PPM.
         const uint8_t* rgba = reinterpret_cast<const uint8_t*>(display_->pixels());
         w = display_->width();
         h = display_->height();

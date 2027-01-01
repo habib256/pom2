@@ -17,24 +17,20 @@
 // Pom1 Apple 1 Emulator
 // Copyright (C) 2000-2026 Verhille Arnaud
 //
-// Image → Apple II HGR conversion, ii-pix style — the high-quality importer for
-// the HGR Paint editor. Part of the portable hgrpaint/ toolkit (no emulator
-// dependency): it decodes PNG/JPG (via stb_image, in a separate TU), resamples
-// to 280×192 in LINEAR light (gamma-correct averaging), then dithers to the
-// 8 KB HGR page by **analysis-by-synthesis**: for every byte it searches all
-// 256 (7 pixels + palette) patterns (branch-and-bound over the pattern bits,
-// warm-started from the previous row and pinned bit-identical to the exhaustive
-// scan), renders each through this module's own copy of the Apple II NTSC
-// artifact pipeline (the same maths as GraphicsCard — pinned equal in the
-// test), measures the result against the target in **CAM16-UCS** perceptual
-// space with an in-candidate sequential error walk (ii-pix apply_one_line), and
-// keeps the closest. Error diffusion runs in clamped linear RGB (selectable
-// Floyd-Steinberg / jarvis-mod kernel), and 1-2 ICM refinement passes re-choose
-// every byte against its ACTUAL committed neighbour words, monotonically
-// lowering the perceptual cost (fixes colour fringes at byte seams).
+// Image → Apple II HGR conversion, ii-pix style — the importer of the HGR Paint
+// editor. Part of the portable hgrpaint/ toolkit (no emulator dependency). It
+// decodes PNG/JPG (stb_image, in a separate TU), resamples to 280×192 in LINEAR
+// light, then dithers to the 8 KB HGR page by **analysis-by-synthesis**: for
+// every byte it searches all 256 (7 pixels + palette) patterns (branch-and-
+// bound, warm-started from the previous row), renders each through this
+// module's own copy of the Apple II NTSC artifact pipeline (pinned equal to
+// GraphicsCard in the test) and keeps the closest to the target in
+// **CAM16-UCS**, with an in-candidate sequential error walk (ii-pix
+// apply_one_line). Error diffusion runs in clamped linear RGB; refinement
+// passes follow (ImportOptions::refinePasses).
 //
-// This beats Buckshot/bmp2dhr because it dithers against the *true* NTSC colours
-// (including the sliding-window pixel coupling) rather than a fixed palette.
+// Unlike Buckshot/bmp2dhr it dithers against the *true* NTSC colours (including
+// the sliding-window pixel coupling) rather than a fixed palette.
 
 #ifndef HGRPAINT_CONVERT_H
 #define HGRPAINT_CONVERT_H
@@ -124,17 +120,14 @@ void imageToDhgrPage(const uint8_t* rgba, int srcW, int srcH,
 
 // High-quality DHGR conversion at the TRUE 560-dot resolution (ii-pix's "4-pixel
 // colour" model, which dropped 140px conversion as fundamentally wrong for
-// DHGR). Every dot is chosen individually by per-byte-column analysis-by-
-// synthesis: 128 candidate bit patterns per 7-dot column are rendered through
-// this module's copy of POM2's exact ColorNTSC DHGR decode (the MAME
+// DHGR): it both avoids and exploits the colour fringing the 140px block model
+// suffers from. Same analysis-by-synthesis and refinement as
+// imageToHgrPage, over the 128 bit patterns of each 7-dot column, rendered
+// through this module's copy of POM2's exact ColorNTSC DHGR decode (the MAME
 // sliding-window LUT with the absX+1 phase rotation — pinned equal to
 // Apple2Display::renderDhgr in the dhgr_convert test, so the optimisation
-// target IS what the canvas shows), scored in CAM16-UCS with the in-candidate
-// linear-RGB error walk, then 1-2 ICM refinement passes re-choose each column
-// against its ACTUAL committed neighbours (monotone on the frozen-target cost).
-// This both avoids and exploits the colour fringing the 140px block model
-// suffers from. `outPair` must hold kDhgrPairSize bytes; `stats` (optional)
-// receives the same telemetry as imageToHgrPage.
+// target IS what the canvas shows). `outPair` must hold kDhgrPairSize bytes;
+// `stats` (optional) receives the same telemetry as imageToHgrPage.
 void imageToDhgrPage560(const uint8_t* rgba, int srcW, int srcH,
                         const ImportOptions& opt, uint8_t* outPair,
                         ImportStats* stats = nullptr);

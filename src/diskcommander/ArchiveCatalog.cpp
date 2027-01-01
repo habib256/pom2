@@ -59,11 +59,10 @@ void appendUtf8(std::string& out, unsigned code)
     }
 }
 
-// UTF-8 by its lead and continuation bytes (overlong 3- and 4-byte forms and
-// surrogates are not refused), with at least one byte past ASCII: a name some Mac tool
-// already wrote in UTF-8 (as in CiderPress II's TestData/as/badmac-utf8name.as
-// @ 3134148d — though that file is byte-swapped, `00 16 05 00`, and POM2 does
-// not open it).
+// UTF-8 with at least one byte past ASCII (overlong 3- and 4-byte forms and
+// surrogates are not refused): a name some Mac tool already wrote in UTF-8, as
+// in CiderPress II's TestData/as/badmac-utf8name.as @ 3134148d (that file is
+// byte-swapped, `00 16 05 00`, and POM2 does not open it).
 bool isUtf8(const std::string& s)
 {
     bool wide = false;
@@ -81,8 +80,8 @@ bool isUtf8(const std::string& s)
 
 // One name the archive wrote, as UTF-8: bytes past ASCII are Mac OS Roman
 // when `macRoman` (GS/OS and Mac names, in ShrinkIt and AppleSingle), else
-// unknown and shown as '?'. Control characters are shown as '?' too, except
-// in a name that is already valid UTF-8, which is returned as it is.
+// unknown and shown as '?', as are control characters. A name isUtf8 accepts
+// is returned as it is, control characters included.
 std::string guestText(const std::string& raw, bool macRoman)
 {
     if (isUtf8(raw)) return raw;
@@ -189,8 +188,8 @@ bool zipMembers(const std::vector<uint8_t>& bytes, std::vector<ArchiveCatalog::M
             if (e.uncompressedSize > budget) why = "too large with the files before it";
             else {
                 readZipEntry(bytes, e, m.data, why, budget);
-                // A failed inflate cost its declared size: charged, or each of
-                // 65 535 members could ask for the whole budget again.
+                // Charge a failed inflate too, or each of 65 535 members could
+                // ask for the whole budget again.
                 budget -= std::min<std::size_t>(budget, e.uncompressedSize);
             }
             m.readable = why.empty();

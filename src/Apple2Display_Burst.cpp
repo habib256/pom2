@@ -17,7 +17,8 @@
 // Apple2Display_Burst.cpp — the colour burst, scanline by scanline, in every
 // colour-composite pipeline. One concern: turning the Apple's burst
 // (ColourBurst.h) and the monitor's answer to it (BurstMonitor.h) into what
-// each pipeline paints. DEV.md § Colour burst.
+// each pipeline paints.
+// docs/dev/video-colour-burst.md § Colour burst per scanline: the Apple's side and the pipelines
 //
 // What each line's graphics dots get (pom2::LineChroma):
 //   Normal     colour as before;
@@ -40,22 +41,17 @@
 //     chroma leaves the Apple wherever the picture is text: [B] Sather
 //     Fig. 8.6 / pp. 8-16..8-19; [D] AccurApple @ 15ed7739
 //     composite_to_rgb.wgsl:455-466 cuts it per character the same way.
-//     The MIXED band's crisp text was already right; a TEXT segment on a
-//     line that also shows graphics now has its chroma cut column by column
-//     in the OE demod; AppleWin's decoder reads its black-and-white table
-//     in those columns (renderAppleWinFrame).
+//     A TEXT segment on a line that also shows graphics has its chroma cut
+//     column by column in the OE demod; AppleWin's decoder reads its
+//     black-and-white table in those columns (renderAppleWinFrame).
 //   NTSC — no such latch: text dots carry chroma whenever the monitor's
-//     colour is on. [B] Sather, Understanding the Apple IIe p. 8-16:
-//     "Coloring of TEXT characters does occur in MIXED GRAPHICS mode
-//     because the COLOR BURST is not turned off, even during TEXT time";
-//     Understanding the Apple II p. 8-5 says the same of the ][. Sources
-//     re-read on the page images on 2026-12-05, the owner having asked
-//     whether this is really what the machine does:
-//     [B] Understanding the Apple IIe p. 8-6: "The COLOR BURST is not
-//         inhibited during TEXT time in MIXED mode, so the four lines of
+//     colour is on (page images, re-read 2026-12-05).
+//     [B] Sather, Understanding the Apple IIe p. 8-16: "Coloring of TEXT
+//         characters does occur in MIXED GRAPHICS mode because the COLOR
+//         BURST is not turned off, even during TEXT time": CLRGATE' follows
+//         the TEXT soft switch, not text TIME; p. 8-6: "the four lines of
 //         text at the bottom of the screen in MIXED displays have coloration
-//         (green, violet, and white ...)"; p. 8-16 (above): CLRGATE' follows
-//         the TEXT soft switch, not text TIME.
+//         (green, violet, and white ...)".
 //     [B] Understanding the Apple II p. 8-5 and Appendix G p. G-2: "In
 //         Revision 1 or later, TEXT mode text is white, but MIXED MODE text
 //         is violet, green, and white."
@@ -73,32 +69,22 @@
 //     So the composite-signal pipelines (OE GPU/CPU, AppleWin) demodulate
 //     the MIXED band with the rest of the picture: fringed text, as on the
 //     machine.
-//     Whatever "Sharp text" says, since 2026-12-05: that setting is about
-//     full-screen TEXT, where the burst is off and a real monitor's picture
-//     IS crisp; until then it also kept the band crisp, and it is on by
-//     default — so an NTSC machine showed, out of the box, the one thing
-//     Sather says it does not. The LUT/MAME pipelines draw the band crisp
-//     by default, as MAME does ([D] its "Text color" setting, Off by
-//     default: MixedTextChoice.h). The CRT Settings' "MIXED text" choice
-//     (NtscParams::mixedText) moves both: "Coloured" has the LUT pipelines
-//     decode the band's dot stream through their own artifact table, as
-//     their graphics are (colourMixedBandFromTable, below); "Crisp" keeps
-//     the band crisp in every pipeline.
+//     "Sharp text" does not touch the band: that setting is about full-screen
+//     TEXT, where the burst is off and a real monitor's picture IS crisp.
+//     The LUT/MAME pipelines draw the band crisp by default, as MAME does;
+//     the "MIXED text" choice (MixedTextChoice.h) moves both.
 // Monochrome monitors and the Le Chat Mauve's RGB are untouched: there is
 // no burst on those wires.
 // The killer is TAKEN to come after the monitor's delay line ([F], an
 // inference: the two readings and what settles it are in
 // Apple2Display_OeDemod.cpp): a line's gain multiplies what the delay line averaged,
 // so the first Killed line under a coloured one is grey in every pipeline.
-// Until 2026-12-05 the OE demod's own delay line ("PAL composite") took the
-// gain before the average and left half of the line above's chroma there.
 //
-// Cost: computeBurstResponse scans the frame's events for a TEXT or MIXED
-// edge; with neither and TEXT off (every frame of nearly every program) it
-// returns there, and nothing else in this file runs. When a frame does have
-// work, what needs the machine (the dot stream, the 560 domain, the masks)
-// is done in render() under the caller's lock, and the per-pixel painting
-// is deferred to paintPendingBurst(), outside it (since 2026-12-05).
+// Cost: with no TEXT or MIXED edge and TEXT off (nearly every frame)
+// computeBurstResponse returns early and nothing else here runs. Otherwise
+// what needs the machine (the dot stream, the 560 domain, the masks) is done
+// in render() under the caller's lock, and the per-pixel painting is deferred
+// to paintPendingBurst(), outside it.
 
 #include "Apple2Display.h"
 #include "Apple2VideoDecode.h"
@@ -199,7 +185,7 @@ void Apple2Display::computeBurstResponse(Memory& mem,
     const VideoStandard monitorStd = pal ? VideoStandard::PAL : VideoStandard::NTSC;
     // The RGB mode with no RGB card plugged paints composite colour exactly
     // as ColorNTSC does (Apple2Display.h chatMauveActive): the wire is the
-    // composite one, and it has a burst (bug hunt 2026-12-05).
+    // composite one, and it has a burst.
     const bool lut = hiResMode == HiResMode::ColorNTSC ||
                      hiResMode == HiResMode::ColorCompMedium ||
                      hiResMode == HiResMode::ColorComp4Bit ||
@@ -209,13 +195,10 @@ void Apple2Display::computeBurstResponse(Memory& mem,
                             hiResMode == HiResMode::ColorAppleWin;
     // ...unless a card colours the Apple's text (a VidHD's $C022: its own
     // digital picture, not a composite one): the band is then the crisp text
-    // the tint is painted on (textTintPass), as it always was. [F] An
-    // assumption, not a sourced fact: MixedTextChoice.h says what backs it.
+    // the tint is painted on (textTintPass). [F] An assumption, not a sourced
+    // fact: MixedTextChoice.h says what backs it.
     const bool tintedBand = frameHasCardTextTint(mem, kMixedTextFirstScanline);
-    // The MIXED text choice decides the rest (MixedTextChoice.h): by default
-    // the signal pipelines colour the band and the LUT ones do not; the user
-    // may ask for either in every one ("Crisp": not the NTSC machine's
-    // picture, a readability choice).
+    // The MIXED text choice decides the rest: see MixedTextChoice.h.
     mixedTextDots_ = !pal && (lut || signalPipe) &&
                      pom2::mixedTextColoured(oeDemod_.mixedText, signalPipe) &&
                      !cardCrispBand_ && !tintedBand;
@@ -306,14 +289,13 @@ void Apple2Display::computeBurstResponse(Memory& mem,
         // A line with no graphics dot: on PAL the latch holds the colour word
         // cleared, whatever the burst — the Apple-side cut below
         // (demodChromaCut_), not a gain of the monitor's: the line keeps the
-        // monitor's gain, as a line that is only PARTLY text always did. (A
-        // zero gain was forced here until 2026-12-05; with the OE demod's
-        // delay line on, a text line under coloured graphics then showed the
-        // line above's half chroma in its text columns when TEXT came
-        // mid-line and none when it came in horizontal blanking.)
-        // [F] Which of the two a real monitor shows on that one line is not
-        //     known. Settled by: a photograph of a whole text line directly
-        //     under a coloured line on the JVC.
+        // monitor's gain, as a line that is only PARTLY text does. So with
+        // the OE demod's delay line on, a text line under coloured graphics
+        // shows the line above's half chroma (times that gain), whether TEXT
+        // came mid-line or in horizontal blanking; a zero gain here would make the two differ.
+        // [F] Whether a real monitor shows that half chroma or none on that
+        //     one line is not known. Settled by: a photograph of a whole text
+        //     line directly under a coloured line on the JVC.
         // On NTSC the monitor decides.
         const pom2::LineColour c = detail[i];
         demodUGain_[i] = c.gain;
@@ -323,10 +305,9 @@ void Apple2Display::computeBurstResponse(Memory& mem,
         lineV_[i]    = c.v;
         // The latch clears the colour word wherever the picture is text: an
         // Apple-side cut, so it is taken out of the chroma the OE demod's
-        // delay line averages — on a WHOLE text line too (it was a zero gain
-        // only, and since the gains come after the average the text line's
-        // dots leaked into the first graphics line under it: bug hunt
-        // 2026-12-05).
+        // delay line averages — on a WHOLE text line too, or its dots leak
+        // into the first graphics line under it (the gains come after the
+        // average).
         if (pal && gfx != kAllCols) demodChromaCut_[i] = ~gfx & kAllCols;
         // The Apple's 3.56 MHz luminance trap is out on a
         // PAL line whose sync saw text (ColourBurst.h trap, [B] Sather Fig.
@@ -465,8 +446,7 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // The painters' framebuffer is what is shown (no demod overwrites it).
     // The OE pipelines demodulate only the rows above a patched MIXED band:
     // the band's rows — graphics again where MIXED was cleared mid-frame —
-    // are the painters' too, and get the same treatment from `firstRow` down
-    // (they got none until 2026-12-05, bug hunt).
+    // are the painters' too, and get the same treatment from `firstRow` down.
     const bool oe = oeGpu || oeCpu;
     const int firstRow = (oe && pendingCpuDemodRows_ > 0) ? pendingCpuDemodRows_ : 0;
     const bool painted = lut || aw || (oe && firstRow < kHeight);
@@ -474,10 +454,9 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // AppleWin's decoder has already given every column with no colour its
     // black-and-white table (renderAppleWinFrame): nothing here repaints from
     // the dot stream under it — only the chroma scaling and the PAL stripes
-    // and cross-colour, which are POM2's monitor, not AppleWin's. (Until
-    // 2026-12-05 the killed lines and the PAL text were repainted here from
-    // the raw stream, unblended: sharp in TV where AppleWin's are soft, and
-    // the row under kept a quarter of the fringes repainted away.)
+    // and cross-colour, which are POM2's monitor, not AppleWin's. (A repaint
+    // from the raw stream is unblended: sharp in TV where AppleWin's is soft,
+    // and the row under keeps a quarter of the fringes repainted away.)
     if (burstAllNormal_ || useCardPicture_) return;
 
     // Which columns each line repaints: from the dot stream (a killed line
@@ -494,7 +473,7 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // kTrapOutStripeContrast) minus the trapped luminance the colour already
     // has — which is what the OE demod's wide kernel draws. On a screen with
     // a gamma the stripes average brighter than the flat colour: that is the
-    // "paler". Until 2026-12-04 these pipelines kept the flat colour there.
+    // "paler".
     std::array<std::uint64_t, kHeight> mono{}, scaled{};
     std::array<std::uint8_t, kHeight> stripes{};
     bool anyMono = false, anyScaled = false, anyStripes = false;
@@ -531,12 +510,11 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     }
     // The painting itself — per pixel, with the cross-colour's demodulation —
     // is DEFERRED to paintPendingBurst(), run by finishPendingCpuDemod() once
-    // the caller has dropped its lock, like the OE-CPU demod and for its
-    // reason: it reads only display-owned buffers (the dot stream, the
-    // framebuffer, the per-line arrays), and under the lock it stalled the
-    // CPU worker for about 2 ms a UI frame on a picture whose every line has
-    // its trap out (measured, bug hunt 2026-12-05). What needed the machine
-    // (the dot stream, the 560 domain) is done above.
+    // the caller has dropped its lock, like the OE-CPU demod: it reads only
+    // display-owned buffers, and under the lock it would stall the CPU worker
+    // about 2 ms a UI frame on a picture whose every line has its trap out
+    // (measured 2026-12-05). What needs the machine is done above.
+    //
     // The stripes: the dot stream through {k, 1-2k, k} (what the monitor's
     // luminance keeps with the trap out) minus the same stream through
     // {1,2,2,2,1}/8, which is null at fs/4 — the trapped luminance, the one
@@ -552,16 +530,11 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // this port, not of a monitor. Its default, Tv, keeps 0.02 and is left
     // alone. So there the stripes are only what is missing to reach the one
     // contrast. They are drawn where the dot stream is: the decoded picture
-    // is placed as AppleWin places it (AppleWinNtsc::kLead, since
-    // 2026-12-05), which brings that picture's own pattern from about 155
-    // degrees behind the dot stream (it was then drawn two dots late, the
-    // nearest whole dot) to about 25 degrees ahead of it.
+    // is placed as AppleWin places it (AppleWinNtsc::kLead), its own pattern
+    // about 25 degrees ahead of the dot stream. Two dots late instead (about
+    // 155 degrees behind), the two patterns mostly cancel.
     // [F] The 25 degrees (a third of a dot) are left. Settled by: a
     //     fractional-dot placement of the stripes, if a picture shows it.
-    // Until 2026-12-05 the stripes were first added whole and in the dot
-    // stream's place while the picture lay two dots late: the two patterns,
-    // half a cycle apart, mostly cancelled (a swing of 0.13 for 0.39 in the
-    // other pipelines).
     const float kc = pom2::kTrapOutStripeContrast;
     constexpr float kAwMonitorKeep = 0.40f, kAwIdealizedKeep = 0.275f;
     const bool awOwnStripes = hiResMode == HiResMode::ColorAppleWin &&
@@ -572,8 +545,7 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // full-screen TEXT in Monitor is the painters'), and not on the rows of a
     // patched MIXED band (a card's text colours), which are the LUT
     // painter's, graphics included: there the stripes are whole, as in the
-    // LUT pipelines (they came out at a third of the contrast: bug hunt
-    // 2026-12-05).
+    // LUT pipelines (scaled, they come out at a third of the contrast).
     const bool awPainted = awOwnStripes && awDecoded_;
     burstJob_.awRows = !awPainted ? 0 : mixedBandLeftBlack_ ? kMixedTextFirstScanline : kHeight;
     burstJob_.mono    = mono;
@@ -767,8 +739,7 @@ void Apple2Display::paintPendingBurst()
                     // whose trap is out that is the stream through the
                     // monitor's luminance response (kTrapOutStripeContrast,
                     // the OE demod's wide kernel) — one figure for every
-                    // pipeline; it was the raw 1-bit stream here until
-                    // 2026-12-04. NTSC has no trap: the stream as it is.
+                    // pipeline. NTSC has no trap: the stream as it is.
                     if (palStd && demodLumaWide_[i]) {
                         const float g = (ks * (dot(x - 1) + dot(x + 1)) + kc * dot(x)) * 255.0f;
                         const std::uint32_t v8 =

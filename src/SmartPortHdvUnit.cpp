@@ -15,9 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // SmartPortHdvUnit — thin adapter mapping SmartPortUnit onto the shared
-// pom2::Block512Backing store. All the heavy lifting (2IMG parse, dirty
-// tracking, write-back, WP) lives in Block512Backing and is exercised by the
-// hdv_* / ata_block_device pin tests; this file only forwards.
+// pom2::Block512Backing store (2IMG parse, dirty tracking, write-back, WP),
+// which the hdv_* / ata_block_device tests pin.
 
 #include "SmartPortHdvUnit.h"
 
@@ -54,8 +53,7 @@ bool SmartPortHdvUnit::writeBlock(uint32_t idx, const uint8_t* in)
 
 bool SmartPortHdvUnit::loadImage(const std::string& path)
 {
-    // Flush pending writes on the outgoing image before swapping, so a
-    // mid-session swap doesn't silently drop dirty blocks.
+    // A swap must not silently drop the outgoing image's dirty blocks.
     if (!backing_.saveDirty()) return false;
     return backing_.loadImage(path);
 }

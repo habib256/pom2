@@ -148,9 +148,9 @@ bool automountMapTakesAnyName(const std::string& source);
 /// What a path fence hands back for `given` once it approved its canonical
 /// form `canonical` (weakly_canonical of its absolute form). Usually
 /// `canonical`. But a mapped drive letter (Z: on \\nas\dev) canonicalises to
-/// its UNC form, which every later screen reads as a share: a disk mounted
-/// through the fence was recorded as "\\nas\dev\…" and refused at the next
-/// session load, and a debugger file the same. So when `canonical` reads as
+/// its UNC form, which every later screen reads as a share: a disk or a
+/// debugger file recorded as "\\nas\dev\…" would be refused at the next
+/// session load. So when `canonical` reads as
 /// a share while the caller's own absolute spelling does not, and that
 /// spelling resolves to the very same place, the spelling is returned.
 std::string approvedHostPathSpelling(const std::string& given,

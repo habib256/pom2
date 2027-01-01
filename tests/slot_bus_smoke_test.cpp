@@ -20,15 +20,11 @@
 //   * $C800 ownership: FIRST-one-wins, only a populated slot whose card
 //     answers `takesC800()` claims, and the claim is released only by
 //     $CFFF (MAME `apple2e.cpp:2970-2987` `read_slot_rom`, `:2989-3025`
-//     `write_slot_rom`, `:3137-3155` `c800_r`). POM2 used to latch
-//     last-one-wins, empty slots included; then first-one-wins for ANY
-//     populated slot — but MAME's condition is
+//     `write_slot_rom`, `:3137-3155` `c800_r`). MAME's condition is
 //     `(m_cnxx_slot == CNXX_UNCLAIMED) && m_slotdevice[slotnum]->take_c800()`
 //     and `take_c800()` defaults to FALSE (`a2bus.h:136 @ mame0289`). A card with no
 //     expansion ROM (Disk II, Mockingboard, mouse, Le Chat Mauve) must not
-//     steal the window from the card that has one — on the fresh-install
-//     slot map the //e autostart scan hits slot 7 (Le Chat Mauve) before
-//     slot 5, and the SmartPort read $FF for its whole 2 KB.
+//     steal the window from the card that has one.
 //   * $CFFF deactivates the expansion ROM (read or write)
 //   * an unclaimed read returns the FLOATING BUS, not a hard $FF — every
 //     one of those upstream handlers, plus `c080_r` (`:2883-2918`), ends
@@ -111,10 +107,9 @@ public:
 // The fresh-install slot map in miniature: a card with no expansion ROM in
 // slot 7 (Le Chat Mauve) and one with an expansion ROM in slot 5 (SmartPort /
 // Liron). The //e autostart scans $C700 downwards, so the ROM-less card is
-// touched FIRST. MAME's `read_slot_rom` claims only when
-// `m_slotdevice[slotnum]->take_c800()` (`a2bus.h:136 @ mame0289`, default false), so the
-// window must still be free when slot 5 is touched. Before the fix slot 7
-// latched it and slot 5's whole 2 KB read $FF until a $CFFF release.
+// touched FIRST and the window must still be free when slot 5 is touched: if
+// slot 7 latched it, slot 5's whole 2 KB would read $FF until a $CFFF release.
+// MAME's condition: see the head of this file.
 static void testOnlyAC800CardClaimsTheWindow()
 {
     SlotBus bus;
@@ -153,12 +148,10 @@ static void testOnlyAC800CardClaimsTheWindow()
 //
 // `SlotPeripheral::busSnoop`'s contract: "Return true from `busSnoop` to
 // CONSUME the access — the machine then skips its own handling of it."
-// `Memory::softSwitchAccess` honoured it; `SlotBus` called the snooper as a
-// void statement at all four dispatch sites and then handed the access to the
-// slot card as well (bug hunt #19). Latent — the only snooper in the tree
-// consumes an address `Memory` handles before the bus sees it — but the
-// contract is the contract, and a second snooper would have strobed a card's
-// registers behind its back.
+// `SlotBus` must honour it at all four dispatch sites, as
+// `Memory::softSwitchAccess` does, or a consumed access would still strobe a
+// card's registers. The only snooper in the tree consumes an address `Memory`
+// handles before the bus sees it.
 class SnoopCard : public SlotPeripheral
 {
 public:
@@ -252,8 +245,7 @@ int main()
 
     // $CFFF disables expansion ROM — after the OWNER served the access
     // (MAME `c800_r`: `read_c800(0x7ff)` from the saved m_cnxx_slot, in
-    // apple2.cpp and apple2e.cpp alike). It used to read the floating bus
-    // and never reach the card.
+    // apple2.cpp and apple2e.cpp alike), not a floating-bus read.
     assert(bus.expansionRomRead(0xCFFF) == 0xFF);   // offset 0x7FF & 0xFF
     assert(card->expansionReads == 3);
     assert(bus.getActiveExpansionSlot() == -1);

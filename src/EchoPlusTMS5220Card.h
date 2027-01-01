@@ -90,8 +90,8 @@ private:
     /// MAME's default 20 Hz speaker high-pass on each PSG side (AyPsgSynth.h
     /// DcBlocker; the Mockingboard and the Phasor run the same one). The AY
     /// channel model is unipolar: without it every note and volume write
-    /// stepped a DC offset (bug hunt 2026-11-01). Rendered on the CPU thread
-    /// with the samples, so guarded by mtx_; not snapshotted (filter history).
+    /// steps a DC offset. Rendered on the CPU thread with the samples, so
+    /// guarded by mtx_; not snapshotted (filter history).
     pom2::ay::DcBlocker psgDc_[2];
     pom2::EventRing<std::array<float, 2>> pcm_;   // the mixer's side frees nothing
     double cpuHz_ = 1022727, busHz_ = 1022727;

@@ -132,7 +132,7 @@ ZipChip::ioRead(uint8_t low, uint64_t now, uint8_t stateByte, uint64_t stockNow)
         return r;
     }
     // PTRIG. $C070 ONLY, not the $C071-$C07F mirrors Memory honours for
-    // the paddle timers (bug hunt 2026-11-01 round 2, CPU-4):
+    // the paddle timers (CPU-4, docs/audits/bug-hunt-2026-11-01-round2.md):
     // [A] Measured on a Zip Chip-8 and a //c+ (T. Greene, D. Schmidt;
     //     ZIPTEST / ZIPSCAN), reported in MAME PR #15387 (arekkusu42,
     //     merged 2026-05-27): "ZipGS optional paddle delay on C020/70, Zip
@@ -166,8 +166,8 @@ ZipChip::ioRead(uint8_t low, uint64_t now, uint8_t stateByte, uint64_t stockNow)
         case 0x5A: case 0x5D: case 0x5F: r.value = 0x00; break;
         case 0x5B: {
             // PH0 / 1024 — the crystal's clock (MAME :2216 as_ticks at the
-            // 1 MHz clock / 512), not the 6502's: at 4 MHz the CPU count ran
-            // 3.9x fast and a loop timed against it measured 1 MHz.
+            // 1 MHz clock / 512), not the 6502's: at 4 MHz the CPU count runs
+            // 3.9x fast, and a loop timed against it would measure 1 MHz.
             const uint8_t b7 = ((stockNow >> 9) & 1) ? 0x80 : 0x00;
             // [B] + [A by report] $C05F bit 7, whatever the paper manual
             // says (ZipChip.h § divergences).
@@ -203,8 +203,7 @@ void ZipChip::ioWrite(uint8_t low, uint8_t value, uint64_t now)
 
     // Speaker and PTRIG: both delays live in do_io (:1880, :2007-2011), and
     // c000_w calls do_io for $C030 and for $C070-$C07F as c000_r does — so
-    // a STA / STZ $C070 opens the paddle delay too. The note here used to
-    // say the write side had none (bug hunt 2026-10-23).
+    // a STA / STZ $C070 opens the paddle delay too.
     if ((low & 0xF0) == 0x30) { tempDelay(kShortDelayMs, (slotSpk_ & 1) != 0, now); return; }
     // $C070 only, as on the read side (CPU-4, see ioRead).
     if (low == 0x70) { tempDelay(kShortDelayMs, (gameIo_ & 0x40) != 0, now); return; }

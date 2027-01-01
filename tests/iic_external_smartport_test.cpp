@@ -19,11 +19,9 @@
 // connector share the IWM. Its bank-0 $C500 page is the controller firmware
 // (the Liron's, byte for byte) and its bank 1 the SmartPort bus code; an
 // external UniDisk 3.5 is an INTELLIGENT device that firmware talks to in
-// packets. Until 2026-09-01 nothing in POM2 answered those packets, so the
-// firmware reported $28 and ProDOS never saw slot 5 — a mounted 3.5" was
-// invisible from a 5.25" boot, and the only way to reach it was to punch a
-// host-served page over $C500, which the //c's own boot (`JSR $C5F8` into
-// that page) did not survive.
+// packets. With no answer the firmware reports $28 and ProDOS never sees slot
+// 5; a host-served page punched over $C500 is no substitute, for the //c's own
+// boot (`JSR $C5F8` into that page) does not survive it.
 //
 // `IIcExternalSmartPort` answers the bus for the units of whatever card sits
 // in slot 5, and `Memory` leaves the real $C500 alone while it does. What
@@ -300,10 +298,9 @@ Outcome runPlus(const std::string& rom, const std::string& internal35,
 }
 
 // H. The //c+ with an external 3.5" selected that is not there (devsel 1 +
-//    35sel, no rear Sony — the default). The write path already kept those
-//    $C0Ex accesses from the Disk II; the read path asked whether a Sony
-//    was bound instead, so the same phase pattern stepped the 5.25" head
-//    when read and left it alone when written. Returns the head movement
+//    35sel, no rear Sony — the default). Reads and writes alike must keep
+//    those $C0Ex accesses from the Disk II, whether or not a Sony is bound:
+//    the phase pattern would step the 5.25" head. Returns the head movement
 //    {by reads, by writes} in quarter-tracks.
 std::pair<int, int> phaseProbeMovesDiskII(const std::string& rom)
 {
@@ -368,9 +365,9 @@ void dump(const char* label, const Outcome& o)
 int main()
 {
     // These boots run tracked images (A2DeskTop writes its settings at
-    // boot). ctest sets the protected default for every test; a hand run
-    // of this binary did not, and wrote to disks_3.5/ (bug hunt
-    // 2026-10-25). Same default here, unless the caller chose one.
+    // boot). ctest sets the protected default for every test; a hand run of
+    // this binary does not, and would write to disks_3.5/. Same default here,
+    // unless the caller chose one.
 #ifdef _WIN32
     if (!std::getenv("POM2_MEDIA_WRITE_DEFAULT"))
         _putenv_s("POM2_MEDIA_WRITE_DEFAULT", "protected");
@@ -379,12 +376,12 @@ int main()
 #endif
 
     // Needs no ROM: the rear port's chain survives a snapshot (SmartPortCard
-    // v5, bug hunt 2026-12-03). Bays 0 and 2 hold disks, the port binds (the
-    // guest's first $C0Ex access numbers the chain), the card is captured, a
-    // drive is added in bay 1 (no disk: a drive on the cable all the same),
-    // and the capture comes back. The port must still see two units, the
-    // second one bay 2's disk — renumbered from the bays as they stood, it
-    // saw three, and its unit 2 was the empty drive in bay 1.
+    // v5). Bays 0 and 2 hold disks, the port binds (the guest's first $C0Ex
+    // access numbers the chain), the card is captured, a drive is added in bay
+    // 1 (no disk: a drive on the cable all the same), and the capture comes
+    // back. The port must still see two units, the second one bay 2's disk:
+    // the chain is restored, not renumbered from the bays as they stand (that
+    // gives three units, unit 2 being the empty drive in bay 1).
     {
         const auto dir = pom2test::tempDir() / "pom2_iic_chain_snapshot";
         std::error_code ec;
@@ -437,9 +434,9 @@ int main()
         return 77;   // ctest SKIP_RETURN_CODE
     }
 
-    // Snapshot of a fourteen-unit chain keeps bays 8-13 in the media mask.
-    // XSP1 saved it as one byte, so a restore saw bay 9 "change" at the
-    // first access and refused a pending WRITE (bug hunt 2026-09-29).
+    // Snapshot of a fourteen-unit chain keeps bays 8-13 in the media mask (the
+    // old XSP1 format has one byte): a restore that loses them sees bay 9
+    // "change" at the first access and refuses a pending WRITE.
     {
         SlotBus bus;
         auto sp = std::make_unique<pom2::SmartPortCard>(5);
@@ -470,7 +467,7 @@ int main()
 
     // A port section that names itself ('XSP2') but does not parse is a
     // corrupt blob: the MEX restore must refuse it, not load it with a reset
-    // port (bug hunt 2026-10-16).
+    // port.
     {
         Memory mem;
         M6502  cpu(&mem);
@@ -544,9 +541,8 @@ int main()
                  "must be silence, or the firmware boots an absent disk");
         // With nothing on the port the firmware's probe still drives the IWM
         // lines behind $C0E0-$C0EF; none of it may reach the 5.25" as flux.
-        // (A 2026-07-30 write-back left 20 bytes of sync garbage over a data
-        // prologue of a DOS 3.3 .nib at track 0 — Best1a.nib, restored from
-        // git; whatever wrote it, this is the rule it broke.)
+        // (Seen once, 2026-07-30, writer unknown: 20 bytes of sync garbage written back
+        // over a data prologue of a DOS 3.3 .nib at track 0, Best1a.nib.)
         if (o.diskIIFlushes || o.diskIIDirty)
             fail("C: the Disk II wrote flux with an empty port — firmware probe "
                  "bytes reached the slot-6 card");
@@ -558,9 +554,8 @@ int main()
     if (romPlus.empty()) {
         std::printf("NOTE: no roms/apple2cp.rom — the //c+ half is skipped\n");
     } else {
-        // Any second 800K will do for E's rear-port device. The New Print
-        // Shop it named was in no manifest, so E had never run on a runner
-        // (bug hunt 2026-11-01 round 2, test audit item 2).
+        // Any second 800K will do for E's rear-port device, as long as it is
+        // in the test-media manifest: otherwise E never runs on a CI runner.
         const std::string psDisk = pom2::findResource("disks_3.5/CardCat 1.94.po");
         // D. Nothing in the internal bay, an 800K on the rear port: the
         //    firmware's boot scan finds the external device and boots it.
@@ -601,10 +596,9 @@ int main()
     //    firmware's INIT numbers that chain from 2 (the internal drive is 1),
     //    so chain number 2 must still reach bay 0 once the boot is over. The
     //    internal drive's register selects put PH0 + PH2 high with CA1 or
-    //    LSTRB set, which POM2 took for a bus reset: the numbering was lost
-    //    and chain number 2 fell back to bay 1 (bug hunt 2026-10-23). A
-    //    drive resets on PH0+PH2 with PH1+PH3 LOW only, and an enabled 3.5"
-    //    ahead of it holds every phase low.
+    //    LSTRB set: not a bus reset, which would lose the numbering (chain
+    //    number 2 falls back to bay 1). A drive resets on PH0+PH2 with PH1+PH3
+    //    LOW only, and an enabled 3.5" ahead of it holds every phase low.
     if (!romPlus.empty()) {
         const std::string bay1 = pom2::findResource("disks_3.5/AppleShare IIe Workstation.po");
         if (bay1.empty()) {
@@ -634,9 +628,9 @@ int main()
     //    reset drops the chain numbers (IIcClassProfile::onResetSoftSwitches),
     //    and with none assigned `unitFor` counts from 1 — chain number 2 would
     //    then be bay 1 on a //c+, whose rear chain starts at 2. It is safe only
-    //    because the //c+ ROM runs its INIT scan again after the reset; this
-    //    pins that measurement (bug hunt 2026-10-25), so a change on either
-    //    side that sends ProDOS's next WRITE to the wrong disk fails here.
+    //    because the //c+ ROM runs its INIT scan again after the reset
+    //    (measured 2026-10-25); a change on either side that sends ProDOS's
+    //    next WRITE to the wrong disk fails here.
     if (!romPlus.empty()) {
         const std::string bay1 = pom2::findResource("disks_3.5/AppleShare IIe Workstation.po");
         if (!bay1.empty()) {

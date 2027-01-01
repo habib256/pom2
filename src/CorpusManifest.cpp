@@ -83,8 +83,8 @@ bool tokenize(const std::string& line, std::vector<std::string>& words,
 
 // A title id and a check name become path components (the scratch copy,
 // `--frames DIR/<id>__<check>.png`) and the scratch is remove_all'd per title:
-// `title .. ii` removed $TMPDIR, and an absolute id replaced the scratch root
-// outright (std::filesystem's `/`). Plain names only (bug hunt 2026-11-07).
+// `..` would remove $TMPDIR, and an absolute id would replace the scratch root
+// (std::filesystem's `/`). Plain names only.
 bool plainName(const std::string& s)
 {
     if (s.empty() || s[0] == '.' || s.size() > 64) return false;

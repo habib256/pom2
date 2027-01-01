@@ -14,17 +14,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Snapshot full-state round-trip regression test.
-//
-// Two bugs this pins (round-2 audit):
-//   * The snapshot CPU section recorded A/X/Y/P/SP but load() discarded
-//     them — M6502 only had setProgramCounter. New register setters let the
-//     restore reconstruct the full CPU state.
-//   * The snapshot MEM section captured only the visible main 64 KB; aux
-//     RAM, Language-Card RAM, RamWorks banks, the IIe paging soft-switches,
-//     and DisplayState were never serialized, so any IIe/aux/LC program
-//     restored garbage. Memory::appendSnapshotState / loadSnapshotState now
-//     round-trip that extended state.
+// Snapshot full-state round trip:
+//   * the CPU registers a restore needs (A/X/Y/P/SP, not only PC) have
+//     setters;
+//   * Memory::appendSnapshotState / loadSnapshotState carry what the MEM
+//     section (the visible main 64 KB) does not: aux RAM, Language-Card RAM,
+//     RamWorks banks, the IIe paging soft-switches and DisplayState.
 //
 // Drives M6502 + Memory directly (no AiControlServer / sockets); the server
 // just calls these same setters / (de)serializers.
@@ -128,12 +123,10 @@ int main()
     }
 
     // ── Part B2: annunciators AN0-AN2 travel, and a reset clears them ────
-    // AN2 drives A12 of an 8 KB international character generator, so it is
-    // not bookkeeping: it picks which 4 KB font the machine renders
-    // (`charRomBankOffset`). It was in neither the snapshot trailer nor
-    // `resetSoftSwitches`, so a restore or a rewind of a French Touch "Block
-    // ASCII" screen came back in the other font, and a reset left the wrong
-    // one selected. A //e's annunciators are IOU switches, OFF after RESET'
+    // AN2 drives A12 of an 8 KB international character generator: it picks
+    // which 4 KB font the machine renders (`charRomBankOffset`; French Touch's
+    // "Block ASCII" screens depend on it), so a restore, a rewind and a reset
+    // must all set it. A //e's annunciators are IOU switches, OFF after RESET'
     // ([B] Sather UtA IIe Table 7.1 p. 7-5, page image).
     {
         // A synthetic 8 KB two-set char ROM: bank 0 all $11, bank 1 all $22.
@@ -160,8 +153,7 @@ int main()
         std::vector<uint8_t> blob;
         src.appendSnapshotState(blob);
 
-        // Standalone: a full reset
-        // drops AN2 whether or not the snapshot ever carried it.
+        // A full reset drops AN2, snapshot or not.
         src.resetSoftSwitches();
         CHECK(src.charRomBankOffset() == 0,
               "resetSoftSwitches left AN2 set (stale font after Ctrl-Reset)");
@@ -191,12 +183,11 @@ int main()
             // IOU section carried 4 bytes and was the LAST thing in the
             // trailer. Today it carries 85 (AN0/AN1/AN2 + vblWasActive +
             // iicCardWindow_ + the $C800 owner + the //c 4c wake latch + the
-            // four 558 timers) and is followed by optional
-            // length-prefixed sections — the No-Slot Clock, the two on-board
-            // Sony 3.5" mechanisms, the native //c mouse (2026-09-10) — each
-            // an empty (zero-length) section on a bare Memory with none of
-            // them wired. COUNTED, not assumed: hard-coding how many there
-            // were is what made this test fail when the mouse section landed.
+            // four 558 timers) and is followed by optional length-prefixed
+            // sections — the No-Slot Clock, the two on-board Sony 3.5"
+            // mechanisms, the native //c mouse — each empty (zero-length) on a
+            // bare Memory with none of them wired. They are COUNTED, so that a
+            // new section does not break this test.
             constexpr size_t kIouNow    = 85;   // + the 558 timers (2026-10-28), the beam's clock (2026-12-12),
                                                // the //c's open interrupts (2026-12-24)
             constexpr size_t kIouLegacy = 4;

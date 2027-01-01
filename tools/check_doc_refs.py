@@ -92,6 +92,10 @@ def check(root):
             errors.append(f"{locations[0]}: duplicate task {task}: {', '.join(locations[1:])}")
     history = root / "CHANGELOG.md"
     historical = set(TASK.findall(texts.get(history, "")))
+    # Entries older than 1.3.0 live in the archive; their task ids stay known.
+    archived = root / "docs" / "archive" / "CHANGELOG-pre-1.3.0.md"
+    if archived.is_file():
+        historical |= set(TASK.findall(archived.read_text(encoding="utf-8")))
     known = set(definitions) | historical
     cache = {}
     for path, text in texts.items():
@@ -106,13 +110,8 @@ def check(root):
                 if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", target):
                     continue
                 dest = (path.parent / target).resolve() if target else path
-                # Every RELATIVE link resolves to a file or directory that
-                # exists (q10, 2026-12-23: the guard used to look only at
-                # links into docs/backlog and CHANGELOG fragments, so a stale
-                # path anywhere else — a renamed source, a moved doc — was
-                # invisible). A fragment on a Markdown target must name a
-                # real heading or <a id>. A pure same-file "#frag" link
-                # (target empty) is checked against its own file.
+                # A pure same-file "#frag" link (target empty) is checked
+                # against its own file.
                 if not dest.exists():
                     errors.append(f"{location}: missing file {match[1]}")
                     continue
@@ -147,8 +146,8 @@ def self_test():
         baseline = ('## ARCH-001 — Active\n<a id="stable"></a>\n### Repeated\n### Repeated\n'
                     '### Café &amp; déjà-vu!\n## WASM-001 — W\n## PARKED-001 — P\n')
         task.write_text(baseline, encoding="utf-8")
-        # A sibling doc and a non-backlog relative link, so the widened
-        # existence check (q10, 2026-12-23) has a valid target to clear.
+        # A sibling doc and a non-backlog relative link: a valid target for
+        # the existence check outside docs/backlog.
         (root / "DEV.md").write_text("# DEV\n<a id='anchor'></a>\n", encoding="utf-8")
         good = ('[closed](CHANGELOG.md#closed)\n[task](docs/backlog/tasks.md#stable) ARCH-001 ARCH-099\n'
                 '[duplicate heading](docs/backlog/tasks.md#repeated-1)\n'

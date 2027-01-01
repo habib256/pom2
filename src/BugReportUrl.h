@@ -6,7 +6,7 @@
 // BugReportUrl — the "Report a bug" link of the Help menu: a new GitHub
 // issue already holding what a report needs and what users leave out, the
 // version, the EDITION (the browser demo and the desktop packages are not
-// the same build, and reports mixed them), the platform and the machine.
+// the same build, and users mix them up), the platform and the machine.
 
 #include <cstdio>
 #include <string>
@@ -58,11 +58,10 @@ inline std::string urlEncode(std::string_view text)
 using BugReportFact = std::pair<std::string, std::string>;
 
 /// The issue's body. The four questions only a person can answer come first;
-/// under a rule, everything POM2 can say by itself about the machine at the
-/// moment of the report, so the first reply to an issue is no longer "which
-/// machine, which cards, which disk, at what PC?". `maxLength` (0 = no limit)
-/// keeps the body short enough to travel in a URL: the facts are listed most
-/// useful first, and the ones that do not fit are dropped with a note.
+/// under a rule, what POM2 knows of the machine at that moment (cards, disk,
+/// PC…), so nobody has to ask. `maxLength` (0 = no limit) keeps the body
+/// short enough to travel in a URL: the facts are listed most useful first,
+/// and the ones that do not fit are dropped with a note.
 inline std::string bugReportBody(std::string_view version, std::string_view edition,
                                  std::string_view machine, std::string_view display,
                                  const std::vector<BugReportFact>& facts = {},

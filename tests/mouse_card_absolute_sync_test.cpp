@@ -16,23 +16,16 @@
 
 // MouseCard absolute closed-loop sync integration test.
 //
-// Boots the REAL Apple Mouse Card firmware (MCU 341-0269 + slot ROM
-// 341-0270-c) on a full M6502 + Memory + SlotBus and reproduces the
-// host-side closed-loop that `MainWindow::onMouseMove` runs: each
-// frame it reads the guest cursor position back from the firmware
-// screen holes and injects the *clamped* quadrature delta needed to
-// drive the guest toward an absolute target. It asserts the guest
-// cursor CONVERGES to and HOLDS that absolute target.
+// Runs the REAL Apple Mouse Card firmware (MCU 341-0269 + slot ROM 341-0270-c)
+// on a full M6502 + Memory + SlotBus and reproduces the host-side closed loop
+// of `MainWindow::onMouseMove`: each frame it reads the guest cursor back from
+// the firmware's screen holes and injects the *clamped* quadrature delta toward
+// an absolute target. The cursor must CONVERGE to it and HOLD it, even after a
+// push *past* the firmware clamp edge: the ticks lost there are what makes an
+// open-loop relative feed drift.
 //
-// This is the property that distinguishes the new absolute loop from
-// the old open-loop relative feed: a purely relative device has no
-// notion of an absolute target and would drift; the closed loop must
-// land on the exact target and stay there even after the host pushes
-// the cursor *past* the firmware clamp edge and back (clamp-edge
-// losses are exactly what made the open-loop feed drift).
-//
-// Mirrors the harness of mouse_card_axis_parity_test.cpp. Skips
-// cleanly (exit 0) if the user-provided ROMs are absent.
+// Same harness as mouse_card_axis_parity_test.cpp. Skips (exit 77) if the
+// user-provided ROMs are absent.
 //
 // ProDOS Mouse screen holes (slot s) — X/Y interleaved low/high:
 //   Xlo=$0478+s  Ylo=$04F8+s  Xhi=$0578+s  Yhi=$05F8+s  mode=$07F8+s
@@ -180,10 +173,9 @@ int main()
     }
 
     // ── Host-side closed loop, exactly as MainWindow::onMouseMove ────────
-    // Drive the guest to an absolute target well inside the default clamp
-    // window (0..1023). We run frames: read holes, inject one clamped
-    // correction toward the target (edge-triggered on hole movement),
-    // let the MCU shift the quadrature out, repeat.
+    // The default clamp window is 0..1023; only the clamp slam in step 2 aims
+    // outside it. One clamped correction a frame, edge-triggered on hole movement, then time for the
+    // MCU to shift the quadrature out.
     auto converge = [&](int targetX, int targetY, int maxFrames) -> bool {
         uint8_t accumX = 0, accumY = 0;
         int lastHoleX = -0x10000, lastHoleY = -0x10000;   // force first inject
@@ -204,7 +196,6 @@ int main()
         return holeX() == targetX && holeY() == targetY;
     };
 
-    // 1) Converge from the init position to an absolute target.
     constexpr int kTgtX = 400, kTgtY = 300;
     if (!converge(kTgtX, kTgtY, 24)) {
         std::printf("FAIL: closed loop did not converge to (%d,%d) — "
@@ -214,11 +205,9 @@ int main()
     std::printf("Converged #1: appleX=%d appleY=%d (target %d,%d)\n",
                 holeX(), holeY(), kTgtX, kTgtY);
 
-    // 2) Re-converge to a SECOND target after first pushing the cursor
-    //    hard past the clamp edge (target 2000 > clamp max 1023). The
-    //    firmware clamps and loses ticks — an open-loop feed would stay
-    //    pinned at the clamp edge and never come back. The closed loop
-    //    must drive it cleanly to the new in-range target.
+    // 2) Push hard past the clamp edge (target 2000 > clamp max 1023): the
+    //    firmware clamps and loses ticks, and an open-loop feed would stay
+    //    pinned there. The loop must still reach a new in-range target.
     converge(2000, 2000, 24);                  // slam into the clamp ceiling
     std::printf("After clamp slam: appleX=%d appleY=%d (clamped)\n",
                 holeX(), holeY());

@@ -1,12 +1,10 @@
 // POM2 — GPL-3.0-or-later
 //
 // The host's local time as the emulated machine reads it: the No-Slot
-// Clock, the ThunderClock card, the Vs drive protocol's ProDOS date. One
-// function, so that a recording or a playback of host input
-// (EmulationController_Input.cpp) can put a clock of its own in its place —
-// the recorded start instant and its UTC offset, plus the EMULATED time
-// elapsed since — and a program that reads the date replays the same
-// bytes, on another day and in another time zone.
+// Clock, the ThunderClock card, the Vs drive protocol's ProDOS date. A
+// recording or playback of host input (EmulationController_Input.cpp) puts
+// its own clock in place — the recorded start instant and UTC offset plus the
+// EMULATED time since — so the date replays the same in any time zone.
 #pragma once
 
 #include <atomic>
@@ -78,8 +76,8 @@ inline std::tm localTimeOf(std::time_t t)
 inline std::tm hostLocalTimeNow()
 {
     HostTimeOverride& o = hostTimeOverride();
-    // The pair is two atomics: a clear landing between the two loads handed
-    // the function a null context. No context, no override.
+    // Two atomics: a clear can land between the two loads. No context, no
+    // override.
     if (const HostTimeFn fn = o.fn.load(std::memory_order_acquire))
         if (void* context = o.context.load(std::memory_order_acquire)) return fn(context);
     return localTimeOf(std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
@@ -106,14 +104,11 @@ inline bool hostTimeOverridden()
     return hostTimeOverride().fn.load(std::memory_order_acquire) != nullptr;
 }
 
-/// The clocks' arithmetic on the time hostLocalTimeNow() hands out — a set
-/// clock kept as an offset (No-Slot Clock, ThunderClock). On the host's
-/// own clock that is local time: std::mktime / localtime. While a
-/// recording's clock is in place, its fields are that recording's local
-/// time carried as UTC (tm_isdst 0): converted through the host's zone,
-/// the offset would come out differently on a host in another zone, or
-/// across a daylight-saving change, and the replay would read another
-/// date. So the zone is left out: timegm / gmtime.
+/// The clocks' arithmetic on hostLocalTimeNow() — a set clock kept as an
+/// offset (No-Slot Clock, ThunderClock). On the host's own clock: local time,
+/// mktime / localtime. A recording's clock carries its local time as UTC
+/// (tm_isdst 0), so timegm / gmtime: through the host's zone, a replay in
+/// another zone or across a DST change would read another date.
 inline std::time_t hostClockToTime(std::tm& t)
 {
     return hostTimeOverridden() ? utcToTime(t) : std::mktime(&t);
@@ -121,7 +116,7 @@ inline std::time_t hostClockToTime(std::tm& t)
 
 /// The instant itself, whichever clock is in place: what a clock set by the
 /// guest is kept against, so that starting or stopping a recording does not
-/// move it by the host's zone (bug hunt 2026-12-30).
+/// move it by the host's zone.
 inline std::time_t hostClockInstant(std::tm& t)
 {
     const std::time_t v = hostClockToTime(t);

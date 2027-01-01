@@ -26,11 +26,10 @@
 // retry counter can drain and the machine falls through to its "Check Disk
 // Drive." screen.
 //
-// POM2's IWM collapsed MAME's window timer into IWMDevice::nextTransition().
-// Pre-fix that returned INT64_MAX when no media was present, so the read FSM
-// only ever shifted in 0-bits, bit-7 never asserted, and the //c spun
-// forever in F8 firmware ($C661) never reaching "Check Disk Drive."
-// IWMDevice::noiseTransition() restores the noise stream; this test pins it.
+// POM2's IWM collapses MAME's window timer into IWMDevice::nextTransition(),
+// and IWMDevice::noiseTransition() supplies the noise stream pinned here.
+// Without it the read FSM only shifts in 0-bits, bit 7 never asserts, and the
+// //c spins for ever in its firmware ($C661).
 
 #include "M6502.h"
 #include "Memory.h"

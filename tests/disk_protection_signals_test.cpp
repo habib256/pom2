@@ -246,9 +246,8 @@ void testFatTrackContinuity(int obt) {
     }
 }
 
-// The head reaches every quarter-track a WOZ TMAP can fill: the clamp at 156
-// left 157-159 loaded and unreachable (bug hunt 2026-11-07). A walk past the
-// end leaves it against the stop, at 159.
+// The head reaches every quarter-track a WOZ TMAP can fill, 157-159 included.
+// A walk past the end leaves it against the stop, at 159.
 void testHeadReachesTheLastTrack() {
     DiskIICard card;
     pom2test::loadDiskIIDefaults(card);

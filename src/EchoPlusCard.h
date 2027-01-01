@@ -124,10 +124,8 @@ public:
     bool isIrqAsserted() const { return slotIrqAsserted(); }
 
     /// Rewind/snapshot hooks — the SSI263 carries rewindable state
-    /// (registers, mode, phoneme timer, playback cursor). Without these
-    /// a rewind restored RAM/PC mid-speech while the chip kept its
-    /// post-rewind state (Mockingboard SoundII captured its identical
-    /// chip all along; this card had been forgotten).
+    /// (registers, mode, phoneme timer, playback cursor): without them a
+    /// rewind would restore RAM/PC mid-speech under a chip left as it was.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
     /// The SSI263 as a replay must arrive on it: its registers and the

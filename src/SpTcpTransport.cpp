@@ -21,42 +21,26 @@
 // `devrelay/service/Listener.cpp:164` @ 67a5056 ("Creates a Connection object, which is
 // how SP device(s) will register itself with our listener"; port 1985, Listener.h:69) and
 // [D] `fujinet-go-apple2-desktop` (README.md:8-10 @ 6d19c42), which joins its embedded
-// firmware to the emulator over loopback TCP 1985. Keeping that direction and that port means
-// an existing FujiNet configuration works against POM2 with nothing changed.
-//
-// Binds 127.0.0.1 only. The peer is a program on the same machine; exposing
-// a SmartPort bus — which can read and write the guest's disks — to the LAN
-// is not something a user should be able to do by accident.
+// firmware to the emulator over loopback TCP 1985. An existing FujiNet
+// configuration therefore works against POM2 with nothing changed.
 //
 // ── Who may connect, and why there is no authentication ───────────────────
 //
-// The peer IS the SmartPort device: whatever connects here can serve blocks
-// the guest will boot from and read blocks the guest writes. The first
-// connector is accepted unauthenticated, and that is not an oversight —
-// SP-over-SLIP has no authentication to speak. It is a framed byte stream
-// defined by fujinet-pc / the FujiNet AppleWin fork, and inventing a POM2
-// handshake would mean no stock FujiNet build could connect at all, which is
-// the entire purpose of matching their port and their direction. So the
-// exposure is bounded structurally instead, in four ways:
-//
-//   * 127.0.0.1 ONLY (the bind above) — never a LAN address, no setting.
-//   * The listener is armed only when a FujiNet CARD IS PLUGGED. The
-//     `fujinet_enabled<slot>` default is true, but it is read inside
-//     `plugFujiNet`, and `startDeferredFujiNetLinks` re-checks that the slot
-//     really holds a FujiNetCard before calling start(). A machine with no
-//     FujiNet in any slot opens no socket.
+// The peer IS the SmartPort device: it can serve blocks the guest boots from
+// and read blocks the guest writes. SP-over-SLIP has no authentication, and a
+// POM2 handshake would keep every stock FujiNet build out, so the exposure is
+// bounded structurally instead:
+//   * 127.0.0.1 ONLY — never a LAN address, no setting.
+//   * The listener is armed only when a FujiNet CARD IS PLUGGED:
+//     `fujinet_enabled<slot>` defaults to true but is read inside
+//     `plugFujiNet`, and `startDeferredFujiNetLinks` re-checks the slot.
 //   * ONE peer at a time; a second connection waits in the listen backlog
-//     until the live peer is dropped (pollForPeer runs only while no peer is
-//     open), so nothing can displace a live link.
-//   * A CONNECTOR THAT DOES NOT SPEAK THE PROTOCOL IS DROPPED. The worker
-//     enumerates the moment a peer appears, and `enumerateDevices()` calls
-//     `handlePeerLost()` when NOTHING answers INIT — three attempts at the
-//     call budget apiece, so about a second of grace and then the socket is
-//     closed and the port is listening again. Squatting on it costs a
-//     reconnect per second and yields nothing.
-//
-// The port and the peer's address are both logged (startListening /
-// pollForPeer), so an unexpected connector is visible rather than silent.
+//     (pollForPeer runs only while no peer is open), so nothing can displace
+//     a live link.
+//   * A connector that does not speak the protocol is dropped after about a
+//     second: `enumerateDevices()` calls `handlePeerLost()` when nothing
+//     answers INIT, three attempts at the call budget apiece.
+//   * The port and the peer's address are logged.
 
 #include "SpTransport.h"
 
@@ -149,13 +133,10 @@ bool SpTcpTransport::startListening(std::string& errOut)
 
 void SpTcpTransport::stopListening()
 {
-    // Contract: the worker must already be joined. Closing a listening
-    // descriptor a thread is parked in accept() on is the use-after-close
-    // race SocketUtil.h rule 1 exists to prevent.
-    //
-    // The lifetime lock covers the exchange AND the close, so a shutdown()
-    // running concurrently on another thread cannot read the number and then
-    // ::shutdown() it after we have handed it back to the kernel.
+    // Contract: the worker must already be joined (SocketUtil.h rule 1,
+    // use-after-close). The lifetime lock covers the exchange AND the close,
+    // so a concurrent shutdown() cannot ::shutdown() a number already handed
+    // back to the kernel.
     std::lock_guard<std::mutex> life(fdLifeMtx_);
     socket_t fd = listenFd_.exchange(kInvalidSocket);
     closeHostSocketValue(fd);
@@ -184,10 +165,8 @@ bool SpTcpTransport::pollForPeer(int timeoutMs)
     }
 
     if (isOpen()) {
-        // One peer at a time — two would mean two SmartPort device-number
-        // spaces to merge, which no real configuration needs. Refuse the
-        // newcomer rather than silently swapping the live link out from
-        // under an in-flight call.
+        // One peer at a time (SpTransport.h): refuse the newcomer rather than
+        // swap the live link out from under an in-flight call.
         log().warn("FujiNet", "second SP-over-SLIP peer refused (already "
                               "connected to " + describe() + ")");
         // Graceful close (finishRetired): this is the worker, and the newcomer's
@@ -202,14 +181,11 @@ bool SpTcpTransport::pollForPeer(int timeoutMs)
     // 6502 is stalled waiting for each one, so Nagle's delayed-ACK pairing
     // would add up to 40 ms to every single disk block.
     setSockOptInt(fd, IPPROTO_TCP, TCP_NODELAY, 1);
-    // NON-BLOCKING, and this is load-bearing rather than tidy. writeAll()
-    // runs on the CPU thread holding both callMtx_ and the emulator's state
-    // mutex; on a blocking socket a peer that stops draining (suspended,
-    // deadlocked, under a debugger) parks send() for ever once the send and
-    // receive buffers fill — a ~131 KB SLIP-escaped write is enough. The UI
-    // thread then blocks on the state mutex the moment it paints the FujiNet
-    // panel and can never reach the Stop button, so the only way out was to
-    // kill POM2. readSome() already treats EWOULDBLOCK as "nothing yet".
+    // NON-BLOCKING is load-bearing: writeAll() runs on the CPU thread holding
+    // callMtx_ and the emulator's state mutex. On a blocking socket a peer
+    // that stops draining parks send() for ever once the buffers fill (a
+    // ~131 KB SLIP-escaped write is enough), and the UI thread, blocked on
+    // the state mutex, can never reach the panel's Stop button.
     setNonBlocking(fd);
 
     {
@@ -229,20 +205,13 @@ bool SpTcpTransport::writeAll(const uint8_t* p, std::size_t n)
     const socket_t fd = clientFd_.load();
     if (!isValidSocket(fd)) return false;
 
-    // ONE deadline for the whole write, not one per wait. A peer that accepts
-    // a trickle of bytes just often enough keeps a per-wait timeout alive for
-    // ever, and this runs on the CPU thread under the emulator's state mutex:
-    // "slow" and "hung" look identical from the Apple II, and both freeze the
-    // window. SpOverSlipLink's header promises every call is bounded by
-    // timeoutMs(); this is where TCP keeps that promise.
+    // ONE deadline for the whole write, not one per wait: a peer that accepts
+    // a trickle of bytes would keep a per-wait timeout alive for ever, and
+    // this runs on the CPU thread under the emulator's state mutex.
     //
-    // THE CALLER'S budget, capped at 2 s. It used to be a flat 2000 ms, which
-    // meant one SmartPort call could cost that PLUS the read timeout — up to
-    // 7 s of the CPU thread holding the emulator's state mutex, from a single
-    // `$C0xx` access, with the FujiNet panel's own Stop button unreachable
-    // behind the same mutex. `setWriteDeadlineMs` (SpTransport.h) is how the
-    // session layer hands its budget down; the 2 s cap keeps a user who winds
-    // the panel's timeout up from paying more than the old worst case.
+    // It is the CALLER'S budget (`setWriteDeadlineMs`, SpTransport.h), capped
+    // at 2 s whatever timeout the user sets in the panel: a flat 2 s would add
+    // to the read timeout, up to 7 s of stalled CPU thread for one call.
     const int kWriteDeadlineMs = std::min(2000, writeDeadlineMs_.load());
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(kWriteDeadlineMs);
@@ -265,7 +234,6 @@ bool SpTcpTransport::writeAll(const uint8_t* p, std::size_t n)
         const int left = static_cast<int>(
             std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
         if (waitSocket(fd, SocketWait::Write, left) != WaitResult::Ready) {
-            // Timeout or error: either way this peer is not taking the packet.
             return false;
         }
     }
@@ -318,13 +286,11 @@ socket_t SpTcpTransport::detachPeer(bool close)
     socket_t fd = kInvalidSocket;
     {
         // I/O lock first: readSome/writeAll hold it across their syscall, so
-        // taking it here is what guarantees nobody is inside recv() on the
-        // descriptor we are about to close.
+        // nobody is inside recv() on the descriptor we are about to close.
         std::lock_guard<std::mutex> io(mtx_);
-        // Lifetime lock second, and held ACROSS the close: shutdown() runs
-        // without the I/O lock (it must — a read in flight is when it is
-        // called), so this is the only thing that stops it from ::shutdown()ing
-        // a number we have already closed and another socket() has recycled.
+        // Lifetime lock second, held ACROSS the close: shutdown() runs without
+        // the I/O lock, and must not ::shutdown() a number already closed here
+        // and recycled by another socket().
         std::lock_guard<std::mutex> life(fdLifeMtx_);
         fd = clientFd_.exchange(kInvalidSocket);
         if (close) closeHostSocketValue(fd);
@@ -353,8 +319,8 @@ void SpTcpTransport::finishRetired(int maxMs)
     // [B] Microsoft, "Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE": a listener
     // bound with SO_EXCLUSIVEADDRUSE (Winsock, SocketCompat.h trap 6) cannot
     // be bound again while a connection it accepted is still active; the cure
-    // it names is shutdown(SD_SEND), then recv until 0 — the AI control
-    // server's close since 2026-12-22. No lock: detachPeer() took the I/O
+    // it names is shutdown(SD_SEND), then recv until 0 — as the AI control
+    // server closes. No lock: detachPeer() took the I/O
     // lock to take the descriptor, so no readSome() is inside recv() on it
     // and none can start.
     if (!isValidSocket(retiredFd_)) return;
@@ -367,10 +333,9 @@ void SpTcpTransport::shutdown()
     // Wake, do not close: a descriptor closed under a thread parked in
     // recv()/accept() can be recycled by the next socket() on another thread.
     //
-    // Under the LIFETIME lock, not the I/O lock: waiting on mtx_ here would
-    // defeat the whole point (this is what wakes a parked reader), but without
-    // any lock the close inside dropPeer()/stopListening() can land between
-    // our load and the syscall.
+    // Under the LIFETIME lock, not the I/O lock (a parked reader holds that
+    // one): without it the close inside dropPeer()/stopListening() can land
+    // between our load and the syscall.
     std::lock_guard<std::mutex> life(fdLifeMtx_);
     shutdownBoth(listenFd_.load());
     shutdownBoth(clientFd_.load());
@@ -378,9 +343,8 @@ void SpTcpTransport::shutdown()
 
 std::string SpTcpTransport::describe() const
 {
-    // statusMtx_ only — see the header. Taking the I/O mutex here parked the
-    // UI thread (and, through stateMutex, the CPU worker) behind every read
-    // timeout of a peer that had connected but stopped answering.
+    // statusMtx_ only, never the I/O mutex: see SpTransport.h (the third
+    // thread).
     std::lock_guard<std::mutex> st(statusMtx_);
     if (!peerText_.empty()) return peerText_;
     if (isValidSocket(listenFd_.load()))

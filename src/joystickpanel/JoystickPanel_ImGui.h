@@ -15,10 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // JoystickPanel_ImGui — host controller configuration panel.
-// Select a pad for each Apple II paddle pair, or keep the single-pad default.
-// Below: deadzone, invert X/Y, live axis bars + button LEDs, and an
-// Apple II side mirror so the user can verify what BASIC will read
-// from PADL(...) and the PB$Cs.
+// A pad for each Apple II paddle pair, or the single-pad default; deadzone,
+// invert X/Y, live axis bars + button LEDs, and an Apple II side mirror of
+// what BASIC will read from PADL(...) and the PB$Cs.
 
 #ifndef POM2_JOYSTICK_PANEL_IMGUI_H
 #define POM2_JOYSTICK_PANEL_IMGUI_H

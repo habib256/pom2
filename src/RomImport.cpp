@@ -138,9 +138,9 @@ void scanArchive(const std::vector<std::uint8_t>& zip, const std::string& name,
 {
     std::uintmax_t unpacked = 0;
     if (!zipUnpackedSizeWithinCap(zip, unpacked, err)) return;
-    // Entries, not names: reading each by name walked the whole central
-    // directory again per member — 65 535 of them froze the UI ~70 s (bug
-    // hunt 2026-11-17). The first entry of a name wins, as by name.
+    // Entries, not names: reading by name walks the whole central directory
+    // again per member, and 65 535 of them freeze the UI ~70 s. The first
+    // entry of a name wins, as by name.
     std::vector<ZipEntry> entries;
     if (!listZipEntries(zip, entries, err)) return;
     std::map<std::string, const ZipEntry*> have;

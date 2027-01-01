@@ -36,9 +36,9 @@
 //                     π/(2*RATE_MULTIPLIER), cutoff ≈ sr/4).
 //                   * DC blocker (0.995 pole at 44.1 kHz, rate-adjusted).
 //
-// This replaces the earlier "snap-to-level + 1-pole LP" reconstruction
-// which aliased badly on tight click sequences (Karateka music, click-
-// rate effects above sample_rate/4 — pinned by `tests/speaker_smoke`).
+// A plain snap-to-level + 1-pole LP aliases badly on tight click sequences
+// (Karateka music, click-rate effects above sample_rate/4 — pinned by
+// `tests/speaker_smoke`).
 
 #ifndef POM2_SPEAKER_DEVICE_H
 #define POM2_SPEAKER_DEVICE_H
@@ -72,10 +72,9 @@ public:
 
     /// Set the emulated CPU clock (Hz) the cycle→sample reconstruction assumes.
     /// Defaults to the NTSC nominal; EmulationController::setVideoStandard()
-    /// pushes the PAL clock (1.0156 MHz) when a PAL profile loads. Without this
-    /// the audio path consumed NTSC-many cycles/sec of toggles under PAL — a
-    /// ~0.7 % deficit that starved the reconstructor and glitched continuous
-    /// speaker music (e.g. H.E.R.O. on the //e-PAL profile).
+    /// pushes the PAL clock (1.0156 MHz) when a PAL profile loads: the NTSC
+    /// clock there is a ~0.7 % mismatch that starves the reconstructor and
+    /// glitches continuous music (e.g. H.E.R.O. on the //e-PAL profile).
     void setCpuClock(double hz);
     /// Clock used by the audio reconstructor (stock time after an accelerator transition).
     double cpuClockHz() const { return cpuClockHz_.load(std::memory_order_relaxed); }
@@ -83,9 +82,8 @@ public:
     /// machine's stock clock is `stockHz`. Toggles are stamped in STOCK time
     /// from here on (see recordToggle) and the reconstruction runs at
     /// `stockHz`, so the queued backlog plays at the speed it was MADE at.
-    /// Converting at playback with the clock then in force played a backlog
-    /// made at 4 MHz as if made at 1 MHz and back again — the tail of a
-    /// //c+ bell 4x sharp (bug hunt 2026-10-23).
+    /// Converting at playback instead, with the clock then in force, plays
+    /// the tail of a //c+ bell 4x sharp.
     void setCpuClockAt(uint64_t cycle, double hz, double stockHz);
     /// True on a II / II+ / //e: the one-transistor amplifier (kHoldCycles).
     /// False on a //c, whose push-pull driver holds both levels.
@@ -111,19 +109,16 @@ public:
     /// follows a silence (kIdleSecs with no toggle), a lead under half the
     /// target or over one and a half times it is set back to the target —
     /// by inserting or skipping silence, which nobody hears. Without it the
-    /// lead only ever ERODED: a worker stall that the worker resyncs instead
-    /// of catching up costs the lead its length for good, and it was only
-    /// re-established once it had gone negative, i.e. after a purge.
+    /// lead only ever ERODES: a worker stall that the worker resyncs instead
+    /// of catching up costs the lead its length, and only a purge sets it back.
     void setRealtimeLead(double seconds);
     /// The CPU's present cycle, from the worker as each slice ends. The lead
-    /// is `this - the audio cursor`. It cannot be read off the toggles: in a
-    /// rest between two notes the newest toggle is old, and the first one of
-    /// the next note is as near the cursor as the rest was short — measured
-    /// that way (the first version of the upkeep), every note of Micro
-    /// Sokoban's music looked 95 ms late, was pushed back, and the backlog
-    /// was then purged in a lump: the tempo slowed, then jumped. The
-    /// Mockingboard learned the same on Digidream 1 ("pace against CPU-NOW,
-    /// never against the last WRITE", Mockingboard.cpp).
+    /// is `this - the audio cursor`. It cannot be read off the toggles: the
+    /// first one after a rest is as near the cursor as the rest was short.
+    /// Measured that way, every note of Micro Sokoban's music looks 95 ms
+    /// late and is pushed back, then the backlog is purged in a lump: the
+    /// tempo slows, then jumps. Same rule as the Mockingboard's (Digidream 1):
+    /// "pace against CPU-NOW, never against the last WRITE", Mockingboard.cpp.
     void noteProducerNow(uint64_t cpuCycle);
     double playbackLeadSeconds() const { return leadSecs_.load(std::memory_order_relaxed); }
 
@@ -148,10 +143,7 @@ public:
     /// leftovers), and every time it moved its cursor other than by playing
     /// (a re-anchor, the lead's upkeep). Both are ZERO in a healthy steady
     /// state — a tune keeps its tempo exactly when the cursor free-runs and
-    /// nothing is dropped — so both are what a test, and the Audio panel,
-    /// watch: the first upkeep moved the cursor at every note of Micro
-    /// Sokoban's music and purged the backlog every few notes, and nothing
-    /// counted it.
+    /// nothing is dropped — so a test, and the Audio panel, watch both.
     uint64_t droppedToggleCount() const { return droppedToggles_.load(std::memory_order_relaxed); }
     uint64_t cursorMoveCount() const { return cursorMoves_.load(std::memory_order_relaxed); }
 
@@ -218,7 +210,7 @@ private:
     // was suspended). At least 0.25 s, so a lead lowered from the start-up
     // 0.30 s to 0.10 s while a sound plays is trimmed at its next silence,
     // not purged in the middle of the sound. Without a real-time host the
-    // threshold stays the former 2 x the lead; see fillAudioBuffer.
+    // threshold is 2 x the lead; see fillAudioBuffer.
     static constexpr double kSnapMarginSecs = 0.25;
     // A silence long enough to re-set the lead behind (realtime only).
     static constexpr double kIdleSecs = 0.05;
@@ -237,12 +229,11 @@ private:
     pom2::EventRing<uint64_t> events;   // EventRing.h: none allocates on the audio thread
     /// Guarded by `eventMutex`. `reset()` bumps it; `fillAudioBuffer`
     /// snapshots it under the lock it takes to drain the queue and compares
-    /// under the lock it takes to push the leftovers back. Mirrors
-    /// `MockingboardCard::ayQueueGen_`, and exists for the same reason: the
-    /// two locks are NOT one critical section, so a reset() landing between
-    /// them used to re-insert pre-reset toggles into a queue that had just
-    /// been emptied — stamps from the abandoned future, at the FRONT of a
-    /// front-ordered consumer, which silenced every live toggle behind them.
+    /// under the lock it takes to push the leftovers back. The two locks are
+    /// NOT one critical section: without it, a reset() landing between them
+    /// lets pre-reset toggles back in — future stamps at the FRONT of a
+    /// front-ordered consumer, silencing every live toggle behind them.
+    /// Mirrors `MockingboardCard::ayQueueGen_`.
     uint32_t queueGen_ = 0;
     /// Count of toggles dropped as stale (generation mismatch or far-future
     /// front). Guarded by `eventMutex`; read by tests.
@@ -284,9 +275,9 @@ private:
     std::atomic<uint64_t> latestEventCycle{0};
 
     // reset() runs on the CPU/UI thread but the integrator state above
-    // belongs to the audio thread — clobbering it directly is a data race
-    // (caught by TSan). Instead, reset() flips this flag and the audio
-    // callback applies the actual reset at the start of its next tick.
+    // belongs to the audio thread: clobbering it directly is a data race.
+    // reset() flips this flag and the audio callback applies the actual
+    // reset at the start of its next tick.
     std::atomic<bool>     resetPending_{false};
 
     std::atomic<float>    volume{1.0f};

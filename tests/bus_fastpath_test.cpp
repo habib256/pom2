@@ -18,12 +18,12 @@
 //
 // Memory::memRead() and Memory::memWrite() decide their hot cases inline and
 // fall through to memReadSlow() / memWriteSlow(), the original bodies. The
-// fast path's contract is "byte-identical value AND identical side effects" —
-// and the one regression it has had (2026-08-20) was a missing `addr < 0xD000`
-// bound that sent language-card RAM reads into the //e internal-ROM shortcut;
-// no hash in pom2_bench caught it because no bench workload maps LC RAM on a
-// //e. So this test walks the whole 64 K under every paging state that feeds
-// the fast-path conditions and compares, per address:
+// fast path's contract is "byte-identical value AND identical side effects".
+// Bug class: a missing `addr < 0xD000` bound sends language-card RAM reads into
+// the //e internal-ROM shortcut; no hash in pom2_bench catches it, because no
+// bench workload maps LC RAM on a //e. This test walks the whole 64 K under
+// every paging state that feeds the fast-path conditions and compares, per
+// address:
 //
 //   reads:  memRead(a) == memReadSlow(a), and the INTC8ROM latch must not move
 //           on the slow call if the fast call already ran (a fast path that
@@ -133,10 +133,9 @@ int main()
         // something other than the floating bus (embedded boot PROM).
         m.slotBus().plug(6, std::make_unique<DiskIICard>());
         // Distinguishable contents in every bank so a wrong bank SHOWS: main,
-        // aux and both language-card banks each get their own pattern. (The
-        // first version of this test left them all zero and let the very bug
-        // it was written for — LC RAM reads taking the internal-ROM shortcut
-        // — pass, because both banks read back 00.)
+        // aux and both language-card banks each get their own pattern. Left all
+        // zero, LC RAM reads taking the internal-ROM shortcut would pass: both
+        // banks read back 00.
         for (unsigned a = 0; a < 0xC000; ++a) {
             MemoryFastPathProbe::seedMain(m, static_cast<uint16_t>(a), static_cast<uint8_t>(0x11 + (a * 7)));
             MemoryFastPathProbe::seedAux(m,  static_cast<uint16_t>(a), static_cast<uint8_t>(0x99 + (a * 13)));

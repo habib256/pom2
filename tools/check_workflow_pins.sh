@@ -16,37 +16,28 @@
 # v3.0.1 called `actions/upload-artifact@v4`) can still move while the
 # composite is pinned by SHA; only its action.yml at that commit shows it.
 #
-# WHAT THE 2026-09-09 AUDIT FOUND, and why each widening is here. The previous
-# version reported "passed" on a tree carrying FOUR unpinned dependencies:
-#   1. `container: {image: ghcr.io/owner/b:latest}` — the image regex was
-#      anchored `^\s*ghcr\.io/`, so an image that is the VALUE of a key
-#      (`image:`, `BUILDER_IMAGE:`) was never looked at. That is the shape
-#      release.yml actually uses for its bionic builder.
-#   2. `BUILDER_IMAGE: ghcr.io/owner/b:v3` fed to `docker run "$BUILDER_IMAGE"`
-#      — same anchor, and the `docker run` line names no image at all.
-#   3. `.github/workflows/b.yaml` — the glob was `*.yml`; GitHub accepts both
-#      spellings and the `.yaml` half was invisible.
-#   4. `.github/actions/*/action.yml` — a composite action's own `uses:` lines
-#      were never scanned, so `uses: ./.github/actions/x` laundered anything.
+# Shapes the scan has to keep seeing:
+#   1. an image as the VALUE of a key (`image:`, `BUILDER_IMAGE:`), the shape
+#      release.yml uses for its bionic builder: never anchor the image regex
+#      at the start of the line;
+#   2. `BUILDER_IMAGE: ghcr.io/owner/b:v3` fed to `docker run "$BUILDER_IMAGE"`:
+#      the `docker run` line names no image at all;
+#   3. `.github/workflows/b.yaml`: GitHub accepts `.yml` and `.yaml`;
+#   4. `.github/actions/*/action.yml`: a composite action's own `uses:` lines,
+#      or the exempt `uses: ./.github/actions/x` launders anything;
+#   5. Docker Hub short names, which IMAGE_RE below does not recognise (it
+#      knows a dotted registry host, or one of six distro names with a tag):
+#        image: emscripten/emsdk:3.1.64   container: node:20
+#        image: myorg/b:latest            image: python:3.12-slim
+#        docker run --rm alpine sh …      (no tag at all)
+# Hence the inverted rule: any value of an `image:` / `container:` /
+# `*_IMAGE:` key, and any `docker run|pull` argument, MUST carry `@sha256:`.
+# Recognising images is a second, additive pass for the other positions.
+# Two runs of a moving tag build different bundles (the WASM leg would, with a
+# `container: emscripten/emsdk:<tag>`; the pi400 digest pin is there for that).
 #
-# WHAT THE 2026-11-01 HUNT FOUND — a fifth shape of the same class. The image
-# regex below tries to RECOGNISE an image, and it only knows a dotted registry
-# host (`ghcr.io/…`) or one of six distro names. So every Docker Hub
-# short-name image sailed through unpinned while the script said "passed":
-#   image: emscripten/emsdk:3.1.64   container: node:20
-#   image: myorg/b:latest            image: python:3.12-slim
-#   docker run --rm alpine sh …      (no tag at all)
-# The realistic trigger here is the WASM leg: making the browser build
-# hermetic means a `container: emscripten/emsdk:<tag>`, and two runs of a
-# moving tag produce different bundles — the non-reproducibility the pi400
-# digest pin exists to prevent. The fix inverts the question: any value of an
-# `image:` / `container:` / `*_IMAGE:` key, and any `docker run|pull`
-# argument, MUST carry `@sha256:`. Recognising images is left as a second,
-# additive pass for images named in other positions.
-#
-# `--self-test` (this script was the only guard in the pre-build block without
-# one, which is why the gap stayed invisible for so long) builds a throwaway
-# .github tree and asserts each shape above is refused.
+# `--self-test` builds a throwaway .github tree and asserts that unpinned
+# shapes are refused.
 set -euo pipefail
 
 # ── self-test ──────────────────────────────────────────────────────────────
@@ -59,8 +50,7 @@ if [ "${1:-}" = "--self-test" ]; then
     fails=0
     # The script cds to ITS OWN parent, so a fixture tree has to carry a copy
     # of it — running the repo's copy from elsewhere just rescans the repo and
-    # every negative control "passes". (That is exactly what the first draft of
-    # this self-test did.)
+    # every negative control "passes".
     mk() {  # mk <name> <workflow body>
         rm -rf "$tmp/t"; mkdir -p "$tmp/t/.github/workflows" "$tmp/t/tools"
         cp "$here" "$tmp/t/tools/check_workflow_pins.sh"
@@ -89,7 +79,7 @@ if [ "${1:-}" = "--self-test" ]; then
   a:
     container:
       image: ghcr.io/owner/b:latest"
-    # The five shapes the recognise-an-image regex was blind to (2026-11-01).
+    # Shapes a recognise-an-image regex is blind to (5 in the header).
     expect fail "a Docker Hub short name is refused (emscripten/emsdk)" \
 "jobs:
   a:
@@ -155,9 +145,8 @@ cd "$(dirname "$0")/.."
 
 # -H on every grep below: with a SINGLE file in FILES, `grep -n` prints no
 # filename, so `file=${line%%:*}` picks up the line NUMBER and the whole parse
-# shifts — the script then reports nothing on a one-workflow tree. Found by
-# giving this guard its first self-test (2026-11-01), whose fixtures are
-# one-file trees.
+# shifts — the script then reports nothing on a one-workflow tree, which is
+# what the self-test's fixtures are.
 
 # Every workflow AND every composite/local action definition, both spellings.
 FILES=()

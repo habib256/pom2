@@ -38,13 +38,9 @@ namespace {
 //     if (nPhoneme == 0) bPause = true;  // PA — silence
 //     else               nPhoneme -= 2;  // "Missing phoneme-1"
 //
-// So code $00 is the PA pause ([B] data sheet p. 3, Phoneme Chart; a speech driver
-// emits it between words), code $01 folds onto entry 0, and codes $02..$3F are
-// entries 0..61. Indexing the table by the raw code played every phoneme
-// as the sound two codes higher, turned every pause into an audible
-// vowel, and left codes $3E/$3F silent because they fell off the end of
-// the 62-entry table.
-//
+// Code $00 is the PA pause ([B] data sheet p. 3, Phoneme Chart; a speech driver
+// emits it between words). Never index by the raw code: every sound would be
+// two codes off, every pause a vowel, and $3E/$3F past the end (silent).
 // Returns -1 for "render silence".
 constexpr int kPhonemePause = -1;
 inline int phonemePcmIndex(int code)
@@ -78,10 +74,10 @@ void Ssi263::reset(bool powerCycle)
         //     @ d225b751 — the same: CTL set, A/R released, DUR, INF, RATE
         //     and FF kept "so software can resume by lowering CTL".
         // [D] AppleWin SSI263.h ResetState(false) @ 3f2fe6612d (and
-        //     @ 6c579da5) also wipes DURPHON to $C0, INFLECT and RATEINF to 0
-        //     and FILFREQ to 0. POM2 followed that until 2026-11-29; the data
-        //     sheet outranks it (CLAUDE.md, grades), and nothing measured
-        //     backs the wipe — only D7 can be read back, the rest is heard.
+        //     @ 6c579da5) also wipes DURPHON to $C0, INFLECT, RATEINF and
+        //     FILFREQ to 0. Not followed: the data sheet outranks it and
+        //     nothing measured backs the wipe — only D7 can be read back,
+        //     the rest is heard.
         cttrAmp_ |= CONTROL_MASK;
         aRequest_ = false;
         irqEnabled_ = false;          // re-latched from DR1:DR0 at CTL H->L
@@ -113,11 +109,9 @@ void Ssi263::reset(bool powerCycle)
     playbackOffset_  = 0;
     resampleAccum_   = 0.0f;
     nativeStale_.store(true, std::memory_order_relaxed);
-    // The audio-side timeline is not guest state, but it MUST die with
-    // the chip: a Sound II queuePlaybackEvent + F12 otherwise leaves
-    // ctlEvents_ and aPrimed_ armed, so fillAudioTimed keeps rendering
-    // the abandoned phoneme (and applyPlaybackEvent rewinds the cursor
-    // the blob just restored — the double-rewind write() no longer does).
+    // The audio-side timeline is not guest state, but it MUST die with the
+    // chip: left armed, fillAudioTimed keeps rendering the abandoned phoneme
+    // and applyPlaybackEvent rewinds the cursor a blob just restored.
     ctlEvents_.clear();
     aPrimed_        = false;
     timedPlayback_  = false;
@@ -140,24 +134,21 @@ uint8_t Ssi263::peekRegister(uint8_t reg) const
 
 uint8_t Ssi263::read(uint8_t /*reg*/) const
 {
-    // AppleWin: every register read returns a status byte whose bit 7
-    // mirrors the A/!R signal. The other bits are documented as "don't
-    // care" by Silicon Systems. Return only the driven bit; the card
-    // supplies floating-bus bits where its read decode exposes them.
+    // Any register read returns A/!R in bit 7, as in AppleWin. Silicon Systems
+    // documents the other bits as "don't care": return only the driven one,
+    // the card supplies floating-bus bits where its read decode exposes them.
     return aRequest_ ? 0x80 : 0x00;
 }
 
 int Ssi263::computePhonemeDurationCycles() const
 {
-    // The chip's own timing (SSI 263A data sheet, "Rate"): a frame lasts
-    // 4096 x (16 - R) XCK periods and a phoneme (4 - D) frames; frame mode
-    // requests every frame (D = 3 here). The Apple cards clock XCK from the
-    // bus's phase 0 (setXckHz; [B] Arnold clone schematic, [D] AppleWin's
-    // SSI263 log formula — grades at setXckHz). The PCM
-    // phonemes stay what is heard — cut at the transition when the chip is
-    // faster, looped when slower — but the A/!R cadence the guest's IRQ
-    // handler sees follows R and D, as on the chip. It used to follow the
-    // PCM length, so the rate nibble changed nothing (AUDIO-011).
+    // [B] SSI 263A data sheet, "Rate": a frame lasts 4096 x (16 - R) XCK
+    // periods and a phoneme (4 - D) frames; frame mode requests every frame
+    // (D = 3 here). The Apple cards clock XCK from the bus's phase 0 ([B] Arnold
+    // clone schematic, [D] AppleWin's SSI263 log formula; grades at setXckHz in
+    // Ssi263.h). The A/!R cadence follows R and D, never the PCM length
+    // (AUDIO-011): a recorded phoneme is cut when the chip is faster, looped
+    // when slower.
     const int dur   = playbackDuration(durPhon_, mode_);
     const int64_t xck = xckHz_;
     const int64_t periods = int64_t{4096} * (16 - rate()) * (4 - dur);
@@ -180,9 +171,8 @@ void Ssi263::rescaleForRate(int oldRate)
     //     that reload". [D] Appletini ONE ssi263_response_timing.sv @
     //     d225b751: the same counters, in the FPGA. Both read them off the
     //     SC-02 prototype schematic's duration counter (U37's low nibble).
-    // POM2 computed the whole period at the DURPHON write and kept it: a
-    // driver that writes DURPHON then RATEINF (the order the A/R handler
-    // naturally takes) got the OLD rate for the whole phoneme.
+    // It matters to any driver that writes DURPHON then RATEINF, the order
+    // an A/R handler naturally takes.
     if (phonemeRemainingCycles_ <= 0) return;
     const int dur = playbackDuration(durPhon_, mode_);
     const int64_t slotOld = int64_t{256} * (16 - oldRate) * (4 - dur);
@@ -190,10 +180,9 @@ void Ssi263::rescaleForRate(int oldRate)
     const int64_t ticks = static_cast<int64_t>(phonemeRemainingCycles_) * xckHz_ / cpuClockHz_;
     // Less than one XCK tick left: the last slot is ending, no reload is to
     // come. Only a CPU faster than XCK gets here (an accelerator, the //c+'s
-    // 4x, a raised speed), where one tick is several cycles — and the walk
-    // below read "zero ticks left" as "on a reload" and added a whole slot at
-    // the new rate, so a RATEINF written in the period's last cycles pushed
-    // A/!R out by up to 16 ms (bug hunt 2026-11-29).
+    // 4x, a raised speed), where one tick is several cycles. The walk below
+    // would read "zero ticks left" as "on a reload" and add a whole slot,
+    // pushing A/!R out by up to 16 ms.
     if (ticks <= 0) return;
     // Where the period stands: the running slot's remainder and the count of
     // whole slots after it. From the period start while every slot so far
@@ -265,9 +254,8 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
         }
     }
 
-    // Writes to $00..$02 clear A/!R and the chip's pending IRQ
-    // (AppleWin: any of the first 3 registers' writes count as the
-    // host "acknowledging" the previous phoneme request).
+    // Writes to $00..$02 acknowledge the request: A/!R and the pending IRQ
+    // clear ([D] AppleWin SSI263.cpp @ 3f2fe6612d).
     if (reg <= REG_RATEINF) {
         if (aRequest_) aRequestCleared = true;
         aRequest_ = false;
@@ -291,14 +279,10 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
         }
         if (!powerDown()) {
             ++phonemeWriteCount_;
-            // Reset audio playback cursor to the start of the newly
-            // latched phoneme. Without this, a new phoneme would
-            // resume mid-sample at the previous cursor.
-            //
-            // ONLY on the untimed path (EchoPlusCard's own fillAudio). When
-            // the owner stamps its stores, `applyPlaybackEvent` does this at
-            // the audio cursor instead, and doing it here as well switched the
-            // phoneme ~40 ms early and then replayed its first 40 ms.
+            // Rewind the playback cursor, ONLY on the untimed path
+            // (EchoPlusCard). When the owner stamps its stores,
+            // `applyPlaybackEvent` does it at the audio cursor: doing it here
+            // too switches ~40 ms early, then replays the first 40 ms.
             if (!timedPlayback_) {
                 playbackPhoneme_ = currentPhoneme();
                 playbackOffset_  = 0;
@@ -347,17 +331,11 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
                 phonemeRemainingCycles_ = computePhonemeDurationCycles();
                 anchorUniform_ = true;
             }
-            // Power-up doesn't itself bump phonemeWriteCount_ — only
-            // an explicit DURPHON write does.
-            //
-            // [D] AppleWin SSI263.cpp 6c579da5:200-209 (3f2fe6612d:211-220:
-            // Play() now restarts the response counters) — the CTL H→L branch runs
-            // `Play(m_durationPhoneme & PHONEME_MASK)`, which rewinds
-            // the PCM playback cursor to the start of the LATCHED
-            // phoneme. Without this
-            // the audio side resumed mid-sample at whatever cursor the
-            // pre-power-down phoneme left behind.
-            //
+            // Power-up does not bump phonemeWriteCount_; only DURPHON does.
+            // [D] AppleWin SSI263.cpp 6c579da5:200-209 (3f2fe6612d:211-220,
+            // where Play() also restarts the response counters): CTL H→L runs
+            // `Play(m_durationPhoneme & PHONEME_MASK)`, which rewinds the PCM
+            // cursor to the start of the LATCHED phoneme.
             // Untimed path only — see the DURPHON case above.
             if (!timedPlayback_) {
                 playbackPhoneme_ = currentPhoneme();
@@ -378,11 +356,9 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
     default:
         // [B] Data sheet p. 4, Register Input Formats: Filter Frequency is
         // RS2-RS0 = HI X X ([D] AppleWin SSI263.cpp:222-228 @ 6c579da5 too) — the chip
-        // decodes FILFREQ on A2 alone, so register addresses 4, 5, 6 and 7 all
-        // land on it. Dropping 5-7 meant a Sound II driver writing the
-        // $FF silence sentinel through `$Cs45`/`$Cs46`/`$Cs47` (which
-        // `MockingboardCard::slotRomWrite` forwards as `low8 & 0x07`) was
-        // ignored and the chip kept talking.
+        // decodes FILFREQ on A2 alone, so 4, 5, 6 and 7 all land on it. A
+        // Sound II driver may write the $FF silence through $Cs45-$Cs47
+        // (`MockingboardCard::slotRomWrite` forwards `low8 & 0x07`).
         filFreq_ = val;
         break;
     }
@@ -406,12 +382,9 @@ bool Ssi263::advance(int cycles)
     phonemeRemainingCycles_ = period - static_cast<int>((-remaining) % period);
     anchorUniform_ = true;             // a new period: sixteen slots at today's rate
     if (powerDown()) return false;     // counted, but A/!R is held off
-    // Phoneme just finished. [D] AppleWin SSI263.cpp:836-838 @ 6c579da5: the
-    // request (D7) is raised on phoneme completion regardless of the DR1:0
-    // mode bits (only power-down — already handled above — suppresses it).
-    // The mode bits only gate whether the *host IRQ* fires. The return
-    // value signals an IRQ-worthy edge, so in MODE_IRQ_DISABLED (00) we
-    // still set D7 (pollable via read()) but report no IRQ edge to the host.
+    // [D] AppleWin SSI263.cpp:836-838 @ 6c579da5: D7 is raised on completion
+    // whatever the DR1:0 mode bits say; they only gate the host IRQ. So in
+    // MODE_IRQ_DISABLED D7 is set (pollable) but no edge is returned.
     if (aRequest_) return false;   // already requesting; no new edge
     aRequest_ = true;
     return irqEnabled();
@@ -505,21 +478,14 @@ void Ssi263::renderNative(float* output, int frameCount, uint32_t sampleRate, bo
 
 // ─── Audio render — native PCM grouping + host-rate sample hold ──────────
 //
-// Native output rate is 22050 Hz, as in AppleWin. DUR selects source
-// consumption/averaging on that grid. The host (44100/48000 typical)
-// holds each native output frame until resampleAccum_ advances to the
-// next one. Inflection, articulation and analog filtering are not modelled.
-//
-// Power-down + amp=0 + filFreq=$FF (silence sentinel) all squelch
-// the contribution. Otherwise we sum (not overwrite) into `output`
-// so the host's AudioSrc can mix multiple sources.
+// The recorded voice's native output rate is 22050 Hz, as in AppleWin. DUR
+// selects source consumption/averaging on that grid, and the host holds each
+// native frame until resampleAccum_ reaches the next. Inflection, articulation
+// and analog filtering are not modelled by it. Every voice sums into `output`.
 
-// ONE prime for the audio-side register bank, used by both primers. Two
-// copies drifted: the pitch registers (aInflect_ / aRateInf_, 2026-11-06)
-// reached fillAudioTimed's and not this one, which both cards call before
-// every SSI write — so after a session load, a rewind or a reset the
-// formant voice spoke at a stale or zero inflection (~31 Hz from a fresh
-// chip) until the driver wrote INFLECT again (bug hunt 2026-11-07).
+// ONE prime for the audio-side register bank, used by both primers. A register
+// missing here (the pitch pair, say) leaves the formant voice at a stale or
+// zero inflection (~31 Hz) after a session load, a rewind or a reset.
 void Ssi263::primeShadow()
 {
     if (aPrimed_) return;
@@ -687,12 +653,9 @@ void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
             // every one since the last render, IN ORDER — quantised to the
             // buffer, as the recordings are on this path. [D] AppleWin
             // SSI263.cpp @ 3f2fe6612d:148-149 writes each store to the synth.
-            // Until 2026-11-29 this forwarded the registers that had CHANGED,
-            // DURPHON first and CTTRAMP last: a CTL 1-then-0 pulse inside one
-            // buffer left CTTRAMP as it was and never reached the model (no
-            // restart, no function re-latch), and a DURPHON stored after a
-            // CTL fall was forwarded before it, so the edge latched the NEW
-            // DUR bits where the chip latches the old (bug hunt 2026-11-29).
+            // Forwarding only the CHANGED registers would lose a CTL 1-then-0
+            // pulse inside one buffer (no restart, no function re-latch), and
+            // would let a CTL fall latch the DUR bits of a later DURPHON.
             for (std::size_t k = 0; k < untimedCount_; ++k)
                 forwardNative(untimed_[k].reg, untimed_[k].val);
         }
@@ -741,26 +704,18 @@ void Ssi263::renderRecorded(float* output, int frameCount, uint32_t sampleRate,
     if ((cttrAmp & CONTROL_MASK) != 0) return;      // power-down
     const uint8_t amp = cttrAmp & AMPLITUDE_MASK;
 
-    // Phoneme CODE → PCM table index (AppleWin `Play()`; see the mapper).
-    // `kPhonemePause` ($00, the PA phoneme) renders nothing, which is
-    // exactly what summing a silent buffer does.
     const int   ph = phonemePcmIndex(playbackPhoneme_);
     if (ph == kPhonemePause)      return;
     if (static_cast<size_t>(ph) >= ssi263_data::kNumPhonemes) return;
     const auto& info = ssi263_data::kPhonemeInfo[ph];
     if (info.length == 0)         return;
 
-    // Re-clamp the cursor to THIS phoneme. `playbackPhoneme_` and
-    // `playbackOffset_` are restored as an unvalidated pair by
-    // `loadSnapshot` (rewind, or a hand-edited/older .pom2snap), so an
-    // offset captured mid-way through a long phoneme can come back
-    // attached to a short one. `info.offset + playbackOffset_` then reads
-    // PCM belonging to the NEXT phoneme in the blob — an audible burst of
-    // the wrong sound until the driver latches its next DURPHON — or
-    // walks off the end of the blob and silently truncates the buffer at
-    // the `idx >= kPhonemeDataLen` break below. Cheap enough to keep in
-    // the steady-state path (one compare per callback), which also covers
-    // any future writer of these members.
+    // Re-clamp the cursor to THIS phoneme: `loadSnapshot` restores
+    // `playbackPhoneme_` / `playbackOffset_` as an unvalidated pair (rewind,
+    // hand-edited or older .pom2snap). A long phoneme's offset on a short one
+    // would read the NEXT phoneme's PCM, or run off the blob and truncate the
+    // buffer at the `idx >= kPhonemeDataLen` break below.
+    // One compare per callback, and it covers any future writer of these members.
     if (playbackOffset_ >= info.length) {
         playbackOffset_ = 0;
         resampleAccum_  = 0.0f;
@@ -768,8 +723,8 @@ void Ssi263::renderRecorded(float* output, int frameCount, uint32_t sampleRate,
 
     // Silence is an output gain, not a pause. [D] AppleWin SSI263.cpp at
     // 6c579da5bd94, Update():605-654 zeros amplitude for AMP=0 or
-    // FILFREQ=$FF but still consumes PCM. Freezing here resumed the old
-    // phoneme position when a guest speech driver restored its gain.
+    // FILFREQ=$FF but still consumes PCM. Freezing here would resume the old
+    // phoneme position when a guest speech driver restores its gain.
     const int level = filFreq == FILTER_FREQ_SILENCE ? 0 : amp;
     const double gain = static_cast<double>(level) / 15.0;
     const int dur = playbackDuration(durPhon, mode);
@@ -792,7 +747,8 @@ void Ssi263::renderRecorded(float* output, int frameCount, uint32_t sampleRate,
     // Move the source cursor on by one native frame.
     const auto nextFrame = [&]() {
         playbackOffset_ += dur == 1 && playbackOffset_ % 5 == 2 ? 2 : group;
-        // Phoneme ran out of samples: loop it back to start (see below).
+        // Out of samples: loop. The chip stays voiced until the CPU side
+        // writes a new DURPHON or powers it down.
         if (playbackOffset_ >= info.length) playbackOffset_ = 0;
     };
 
@@ -833,12 +789,6 @@ void Ssi263::renderRecorded(float* output, int frameCount, uint32_t sampleRate,
         if (idx >= ssi263_data::kPhonemeDataLen) break;
         if (output) output[i] += frameValue(idx);
 
-        // Advance the source cursor by `step` (typically < 1 at host
-        // rates ≥ source rate). A phoneme that runs out of samples loops
-        // back to its start (nextFrame): the aRequest/phonemeRemainingCycles
-        // state machine on the CPU thread decides when to stop calling
-        // fillAudio for this phoneme (by writing a new DURPHON or going
-        // power-down); audio-side just keeps the chip "voiced" until then.
         resampleAccum_ += step;
         while (resampleAccum_ >= 1.0f) {
             resampleAccum_ -= 1.0f;

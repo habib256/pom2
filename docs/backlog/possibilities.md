@@ -2,8 +2,7 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-Moved out of `TODO.md` on 2026-11-17 so that the index holds only the action
-queue. **Nothing on this page is a task**: no ID, no domain entry, no
+**Nothing on this page is a task**: no ID, no domain entry, no
 acceptance criterion, nothing scheduled. Taking one means giving it an ID in
 its domain file first.
 
@@ -19,11 +18,8 @@ claims about the machine. What POM2 already took from the survey is in
 the SSI263 formant voice, the audio items, the write-integrity policy, the
 disk tools).
 
-**None of these is a task.** They have no ID, no domain entry and no
-acceptance criterion, and nothing here is scheduled. Taking one means giving
-it an ID in its domain file first, and re-reading Casso at a named revision
-if the *design* is what is being borrowed. Sizes are estimates made while
-reading, not measurements.
+Taking one also means re-reading Casso at a named revision if the *design* is
+what is being borrowed. Sizes are estimates made while reading, not measurements.
 
 ### Sound
 
@@ -68,8 +64,7 @@ reading, not measurements.
 
 ## Possibilities — game companions
 
-Recorded 2026-11-06, on the same terms as the list above: **not a task**, no
-ID and nothing scheduled. A companion is a window that reads one game's RAM
+Recorded 2026-11-06. A companion is a window that reads one game's RAM
 to show what the game knows. It would be the first game-specific code in
 POM2, so taking it means deciding first that such code belongs here
 ([scope decisions](../decisions/project-scope.md)) and keeping it out of

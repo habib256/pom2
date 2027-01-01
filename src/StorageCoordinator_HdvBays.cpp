@@ -1,12 +1,9 @@
 // StorageCoordinator_HdvBays.cpp — an HDV mounted from the library ADDS a
 // volume; it does not replace the one in unit 0.
 //
-// A user with a SmartPort card set to four, six or eight units (2026-09-08)
-// mounts a second hard disk the way the real machine takes one: into the
-// next free bay. The library's "Mount only" used to route every HDV to the
-// dedicated block card or to SmartPort unit 0, so the second mount silently
-// replaced the first. Own translation unit for the file-size ratchet:
-// StorageCoordinator.cpp is a god-object already.
+// A second hard disk goes in the way the real machine takes one: into the
+// next free bay (the library's "Mount only"). Own translation unit for the
+// file-size ratchet.
 
 #include "StorageCoordinator.h"
 
@@ -37,7 +34,7 @@ StorageCoordinator::mountHdvIntoFreeBay(EmulationController& controller,
         const auto cards = topology(state.memory().slotBus());
         // The dedicated block card first, and only while it has a free
         // drive: drive 1 is the boot device on a machine that has one, and
-        // a ProDOS HD card has a drive 2 behind it (2026-09-11).
+        // a ProDOS HD card has a drive 2 behind it.
         int freeBlockBay = -1;
         auto* block = cards.preferredBlock();
         if (block)
@@ -53,14 +50,13 @@ StorageCoordinator::mountHdvIntoFreeBay(EmulationController& controller,
             // the //c firmware's boot call at $C52D-$C536 names unit 1 only
             // (param block $C570 = 01 50 00 08 00 00), and the synthetic
             // $Cn20 boot of a //e card reads drive 1 of the slot. The loop
-            // below skips a unit that is not HDV-typed, so with unit 1 an
-            // EMPTY 3.5" bay the first hard disk landed in unit 2 and the
-            // machine never booted it ("Check Disk Drive." on a //c), while
-            // "Mount + boot" (mountHdv, bay 0) retyped unit 1 and worked.
-            // So when nothing on the chain holds a medium yet, an empty
-            // non-HDV unit 1 is retyped and takes the disk. With a medium
-            // anywhere, the user has a boot volume (or is building a chain
-            // around one) and the next free HDV unit is still the answer.
+            // below skips a unit that is not HDV-typed, so an EMPTY 3.5"
+            // unit 1 would send the first hard disk to unit 2, never booted
+            // ("Check Disk Drive." on a //c). So with no medium on the chain,
+            // an empty non-HDV unit 1 is retyped and takes the disk, as
+            // "Mount + boot" (mountHdv, bay 0) does. With a medium anywhere,
+            // the user has a boot volume (or is building a chain around one):
+            // the next free HDV unit is the answer.
             bool anyLoaded = false;
             for (int b = 0; b < unitCount && !anyLoaded; ++b)
                 if (const SmartPortUnit* u = sp->unit(static_cast<std::size_t>(b)))
@@ -83,7 +79,7 @@ StorageCoordinator::mountHdvIntoFreeBay(EmulationController& controller,
                 ++busyUnits;
             }
         } else if (const int ls = hardDiskBaySlot(state.memory().slotBus()); ls >= 0) {
-            // A Liron's chain takes hard disks too (2026-09-11), and a DAN ][
+            // A Liron's chain takes hard disks too, and a DAN ][
             // or a SCSI card nothing else: the first empty unit of the count
             // the guest sees.
             const auto* liron = dynamic_cast<const MountableMediaCard*>(

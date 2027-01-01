@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// SnapshotIO — binary read/write primitives for the POM2 snapshot format.
-// Ported from POM1, magic + namespace renamed.
+// SnapshotIO — binary read/write primitives for the POM2 snapshot format
+// (ported from POM1).
 //
 // Format (versioned, little-endian throughout — POM2 is host-side LE only):
 //
@@ -28,12 +28,14 @@
 // Suggested section roster for Apple II:
 //
 //   "CPU"      17 bytes: PC(2) A X Y status SP cpuMode (6), cycle count(8),
-//              halt code(1: 0 running, 1 STP, 2 WAI — M6502::haltCode). Legacy 16-byte CPU sections are accepted.
+//              halt code(1: 0 running, 1 STP, 2 WAI — M6502::haltCode).
+//              Legacy 16-byte CPU sections are accepted.
 //              The IRQ line is NOT persisted — a level the cards re-assert,
 //              so it self-corrects within a frame of resuming.
 //   "NMI"      optional, 1 byte: an /NMI edge taken and not yet serviced
-//              (1; 2 = it waits for one more instruction, M6502::setNMI). Written only while one is pending; absent = none.
-//              /NMI is edge-triggered, so its level cannot bring it back.
+//              (1; 2 = it waits for one more instruction, M6502::setNMI).
+//              Written only while one is pending; absent = none. /NMI is
+//              edge-triggered, so its level cannot bring it back.
 //   "IRQP"     optional, 1 byte: next IRQ boundary is masked (1) or accepted (2).
 //              Absent: derive from the live I flag and IRQ line.
 //   "NOP1"     optional, 1 byte (=1): taken right after a 65C02's one-cycle
@@ -48,22 +50,17 @@
 //   "SLOT0".."SLOT7"   per-slot peripheral payloads (each card decides)
 //   "PACE0".."PACE7"   rewind only: a card's bus-clock fraction + its processor's pacing
 //
-// (A "CASS" cassette section was once listed here but never implemented —
-// tape state is deliberately outside the snapshot, like disk media.)
+// Tape state is deliberately outside the snapshot, like disk media.
 //
 // The section reader can skip unknown sections. File/API machine restores
 // reject SLOT and PACE sections; those are reserved for trusted in-memory rewind.
 //
-// Version 2 has no compression or checksum (sessions add their own CRC). The file
-// is small (~200 KB for stock IIe) and the use case is "snapshot now,
-// reload now" rather than archival cold storage.
+// Version 2 has no compression or checksum (sessions add their own CRC): the
+// file is small (~200 KB for a stock IIe) and meant for "snapshot now, reload
+// now", not archival storage.
 //
-// Both classes have a file backend (the original) AND an in-memory backend:
-//   SnapshotWriter(std::vector<uint8_t>&)  — accumulate the blob in RAM
-//   SnapshotReader(const uint8_t*, size_t) — parse a blob already in RAM
-// The memory backend is what the rewind ring buffer (RewindBuffer) uses to
-// serialize/restore machine state without touching the filesystem.
-// The wire format is byte-identical between the two backends.
+// Both classes have a file backend and an in-memory one, which the rewind
+// ring (RewindBuffer) uses. The wire format is byte-identical between them.
 
 #ifndef POM2_SNAPSHOT_IO_H
 #define POM2_SNAPSHOT_IO_H
@@ -86,7 +83,7 @@ namespace pom2 {
 /// Largest snapshot file a load will read. POM2 writes well under this (the
 /// MEX section is capped at 16 MiB); the cap is there so `--snapshot-load
 /// /dev/zero`, or a huge file, fails with a message instead of growing the
-/// process until it dies (bug hunt 2026-09-17).
+/// process until it dies.
 inline constexpr std::uintmax_t kMaxSnapshotFileBytes = 64u * 1024u * 1024u;
 
 /// Read a whole snapshot file into `out`. Refuses anything that is not a
@@ -142,11 +139,10 @@ public:
                             std::uint32_t machineId = 0);
     /// Memory-backed: writes the snapshot straight into `sink` as it is
     /// produced (no intermediate copy). `sink` must outlive the writer, and
-    /// its previous contents are REPLACED — the constructor clears it. It
-    /// used to say "appends", which it never did: it wrote from offset 0 and
-    /// left any longer previous content trailing past the new end, where the
-    /// reader sees it as a corrupt blob. Capacity is kept, so reusing one
-    /// buffer for the rewind ring still costs no allocation. Always `good()`.
+    /// its previous contents are REPLACED — the constructor clears it (longer
+    /// old content left past the new end would read as a corrupt blob).
+    /// Capacity is kept, so reusing one buffer for the rewind ring costs no
+    /// allocation. Always `good()`.
     explicit SnapshotWriter(std::vector<uint8_t>& sink,
                             std::uint32_t machineId = 0);
     ~SnapshotWriter();

@@ -28,18 +28,17 @@
 // dialog (TextEditor_Import.cpp) is the front end, and the host hands it the
 // glyphs of the character generator the user picked.
 //
-// What changed for the Apple II:
+// On the Apple II (where it differs from POM1's):
 //   * the glyphs are any generator's 256 screen codes as the screen shows
 //     them (TextPageModel.h GlyphRows: 7 dots a row, all of them drawn), and
 //     the caller decides which codes may be used (allowedCodes): upper case
 //     only on a ][+, never a flashing code (it adds no shape), MouseText on request;
-//   * the Apple II CAN draw dark on lit: the inverse codes double the shapes
-//     and take the density ramp up to a fully lit cell;
-//   * nothing is printed, the page is poked: all 40 columns of the last row
-//     are used (POM1 kept the 40th blank because printing it scrolled);
+//   * the inverse codes double the shapes and take the density ramp up to a
+//     fully lit cell;
+//   * the page is poked, not printed: all 40 columns of the last row are used
+//     (printing the 40th would scroll);
 //   * 80 columns: 80 x 24 cells over a 560 x 192 dot grid;
-//   * POM1's BASIC and 6502 program outputs are not carried over — "copy as
-//     text" is (toText).
+//   * no BASIC or 6502 program output, only "copy as text" (toText).
 //
 // Two ways to choose a character, because they want different pictures:
 //   * SHAPE — each 7 x 8-dot cell is compared with every allowed glyph AS

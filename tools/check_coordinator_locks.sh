@@ -6,19 +6,12 @@
 # lock scope hangs the UI thread and the emulator with it — and no test
 # catches it, because nothing drives the ImGui panels (TODO § [Arch]).
 #
-# That is not hypothetical: wiring PrinterCoordinator into
-# renderFujiNetPanelWindow put a captureHost() inside a
-# lock_guard(stateMutex()) scope, the full suite stayed green, and the panel
-# would have hung on first open.
-#
 # Run after touching any MainWindow*.cpp coordinator call site:
 #     tools/check_coordinator_locks.sh
 #
 # Exit 0 = clean, 1 = at least one call site sits inside an open lock scope.
 #
-# BOTH lock spellings must be checked. The first version of this scan looked
-# only for `lockState()` and therefore missed the bug above, which uses the
-# bare `stateMutex()`.
+# BOTH lock spellings must be checked: `lockState()` and the bare `stateMutex()`.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2

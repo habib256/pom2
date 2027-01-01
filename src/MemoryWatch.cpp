@@ -15,8 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Memory watchpoints — the tables behind the debugger's write and read
-// watches. Kept out of Memory.cpp: it is a concern of its own, and Memory.cpp
-// is the god-object the file-size ratchet refuses to grow.
+// watches: arm, disarm, the shadowed permission; then the aux shadow and the
+// heatmap, which divert the same way.
 //
 // The hot-path halves live elsewhere, on purpose:
 //   * memWrite's diversion is the `writable[]` byte this file clears
@@ -25,7 +25,6 @@
 //     recomputes (Memory.h § Read watchpoints), and the report itself is the
 //     memReadSlow wrapper in Memory.cpp, which must stay in that TU so the
 //     slow body can be force-inlined into it (PERFORMANCE § 8.5).
-// What is here is the bookkeeping: arm, disarm, the shadowed permission.
 
 #include "Memory.h"
 
@@ -39,9 +38,8 @@ void Memory::setWriteWatch(uint16_t addr, bool on)
         writeWatch_[addr] = static_cast<uint8_t>(
             kWatchArmed | ((writable[addr] || writeHeldDiverted(addr))
                                ? kWatchWasWritable : 0));
-        // THE diversion: the fast path's own test now fails for this address,
-        // which is the whole trick. Below $C000 only — above it every write
-        // already reaches memWriteSlow.
+        // THE diversion: the fast path's own test now fails for this address.
+        // Below $C000 only — above it every write already reaches memWriteSlow.
         if (addr < 0xC000) writable[addr] = false;
         ++writeWatchCount_;
         return;
@@ -128,8 +126,8 @@ void Memory::setAuxShadow(bool textPage, bool hgrPage, uint8_t byte)
 // ─── The diverted slow paths: read watches, write watches, heatmap ───────
 //
 // memReadSlow / memWriteSlow (Memory.cpp) come here only while something is
-// diverted. The bank is taken BEFORE the access, as the watch reports always
-// did: a soft-switch read may page, and the report names where it went.
+// diverted. The bank is taken BEFORE the access: a soft-switch read may page,
+// and the report names where it went.
 pom2::DebugBank Memory::divertedReadBank(uint16_t addr) const
 {
     const bool watched = !readWatch_.empty() && readWatch_[addr] && watchSink_;
@@ -148,13 +146,12 @@ void Memory::noteDivertedRead(uint16_t addr, uint8_t value, pom2::DebugBank bank
 }
 
 // A byte the processor fetches and drops (M6502::discard): the code after an
-// implied opcode or a taken branch, the old stack slot of a JSR, RTS or pull, the
-// address an RTS pulled, the un-indexed zero-page address (NMOS; the 65C02
+// implied opcode or a taken branch, the old stack slot of a JSR, RTS or pull,
+// the address an RTS pulled, the un-indexed zero-page address (NMOS; the 65C02
 // reads the operand again), the high operand byte re-read by a 65C02 JMP (a)
-// or (a,X). Only I/O,
-// slot space and a No-Slot Clock under a ROM can tell it happened; a bus
-// watch is told (the SDK's), the debugger and the heatmap are not — a table
-// after an RTS is not "read by" the RTS.
+// or (a,X). Only I/O, slot space and a No-Slot Clock under a ROM can tell it
+// happened; a bus watch is told (the SDK's), the debugger and the heatmap are
+// not — a table after an RTS is not "read by" the RTS.
 void Memory::readDiscarded(uint16_t addr)
 {
     if (!readDivert_ && !foreignBus_ &&
@@ -210,9 +207,9 @@ void Memory::setCycleCounter(uint64_t c)
     vAnchorFrac_ = 0.0;
     rederiveVideoThreshold();
     // The paste hold's watch belongs to the clock that just left (the paste
-    // FIFO is not in a snapshot): start it again. A jump BACK was caught by
-    // the hold itself; a jump FORWARD made "held for two seconds" true at
-    // once and let one line go unpaced (bug hunt 2026-12-19, closed 12-20).
+    // FIFO is not in a snapshot): start it again. The hold itself catches a
+    // jump BACK only; a jump FORWARD would make "held for two seconds" true at
+    // once and let one line go unpaced.
     pasteSettle_.tracking = false;
     if (heatSink_) heatSink_->noteHeatMachineRestored();
 }

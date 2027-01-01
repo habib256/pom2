@@ -39,18 +39,17 @@ struct RomInventory {
         std::size_t            requiredSize = 0;
         std::vector<FileState> files;
         int                    usedIndex = -1;   ///< First that resolved.
-        /// True when the winner is not the first choice — i.e. POM2 is
-        /// running on a substitute (the //e Unenhanced profile falling back
-        /// to the Enhanced firmware, say), which is a fidelity warning
-        /// rather than an error.
+        /// The winner is not the first choice: POM2 runs on a substitute (the
+        /// //e Unenhanced profile on the Enhanced firmware, say). A fidelity
+        /// warning, not an error.
         bool                   fallback = false;
-        /// What absence means, for the catalogued card ROMs: "missing" alone
-        /// hid whether the card still ran one level down (TODO G5-15).
+        /// What absence means, for the catalogued card ROMs: whether the card
+        /// still runs one level down (TODO G5-15).
         enum class Missing { Unknown, Degraded, Unavailable, Unused, Optional };
         Missing                missingEffect = Missing::Unknown;
         /// No source can download it (pom2::romImportOnly): absent, it reads
         /// "import only" and is not counted with the dumps "Download missing
-        /// ROMs" would fetch — the SSI-263A parameter ROM (2026-11-29).
+        /// ROMs" would fetch — the SSI-263A parameter ROM.
         bool                   importOnly = false;
     };
 

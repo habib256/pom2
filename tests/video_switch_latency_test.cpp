@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Two measured timings of the $C050-$C057 display switches
-// (docs/audits/parite-apple2video-2026-11-01.md, Rapport 2).
+// (docs/archive/parite-apple2video-2026-11-01.md, Rapport 2).
 //
 // 1. A mid-line TEXT ($C050/$C051) or MIXED ($C052/$C053) flip reaches the
 //    screen ONE column right of a PAGE2 flip thrown at the same horizontal
@@ -128,9 +128,9 @@ void testMidLineColumn()
 
     // PAGE2 anchor, hpos - 24: French Touch's DIX placements (CCII part 1's
     // 8-cell grid, Mad Effect's silhouette edges, OLDSKOOL's HiRes splits;
-    // DEV § Horizontal splits), re-anchored on 2026-11-08 together with the
-    // $C019 one-cycle lead ([A] arekkusu42's BEAMPOS), which keeps those
-    // $C019-synced placements on screen exactly where they were: column 16.
+    // docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes): column 16. The
+    // anchor and the $C019 one-cycle lead ([A] arekkusu42's BEAMPOS) move
+    // together, or those $C019-synced placements shift on screen.
     CHECK(page == 16 * 7, "PAGE2 at hpos 40 shows from column 16");
     // TEXT / MIXED: one column later than PAGE2 on the same cycle.
     CHECK(text == page + 7, "TEXT at hpos 40 shows one column right of PAGE2 (column 17)");

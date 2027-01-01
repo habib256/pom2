@@ -16,17 +16,11 @@
 
 // The Slot Configuration window is built from the machine's OWN connectors.
 //
-// It used to render one shape for every profile: seven rows labelled
-// "Slot 1".."Slot 7" plus two AUX pseudo-rows. That is only true of a
-// II/II+///e. An Apple //c has no expansion bus at all, so five of those
-// rows were greyed built-ins, one offered a rear adapter under the label
-// "Slot 7", and on a //c PAL the last one (slot 3) was dead in every
-// direction — a control that could never do anything, named after a
-// connector that does not exist on the machine.
-//
-// `buildConnectorLayout` is the data behind the new window. This pins what
-// each machine really has, including the controls: a //c must expose NO
-// expansion slot, and a II+ must expose NO internal header.
+// Seven "Slot N" rows plus AUX are only true of a II/II+///e: an Apple //c
+// has no expansion bus at all, and no row may be named after a connector the
+// machine does not have. `buildConnectorLayout` is the data behind the
+// window. This pins what each machine really has, including the controls: a
+// //c must expose NO expansion slot, and a II+ must expose NO internal header.
 
 #include "SlotConnectors.h"
 #include "SlotCardPolicy.h"
@@ -296,8 +290,8 @@ int main()
         check(pom2::pendingChangeCount(iic, iicDraft, iicLive, "", "", -1, 1) == 0,
               "a built-in row never makes Apply offer a cold boot");
 
-        // Unplugging the 4c is a real change since the header got its own
-        // settings key (`iic_expansion_card`): Apply persists it.
+        // Unplugging the 4c is a real change: the header has its own settings
+        // key (`iic_expansion_card`), which Apply persists.
         std::array<std::string, 8> mbLive{}, mbDraft{};
         mbLive[3]  = "mockingboard";
         mbDraft[3] = "";
@@ -324,10 +318,9 @@ int main()
         // …but only where there IS an AUX row to stage it in. buildConnectorLayout
         // emits AuxMemory under `if (cfg.iieMode)`, and the //c-class branch
         // returns before reaching it — and a //c's iieMode is TRUE, so the
-        // noPhysicalSlots term is the one doing the work here. Bug hunt #20:
-        // a size staged on a //e and carried across a profile switch kept
-        // counting on the next machine, so the panel badged "1 staged change"
-        // pointing at no row at all, with Apply armed to cold-boot and wipe RAM.
+        // noPhysicalSlots term is the one doing the work here. A size staged
+        // on a //e and carried across a profile switch must not badge "1 staged
+        // change" with no row behind it and Apply armed to wipe RAM.
         check(pom2::pendingChangeCount(iic, live, live, "", "", 16, 1) == 0,
               "a //c has no AUX row, so a stale aux size stages nothing");
     }

@@ -42,12 +42,10 @@
 //     boot with no disk on POM2's Apple ][ profile.
 // The Apple part number of the board is not established here.
 //
-// POM2 already had a card called SmartPortCard on this hardware's name, and
-// the two are not rivals: that one answers ProDOS's block calls from the
-// host with an invented streaming port, borrowing only the Liron dump's
-// identity bytes. It works, it needs no bit-cell emulation, and it is the
-// right thing for a user who wants a 3.5" volume on a //e. This is the other
-// half — the card as silicon:
+// Not SmartPortCard, which answers ProDOS's block calls from the host with an
+// invented streaming port, borrows only the Liron dump's identity bytes and
+// needs no bit-cell emulation: the right card for a user who just wants a
+// 3.5" volume on a //e. This one is the card as silicon:
 //
 //   * the real 4 KB EPROM (`roms/liron.rom`, the BMOW/Yellowstone dump)
 //     executing on the 6502, both its $Cn00 page and its $C800 half;
@@ -112,7 +110,7 @@ public:
     /// has no Sony sector reader (see the header), so nothing boots there.
     static constexpr int kDrives      = 2;
     /// Units on the SmartPort BUS, the path the firmware actually boots
-    /// from: up to FOURTEEN (2026-09-11) — the most ProDOS 8 can list. The
+    /// from: up to FOURTEEN — the most ProDOS 8 can list. The
     /// firmware's INIT scan numbers sixteen without complaint; ProDOS 8 2.4
     /// fills its 14-entry device table and stops (`liron_chain`).
     static constexpr int kMaxUnits    = 14;
@@ -128,9 +126,8 @@ public:
 
     /// Flushes both bays' write-back, like `~DiskIICard`. A card is destroyed
     /// by `SlotBus::plug`/`unplug` on every slot rebuild and profile switch,
-    /// and by the machine teardown at quit; without this the medium's dirty
-    /// blocks died with the object and the remount read the untouched file
-    /// back, reverting everything the guest had written since the mount.
+    /// and by the machine teardown at quit; without this the dirty blocks die
+    /// with the object and the guest loses every write since the mount.
     ~LironCard() override;
     void rescueUnsavedMedia() override;
 
@@ -197,15 +194,14 @@ public:
     // Owner's Manual, 1984, p. 3); more units is a modern-device extension
     // (SmartPort hard-disk emulators), which the firmware's INIT scan
     // numbers without complaint (`liron_chain`).
-    // A unit is whatever disk is put in it (2026-09-11): a 3.5" 800K image
-    // (`Disk35Image` — the UniDisk 3.5 the chain was built for, and the only
-    // kind POM2's Sony construct behind bays 0-1 could take) or a ProDOS hard-disk
-    // image up to 32 MiB (`Block512Backing` — a SmartPort hard disk on the
-    // same bus, which is all a block device is to this firmware). No type
-    // select: the FILE decides — a `.woz`, or anything that loads as an 800K
-    // 3.5" image, is a 3.5"; everything else is a hard disk. Hard disks take
-    // the two-phase mount, eject and the background autosave; 3.5" bays keep
-    // the one-phase mount and the two-phase whole-file flush they had.
+    // A unit is whatever disk is put in it: a 3.5" 800K image (`Disk35Image`,
+    // the only kind POM2's Sony construct behind bays 0-1 can take) or a
+    // ProDOS hard-disk image up to 32 MiB (`Block512Backing`, a SmartPort
+    // hard disk on the same bus). No type select: the FILE decides — a
+    // `.woz`, or anything that loads as an 800K 3.5" image, is a 3.5";
+    // everything else is a hard disk. Hard disks take the two-phase mount,
+    // eject and the background autosave; 3.5" bays keep the one-phase mount
+    // and the two-phase whole-file flush.
     int          bayCount() const override { return unitCount_; }
     std::vector<int> bayCountChoices() const override
     { return { 2, 4, 6, 8, 10, 12, 14 }; }
@@ -242,12 +238,10 @@ public:
                                         const std::string& path) override;
     /// Forwarded to every mechanism (Sony35Drive::setStandardClock).
     void         setStandardClock(double hz) override;
-    /// The IWM's drive-disable delay (~1 s of the 7M crystal) is real time:
-    /// under a Zip or TransWarp the card's private IWM counted it in
-    /// accelerated cycles and dropped the drive ~4x early, as the //c+ IWM
-    /// did before Memory::stockCyclesBetween (IWMDevice::setStockSpan); and
-    /// under a speed BELOW stock it held the drive too long, until the
-    /// conversion went both ways (2026-12-22).
+    /// The IWM's drive-disable delay (~1 s of the 7M crystal) is real time.
+    /// Counted in accelerated cycles it would drop the drive ~4x early under
+    /// a Zip or TransWarp, and hold it too long below stock speed, so the
+    /// card's private IWM converts both ways (IWMDevice::setStockSpan).
     /// Menu pacing advances the whole machine and must not change this
     /// ratio. The machine notification follows setCpuClock before ticking.
     void         setCpuClock(double hz) override { if (hz > 0.0) cpuHz_ = hz; }
@@ -290,15 +284,14 @@ public:
 
     /// The byte-level SmartPort **bus** responder (`SmartPortBusDevice`).
     ///
-    /// ON by default: with it, the real firmware finds an intelligent device
-    /// on its port, enumerates it, and boots from it — which is what a Liron
-    /// with a UniDisk 3.5 attached does. It only answers while a bay holds
-    /// media; an empty chain is silence on the wire, the scan reports $28
-    /// and a //c-class autostart falls through to its internal drive. Off,
-    /// the card is a Liron with nothing plugged in, and POM2's Sony models
-    /// behind the IWM see the phase lines instead — a construct the real
-    /// firmware never reads a sector from (`POM2_TRACE_SMARTPORT_BUS=1`
-    /// prints every byte in both directions either way).
+    /// ON by default: the real firmware then finds, enumerates and boots from
+    /// an intelligent device, as a Liron with a UniDisk 3.5 does. It only
+    /// answers while a bay holds media; an empty chain is silence on the
+    /// wire, the scan reports $28 and a //c-class autostart falls through to
+    /// its internal drive. Off, the card is a Liron with nothing plugged in,
+    /// and POM2's Sony models behind the IWM see the phase lines instead
+    /// (see the header). `POM2_TRACE_SMARTPORT_BUS=1` prints every byte in
+    /// both directions either way.
     void setBusResponderEnabled(bool on) { busEnabled_ = on; }
     bool busResponderEnabled() const { return busEnabled_; }
 
@@ -311,14 +304,10 @@ public:
 
     /// What the BUS unit answers when the guest asks "can I write?" — the
     /// value `SmartPortBusDevice` gates WRITE and FORMAT on, which is NOT the
-    /// same question as `bayInfo(bay).writeProtected` (that one reports the
-    /// medium's own flag, straight from the backing). The two diverged once
-    /// already: the hard-disk bay answered the raw flag while the 3.5" bay
-    /// folded in the write-back opt-in, so with write-back off a guest SAVE to
-    /// a hard disk was acknowledged and then discarded at eject — a write the
-    /// guest was told had succeeded (TODO.md R1). Exposed so that contract can
-    /// be asserted directly: the bus device itself is private, and a pin
-    /// written through `bayInfo()` would stay green while the bug lived.
+    /// same question as `bayInfo(bay).writeProtected` (the medium's own flag,
+    /// straight from the backing; see `ImageUnit::writeProtected`). Exposed
+    /// so a test can assert the contract: the bus device is private, and a
+    /// pin written through `bayInfo()` would stay green with it broken.
     bool busUnitWriteProtected(int bay) const
     {
         if (bay < 0 || bay >= kMaxUnits) return true;
@@ -372,13 +361,13 @@ private:
     // ── The SmartPort bus ────────────────────────────────────────────────
     // [C] Liron ROM $CDED, $CA05: the device scan talks to no disk. It drives PH1 and
     // LSTRB high, then exchanges BYTES through the IWM's data register with
-    // an intelligent device (a UniDisk 3.5 carries its own 65C02). The UniDisk CPU
-    // executes downloaded routines. SmartPortBusDevice handles packets, at the byte level, which is the same seam
-    // `SmartPortCard` already uses one layer up (docs/lle_vs_hle.md). This
-    // card owns the IWM registers, so it is the one that decides which
-    // accesses are the bus's: PH1 + LSTRB high with the port enabled is what
-    // the scan asserts and no disk transaction ever does, and a transaction
-    // once begun stays routed until its reply is consumed.
+    // an intelligent device (a UniDisk 3.5 carries its own 65C02). The UniDisk
+    // CPU executes downloaded routines; SmartPortBusDevice handles packets at
+    // the byte level, the seam `SmartPortCard` uses one layer up
+    // (docs/lle_vs_hle.md). This card owns the IWM registers, so it decides
+    // which accesses are the bus's: PH1 + LSTRB high with the port enabled is
+    // what the scan asserts and no disk transaction ever does, and a
+    // transaction once begun stays routed until its reply is consumed.
     /// One unit on the bus: the bay's 3.5" image or its hard disk, whichever
     /// is loaded (the card keeps them exclusive).
     class ImageUnit final : public SmartPortBusUnit {
@@ -404,7 +393,7 @@ private:
             return (blk_ && blk_->isLoaded()) ? blk_->mountId() : 0;
         }
         bool hasMedia() const override { return disk() || hard(); }
-        /// An EMPTY bay is no drive (2026-12-02): it takes no chain number
+        /// An EMPTY bay is no drive: it takes no chain number
         /// at INIT, and the drives behind it are numbered on without a hole
         /// — the rule `SmartPortCard::ensureChain` applies to a bay with no
         /// unit, here with the medium as the only sign of a drive (this card
@@ -418,33 +407,25 @@ private:
             if (disk()) return img_->mountId();
             return hard() ? blk_->mountId() : 0;
         }
-        /// An empty bay has no blocks. Answering the 800K geometry with no
-        /// media let a STATUS on an empty unit report a 1600-block volume the
-        /// firmware could then try to read — every sibling unit
-        /// (`SmartPort35Unit`, `SmartPortHdvUnit`) gates this on the medium.
+        /// An empty bay has no blocks: with the 800K geometry, STATUS on an
+        /// empty unit would report a 1600-block volume the firmware could try
+        /// to read. Same gate as `SmartPort35Unit` and `SmartPortHdvUnit`.
         uint32_t blockCount() const override
         {
-            // The disk's own size: a 400K raw .po is 800 blocks and a 1.44M
-            // MOOF 2880. The 800K constant made STATUS report 1600 for every
-            // disk, so a formatter laid a 1600-block volume on an 800-block
-            // one and blocks past the end failed as I/O errors, not $2D
-            // (bug hunt 2026-10-23). SmartPort35Unit already did this.
+            // The disk's own size, never an 800K constant: a 400K raw .po is
+            // 800 blocks and a 1.44M MOOF 2880. Otherwise a formatter lays a
+            // 1600-block volume on an 800-block disk, and blocks past the end
+            // fail as I/O errors, not $2D. Same as SmartPort35Unit.
             if (disk()) return img_->blockCount();
             return hard() ? static_cast<uint32_t>(blk_->blockCount()) : 0u;
         }
-        /// One rule for both bays of this card (TODO.md R1, settled
-        /// 2026-09-07): physically write-protected OR no write-back opt-in.
-        /// The 3.5" bay already answered that way — `Disk35Image::
-        /// isWriteProtected` folds in `!writeBackEnabled_` — while the
-        /// hard-disk bay asked `Block512Backing::isWriteProtected`, which is
-        /// the medium flag alone (`wpHeader_ || hostReadOnly_`). So two bays
-        /// of ONE card gave opposite answers to the same toggle, and the
-        /// hard-disk one was the dangerous direction: the bus replied "write
-        /// accepted", the blocks went dirty, and `dropBay`/`flushBay` then
-        /// discarded them because write-back was off — a guest SAVE reported
-        /// as successful that never reached the user's file. `SmartPortHdvUnit`
-        /// was aligned when R1 was settled; the Liron's hard-disk bay is newer
-        /// code (chains of eight) and was written against the raw flag.
+        /// One rule for both kinds of medium (TODO.md R1, settled 2026-09-07;
+        /// `SmartPortHdvUnit` follows it too): physically write-protected OR
+        /// no write-back opt-in. Trap: `Disk35Image::isWriteProtected` folds in
+        /// `!writeBackEnabled_`, `Block512Backing::isWriteProtected` is the
+        /// medium flag alone (`wpHeader_ || hostReadOnly_`). On that flag the
+        /// bus would accept a guest SAVE that `dropBay`/`flushBay` discard.
+        /// Pinned by `liron_chain`. See docs/dev/storage-smartport-card.md § SmartPort card (//e Liron class).
         bool writeProtected() const override
         {
             if (disk()) return img_->isBlockWriteProtected();

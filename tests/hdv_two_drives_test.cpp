@@ -1,10 +1,10 @@
-// The ProDOS HD card's second drive — 2026-09-11.
+// The ProDOS HD card's second drive.
 //
-// A plain ProDOS block device ($Cn07 != $00, i.e. not SmartPort) names a unit by slot and ONE
-// drive bit — bit 7 of $43 — so two drives is its ceiling (the AppleWin HDD
-// card's HDD1 / HDD2); eight is a SmartPort card's business. The card had
-// one. Its driver entry now latches ProDOS's unit byte into $C0n6 before
-// dispatching, and $CnFE advertises two volumes ($17).
+// A plain ProDOS block device ($Cn07 != $00, i.e. not SmartPort) names a unit
+// by slot and ONE drive bit — bit 7 of $43 — so two drives is its ceiling (the
+// AppleWin HDD card's HDD1 / HDD2); eight is a SmartPort card's business. The
+// driver entry latches ProDOS's unit byte into $C0n6 before dispatching, and
+// $CnFE advertises two volumes ($17).
 //
 // Part 1 runs the card's own ROM driver, no ProDOS: STATUS / READ / WRITE
 // with $43 = $50 (drive 1) and $D0 (drive 2) must each reach their own image,

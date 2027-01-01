@@ -17,9 +17,9 @@ namespace {
 // The beam's anchor (Memory.h videoCycleAt): a capture re-anchors only at the
 // CPU counter of the moment, which never runs backwards, so the anchor is at
 // or before the blob's counter, and the cycles since it, scaled by the ratio,
-// stay far below 2^64. A file that says otherwise wrapped `cpuCycle -
-// vAnchorCpu_` to ~2^64 and sent the product to a double-to-uint64 cast out of
-// range — undefined behaviour at the first instruction (bug hunt 2026-12-22).
+// stay far below 2^64. A file that says otherwise would wrap `cpuCycle -
+// vAnchorCpu_` to ~2^64 and send the product to a double-to-uint64 cast out of
+// range — undefined behaviour at the first instruction.
 // MemorySnapshot.cpp's loader keeps the same test beside the use.
 bool beamAnchorFits(uint64_t anchorCpu, uint64_t cycle, double ratio)
 {
@@ -117,10 +117,8 @@ bool Memory::validateSnapshotState(const uint8_t* data, size_t n,
             double r = 0.0;
             std::memcpy(&r, &bits, sizeof r);
             // The ratio is 1 / the CPU's speed: 1/16.6 under a FASTChip at
-            // full speed, 5.0 at its 0.2 MHz. `r <= 1.0` refused every
-            // restore — rewind, Step Back, quick slots, sessions — while a
-            // FASTChip ran below 1 MHz, and let 1e-300 through to a
-            // float-to-uint64 cast (bug hunt 2026-12-20).
+            // full speed, 5.0 at its 0.2 MHz — so never bound it at 1.0. The
+            // lower bound keeps 1e-300 from a float-to-uint64 cast.
             return std::isfinite(r) && r >= 1.0 / 64.0 && r <= 64.0 &&
                    beamAnchorFits(anchorCpu, cycle, r);
         })) return false;

@@ -43,9 +43,9 @@ endif()
 # The installed libpom2_core.a carries whatever instrumentation the PARENT
 # build used, so a consumer built without the matching -fsanitize fails to
 # link against the sanitizer runtime's own symbols
-# (__asan_option_detect_stack_use_after_return, __ubsan_vptr_type_cache) —
-# which is exactly how this test failed on every nightly asan-ubsan run.
-# Note it cannot be fixed by forwarding CMAKE_CXX_FLAGS: the parent applies
+# (__asan_option_detect_stack_use_after_return, __ubsan_vptr_type_cache);
+# the nightly asan-ubsan leg is where that shows.
+# Forwarding CMAKE_CXX_FLAGS cannot replace this: the parent applies
 # the sanitizer through add_compile_options/add_link_options, which never
 # reach that variable. The selection has to travel by name.
 if(POM2_TEST_SANITIZE)

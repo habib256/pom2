@@ -144,16 +144,10 @@ void testDataWLatchedMode()
         iwm.write(0xF, 0x00);   // mode_w(0x00) — non-latched + sync
         // Engage write mode: motor on (active) then Q7 (write).
         iwm.write(0x9, 0);      // motor on → MODE_ACTIVE
-        // whd cold value 0xBF has bit 7 set. Entering MODE_WRITE sets
-        // bit 6 on top → whd = 0xFF. Verify bit 7 is still up before
-        // the data write so the assertion below is meaningful.
-        iwm.write(0xF, 0);      // Q7 set → MODE_WRITE (this is also a
-                                // mode_w call site if !active — but we
-                                // are active, so it falls to data_w
-                                // path. Even offset → no dispatch.)
-        // Actually offset 0xF is odd. With (control & 0xC0) == 0xC0
-        // (Q7+Q6 both set) and we're active, this fires data_w(0).
-        // That's fine — non-latched, so whd bit 7 survives.
+        // whd is 0xBF cold (bit 7 set); MODE_WRITE adds bit 6 → 0xFF. Active,
+        // with control 0xC0 and an odd offset, this write also fires
+        // data_w(0): non-latched, so bit 7 is still up before the real one.
+        iwm.write(0xF, 0);      // Q7 set → MODE_WRITE
         assert((iwm.whd() & 0x80) != 0);
         // Explicit data_w(0xBB) via $C0EF write.
         iwm.write(0xF, 0xBB);
@@ -167,11 +161,8 @@ void testDataWLatchedMode()
         iwm.write(0xD, 0);      // Q6 set
         iwm.write(0xF, 0x01);   // mode_w(0x01) — latched + sync
         iwm.write(0x9, 0);      // motor on → MODE_ACTIVE
-        iwm.write(0xF, 0);      // Q7 set → MODE_WRITE (also fires
-                                // data_w(0) because we're active +
-                                // control 0xC0 + odd offset). In
-                                // latched mode this clears whd bit 7
-                                // immediately.
+        iwm.write(0xF, 0);      // Q7 set → MODE_WRITE, and data_w(0) as
+                                // above: latched, it clears whd bit 7.
         assert((iwm.whd() & 0x80) == 0);
         iwm.write(0xF, 0xAA);   // data_w(0xAA) — sanity
         assert((iwm.whd() & 0x80) == 0);
@@ -184,10 +175,7 @@ void testDataWLatchedMode()
 void testDevselFiresOnReset()
 {
     // MAME `iwm.cpp:79 @ mame0289` fires `m_devsel_cb(0)` once during device_reset.
-    // POM2 mirrors via `fireDevsel(0)` — but only if devsel_ was
-    // non-zero (else idempotent). Test that the callback fires when
-    // we install it before reset and the IWM had a non-zero devsel
-    // from a prior session.
+    // POM2 mirrors via `fireDevsel(0)`, but only if devsel_ was non-zero.
     IWMDevice iwm;
     int fires = 0;
     uint8_t lastValue = 0xFF;
@@ -223,7 +211,7 @@ void testMemoryMirror()
     // the MAME `apple2e.cpp:1275-1299` probe bytes — byte at offset
     // 0x3bc0 must be 0x00 (= //c-class) AND byte at 0x3bbf must be 0x05
     // (= //c+). Without the //c+ probe Memory keeps `isIIcPlus=false`
-    // and never dispatches $C0E0-$C0EF to the IWM (Theme 6 D-2-1 fix).
+    // and never dispatches $C0E0-$C0EF to the IWM (Theme 6 D-2-1).
     namespace fs = std::filesystem;
     std::vector<uint8_t> rom(32 * 1024, 0);
     rom[0x3BBF] = 0x05;  // //c+ marker (//c-class probe at 0x3BC0 is implicit 0)
@@ -259,8 +247,8 @@ void testMemoryMirror()
 
 // ─── The bit-cell window table (MAME iwm.cpp:335-361 @ mame0289) ────────────────────
 // All four mode-bit-4-3 rows, both halves. Apple's //c-class firmware only
-// ever selects 0x00 and 0x08, which is how `case 0x18` sat at 18 (upstream:
-// 16) with every test and every disk in the corpus green. Row 0x10 is the
+// ever selects 0x00 and 0x08, so a wrong 0x18 row (upstream: 16) leaves every
+// other test and every disk in the corpus green. Row 0x10 is the
 // spec's 32, not MAME's 36: [B] IWM spec rev 19 p. 4 (page image), "slow 8M"
 // windows 8-23 / 24-39 / 40-55 periods of FCLK/2, and p. 2 "in 8M and slow
 // mode the cell time will be 32 periods"; [D] MAME iwm.cpp:357 @ mame0289
@@ -591,20 +579,17 @@ void testOddReadDrivesNothing()
 }
 
 // ─── A snapshot blob may not hand sync() an unwalkable timeline ───────────
-//
-// Fuzz finding F1 (2026-09-07). `lastSync_` and `now_` are absolute stamps on
-// the same clock, restored from the file independently. With `now_` far ahead
-// and `rw_` in a walking mode, `sync()`'s bit-cell walker closes the gap 14
-// ticks at a time: the 104-byte blob below is ~5·10¹¹ iterations and ~1 GB of
-// RSS, run from `phasesCb_` INSIDE loadSnapshotState, on the CPU worker,
-// under `stateMutex` — machine and window frozen with no cancel. Reachable
+// Fuzz finding F1. `lastSync_` and `now_` are absolute stamps on the same
+// clock, restored independently. With `now_` far ahead and `rw_` in a walking
+// mode, an unchecked `sync()` closes the gap 14 ticks at a time: the 104-byte
+// blob below is ~5·10¹¹ iterations and ~1 GB of RSS, run from `phasesCb_`
+// INSIDE loadSnapshotState, on the CPU worker, under `stateMutex`. Reachable
 // from a .pom2snap through Memory's //c+ IWM section, the Liron card blob and
 // the //c external port.
 //
-// Two things are pinned: the blob is REJECTED (state untouched), and the
-// device stays responsive afterwards. The wall-clock bound is deliberately
-// enormous — the regression takes minutes to hours, so anything that finishes
-// at all is the fixed behaviour.
+// Pinned: the blob is REJECTED (state untouched) and the device stays
+// responsive. The wall-clock bound is deliberately enormous: the regression
+// takes minutes to hours.
 void testSnapshotTimelineRejected()
 {
     auto put64 = [](std::vector<uint8_t>& v, uint64_t x) {
@@ -736,10 +721,9 @@ void testModeWriteDuringMotorDelay()
     assert(iwm.mode() == 0x02);
 }
 
-// The IWM keeps the crystal's time in BOTH directions (tick, setStockSpan).
-// Until 2026-12-22 only a CPU faster than the crystal was corrected: under a
-// CPU slower than it (a Zip at $C05D = $84, 0.6667 MHz) the IWM's clock ran
-// at the CPU's rate, and the 1 s drive-disable delay lasted 1.5 s.
+// The IWM keeps the crystal's time in BOTH directions (tick, setStockSpan),
+// so also under a CPU slower than the crystal (a Zip at $C05D = $84,
+// 0.6667 MHz): at the CPU's rate the 1 s drive-disable delay would last 1.5 s.
 void testCrystalTimeBelowStock()
 {
     // A CPU at 2/3 of the stock clock: 1000 CPU cycles are 1500 of the crystal.

@@ -22,9 +22,9 @@
 //
 // The TrueType reader is POM2's own rather than stb_truetype, which says of
 // itself "No security guarantee -- do not use on untrusted font files": it
-// follows the file's offsets unchecked, and a damaged download would take the
-// running machine down with it. Here every read is bounded, composites have a
-// depth and a budget, and a bad file is a message. Format: [B] Apple TrueType
+// follows the file's offsets unchecked, so a damaged file could crash POM2.
+// Here every read is bounded, composites have a depth and a budget, and a bad
+// file is a message. Format: [B] Apple TrueType
 // Reference Manual / OpenType 1.9, tables head, maxp, hhea, hmtx, loca, glyf,
 // cmap (formats 0, 4, 6, 12). No hinting and no kerning: glyphs are rendered
 // by coverage and cut to one bit at a threshold the user sets.

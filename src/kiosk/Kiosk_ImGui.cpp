@@ -104,10 +104,8 @@ void Kiosk::draw() const
         // Footer reserve = the action rows @2.3 + a "disks found" line @1.3.
         const float sp = ImGui::GetStyle().ItemSpacing.y;
         const float bf = ImGui::GetFontSize();
-        // 5.0f = the five action rows @2.3 (Restart / Keyboard / ROM
-        // folders / Exit kiosk / Quit). Reserving four clipped the last
-        // one below the panel edge — the window is NoScrollbar and a
-        // gamepad user cannot scroll to it.
+        // Every action row must be counted: the window is NoScrollbar and a
+        // gamepad user cannot scroll to one clipped below the panel edge.
         const float footer = static_cast<float>(Action::Count) * (bf * 2.3f + sp) + (bf * 1.3f + sp) + (sp + 6.0f);
 
         ImGui::SetWindowFontScale(1.6f);

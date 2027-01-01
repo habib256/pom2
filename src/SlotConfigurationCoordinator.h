@@ -50,14 +50,12 @@ class StateAccess;
 /// (a //e's slot 7 is not a //c choice) — because that is exactly the carry-over
 /// `resolve()` plugs the adapter from.
 ///
-/// Reading the raw key there made the two sides disagree. `resolve()` plugged
-/// the DB-15 adapter from `slot_7_card` on every resolve, while Apply saw an
-/// absent `iic_rgb_adapter` ("the user never saved an adapter") and
-/// `slotKeyIsUserChoice` refused to persist its removal — so the carry-over
-/// put the adapter straight back on the next rebuild and on every later
-/// launch. The "Video expansion (DB-15)" row could not be emptied, ever.
-/// With the carried value as `savedKey` the removal persists as
-/// `iic_rgb_adapter=""`, `has()` becomes true, and the carry-over retires.
+/// Never read the raw key there: Apply would see an absent `iic_rgb_adapter`,
+/// `slotKeyIsUserChoice` would refuse to persist the adapter's removal, and the
+/// carry-over would put it back on every rebuild: the "Video expansion (DB-15)"
+/// row could never be emptied. With the carried value as `savedKey` the removal
+/// persists as `iic_rgb_adapter=""`, `has()` becomes true, and the carry-over
+/// retires.
 std::string savedSlotCardKey(const Settings& settings,
                              const ProfileConfig& cfg, int slot);
 
@@ -127,16 +125,14 @@ public:
                    ? dedupCleared_[static_cast<std::size_t>(slot)] : kNone;
     }
 
-    // ── A loaded session's slot plan (2026-11-29) ─────────────────────────
+    // ── A loaded session's slot plan ──────────────────────────────────────
     //
     // A loaded session (docs/session-format.md) brings its OWN slot layout:
     // the machine runs it, the user's `slot_N_card` keys still describe the
-    // user's machine, and the quit-time writer leaves them alone. An Apply
-    // made there (Slot Config, the card shortcut menu) used to write the
-    // session's WHOLE plan into those keys — plugging one SoftCard replaced
-    // six slots the user never touched — because the rebuild reads its plan
-    // from settings. Now the rebuild reads the staged plan through this
-    // override, and the keys take only the slots the user changed.
+    // user's machine, and the quit-time writer leaves them alone. After an
+    // Apply made there (Slot Config, the card shortcut menu) the rebuild reads
+    // the staged plan through this override, and the keys take only the slots
+    // the user changed, never the session's whole plan.
 
     /// Make the next resolve() read `plan` INSTEAD of the saved slot keys
     /// (the profile's built-ins, the //c rules and the single-instance policy

@@ -109,12 +109,10 @@ public:
     pom2::CpuSocketAccelerator* cpuSocketAccelerator() const { return accel_; }
     /// The 6502 clock multiplier the frame loop burns at. Sampled per chunk.
     /// A slot accelerator (TransWarp) DMA-halts the socket CPU and runs its
-    /// own, so its speed is THE speed for as long as it holds the bus —
-    /// fast or slow; the socket one (a Zip, the //c+ CGGA) counts only once
-    /// the card has let go (`timingAccel`). The two used to be multiplied —
-    /// 3.6 x 4 = ~14x with both fitted — and then, until 2026-11-18, the
-    /// Zip took over at ~3.9x inside every TransWarp slow-down window, which
-    /// is exactly when the card had asked for 1 MHz.
+    /// own, so its speed is THE speed for as long as it holds the bus, fast
+    /// or slow; the socket one (a Zip, the //c+ CGGA) counts only once the
+    /// card has let go (`timingAccel`). Never multiply the two, nor let the
+    /// Zip take over inside a TransWarp slow-down window: the card asked for 1 MHz.
     void requestSliceEnd(); bool takeSliceEndRequest(); bool speedMayChange() const; void noteSlowBusCycle(); bool accelCached(pom2::CpuSocketAccelerator&, uint16_t); uint64_t cyclesToAcceleratorChange() const; bool accelRead(pom2::CpuSocketAccelerator&, uint16_t, uint8_t&); bool accelWrite(pom2::CpuSocketAccelerator&, uint16_t, uint8_t);   // MemoryGamePort.cpp
     double cpuSpeedMultiplier() const
     {
@@ -144,16 +142,14 @@ public:
     /// crystal, not on the //c+ 4 MHz (defined in MemoryProfile_IIcClass.cpp).
     void setIWM(pom2::IWMDevice* iwm);
 
-    /// When true (default), `$C0E0-$C0EF` reads on the //c Plus
-    /// return the IWMDevice's value for a selected Sony rather
-    /// than the slot-6 DiskIICard's. Its switches are exclusive to that drive.
-    /// Setting false reverts to "shadow mode" — IWMDevice still
-    /// advances on every access (timer drain, mode/status registers
-    /// stay coherent with what the //c+ alt firmware expects), but
-    /// the byte the CPU sees comes from DiskIICard's LSS path. Used
-    /// during the SmartPort port to A/B-compare the two paths; the
-    /// env var `POM2_IWM_AUTHORITATIVE=0` (EmulationController.cpp) lets the user flip this
-    /// without rebuilding.
+    /// When true (default), `$C0E0-$C0EF` reads on the //c Plus return the
+    /// IWMDevice's value for a selected Sony rather than the slot-6
+    /// DiskIICard's. Its switches are exclusive to that drive. False is
+    /// "shadow mode", for A/B comparison: IWMDevice still advances on every
+    /// access (timer drain, mode/status registers stay coherent with what the
+    /// //c+ alt firmware expects), but the byte the CPU sees comes from
+    /// DiskIICard's LSS path. Env `POM2_IWM_AUTHORITATIVE=0`
+    /// (EmulationController.cpp) selects it without a rebuild.
     void setIWMAuthoritative(bool on) {
         iwmAuthoritative = on;
         if (iicProfile_) iicProfile_->setIwmAuthoritative(on);
@@ -188,21 +184,21 @@ public:
     /// //c-class on-board SmartPort "armed" gate. The slot-5 SmartPort
     /// firmware stub is punched through the INTCXROM mask at $C500-$C5FF
     /// ONLY while this is set (EmulationController::bootFromSlot sets it;
-    /// every reset/cold-boot clears it). Rationale: the //c ROM's own
-    /// autostart + a booted ProDOS expect the REAL //c SmartPort firmware
-    /// at $C500 for device enumeration ([C] 3420033a.256 $C501-$C507: ID 20/00/03/00)
-    /// — substituting the block stub there on a reboot corrupts a multi-device boot (Disk II + the
-    /// on-board SmartPort). Exposing the stub only for an explicit GUI
-    /// "Boot" (bootFromSlot) avoids that. See project_iic_smartport_boot.
+    /// every reset/cold-boot clears it). The //c ROM's own autostart and a
+    /// booted ProDOS expect the REAL //c SmartPort firmware at $C500 for
+    /// device enumeration ([C] 3420033a.256 $C501-$C507: ID 20/00/03/00); the
+    /// block stub there on a reboot corrupts a multi-device boot (Disk II +
+    /// on-board SmartPort).
+    /// See docs/dev/storage-smartport-iic.md § //c-class on-board SmartPort (3.5" and HDV boot).
     void setIicSmartPortArmed(bool on) { iicSmartPortArmed_ = on;
                                          iicCardWindow_ = false;
                                          irqWindowDepth_ = 0; }
     /// The CPU took an interrupt (IRQ, NMI, BRK) / ran an RTI. A //c's
     /// interrupt handler is internal-ROM code that touches the soft switches
-    /// and $C3xx, which closes the armed stub's $C800 window; an interrupt
-    /// that lands inside the stub's $C800 code then returned into internal
-    /// ROM bytes. The window open at entry is open again at the matching
-    /// RTI (bug hunt 2026-10-25). //c-class only; never on the bus path.
+    /// and $C3xx, which closes the armed stub's $C800 window; the window open
+    /// at entry is open again at the matching RTI, or an interrupt landing in
+    /// the stub's $C800 code would return into internal ROM bytes.
+    /// //c-class only; never on the bus path.
     void noteInterruptEntry()
     {
         if (!iicProfile_) return;
@@ -237,19 +233,12 @@ public:
     void setTestMode(bool enabled) { testMode = enabled; refreshBusFlags(); }
 
     // ── Foreign bus (a coprocessor card's private address space) ─────────
-    // POM2 has exactly one 6502 core, and `M6502` reaches memory through
-    // this class. An intelligent card — the Apple II Workstation Card is the
-    // first — runs the same core over a completely different map: its own
-    // RAM, its own I/O selects, its own banked ROM, none of it Apple II.
-    //
-    // The rule this obeys is PERFORMANCE § 8.2/8.5: a branch added to the
-    // bus path costs +13-16 %, and merely TESTING a flag there costs +7.2 %.
-    // So nothing is added. `flatBus_` replaces the `testMode` test that both
-    // slow paths and `memWrite`'s fast path already made — one byte load for
-    // another — and `foreignBus_` is folded into the three derived read
-    // gates the same way `readDivert_` is, so `memRead` is untouched. A
-    // Memory with a foreign bus takes the slow path for everything, which is
-    // free: nothing else in POM2 shares that instance.
+    // An intelligent card (the Apple II Workstation Card) runs POM2's one
+    // 6502 core over its own RAM, I/O selects and banked ROM. Nothing is added
+    // to the bus path (a branch there costs +13-16 %, a tested flag +7.2 %:
+    // PERFORMANCE § 8.2/8.5): `flatBus_` stands where `testMode` was tested,
+    // `foreignBus_` folds into the three read gates, and this Memory takes the
+    // slow path for everything. See docs/dev/card-workstation.md § Foreign bus (`Memory::ForeignBus`)
     struct ForeignBus {
         virtual ~ForeignBus() = default;
         virtual uint8_t read(uint16_t addr) = 0;
@@ -258,20 +247,16 @@ public:
 
     /// Route every access on this Memory to `bus` instead of the Apple II
     /// map. Pass nullptr to detach. Mutually exclusive with test mode: both
-    /// claim the same bypass, and a card that wanted flat RAM would not need
-    /// a bus in the first place.
+    /// claim the same bypass.
     void setForeignBus(ForeignBus* bus) {
         assert(!(bus && testMode) && "foreign bus and test mode are exclusive");
         foreignBus_ = bus;
         refreshBusFlags();
         // A card's CPU has no beam. Park the video event threshold at the end
-        // of time so advanceCycles() skips the Apple II scanline bookkeeping
-        // — which it would otherwise do on every emulated instruction of a
-        // machine that has no display. Every re-derivation keeps it parked
-        // (rederiveVideoThreshold; setCycleCounter used to write 0).
-        // …and DETACHING must un-park it, or the Memory keeps skipping video
-        // bookkeeping forever. 0 is the "re-derive on the next advanceCycles"
-        // sentinel every other reseat uses (setCycleCounter, setVideoStandard).
+        // of time so advanceCycles() skips the Apple II scanline bookkeeping;
+        // every re-derivation keeps it parked (rederiveVideoThreshold).
+        // DETACHING must un-park it, or video bookkeeping is skipped forever:
+        // 0 is the "re-derive on the next advanceCycles" sentinel.
         vblNextEventCycle_ = bus ? ~uint64_t{0} : 0;
     }
     ForeignBus* foreignBus() const { return foreignBus_; }
@@ -324,8 +309,8 @@ public:
     };
     /// The //e has ONE auxiliary slot, so a card seated here means no
     /// RamWorks: the aux geometry drops to one bank, wiped to the power-on fill
-    /// (setRamWorksBanks, which keeps it there while the card stays; bug hunt
-    /// 2026-11-01). MemoryLanguageCard.cpp.
+    /// (setRamWorksBanks, which keeps it there while the card stays).
+    /// MemoryLanguageCard.cpp.
     void setAuxSlotPort(AuxSlotPort* port);
     AuxSlotPort* auxSlotPort() const { return auxPort_; }
     void refreshAuxSlotPort() {
@@ -411,22 +396,16 @@ public:
     // and the inspectors see the same value without bypassing bus latches.
     uint8_t memRead(uint16_t addr)
     {
-        // Read watchpoints live in this function WITHOUT a test of their
-        // own: a flag test added here measured +7.2 % / +4.2 % (PERFORMANCE
-        // § 8.5), so instead the three derived bytes `plainRead_`,
-        // `iieFastRead_` and `romFastRead_` each fold `readDivert_` into a
-        // test that was already being made. Arming a read watch clears all
-        // three; the fast path then falls through to memReadSlow on the
-        // branches it already had. See refreshReadFastFlags().
+        // Add no flag test here: one measured +7.2 % / +4.2 % (PERFORMANCE
+        // § 8.5). `plainRead_`, `iieFastRead_` and `romFastRead_` fold the read
+        // watches into tests already made: arming one clears all three and
+        // every read falls through to memReadSlow. See refreshReadFastFlags().
         if (addr < 0xC000) {
             // testMode (Klaus harness) = flat RAM over the whole space, and
             // it is checked first in memReadSlow too — keep that order.
-            // (`plainRead_` = `!iieMode || testMode`, minus any read watch.)
             if (plainRead_) return mem[addr];
-            // //e aux routing. `bankTrace_` is a debug-only diagnostic; when
-            // it is armed the slow path takes over so the tracing lives in
-            // exactly one place. (`iieFastRead_` = //e, `!bankTrace_`, no
-            // read watch.)
+            // //e aux routing. `bankTrace_` (debug-only) closes `iieFastRead_`
+            // so the tracing lives only on the slow path.
             if (iieFastRead_) return iieReadFromAux(addr) ? aux[addr] : mem[addr];
             return memReadSlow(addr);
         }
@@ -435,21 +414,17 @@ public:
         // alt-firmware bank can override it (`!iicProfile_`) and no read
         // watch is armed; the last clause is the exact NoSlotClock intercept
         // condition ($F800+ on a II/II+ with a chip fitted), which is the
-        // only other reader of this range.
-        // (Tried 2026-08-20: caching these three tests in one bool measured
-        // 4 % SLOWER on an M1 — they are adjacent loads the compiler already
-        // schedules well. Leave the condition written out.)
+        // only other reader of this range. Leave the condition written out:
+        // caching the three tests in one bool measured 4 % SLOWER on an M1
+        // (PERFORMANCE § 7.2).
         if (addr >= 0xD000 && !lcReadRam && romFastRead_
             && !(noSlotClock_ && !iieMode && addr >= 0xF800))
             return mem[addr];
-        // //e internal $C100-$CFFF I/O ROM. The //e executes its keyboard
-        // input loop, the 80-column firmware and much of its Monitor glue
-        // from here (INTCXROM on, or $C3xx/$C8xx via INTC8ROM), so on a //e
-        // this window carries the opcode-fetch traffic the ROM window
-        // carries on a ][+ — measured at a third of a //e banner profile
-        // when it went through memReadSlow(). The conditions below are
-        // exactly the cases where memReadSlow() returns
-        // `internalIORom[addr - 0xC000]` with NO side effect:
+        // //e internal $C100-$CFFF I/O ROM: keyboard input loop, 80-column
+        // firmware, Monitor glue — a third of a //e banner profile when it
+        // went through memReadSlow(). The conditions below are exactly the
+        // cases where memReadSlow() returns `internalIORom[addr - 0xC000]`
+        // with NO side effect:
         //   * no //c-class profile (alt-firmware banks, slot-ROM punches)
         //     and, by internalRomFast_, no NoSlotClock (its intercept is
         //     stateful) and no TransWarp (it sees the access, at 1 MHz);
@@ -458,13 +433,11 @@ public:
         //     LATCH intC8Rom (only when it is still clear and SLOTC3ROM off);
         //   * INTCXROM off: $C3xx with SLOTC3ROM off, or $C800-$CFFE,
         //     both only once intC8Rom is already latched.
-        // Anything else — including the latch edge itself — still goes
-        // through memReadSlow(), which is the one place those side effects
-        // live. Pinned by tests/bus_fastpath_test.cpp, which walks the whole
-        // 64 K under every paging state and requires memRead == memReadSlow
-        // value AND side effects.
-        // (`addr < 0xD000` matters: a $D000+ read that was NOT the ROM window
-        // above — the language card mapping RAM — must not land here.)
+        // Anything else, the latch edge included, goes through memReadSlow(),
+        // the one place those side effects live. Pinned by
+        // tests/bus_fastpath_test.cpp (64 K under every paging state, value
+        // AND side effects). `addr < 0xD000` matters: a $D000+ read with the
+        // language card mapping RAM must not land here.
         if (iieMode && addr >= 0xC100 && addr < 0xD000 && addr != 0xCFFF
             && romFastRead_ && internalRomFast_) {
             const bool c3 = (addr & 0xFF00u) == 0xC300u;
@@ -479,18 +452,11 @@ public:
         return memReadSlow(addr);
     }
 
-    // memWrite() mirrors memRead(): the hot case — a write into writable
-    // RAM below $C000 — is decided here, everything else (soft switches,
-    // slot I/O, the language card, the //e write-trace diagnostics) falls
-    // through to memWriteSlow(), the original body. On a //e the aux/main
-    // routing is the shared inline helper iieWriteToAux(), the write-side
-    // twin of iieReadFromAux(); iieMemWrite() uses the same one.
-    //
-    // The one fast-path exclusion that is not a routing rule: writes to
-    // $0400-$0427 (text row 0) take the slow path unconditionally, because
-    // memWriteSlow() carries an opt-in reboot-trace hook on exactly that
-    // range. Forty addresses out of 48 K — cheaper to exclude than to test
-    // the env flag here.
+    // memWrite() mirrors memRead(): a write into writable RAM below $C000 is
+    // decided here, everything else falls through to memWriteSlow().
+    // $0400-$0427 (text row 0) always takes the slow path: memWriteSlow()
+    // carries an opt-in reboot-trace hook on exactly that range, cheaper to
+    // exclude than to test the env flag here.
     void memWrite(uint16_t addr, uint8_t value)
     {
         if (addr < 0xC000 && !flatBus_ && writable[addr]
@@ -506,24 +472,18 @@ public:
     }
 
     // ── Write watchpoints ────────────────────────────────────────────────
-    // A watchpoint that cost the fast path a branch was measured at +13-16 %
-    // on pom2_bench and thrown away (PERFORMANCE § 8.2). This is the design
-    // that costs nothing: arming a watch **clears the address's `writable[]`
-    // byte**, so `memWrite`'s existing test fails and the write falls into
-    // `memWriteSlow` on its own — no new branch, no new load, not one
-    // instruction added to the hot path. The slow path then reports the
-    // access and performs the write using the REAL permission, shadowed in
+    // Free on the hot path (a branch there cost +13-16 %, PERFORMANCE
+    // § 8.2/8.3): arming a watch **clears the address's `writable[]` byte**, so
+    // `memWrite`'s existing test fails and the write falls into `memWriteSlow`,
+    // which reports it and writes using the REAL permission, shadowed in
     // `writeWatch_` (bit 1) beside the armed bit (bit 0).
-    //
-    // Consequences worth knowing:
-    //   * $C000 and above needs no diversion at all — those writes already
-    //     go through `memWriteSlow`, so soft switches, slot I/O and the
-    //     language card are watchable for free.
+    //   * $C000 and above needs no diversion: those writes already go through
+    //     `memWriteSlow`, so soft switches, slot I/O and the language card are
+    //     watchable too.
     //   * The watch is on the ADDRESS, not the bank: on a //e it fires
     //     whichever of main/aux the paging routes the write to.
     //   * It fires on the ACCESS, including a write the machine then drops
-    //     (write-protected RAM). "Somebody wrote here" is the question a
-    //     watchpoint is asked; whether the byte stuck is the next one.
+    //     (write-protected RAM).
     // `markRomRegion` and `restoreMainRam` are the two other readers of
     // `writable[]`, and both consult `ramWritable()` so a diverted address
     // does not read as ROM to them.
@@ -574,16 +534,15 @@ public:
     // ── Video write log: beam-time RAM for the display ──────────────────
     // The scanner fetches RAM DURING the scan ([B] Sather, Understanding the
     // Apple IIe pp. 5-10/5-11; CpuClock.h): a byte written after the beam passed its
-    // line shows next frame. The display paints a published frame later,
-    // from live RAM, so a double-buffered game that flips mid-frame and
-    // starts redrawing the page it just hid showed the band above the flip
-    // half-erased (pom2games DIRTBIKE, 2026-10-21). While armed, every CPU
-    // write to $0400-$0BFF / $2000-$5FFF (main, and the aux bank the scanner
-    // reads) is logged with its cycle, and the painter rewinds RAM to each
-    // band's scan time. Same zero-cost diversion as the write watch: arming
-    // clears `writable[]` there. Armed while published frames carry
-    // soft-switch events, dropped after kVideoLogQuietFrames without one.
-    // MemoryVideoLog.cpp.
+    // line shows next frame. The display paints a published frame later, so
+    // from live RAM a game that flips mid-frame and redraws the page it just
+    // hid would show the band above the flip half-erased (pom2games DIRTBIKE).
+    // While armed, every CPU write to $0400-$0BFF / $2000-$5FFF (main, and the
+    // aux bank the scanner reads) is logged with its cycle, and the painter
+    // rewinds RAM to each band's scan time. Same zero-cost diversion as the
+    // write watch. Armed while published frames carry soft-switch events,
+    // dropped after kVideoLogQuietFrames without one. MemoryVideoLog.cpp;
+    // docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes
     bool videoWriteLogCovers(uint16_t addr) const { return videoLogArmed_ && inScreenRam(addr); }
     /// What the scanner can show, and what a TransWarp writes through.
     static bool inScreenRam(uint16_t a) { return (a >= 0x0400 && a < 0x0C00) || (a >= 0x2000 && a < 0x6000); }
@@ -609,17 +568,13 @@ public:
     uint64_t videoPublishedFrameStart() const { return videoPublishedStart_; }
 
     // ── Read watchpoints ─────────────────────────────────────────────────
-    // Reads have no per-address table on their fast path to hide a watch in
-    // (that is why the write half above was free and this half is not), so
-    // the design is one level coarser: `readDivert_` is true while ANY read
-    // watch is armed, and `memRead` then sends every read to `memReadSlow`,
-    // which reports the watched ones to the sink after performing the read.
-    //   * Un-armed cost: one byte load and a predictable branch on each of
-    //     memRead's two halves — measured at the noise floor on all three
-    //     pom2_bench workloads (PERFORMANCE § 8.5), not assumed.
-    //   * Armed cost: every bus read goes out of line — roughly the
-    //     pre-2026-08 profile (§ 3.2). Paid only by the session that armed a
-    //     read watch, and only while it is armed.
+    // Reads have no per-address table on their fast path, so the design is one
+    // level coarser: `readDivert_` is true while ANY read watch is armed, and
+    // `memRead` then sends every read to `memReadSlow`, which reports the
+    // watched ones to the sink after performing the read.
+    //   * Un-armed cost: none measurable — `readDivert_` is folded into the
+    //     gates memRead already tests (PERFORMANCE § 8.5).
+    //   * Armed cost: every bus read goes out of line (PERFORMANCE § 3.2).
     //   * Fires on the bus ACCESS, after the read, with the value read:
     //     opcode fetches included (a watch on $FBB3 sees the ROM-ID check),
     //     soft-switch reads included (with their side effects, as on the
@@ -663,10 +618,9 @@ public:
     static bool readCharRomFile(const char* filename, std::vector<uint8_t>& bytes, std::string& error);
 
     /// True when the loaded character generator actually carries lowercase
-    /// glyphs. A 4 KB IIe-class ROM always does; a 2 KB one usually does
-    /// NOT — except the Videx LOWER CASE CHIP, which is the whole reason
-    /// this is a fact about the dump rather than about its size. The
-    /// renderer folds a-z to A-Z only when this is false.
+    /// glyphs: a fact about the dump, not its size (4 KB IIe-class always;
+    /// 2 KB usually NOT, except the Videx LOWER CASE CHIP). The renderer
+    /// folds a-z to A-Z only when this is false.
     bool charRomHasLowercase() const { return charRomLowercase_; }
 
     const std::string& getLastError() const { return lastError; }
@@ -691,18 +645,16 @@ public:
     ///                    SLOTC3ROM / INTC8ROM (or a //c-class profile) map it
     ///                    there. A window that resolves to a SLOT card asks
     ///                    the card's side-effect-free `peekSlotRom` /
-    ///                    `peekExpansionRom` (the Mockingboard's 6522s answer
-    ///                    since 2026-12-16), and falls back to the flat mirror
-    ///                    where the card cannot answer without an action (the
-    ///                    CFFA's IDE task file);
+    ///                    `peekExpansionRom` (the Mockingboard's 6522s answer),
+    ///                    and falls back to the flat mirror where the card
+    ///                    cannot answer without an action (the CFFA's IDE
+    ///                    task file);
     ///   * `$D000-$FFFF`  the language card — bank 1/2, main vs ALTZP aux,
     ///                    or motherboard/`//c` alt-firmware ROM. The
     ///                    NoSlotClock intercept is skipped (it is a stateful
     ///                    magic-sequence detector).
-    ///
-    /// Callers: the Debugger panel's disassembly, the Memory Viewer's hex
-    /// grid, and anything else that wants "what the CPU sees" rather than
-    /// "what is in the main bank".
+    /// For the disassembly, the Memory Viewer's hex grid, and whoever wants
+    /// "what the CPU sees" rather than "what is in the main bank".
     uint8_t peekCpuView(uint16_t addr) const;
     pom2::DebugBank debugBank(uint16_t addr, bool write = false) const;
 
@@ -831,17 +783,15 @@ public:
         // Annunciator 0 ($C058 off / $C059 on). Nothing on the motherboard
         // displays it, but a Videx Videoterm's soft video switch does: the
         // card's picture replaces the Apple's while TEXT and AN0 are both
-        // on (VidexVideotermCard.h). It lives HERE, not beside AN1/AN2, so
-        // the display reads it from the same published per-frame snapshot
-        // as every other switch — and so the static-text skip key, which
-        // compares this struct wholesale, sees an AN0 flip.
+        // on (VidexVideotermCard.h). It lives HERE so the display reads it
+        // from the published per-frame snapshot, and so the static-text skip
+        // key, which compares this struct wholesale, sees an AN0 flip.
         bool an0 = false;
         // Annunciator 2 ($C05C off / $C05D on): A12 of a dual-bank 8 KB
         // character generator (`charRomBankData`). Here, with a video event,
         // so a font switch reaches the screen at its beam position and a
         // flip after a frame closed does not repaint that frame ([D] MAME
-        // apple2video.cpp an2_w → delayed_update @ b2a182f0b7; bug hunt
-        // 2026-11-07).
+        // apple2video.cpp an2_w → delayed_update @ b2a182f0b7).
         bool an2 = false;
     };
     DisplayState getDisplayState() const {
@@ -894,8 +844,8 @@ public:
     /// published frame: their cycles belong to a timeline that is gone. The
     /// debugger's Step Back first RE-EXECUTES the frames leading to the one
     /// it restores (EmulationController::landAfterReplay), so the log then
-    /// describes exactly the clock being restored, and is kept — else the
-    /// Screen Inspector had no page flips left to show after a step back.
+    /// describes exactly the clock being restored, and is kept for the
+    /// Screen Inspector.
     void setKeepVideoLogOnRestore(bool on) { keepVideoLogOnRestore_ = on; }
     bool keepVideoLogOnRestore_ = false;
     bool unattributedAccess_ = false;
@@ -929,9 +879,8 @@ public:
     // previous frame. While it is on, the three things the display reads —
     // getDisplayStateAtFrameStart(), takeVideoEvents() and the video write
     // log's rewind — describe that composite, so every painter and pipeline
-    // follows without knowing. For the debugger and slow motion (French
-    // Touch's request, 2026-11-25); off by default, and with it off nothing
-    // here changes.
+    // follows without knowing. For the debugger and slow motion; off by
+    // default, and with it off nothing here changes.
     void setBeamView(bool on);
     bool beamView() const { return beamView_; }
     /// On, and the published frame is the one right before the frame in
@@ -1002,8 +951,7 @@ public:
     // read path calls `keyboard_.readLatch()` / `lastKey7()` directly.
     void stampKeyRepeat();   // the encoder's auto-repeat, once per CPU slice (MemoryPaste.cpp)
     /// A live key. The ][ / ][+ keyboard cannot emit $61-$7A, so a-z folds
-    /// to A-Z there, as pasteText already did: typing `print 6*7` with the
-    /// host's Caps Lock off answered ?SYNTAX ERROR (bug hunt 2026-09-29).
+    /// to A-Z there, as in pasteText (else `print 6*7` is a ?SYNTAX ERROR).
     /// `source`: Keyboard::queueKey (an injected character arms no repeat).
     void queueKey(uint8_t ascii, pom2::KeySource source = pom2::KeySource::HeldKey)
     {
@@ -1184,8 +1132,8 @@ public:
     // — TEXT, MIXED, the key latch, the //c ROMBANK and the RamWorks bank
     // survive. On II/II+ only an in-flight paste is dropped (strobe and key
     // byte survive, [B] Sather Fig. 7.7), and the LC mode and display switches
-    // stay, so software that needs Ctrl-Reset NOT to wipe LC RAM-mode (B-3-1)
-    // keeps working (pre-Theme-7 POM2 broke hot-loaded ProDOS setups there).
+    // stay: software such as a hot-loaded ProDOS needs Ctrl-Reset NOT to wipe
+    // LC RAM-mode (B-3-1).
     void resetSoftSwitchesWarm();
 
     // Power-cycle helper: 00 FF into user RAM ($0000-$BFFF), the LC RAM, the
@@ -1207,7 +1155,7 @@ public:
     /// on the real card ([B] RamWorks III manual p. 45; [D] MAME a2eramworks3.cpp:80-83 @ mame0289).
     /// Bank 0 lives in `aux` while it is selected and in the backing store's
     /// first slot otherwise, so this pointer MOVES on a bank switch —
-    /// Apple2Display re-reads it every render() (bug hunt 2026-09-29).
+    /// Apple2Display re-reads it every render().
     const uint8_t* videoAuxData() const
     {
         return ramWorksAwayFromBank0() ? ramWorksBacking_.data() : aux.data();
@@ -1261,22 +1209,15 @@ public:
     static constexpr uint16_t MF_80COL     = 0x0040;  // $C00C/0D
     static constexpr uint16_t MF_ALTCHAR   = 0x0080;  // $C00E/0F
 
-    // CPU pacing hook — EmulationController calls this with the cycle
-    // count returned by M6502::run() so the paddle RC discharge timer
-    // ticks against the real CPU clock instead of wallclock. Forwards to
-    // the cassette device too (so its pulse advance stays cycle-aligned).
-    // Once per emulated instruction (M6502::step). Only the bookkeeping that
-    // genuinely happens every instruction lives here — the cycle counter, the
-    // cassette and slot-card fan-outs — and the video-timing part
-    // (VBL edge, frame rollover, per-video-frame event publication) is
-    // skipped until `vblNextEventCycle_`, the first cycle at which it can
-    // have anything to do. advanceCyclesVideo() is the former body,
-    // unchanged; it recomputes that threshold on every run. Anyone moving
-    // `cycleCounter` or the frame period behind its back must zero the
-    // threshold (setCycleCounter / setVideoStandard / snapshot restore do)
-    // so the next call re-derives everything from scratch — the slow path
-    // already self-heals from an arbitrary jump, the gate must just let it
-    // run. Measured at ~15 % of a ][+ banner profile before the split.
+    // Advances the CPU clock, once per emulated instruction (M6502::step):
+    // cycle counter, cassette and slot-card fan-outs. The paddle RC timer and
+    // the cassette pulses run on this clock, never wallclock. The video part
+    // (VBL edge, frame rollover, event publication: ~15 % of a ][+ banner
+    // profile if run here) waits in advanceCyclesVideo() until
+    // `vblNextEventCycle_`, which it recomputes on every run. Anyone moving
+    // `cycleCounter` or the frame period must zero that threshold
+    // (setCycleCounter / setVideoStandard / snapshot restore do); the next
+    // call then re-derives everything.
     void advanceCycles(int cycles)
     {
         if (cycles <= 0) return;
@@ -1322,12 +1263,11 @@ public:
     /// Throw away the beam-race event log and re-derive the frame start from
     /// the clock. Every event carries an emuCycle stamp, so moving the clock
     /// BACKWARDS leaves stamps in the future and breaks the non-decreasing
-    /// invariant advanceCycles() publishes on: the log then publishes empty
-    /// every frame for the whole rewound span — beam-raced effects freeze at
-    /// the frame-start state — while the stale tail is carried forward for
-    /// ever and grows without bound. loadSnapshotState() has always done this;
-    /// a snapshot whose sections happened to put CPU last (section order comes
-    /// from the FILE and was never constrained) bypassed it.
+    /// invariant advanceCycles() publishes on: the log publishes empty for the
+    /// whole rewound span (beam-raced effects freeze at the frame-start state)
+    /// and its stale tail grows without bound. loadSnapshotState() does this,
+    /// but a snapshot's section order comes from the FILE and CPU may come
+    /// last: a machine restore calls it again once every section is applied.
     void     resetVideoEventLogForClockJump();
     void     appendSdkVideoState(std::vector<uint8_t>& out) const;
     bool     loadSdkVideoState(const uint8_t* data, size_t size, bool apply);
@@ -1450,17 +1390,11 @@ private:
     std::vector<uint8_t> readWatch_;
     std::size_t          readWatchCount_ = 0;
     bool                 readDivert_ = false, discardedRead_ = false;   // the second: inside readDiscarded()
-    // memRead's fast-path gates, each a test the function already made with
-    // `readDivert_` folded in (so a read watch costs the hot path nothing):
-    //   plainRead_   = (!iieMode || testMode) && !readDivert_ && !foreignBus_
-    //   iieFastRead_ = iieMode && !testMode && !bankTrace_ && !readDivert_ && !foreignBus_ && !auxDivert_
-    //   romFastRead_ = !iicProfile_ && !readDivert_ && !foreignBus_ && !inhRead_ && romPatches_.empty()
-    // Every writer of any of those flags calls refreshReadFastFlags(); forgetting one silently takes
-    // the slow path (or skips a watch) — pinned by `debugger` case 10 and the fast-path parity tests.
+    // memRead's fast-path gates, derived in refreshReadFastFlags(). Every writer of any flag it
+    // reads must call it; forgetting one silently takes the slow path (or skips a watch) —
+    // pinned by `debugger` case 10 and the fast-path parity tests.
     bool                 plainRead_ = true, iieFastRead_ = false, romFastRead_ = true, internalRomFast_ = true;
-    // A card's private address space, or null for the Apple II map. Folded into the three gates
-    // exactly the way `readDivert_` is: a foreign bus closes them all and every read falls
-    // through to memReadSlow without memRead testing anything new.
+    // A card's private address space, or null for the Apple II map. Closes all three gates.
     ForeignBus*          foreignBus_ = nullptr;
     // The INH card, and whether it holds $D000-$FFFF reads now — folded
     // into `romFastRead_` (refreshLcInhibit).
@@ -1472,11 +1406,10 @@ private:
     bool                 auxFlip_     = false;
     // memWrite's //e fast-path gate: `bankTrace_ || auxFlip_`.
     bool                 iieWriteSlow_ = false;
-    // The test BOTH slow paths and memWrite's fast path already made, widened
-    // from `testMode` to "testMode or a foreign bus" — the two cases where
-    // none of the Apple II decode applies. Same one test, not one more.
-    // Also set while a Zip unlock is under way, so that it sees every write
-    // (noteUnlockWrite, MemoryGamePort.cpp); flatMap() is the exact question.
+    // "testMode or a foreign bus": none of the Apple II decode applies. The
+    // one test both slow paths and memWrite's fast path make. Also set while
+    // a Zip unlock is under way, so that it sees every write (noteUnlockWrite,
+    // MemoryGamePort.cpp); flatMap() is the exact question.
     bool                 flatBus_     = false, unlockWatch_ = false;
     bool flatMap() const { return testMode || foreignBus_ != nullptr; }
     void refreshUnlockWatch(); void noteUnlockWrite(uint16_t addr);
@@ -1558,7 +1491,7 @@ private:
     // starts true); advanceCycles() publishes {frame-start state, events}
     // into the published_* pair at each video-frame boundary. The legacy
     // synchronous bracket (tests) flips legacyEventBracket_ and gates
-    // recording with videoEventFrameOpen_ exactly as before publication.
+    // recording with videoEventFrameOpen_.
     DisplayState displayAtFrameStart_;            // recording frame
     std::vector<VideoEvent> videoEvents_;         // recording frame
     DisplayState publishedFrameStart_;            // last completed frame
@@ -1575,7 +1508,7 @@ private:
     /// Same as recordVideoEvent but caller already holds stateMutex.
     void pushVideoEventLocked(VideoEventKind kind, bool value);
 
-    // Keyboard latch + host paste FIFO — its own concern now (Keyboard.h).
+    // Keyboard latch + host paste FIFO (Keyboard.h).
     // The $C000 hot read is `keyboard_.readLatch()` (a lock-free atomic
     // mirror republished under Keyboard's own mutex, which also promotes
     // the next paste byte); the cold IIe status reads use
@@ -1606,18 +1539,16 @@ private:
     // Speaker.
     std::atomic<uint64_t> speakerToggles{0};
 
-    // Game port — paddles, buttons and the Open/Solid-Apple + Shift mods,
-    // plus the $C070 RC-discharge latch. All of it lives in PaddleInputs now
-    // (one concern per file); the $C061-$C067 read path and $C070 forward to
-    // `paddles_`, and the snapshot serialises its four 558 timers.
+    // Game port — paddles, buttons, the Open/Solid-Apple + Shift mods and the
+    // $C070 RC-discharge latch ($C061-$C067 and $C070 forward here). The
+    // snapshot serialises its four 558 timers.
     pom2::PaddleInputs paddles_;
     pom2::SiriusJoyport joyport_;
-    // Cycle at which the current video frame started. Derived state, kept
-    // incrementally by advanceCycles() so the per-instruction VBL check needs
-    // no runtime-divisor modulo — see the comment there. Deliberately NOT
-    // snapshotted: it is a pure function of the beam's clock (videoNow) and the video
-    // standard, and advanceCycles resyncs it in one division whenever it finds
-    // the two out of step (which is exactly what a snapshot restore causes).
+    // Cycle at which the current video frame started, kept incrementally so
+    // the VBL check needs no runtime-divisor modulo. Deliberately NOT
+    // snapshotted: a pure function of the beam's clock (videoNow) and the
+    // video standard, resynced in one division whenever the two are out of
+    // step (as after a snapshot restore).
     uint64_t vblFrameBase_    = 0;
     // Frame period (65 × scanlines) `vblFrameBase_` is currently aligned to.
     // 0 = unaligned, which forces the first advanceCycles() call to derive it.
@@ -1689,7 +1620,7 @@ private:
     /// since the strobe (PaddleInputs::strobeVideo); the plain span divided
     /// by the card's multiplier only when that strobe time is unknown
     /// (kNoStrobe: power-on, an older snapshot). Never both: with a TransWarp and
-    /// a Zip fast together the span was divided twice (~14x).
+    /// a Zip fast together the span would be divided twice (~14x).
     uint64_t stockSincePaddleStrobe(int idx) const;   // MemoryGamePort.cpp
     /// The CPU cycle of this bus access: [B] Sather, UtA IIe p. 7-2, the timers start
     /// "when $C07X is detected on the address bus". A socket accelerator maps only
@@ -1699,7 +1630,7 @@ private:
     {
         // The power-on sentinel sits "after" the counter on purpose and
         // relies on the unsigned wrap (PaddleInputs.h); stockCyclesBetween
-        // reads a reversed span as 0, which made every paddle discharge.
+        // reads a reversed span as 0, which would make every paddle discharge.
         const uint64_t now = paddleNow();
         const uint64_t s = latch <= now ? stockCyclesBetween(latch, now) : now - latch;
         const double m = slots.cpuSpeedMultiplier();
@@ -1728,15 +1659,11 @@ private:
     pom2::IWMDevice*    iwmDevice     = nullptr;
     pom2::SmartPortHub* smartPortHub  = nullptr;
     pom2::SmartPortBusPort* externalSmartPort_ = nullptr;
-    // Default true: on the //c Plus, while the hub routes to a 3.5" Sony,
-    // the IWM is authoritative — `$C0E0-$C0EF` reads return what the MAME-faithful
-    // state machine produced from POM2's DiskImage flux stream (scaled
-    // from LSS-cycle space at `DiskIICard::lssCycle = cpuCycleTotal*2`,
-    // see `IWMDevice::nextTransition`). DiskIICard's LSS still
-    // observes every access so motor sound / disk-turbo / head-step
-    // tracking stay correct. Flip off via `setIWMAuthoritative(false)`
-    // or `POM2_IWM_AUTHORITATIVE=0` env var to A/B compare against
-    // the slot-bus path during regression bisect.
+    // See setIWMAuthoritative. The IWM's bytes come from POM2's DiskImage flux
+    // stream, scaled from LSS-cycle space (`DiskIICard::lssCycle =
+    // cpuCycleTotal*2`, see `IWMDevice::nextTransition`). DiskIICard's LSS
+    // still observes every access so motor sound / disk-turbo / head-step
+    // tracking stay correct.
     bool             iwmAuthoritative = true;
 
     // Expansion bus — owns plugged cards.
@@ -1769,12 +1696,10 @@ private:
     // [B] Sather UtA IIe p. 5-28, page image: "an unreadable soft switch"),
     // and clears it when an access (read or write) hits $CFFF (same mechanism that releases
     // the slot expansion-ROM owner). Without this, JSR $C300 lands in the
-    // 80-col firmware OK, but the firmware's JMP $C803 / $C87C / $C9B4 /
-    // JSR $CD5B reach the slot bus (the floating bus when no card owns
-    // $C800) and the CPU walks
-    // forward through $FF (= BBS7 zp,rel, 3-byte) until it hits ROM data
-    // it decodes as JMP indirect through a stale user-RAM vector — BRK
-    // in zero RAM, monitor `*` prompt. Verbatim port of MAME
+    // 80-col firmware OK, but its JMP $C803 / $C87C / $C9B4 / JSR $CD5B reach
+    // the slot bus (floating when no card owns $C800): the CPU walks $FF
+    // (BBS7 zp,rel, 3 bytes) into a JMP indirect through a stale RAM vector,
+    // then BRK in zero RAM and the monitor `*` prompt. Verbatim port of MAME
     // `apple2e.cpp:apple2e_state::c300_int_r` / `c800_int_r`. Pinned by
     // `iie_c8xx_smoke_test.cpp`.
     bool intC8Rom = false;
@@ -1785,7 +1710,7 @@ private:
     // override of $C100-$FFFF. Non-null ONLY on //c / //c+ profiles —
     // created/destroyed in loadAppleIIRom from the ROM probes. II/II+/IIe
     // leave it null: a single `if (iicProfile_)` branch on the hot path,
-    // zero virtual calls. See `MemoryProfile_IIcClass` + DEV.md § Memory.
+    // zero virtual calls. See `MemoryProfile_IIcClass` + docs/dev/memory-bus.md § Memory: bus, ROM loading, IIe paging, //c profile, power-on RAM.
     std::unique_ptr<MemoryProfile> iicProfile_;
 
     // //c-class on-board SmartPort ROM-exposure gate (see setIicSmartPortArmed).
@@ -1863,8 +1788,7 @@ private:
     // DisplayState::an0); AN0/AN1 also select the Sirius Joyport jack/axis.
     // All three are cleared by `resetSoftSwitches` (a //e's IOU drops them
     // at RESET', a ][+'s latch only at power-on) and carried in the snapshot trailer. AN0 is
-    // `display.an0` since 2026-09-29 (a Videx Videoterm watches it), AN2
-    // `display.an2` since 2026-11-07 (painted per beam segment).
+    // `display.an0`, AN2 `display.an2` (painted per beam segment).
     bool an1 = false;
 
     void markRomRegion(uint16_t lo, uint16_t hi);
@@ -1902,8 +1826,7 @@ private:
     /// the in-flight instruction's cycle count`. For an LDA/CMP/BIT $C0xx the
     /// data fetch is the instruction's last cycle, so this lands the scanner
     /// on the byte the read actually samples — and matches the event log's
-    /// `cycleCounter + getCurrentInstructionCycles()` stamp (vs the old
-    /// instruction-START byte, ±a few cycles off).
+    /// `cycleCounter + getCurrentInstructionCycles()` stamp.
     uint8_t floatingBus() const;
     /// Floating bus at an explicit absolute cycle (the scanner address math).
     uint8_t floatingBus(uint64_t absCycle) const;
@@ -1914,15 +1837,11 @@ private:
     /// from outside.
     friend struct MemoryFastPathProbe;
 
-    /// Everything memRead()'s inline fast path does not handle. This IS the
-    /// former body of memRead(), moved wholesale — see the comment on
-    /// memRead() for why the split exists.
+    /// Everything memRead()'s inline fast path does not handle: the read-watch
+    /// report (§ Read watchpoints) wrapped around memReadSlowBody().
     uint8_t memReadSlow(uint16_t addr);
-    /// The original body of memReadSlow(); memReadSlow() itself is the
-    /// read-watch report wrapped around it (§ Read watchpoints). Forced
-    /// inline: left to itself the compiler kept this large body out of line
-    /// and the extra call measured +1.0 % on the ][+ banner, whose keyboard
-    /// poll lives on the slow path (PERFORMANCE § 8.5).
+    /// Forced inline: out of line, the extra call measured +1.0 % on the ][+
+    /// banner, whose keyboard poll lives on the slow path (PERFORMANCE § 8.5).
 #if defined(_MSC_VER)
     __forceinline uint8_t memReadSlowBody(uint16_t addr);
 #else
@@ -1932,29 +1851,18 @@ private:
     void    advanceCyclesVideo();
     /// Out-of-line so Memory.h needs only the CassetteDevice forward decl.
     void    cassetteAdvanceCycles(int cycles);
-    /// Everything memWrite()'s inline fast path does not handle — the
-    /// former body of memWrite(), moved wholesale.
+    /// Everything memWrite()'s inline fast path does not handle.
     void    memWriteSlow(uint16_t addr, uint8_t value);
 
-    /// Aux-vs-main routing for $0000-$BFFF reads under //e paging. ONE
-    /// definition, shared by memRead()'s inline fast path and iieMemRead()'s
-    /// traced path: two copies of this table would be a divergence waiting to
-    /// happen, and it decides which 64 KB bank every //e read lands in.
+    /// Aux-vs-main routing for $0000-$BFFF reads under //e paging (table at
+    /// the top of this header). ONE definition, shared by memRead()'s inline
+    /// fast path and iieMemRead()'s traced path: keep it that way.
     ///
-    ///   $0000-$01FF  ALTZP            → aux else main
-    ///   $0200-$03FF  RAMRD            → aux else main
-    ///   $0400-$07FF  80STORE on       → PAGE2 picks aux/main; else RAMRD
-    ///   $0800-$1FFF  RAMRD            → aux else main
-    ///   $2000-$3FFF  80STORE+HIRES on → PAGE2 picks aux/main; else RAMRD
-    ///   $4000-$BFFF  RAMRD            → aux else main
-    ///
-    /// Mutex note (unchanged from iieMemRead): `display.page2` / `display.
-    /// hiRes` are read without holding `stateMutex`. Safe in this threading
-    /// model — writers (softSwitchAccess, iieHandleSoftSwitch,
+    /// Mutex: `display.page2` / `display.hiRes` are read without holding
+    /// `stateMutex`. Safe: the writers (softSwitchAccess, iieHandleSoftSwitch,
     /// resetSoftSwitches) and this reader all run on the CPU worker thread.
-    /// TSAN may flag it formally because the writers DO take the mutex; there
-    /// is no actual race, and taking a lock per emulated bus cycle would be
-    /// ruinous.
+    /// TSAN may flag it because the writers DO take the mutex; a lock per
+    /// emulated bus cycle would be ruinous.
     bool iieReadFromAux(uint16_t addr) const
     {
         const bool ramrd = (iieMemMode & MF_RAMRD) != 0;

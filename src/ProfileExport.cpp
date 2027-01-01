@@ -32,7 +32,7 @@ namespace {
 // $0000-$BFFF RAM, $C000-$CFFF I/O and slot ROM, $D000-$FFFF ROM / language
 // card. A label never names code in another region, nor code more than
 // kLabelReach above it: RAM holds the program AND, far above it, DOS and
-// its RWTS, which a lone `MAIN = $0800` swallowed (bug hunt round 2).
+// its RWTS, which a lone `MAIN = $0800` would swallow.
 int regionOf(uint16_t a) { return a < 0xC000 ? 0 : a < 0xD000 ? 1 : 2; }
 constexpr int kLabelReach = 0x1000;
 
@@ -62,9 +62,8 @@ CellLabels labelsByCell(const DebuggerSymbols& symbols)
 // bank-free ones at the address as fetched (the cell's bank on a tie). Both
 // are measured in their own address space: a flipped PC at `$0123` is aux
 // `$8123`, so `aux0:$8100` is $23 below it, and a bank-free `$0100` the same.
-// Without the region a program's last symbol swallowed every Monitor and
-// Applesoft address above it (bug hunt 2026-11-19); with no label in reach
-// the page names it.
+// Without the region a program's last symbol would claim the Monitor and
+// Applesoft addresses above it; with no label in reach the page names it.
 std::string routineOf(const CellLabels* labels, uint16_t pc, DebugBank bank)
 {
     if (labels) {

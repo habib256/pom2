@@ -16,7 +16,8 @@
 
 // AudioDevice + dual-instance FloppySoundDevice smoke test.
 //
-// Pins two regressions from the 2026-05-15/16 mixer + 3.5" sound work:
+// Pins the two points below, plus the meters, the sample-rate hand-over and
+// the bus suspend (each described at its test):
 //
 //   1. Two FloppySoundDevice instances coexist with different form
 //      factors — the 5.25" bank doesn't get clobbered when the 3.5"
@@ -78,10 +79,9 @@ void testDualInstanceCoexistence(const std::string& dir)
     FloppySoundDevice fs525;
     FloppySoundDevice fs35;
 
-    // Load each instance with its own form factor. The bug we're
-    // pinning: a single shared FloppySoundDevice would have its sample
-    // bank overwritten by the second loadSamples() call, leaving one
-    // form factor silent. With two instances both must report loaded.
+    // A single shared FloppySoundDevice would have its sample bank
+    // overwritten by the second loadSamples() call, leaving one form factor
+    // silent. With two instances both must report loaded.
     assert(fs525.loadSamples(dir, FloppySoundDevice::FormFactor::FF525));
     assert(fs35 .loadSamples(dir, FloppySoundDevice::FormFactor::FF35));
     assert(fs525.isLoaded());
@@ -126,8 +126,7 @@ void testMasterVolumeAndMute()
     // The bus is interleaved STEREO: mixSources writes
     // kFrames * kChannels floats. A mono source sits at the default
     // centre pan, which is unity on both channels, so every sample in
-    // the buffer — left and right alike — carries the same value the
-    // mono bus used to produce.
+    // the buffer — left and right alike — carries the source's value.
     constexpr int kFrames = 256;
     std::vector<float> out(kFrames * AudioDevice::kChannels, 0.0f);
     const int kSamples = kFrames * static_cast<int>(AudioDevice::kChannels);
@@ -141,12 +140,11 @@ void testMasterVolumeAndMute()
         assert(std::fabs(out[i] - 0.5f) < 1e-6f);
     }
 
-    // Half volume — reached by a RAMP, not a step (bug hunt #19). Dragging
-    // the master slider or hitting mute during a sustained note used to move
-    // the whole mix by up to full scale at a buffer boundary: an audible
-    // click, and one the per-source click counters could not even see. The
-    // gain now walks to its target over ~5 ms; 256 frames at the 44.1 kHz
-    // fallback rate is 5.8 ms, so the tail of this buffer has converged.
+    // Half volume — reached by a RAMP, not a step: a step moves the whole mix
+    // by up to full scale at a buffer boundary, an audible click the
+    // per-source click counters cannot see. The gain walks to its target over
+    // ~5 ms; 256 frames at the 44.1 kHz fallback rate is 5.8 ms, so the tail
+    // of this buffer has converged.
     dev.setMasterVolume(0.5f);
     dev.mixSources(out.data(), kFrames);
     assert(std::fabs(out[kSamples - 1] - 0.25f) < 1e-6f &&
@@ -247,12 +245,10 @@ void testRateAwareAutoConfig()
     AudioDevice dev(AudioDevice::OutputMode::Offline);
     FloppySoundDevice fs;
     dev.addSource(&fs);
-    // We can't directly observe `outputSampleRate_` from outside, but
-    // the contract is: after addSource the source is rate-configured
-    // and ready to mix. A subsequent fillAudioBuffer must not crash on
-    // an uninitialised sample rate (the previous buggy state had
-    // outputSampleRate_=44100 by default — fine — but with the auto
-    // path the value should track the negotiated device rate).
+    // The contract: after addSource the source's rate tracks the negotiated
+    // device rate. `outputSampleRate_` is not observable from outside, and its
+    // 44100 default would hide a missed hand-over, so this checks only that
+    // the source is ready to mix.
     std::vector<float> buf(64, 0.0f);
     fs.fillAudioBuffer(buf.data(), 64);   // must not crash, must not write
     for (float v : buf) assert(v == 0.0f);
@@ -260,15 +256,14 @@ void testRateAwareAutoConfig()
     std::puts("OK rate_aware_auto_config");
 }
 
-// Bug hunt #4: `setSuspended` silences the whole bus without touching any
-// source's state or the user's mixer settings.
+// `setSuspended` silences the whole bus without touching any source's state
+// or the user's mixer settings.
 //
-// The host device keeps calling us ~200 buffers a second whatever the
-// emulated machine is doing, so a paused CPU (toolbar pause, a debugger
-// breakpoint, a profile switch, a rewind scrub) left the free-running
-// sources — the AY generators on a Mockingboard/Phasor, the floppy motor
-// loop — droning their last register set for as long as the pause lasted.
-// `EmulationController::setMode` drives the flag; here we pin the mixer half:
+// The host device keeps calling us ~200 buffers a second while the CPU is
+// paused (toolbar pause, a debugger breakpoint, a profile switch, a rewind
+// scrub), and the free-running sources — the AY generators on a
+// Mockingboard/Phasor, the floppy motor loop — would drone their last register
+// set. `EmulationController::setMode` drives the flag; here we pin the mixer half:
 // suspended means the SOURCES ARE NOT CALLED AT ALL (which also freezes the
 // speaker's cycle cursor against a frozen Memory::cycleCounter), the output
 // is exact silence, and the meters bleed off instead of freezing.

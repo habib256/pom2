@@ -1,4 +1,4 @@
-// The host-folder sync (DEV.md § ProDOS host folder): what it never overwrites
+// The host-folder sync (docs/dev/storage-prodos-host-folder.md § ProDOS host folder (`prodos_folder/`)): what it never overwrites
 // on the host, how it numbers a name, and that it is an opt-in.
 
 #include "TestTempPath.h"
@@ -156,7 +156,8 @@ static void testNewNameOfAnotherEntry()
 }
 
 // The guest deleted the file NOTES and made a directory of that name. Its deletes are
-// not mirrored, so the host file is still there, and every later save failed.
+// not mirrored, so the host file is still there: the directory takes
+// a suffix, on this save and every later one, and no save fails.
 static void testDirectoryOverAHostFile()
 {
     const fs::path dir = makeTempDir("dirfile");
@@ -269,10 +270,9 @@ static void testDirectoryInTheWay()
 
 // 1002 host files whose names all sanitise to the same fifteen letters: the
 // base and its .1 to .999 give 1000 distinct entries, and the last two are
-// SKIPPED (bug hunt 2026-12-22). `uniqueName` used to hand them the base
-// spelling again, so one directory held three entries of one name: the guest
-// could open only the first, and the decode's name→source replay mapped the
-// three onto one host file.
+// SKIPPED (`uniqueName` finds no free spelling). Two entries of one name must
+// never be served: the guest opens only the first, and the decode's name→source
+// replay maps them onto one host file.
 static void testNameCollisionsRunOut()
 {
     const fs::path dir = makeTempDir("collide");
@@ -304,8 +304,6 @@ static void testNameCollisionsRunOut()
     fs::remove_all(dir);
 }
 
-// Off until asked for, whatever images do; its tick is remembered for the next
-// folder and never becomes the bay's own flag.
 static std::set<std::string> leaves(const fs::path& dir)
 {
     std::set<std::string> out;
@@ -366,9 +364,9 @@ static void testNuLib2ExtendedNames()
     assert(pic && pic[0x10] == 0x06 && rd16(pic + 0x1F) == 0x4000);
 }
 
-// SET_EOF past 128K leaves a sapling a sapling (ProDOSVolume.cpp). One such
-// file made every save of the folder fail; its EOF now goes out, comes back
-// at the next mount, and goes out again.
+// SET_EOF past 128K leaves a sapling a sapling (ProDOSVolume.cpp). Such a
+// file must not fail the folder's save: its EOF goes out, comes back at the
+// next mount, and goes out again.
 static void testSaplingWithALargeEof()
 {
     const fs::path dir = makeTempDir("sapling_eof");
@@ -400,6 +398,8 @@ static void testSaplingWithALargeEof()
     assert(slurp(dir / "SAPL.bin") == want);
 }
 
+// Off until asked for, whatever images do; its tick is remembered for the next
+// folder and never becomes the bay's own flag.
 static void testSyncIsAnOptIn()
 {
     pom2::ScopedMediaWriteDefault writable(true);

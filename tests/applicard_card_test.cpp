@@ -190,9 +190,8 @@ void testSnapshot()
     CHECK(b.deviceSelectRead(0) == 0x5A);
 
     // One blob restored into two cards with different pasts runs the same
-    // from there: the Z80's sub-instruction debt (tOwed_) is not in the blob
-    // and used to survive the restore, so a replay was not repeatable
-    // (bug hunt 2026-11-07).
+    // from there: the Z80's sub-instruction debt (tOwed_) is not in the blob,
+    // so the restore must clear it or a replay is not repeatable.
     ApplicardCard c, d;
     c.loadRom(testRom()); d.loadRom(testRom());
     c.advanceCycles(7); d.advanceCycles(13);     // different histories
@@ -205,7 +204,7 @@ void testSnapshot()
 
     // ...and from a rewind frame it runs as the ORIGINAL did: the frame
     // records the debt beside the blob and puts it back after it. From zero
-    // the Z80 ran up to an instruction ahead of the run being replayed.
+    // the Z80 would run up to an instruction ahead of the run being replayed.
     CHECK(a.sessionTOwed() != 0.0);
     const double recordedOwed = a.sessionTOwed();
     std::vector<uint8_t> pacing;

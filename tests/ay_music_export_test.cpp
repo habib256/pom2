@@ -246,10 +246,10 @@ void testVgmRoundTrip()
     assert(card.stopAyCapture().writes.empty());
 }
 
-// Bug hunt 2026-11-19: a capture going across a snapshot load (time moves
-// BACK: the restored blob re-anchors the bus clock) and a card reset. The
-// stamps must keep going forward, and the registers the restore and the
-// reset put in the chips must appear in the file as writes.
+// A capture going across a snapshot load (time moves BACK: the restored blob
+// re-anchors the bus clock) and a card reset. The stamps must keep going
+// forward, and the registers the restore and the reset put in the chips must
+// appear in the file as writes.
 void testCaptureAcrossTimeJumps()
 {
     MockingboardCard card(4);
@@ -274,9 +274,8 @@ void testCaptureAcrossTimeJumps()
     for (const auto& w : cap.writes) { assert(w.cycle >= last && "stamps never go back"); last = w.cycle; }
     assert(cap.endCycle >= last);
     const Vgm v = readVgm(aym::encodeVgm(cap));
-    // The order the machine went through for R8 of chip 0: the initial $05
-    // write's predecessor in the header ($0A), the write $05, the restore
-    // $0A, the reset 0.
+    // R8 of chip 0, in the machine's order: the header's initial $0A, the
+    // write $05, the restore's $0A, the reset's 0.
     std::vector<int> r8;
     for (const Event& e : v.events) if (e.chip == 0 && e.reg == 8) r8.push_back(e.val);
     assert((r8 == std::vector<int>{ 0x0A, 0x05, 0x0A, 0x00 }));
@@ -284,7 +283,7 @@ void testCaptureAcrossTimeJumps()
     assert(v.endSample >= v.events.back().sample);
     std::printf("  ok: a capture across a snapshot load and a reset stays in order and follows the chips\n");
 
-    // Round 2: a load that lands AHEAD of the capture's clock (the CPU ran
+    // A load that lands AHEAD of the capture's clock (the CPU ran
     // two million cycles the card never synced, as a session from a longer
     // run does) must not open a gap of that size in the file.
     Memory mem;
@@ -329,7 +328,7 @@ void testYm5()
     assert(d[0 * 3 + 0] == 0x12 && d[0 * 3 + 1] == 0x34 && d[0 * 3 + 2] == 0x34);   // R0 by frame
     assert(d[1 * 3 + 0] == 0x03);                 // R1 masked to its 4 bits
     // R7: bits 6-7 cleared, as Leonard's YM6 frame table asks ("set all other
-    // bits to 0"; bug hunt 2026-12-22).
+    // bits to 0").
     assert(d[7 * 3 + 0] == 0x38);
     assert(d[13 * 3 + 0] == 0x08 && d[13 * 3 + 1] == 0xFF && d[13 * 3 + 2] == 0x0A);   // R13
     assert(std::string(y.end() - 4, y.end()) == "End!");
@@ -570,8 +569,7 @@ void testWavOnAFullDisk()
 
 // A take reaches the most a RIFF header can name (4 GiB; lowered here to a
 // few frames): the rest is dropped, the file holds exactly what its header
-// says, and close() says the limit was reached. It used to keep writing past
-// the header and report a normal save (bug hunt 2026-12-22).
+// says, and close() says the limit was reached.
 void testWavSizeLimit()
 {
     const auto run = std::chrono::steady_clock::now().time_since_epoch().count();

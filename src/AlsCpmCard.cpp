@@ -167,9 +167,9 @@ void AlsCpmCard::setTickCpuClock(double hz)
 {
     // A clock no machine runs at is refused and the last one kept, as on the
     // other Z80 cards (ApplicardCard::setCpuClock): the tick is 16384 bus
-    // cycles = 16384 x hz / stock CPU cycles away, and a 1 Hz clock entry (a
-    // damaged recording's) made it fall due on every cycle. The
-    // comparisons refuse NaN and infinities.
+    // cycles = 16384 x hz / stock CPU cycles away, so a 1 Hz clock entry (a
+    // damaged recording's) would make it due on every cycle. The comparisons refuse NaN and
+    // infinities.
     if (!(hz >= 1e5 && hz <= 1e9) || hz == cpuHz_) return;
     const double oldHz = cpuHz_ > 0.0 ? cpuHz_ : (stockHz_ > 0.0 ? stockHz_ : kStockHz);
     if (mem_ && nextTick_ != 0) {
@@ -213,7 +213,7 @@ void AlsCpmCard::onTimeJump()
 // not run here, so ticks then collapse into the one request the flip-flop
 // holds. The counter is free-running ([B] its reset is grounded): the next
 // deadline stays on its grid, a whole number of periods on, never "now +
-// a period" (which slipped the phase by the time it was late).
+// a period", which would slip the phase by the lateness.
 void AlsCpmCard::clockTicks()
 {
     if (!mem_) return;
@@ -238,8 +238,8 @@ int AlsCpmCard::dmaRun(int cycles6502)
 // Exactly one instruction (SlotPeripheral::dmaStepOne). At 6 MHz on the
 // card's own RAM a NOP is 0.68 of a bus cycle: such a Step advances no whole
 // CPU cycle, the fraction staying in busPos_ / busCarry_ as between two
-// instructions of a dmaRun. Until 2026-12-04 a Step was dmaRun(1), which ran
-// on until a whole cycle had passed — two instructions, or more.
+// instructions of a dmaRun. Not dmaRun(1), which runs on until a whole cycle
+// has passed — two instructions, or more.
 int AlsCpmCard::dmaStepOne()
 {
     beginSlice();
@@ -261,8 +261,8 @@ void AlsCpmCard::beginSlice()
 {
     if (cpu_) cpu_->clearInFlightCycles();
     const double stock = stockHz_ > 0.0 ? stockHz_ : kStockHz;
-    // Bus cycles → CPU cycles, both ways (SoftCardZ80::dmaRun): until
-    // 2026-12-04 clamped at 1, so a FASTChip set below 1 MHz slowed the Z80.
+    // Bus cycles → CPU cycles, both ways (SoftCardZ80::dmaRun). Not clamped
+    // at 1: a FASTChip set below 1 MHz would slow the Z80.
     ratio_ = (cpuHz_ > 0.0 && stockHz_ > 0.0) ? cpuHz_ / stockHz_ : 1.0;
     busPerT_ = stock / kZ80Hz;
 }
@@ -272,10 +272,10 @@ void AlsCpmCard::beginSlice()
 int AlsCpmCard::runInstruction()
 {
     int spent = 0;
-    // At most kMaxPrefixRun prefixes run in one call: a sea of $DD/$FD (a
-    // runaway fill, hostile code) never reaches an opcode, and the loop held
-    // stateMutex for good (bug hunt 2026-12-09). A prefix left pending across
-    // the call is legal state: the Z80 resumes it, and the session saves it.
+    // Bounded: a sea of $DD/$FD (a runaway fill, hostile code) never reaches
+    // an opcode, and the loop would hold stateMutex for good. A prefix left
+    // pending across the call is legal state: the Z80 resumes it, and the
+    // session saves it.
     constexpr int kMaxPrefixRun = 16;
     int prefixes = 0;
     do {

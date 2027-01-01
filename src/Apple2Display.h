@@ -32,8 +32,8 @@
 // 560-wide buffer. width()/height() reflect whichever buffer is live.
 //
 // The display owns no GL state — the MainWindow uploads `pixels()` to a
-// texture it manages. Keeping this class GL-free makes it trivial to unit
-// test and lets a future WASM build reuse the exact same renderer.
+// texture it manages. Keep this class GL-free: unit tests and a WASM build
+// use the exact same renderer.
 
 #ifndef POM2_APPLE2_DISPLAY_H
 #define POM2_APPLE2_DISPLAY_H
@@ -57,11 +57,10 @@ namespace pom2::a2v { struct ShiftLoad; }
 class Apple2Display
 {
 public:
-    // Address of the first byte of text/lo-res row `y` in the active page —
-    // PUBLIC since 2026-11-01 so `text_screen_capture` can assert that
+    // Address of the first byte of text/lo-res row `y` in the active page.
+    // Public so the `text_screen_capture` test can assert that
     // `TextScreenCapture.cpp`'s copy of the interleave agrees with the
-    // renderer's. The renderer is the oracle for what is on screen, and a
-    // formula written twice is a formula that drifts.
+    // renderer's, the oracle for what is on screen.
     static uint16_t textRowAddress(int y, bool page2);
 
 public:
@@ -102,14 +101,12 @@ public:
         // produced (no GL context, shader failure; every Apple mode, lo-res included, makes a signal).
         ColorCompositeOE,
         // Same OpenEmulator composite demodulation, but run on the CPU into
-        // the RGBA framebuffer (no GLSL) — selectable so the composite look
-        // is available without a GL shader path and so users can compare the
-        // two. render() demodulates signalBuf into frame80 here, exactly like
-        // ColorAppleWin; MainWindow then presents it as a normal framebuffer
-        // (the shared CrtEffectStack still applies while the CRT effects
-        // are on). The demod honours the same knobs as the GPU shader
-        // (hue, chroma-bandwidth sharpness, PAL delay line,
-        // textSharp) via setOeDemodParams — pinned pixel-identical by
+        // the RGBA framebuffer: needs no GL shader, and lets users compare
+        // the two. signalBuf is demodulated into frame80 and presented as a
+        // normal framebuffer (the shared CrtEffectStack still applies while
+        // the CRT effects are on). Same knobs as the GPU shader (hue,
+        // chroma-bandwidth sharpness, PAL delay line, textSharp) via
+        // setOeDemodParams — pinned pixel-identical by
         // oe_demod_gpu_cpu_parity.
         ColorCompositeOECpu,
         MonoWhite,
@@ -120,12 +117,9 @@ public:
         // a port of AppleWin's NTSC.cpp ([D], parity with AppleWin, not a
         // monitor model). Distinct from MAME's static 7-bit-window LUT and
         // from OpenEmulator's full subcarrier shader — see DEV.md
-        // § AppleWin NTSC. Three sub-modes selected via
-        // setAppleWinSubMode(): Monitor and Tv are AppleWin's; the third,
-        // "Idealized", is POM2's own (below).
-        // Enum order no longer matters: the mono phosphor tint is picked
-        // by an explicit switch (phosphorFor() in Apple2Display.cpp),
-        // not by indexing a table with the enum value.
+        // § AppleWin NTSC (`ColorAppleWin`). Sub-modes: AppleWinSubMode.
+        // Enum order does not matter: phosphorFor() (Apple2Display.cpp) picks
+        // the mono tint by an explicit switch.
         ColorAppleWin,
     };
 
@@ -167,26 +161,23 @@ public:
     void setPalEncoderOverride(int on) { palEncOverride_ = on < 0 ? -1 : (on ? 1 : 0); }
 
     /// Drops the static-text frame-skip key, forcing the next render() to
-    /// repaint even if nothing the key covers has changed. Every mutation of
-    /// the framebuffer this class performs itself already invalidates (see
-    /// `framebufferMutated()`), so this exists for OUTSIDE callers that reach
-    /// past pixels() — and for `display_dirty_skip_test`, which runs a
-    /// forced-full-repaint reference display alongside a skipping one.
+    /// repaint. The class's own framebuffer mutations already invalidate
+    /// (`framebufferMutated()`): this is for OUTSIDE callers that reach past
+    /// pixels(), and for `display_dirty_skip_test`'s forced-full-repaint
+    /// reference display.
     void invalidateTextFrameCache() { framebufferMutated(); }
 
     // Runs what render() deferred: the OE-CPU composite demod and the
     // burst's per-pixel painting (paintPendingBurst — the stripes and
-    // cross-colour of the LUT and AppleWin pipelines). Both only consume
-    // display-owned buffers, so they must NOT hold the caller's stateMutex —
-    // 1-2 ms each that used to stall the CPU worker every UI frame.
-    // Call after releasing the lock, before pixels(). No-op when nothing
-    // is pending.
+    // cross-colour of the LUT and AppleWin pipelines). Both read only
+    // display-owned buffers, so call it AFTER releasing stateMutex (1-2 ms
+    // each, which would stall the CPU worker every UI frame) and before
+    // pixels(). No-op when nothing is pending.
     void finishPendingCpuDemod();
 
-    // Lazily completes any deferred demod or burst painting so every consumer (tests,
-    // screenshot paths) that does render() → pixels() stays correct without
-    // knowing about the deferral; MainWindow calls finishPendingCpuDemod()
-    // explicitly after releasing stateMutex, making this a no-op there.
+    // Lazily completes any deferred demod or burst painting, so a consumer
+    // that does render() → pixels() (tests, screenshots) need not know about
+    // the deferral. MainWindow has already called finishPendingCpuDemod().
     const uint32_t* pixels() const {
         const_cast<Apple2Display*>(this)->finishPendingCpuDemod();
         if (useCardPicture_) return frameCard_.data();
@@ -195,13 +186,10 @@ public:
     }
 
     /// Serializes the post-stateMutex demod/pixels phase between the UI
-    /// thread and the AI control server's /screen handler. The demod
-    /// deliberately runs OUTSIDE stateMutex (it costs ~1-2 ms and reads
-    /// only display-owned buffers), which left frame80/signalBuf/
-    /// pendingCpuDemodRows_ — and, since 2026-12-05, pendingBurstPaint_ and
-    /// burstJob_ — shared between two threads with no lock at
-    /// all. Lock order: stateMutex → demodMutex, never nested the other
-    /// way.
+    /// thread and the AI control server's /screen handler. The demod runs
+    /// OUTSIDE stateMutex, so this is the only lock over frame80, signalBuf,
+    /// pendingCpuDemodRows_, pendingBurstPaint_ and burstJob_. Lock order:
+    /// stateMutex → demodMutex, never nested the other way.
     std::mutex& demodMutex() { return demodMutex_; }
     int             width()  const
     {
@@ -230,11 +218,9 @@ public:
     bool            showingCardPicture() const { return useCardPicture_; }
 
     /// Raster position (visible scanline + 40-byte column index) of a CPU
-    /// cycle within the current frame. Used by the beam-racing replay to map
-    /// a video soft-switch's `VideoEvent::emuCycle` to *where on the screen*
-    /// the beam was — `scanline` (vertical band) and `byteCol` (the new
-    /// horizontal mid-scanline split). Public + static so it can be unit
-    /// tested in isolation.
+    /// cycle within the current frame: where the beam was at a video
+    /// soft-switch's `VideoEvent::emuCycle` (frameCycleToPos). Public and
+    /// static for unit tests.
     struct RasterPos { int scanline; int byteCol; };
     /// The byte column (0-40) a soft-switch event takes effect FROM, by the
     /// painter's own rule — it differs by switch (TEXT, MIXED and ALTCHAR one
@@ -259,22 +245,20 @@ public:
     void      setHiResMode(HiResMode m);
     /// `setHiResMode` under `demodMutex`: what every UI entry point must
     /// call once the AI server's /screen handler may be reading the signal
-    /// buffers on its own thread (it holds only demodMutex there). The bare
-    /// form clears them racing that reader — the toolbar's colour/mono
-    /// toggle, the Abstraction Levels composite row and the //c PAL
-    /// profile hook all still did (bug hunt 2026-11-17). Never call with
-    /// demodMutex held; stateMutex → demodMutex order: not under stateMutex
-    /// either unless the caller already follows it.
+    /// buffers on its own thread (it holds only demodMutex there); the bare
+    /// form clears them racing that reader. Never call with demodMutex held;
+    /// stateMutex → demodMutex order: not under stateMutex either unless the
+    /// caller already follows it.
     void      setHiResModeSynced(HiResMode m)
     {
         std::lock_guard<std::mutex> lk(demodMutex_);
         setHiResMode(m);
     }
-    /// The mode the user chose — never the one a card imposes on a frame
-    /// (`CardModeScope` swaps `hiResMode` for the length of one render, and
-    /// the AI server's /screen renders on its own thread while the UI reads
-    /// this every frame unlocked: it saw MonoWhite, switched the CRT preset
-    /// and could save it as the user's mode; bug hunt 2026-12-09).
+    /// The mode the user chose — never the one a card imposes on a frame.
+    /// `CardModeScope` swaps `hiResMode` for the length of one render, which
+    /// may run on the AI server's thread while the UI reads this every frame
+    /// unlocked; reading `hiResMode` there could save a card's MonoWhite as
+    /// the user's mode.
     HiResMode getHiResMode() const { return userHiResMode_.load(std::memory_order_relaxed); }
     /// The selected mode is a composite COLOUR pipeline: one whose picture
     /// carries a colour burst, so the monitor's burst rules and the PAL
@@ -283,9 +267,7 @@ public:
     /// `signalPipe` sets) — keep the two in step. Monochrome and RGB modes
     /// carry no burst — except the RGB mode with no RGB card plugged, which
     /// paints composite (chatMauveActive below). It answers for the USER's
-    /// mode (getHiResMode, atomic): a render elsewhere — the AI server's
-    /// /screen — swaps `hiResMode` for a card's rules under its own locks,
-    /// and the CRT panel read that swap unlocked (bug hunt 2026-12-10).
+    /// mode (getHiResMode, which says why): the CRT panel calls it unlocked.
     bool compositeColourPipeline() const
     {
         const HiResMode m = getHiResMode();
@@ -317,18 +299,15 @@ public:
     }
 
     /// What a PROFILE SWITCH does to the render path, and what it has to
-    /// remember to undo it. Pure, because the decision used to be two lines
-    /// inside an ImGui-bound lambda where no test could reach it.
+    /// remember to undo it. Pure, so a test can reach the decision.
     ///
     /// A profile that SHIPS an on-board Le Chat Mauve (the //c PAL's soldered
-    /// Adaptateur IIc) must come up in its RGB mode. Nothing used to put the
-    /// user's pipeline back on the way out, and the live mode is persisted at
-    /// quit — so a single visit to the //c PAL profile permanently rewrote
-    /// `hi_res_mode`: back on the //e the RGB decode kept rendering (the
-    /// fresh-install map also puts `chatmauve` in slot 7), artifact colour was
-    /// gone, the CRT Settings sliders did nothing, and every later launch came
-    /// up that way. A profile switch is a MACHINE change; the colour pipeline
-    /// is a render-path choice the machine never sees
+    /// Adaptateur IIc) must come up in its RGB mode, and the user's pipeline
+    /// must come back on the way out: the live mode is persisted at quit, so
+    /// otherwise one visit to the //c PAL rewrites `hi_res_mode` for good
+    /// (the fresh-install map also puts `chatmauve` in slot 7, so the //e
+    /// would keep rendering RGB). A profile switch is a MACHINE change; the
+    /// colour pipeline is a render-path choice the machine never sees
     /// (`MainWindow_Abstraction.cpp`, the CompositeVideo toggle).
     ///
     /// `remembered` travels across calls: absent means "RGB is the user's own
@@ -348,10 +327,9 @@ public:
     /// GPU shader consumes (NtscPostProcessor uHue / uSharpness / uPalMode +
     /// the textSharp bypass). MainWindow mirrors the live NtscParams here
     /// every frame so ColorCompositeOECpu (and the OE-GPU mixed-frame CPU
-    /// demod) track the CRT-Settings sliders exactly like the GPU shader —
-    /// they used to silently ignore hue/sharpness/PAL/textSharp. Defaults are
-    /// the shader's neutral values, keeping headless consumers (tests, tools)
-    /// byte-identical when they never call setOeDemodParams.
+    /// demod) track the CRT-Settings sliders like the GPU shader. Defaults
+    /// are the shader's neutral values, for headless consumers that never
+    /// call setOeDemodParams.
     struct OeDemodParams {
         float hue       = 0.0f;   // -0.5..+0.5 → ±π/2 U/V rotation (hue·π)
         float sharpness = 0.5f;   // 0.5 = neutral OE 0.6 MHz chroma kernel
@@ -361,14 +339,12 @@ public:
     };
     void setOeDemodParams(const OeDemodParams& p) { oeDemod_ = p; }
     /// The controller's run state, told by the host each render. A RUNNING
-    /// machine is never "idle", even when the worker sits between two bursts
-    /// and the counter has not moved since the last render — it runs a
-    /// frame's budget in a few ms and sleeps to the next tick, so on a 60 Hz
-    /// (and more so a 120/144 Hz) monitor many renders land inside a sleep.
-    /// Inferring "stopped" from an unchanged counter painted those renders
-    /// from live RAM instead of beam-time RAM: a flicker the video write log
-    /// exists to remove (bug hunt 2026-11-07). Default false: a host that
-    /// never says keeps the inference (tests, the SDK).
+    /// machine is never "idle" even when the cycle counter has not moved: the
+    /// worker runs a frame's budget in a few ms and sleeps to the next tick,
+    /// so many renders land inside a sleep (60 Hz, more so 120/144 Hz), and
+    /// inferring "stopped" would paint them from live RAM instead of
+    /// beam-time RAM: a flicker. Default false: a host that never says keeps
+    /// the inference from the counter (tests, the SDK).
     void setMachineRunning(bool running) { machineRunning_ = running; }
     const OeDemodParams& getOeDemodParams() const { return oeDemod_; }
     /// The PAL //e's colour encoder as the GPU shader takes it (uu, uv, vu,
@@ -425,14 +401,12 @@ public:
     /// Capture helper for the ColorCompositeOE (GPU) mode: schedules the CPU
     /// demod of signalBuf into frame80 so pixels() returns the composite
     /// image the shader shows on screen instead of the LUT fallback
-    /// framebuffer (AI /screen, headless captures). No-op unless the last
-    /// render() produced a signal that the GPU path would demodulate (mixed
-    /// frames and sharp-text frames already present the framebuffer). Call
-    /// after render(); the demod itself runs lazily in pixels() /
-    /// finishPendingCpuDemod(). When it does schedule, it rewrites the whole
-    /// framebuffer behind render()'s back and drops the static-text skip key
-    /// with it, so the next render() rebuilds the on-screen image instead of
-    /// leaving the capture's demodulated pixels on display.
+    /// framebuffer (AI /screen, headless captures). Call after render(); the
+    /// demod runs lazily in pixels() / finishPendingCpuDemod(). No-op unless
+    /// the last render() produced a signal that the GPU path would demodulate
+    /// (mixed and sharp-text frames already present the framebuffer). It drops
+    /// the static-text skip key, so the next render() rebuilds the on-screen
+    /// image.
     void demodCompositeForCapture();
 
     /// AppleWin sub-mode selector. Only consulted when hiResMode ==
@@ -470,12 +444,10 @@ public:
     }
     pom2::CardVideoSource* cardVideoSource() const { return cardVideo_; }
     /// A SECOND card that can take the monitor by a rule of its own (an
-    /// UltraTerm beside a VidHD, a Videoterm beside an UltraTerm). The
-    /// display used to ask the source above alone, so the other card's
-    /// picture never reached the Apple II Screen however hard its own video
-    /// switch was on. Each frame the monitor goes to the card that is
-    /// ASSERTING its picture (cardVideoFor). Non-owning; cleared with the
-    /// source, and ignored without one.
+    /// UltraTerm beside a VidHD, a Videoterm beside an UltraTerm). Each frame
+    /// the monitor goes to the card that is ASSERTING its picture
+    /// (cardVideoFor). Non-owning; cleared with the source, and ignored
+    /// without one.
     void setCardVideoAlternate(pom2::CardVideoSource* c)
     {
         cardVideoAlt_ = (c && c != cardVideo_) ? c : nullptr;
@@ -518,7 +490,7 @@ public:
     /// The card's picture is on the monitor this frame. Under `Card` only
     /// while the card has one (`hasOwnPictureNow`): a VidHD with Super
     /// Hi-Res off shows the Apple's modes as it draws them (CardModeScope),
-    /// not aux RAM read as SHR (bug hunt 2026-12-17).
+    /// not aux RAM read as SHR.
     bool cardOwnsMonitor(bool textMode, bool an0) const
     {
         if (!cardVideo_ || cardMonitor_ == CardMonitor::Apple) return false;
@@ -548,26 +520,23 @@ public:
     CardBorderRows cardBorderRows() const
     { std::lock_guard<std::mutex> lk(cardBorderRowsMutex_); return cardBorderRows_; }
 
-    /// Composite signal buffer for the ColorCompositeOE mode. 8-bit
-    /// per-sample luminance at 14.318 MHz (560 samples per scanline,
-    /// 192 scanlines, one byte per sample = 0 or 255). The MainWindow
-    /// uploads this as an R8 texture and feeds it to a GLSL shader that
-    /// demodulates the NTSC subcarrier. The buffer is filled by render()
-    /// whenever ColorCompositeOE, ColorCompositeOECpu or ColorAppleWin is selected, for every
-    /// Apple II video mode: HGR, DHGR, 40/80-col text AND lo-res (lo-res
-    /// emits each 4-bit colour nibble as its repeating 4×-fsc bit pattern
-    /// (paintLoRes40 for GR, paintLoResDouble for DLGR). fillCompositeSignal
-    /// produces a signal for all supported modes, so signalProduced() is
-    /// true whenever one of those three modes is active, except on a frame that shows a card's own picture.
+    /// Composite signal buffer: 8-bit per-sample luminance at 14.318 MHz
+    /// (560 samples per scanline, 192 scanlines, each byte 0 or 255). For
+    /// ColorCompositeOE, MainWindow uploads it as an R8 texture to a GLSL
+    /// shader that demodulates the NTSC subcarrier. render() fills it when
+    /// ColorCompositeOE, ColorCompositeOECpu or ColorAppleWin is selected,
+    /// for every Apple II video mode (lo-res emits each 4-bit colour nibble as
+    /// its repeating 4×-fsc bit pattern: paintLoRes40 for GR,
+    /// paintLoResDouble for DLGR).
     static constexpr int kSignalWidth  = kWidth80;   // 560
     static constexpr int kSignalHeight = kHeight;    // 192
     const uint8_t* signal() const { return signalBuf.data(); }
     int signalWidth () const { return kSignalWidth;  }
     int signalHeight() const { return kSignalHeight; }
     /// True when the last render() filled signalBuf with a valid composite
-    /// waveform — i.e. whenever the selected mode is ColorCompositeOE, ColorCompositeOECpu or
-    /// ColorAppleWin, a card's picture aside (all video modes serialise, lo-res included). False for
-    /// every other hi-res mode.
+    /// waveform: always in ColorCompositeOE, ColorCompositeOECpu and
+    /// ColorAppleWin, except on a frame that shows a card's own picture.
+    /// False for every other hi-res mode.
     bool signalProduced() const { return signalProducedFlag; }
     /// NTSC subcarrier phase offset (0 = HGR/text, 1 = DHGR) applied by
     /// OE CPU/GPU demod and ColorAppleWin. Inferred from [B] Sather, Understanding the
@@ -586,10 +555,9 @@ private:
     std::vector<uint32_t> frame;     // kWidth   * kHeight RGBA pixels
     std::vector<uint32_t> frame80;   // kWidth80 * kHeight RGBA: native 560-dot paths
     // Which buffer pixels()/width() publish. Write it ONLY through
-    // setUseFrame80() / scheduleCpuDemodInto80() — the trailing underscore is
-    // there so a plain `useFrame80 = true` no longer compiles: flipping the
-    // published buffer is a framebuffer mutation, and the static-text skip is
-    // only sound while every such mutation announces itself.
+    // setUseFrame80() / scheduleCpuDemodInto80(): flipping the published
+    // buffer is a framebuffer mutation, and the static-text skip is only
+    // sound while every such mutation announces itself.
     bool useFrame80_    = false;     // true when the current picture is 560 dots wide
     // A card's own picture (Videx Videoterm) is published instead of either
     // Apple buffer. Cleared by setUseFrame80() / scheduleCpuDemodInto80(), the
@@ -802,11 +770,8 @@ private:
     std::vector<uint8_t> persistenceL80;
     // OpenEmulator-style composite signal: one byte per 14.318 MHz sample
     // (0x00 = black, 0xFF = white). 560 samples × 192 lines = 107 520 bytes.
-    // Populated alongside `frame` / `frame80` by fillCompositeSignal for
-    // ColorCompositeOE, ColorCompositeOECpu and ColorAppleWin, and by
-    // finishBurstFrame for the LUT pipelines when a line's dots must be
-    // repainted. The shader path in MainWindow only consumes this
-    // when `signalProducedFlag` is true.
+    // Filled by fillCompositeSignal (which says when); the shader path in
+    // MainWindow only consumes it when `signalProducedFlag` is true.
     std::vector<uint8_t> signalBuf;
     bool signalProducedFlag = false;
     int  signalPhaseOffset_ = 0;
@@ -891,31 +856,23 @@ private:
     Memory::DisplayState lastRenderState_{};
 
     // ── Stopped-machine soft switches ───────────────────────────────────
-    // Memory publishes a frame-start DisplayState (and the beam-racing event
-    // log) as the CPU crosses video-frame boundaries. A stopped machine —
-    // debugger breakpoint, single-step, pause — crosses none, so the
-    // published snapshot freezes while the live one still moves under pokes
-    // from the debugger, the AI control server or the paint editor: the
-    // screen showed the new CONTENT (RAM is read live) in the OLD MODE for as
-    // long as the machine stayed stopped.
+    // A stopped machine (breakpoint, single-step, pause) crosses no video-
+    // frame boundary, so Memory's published DisplayState freezes while pokes
+    // from the debugger, the AI control server or the paint editor still move
+    // the live one. While `cpuIdle_` (no CPU cycles since the previous
+    // render), the fields that differ from `liveStateAtRun_` (the live state
+    // at the last render where the machine ran) are those pokes, and only
+    // they are folded onto the published state (applyIdleSwitchOverride):
+    // without it the screen shows the new CONTENT (RAM is read live) in the
+    // OLD MODE. A beam-raced frozen frame keeps its per-band replay for the
+    // fields nobody poked.
     //
-    // `cpuIdle_` is "the CPU burned no cycles since the previous render",
-    // which makes any live-state change unambiguously one of those host-side
-    // pokes — a running machine always advances the counter between two UI
-    // frames. `liveStateAtRun_` is the live state as of the last render where
-    // it did advance, so the fields differing from it are exactly the ones
-    // moved while stopped, and only those are folded onto the published
-    // state (applyIdleSwitchOverride). Beam-raced frozen frames keep their
-    // per-band replay for every field the user did not touch.
-    //
-    // A single Step is the exception the cycle counter alone gets wrong: it
-    // burns 2-7 cycles and publishes NO new frame, so the published snapshot
-    // this override exists to patch is every bit as stale as it was while
-    // paused — yet the counter moved, so the override switched off and the
-    // poked mode reverted until the machine ran a whole frame again. Once
-    // idle we therefore STAY idle until Memory actually publishes a frame,
-    // which `frameCounter` (the emulated video-frame index) counts exactly.
-    // `lastRenderFrame_` is its value at the previous render.
+    // A single Step burns 2-7 cycles and publishes NO frame, so the cycle
+    // counter alone is not the gate: once idle we STAY idle until
+    // `frameCounter` moves from `lastRenderFrame_` (its value at the previous
+    // render), more than 8 cycles pass between two renders, or the host says
+    // the machine runs (`machineRunning_`).
+    // See docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes.
     uint64_t lastRenderCycle_ = 0;
     uint32_t lastRenderFrame_ = 0;
     bool     renderedOnce_    = false;
@@ -932,50 +889,40 @@ private:
     bool applyIdleSwitchOverride(Memory::DisplayState& s, Memory& mem) const;
 
     // ── Static-text frame skip ──────────────────────────────────────────
-    // A Callgrind profile (2026-07-30) put ~30 % of POM2's total work in the
-    // display, and 98 % of THAT in text: renderText + glyphRows7, ~887 host
-    // instructions per character cell, re-decoding all 960 cells every frame
-    // even on a screen that had not changed a byte since the last one — which
-    // is most of the time under DOS, BASIC or a text app.
+    // Why: a Callgrind profile (2026-07-30) put ~30 % of POM2's total work in
+    // the display, 98 % of it in text (renderText + glyphRows7, ~887 host
+    // instructions per character cell, 960 cells a frame), mostly to redraw an
+    // unchanged screen. See docs/dev/video-text-frame-skip.md § Static-text frame skip.
     //
-    // The skip is deliberately narrow, because the general case is not safe:
-    //   * BEAM RACING — a frame carrying video events is painted as several
-    //     bands with different DisplayStates (and, on the 560-wide path, with
-    //     a column-bounded save/restore). Never skipped: `render()` only
-    //     consults this on the `events.empty()` branch.
-    //   * PERSISTENCE — the graphics painters implement a phosphor rule
-    //     (`max(target, prev x decay)` into persistenceL80), so
-    //     their output legitimately changes every frame from identical inputs.
-    //     Only FULL-SCREEN TEXT is skipped; renderText/renderText80 write no
-    //     persistence at all (verified), making their output a pure function.
-    //   * FLASH — the blinking-glyph phase is `flashPhase_`
-    //     (textFlashPhase: on a //e the emulated frame index
-    //     videoNow() / (65 * scanlinesPerFrame) / kFlashHalfPeriodFrames & 1,
-    //     on a ][ / ][+ a 2.18 Hz 555), so it is part of the key. Both count
-    //     emulated beam time, so PAL's 312-line/50 Hz frame and NTSC's
-    //     262-line/60 Hz frame each advance it at their own rate and the key
-    //     follows automatically.
+    // Deliberately narrow, because the general case is not safe:
+    //   * BEAM RACING — a frame with video events is painted as bands with
+    //     different DisplayStates: never skipped (`render()` consults this
+    //     only on the `events.empty()` branch).
+    //   * PERSISTENCE — the graphics painters' phosphor rule
+    //     (`max(target, prev x decay)` into persistenceL80) changes the output
+    //     every frame from identical inputs. Only FULL-SCREEN TEXT is skipped;
+    //     renderText/renderText80 write no persistence.
+    //   * FLASH — `flashPhase_` (textFlashPhase) is part of the key. It counts
+    //     emulated beam time: video frames on a //e (so PAL and NTSC each at
+    //     their own rate), a 2.18 Hz 555 on a ][ / ][+.
     //
-    // The key is a byte-exact copy of the source, not a hash: at 4 KB of video
-    // RAM against ~850 K instructions of glyph decoding, a memcmp is ~200x
-    // cheaper and cannot collide.
+    // The key is a byte-exact copy of the source, not a hash: a memcmp of 4 KB
+    // is ~200x cheaper than ~850 K instructions of glyph decoding and cannot
+    // collide.
     //
-    // The card fields below exist because `Memory::DisplayState` is NOT the
-    // whole picture: a Le Chat Mauve "Eve" writes its own $C0B0-$C0BF
-    // registers, which select the colour-TEXT renderer (and with it the
-    // 560-wide frame80), reach the card through SlotBus::broadcastVideoSwitch,
-    // and — unlike $C05E/$C05F — push NO video event. So a frame right after
-    // `STA $C0B9` has an empty event log and an unchanged DisplayState: every
-    // other term of the key agrees, and without these the skip served a stale
-    // screen at the wrong geometry. That card is the //c PAL profile's
-    // built-in slot 7, i.e. the French Touch / DIX target hardware.
+    // The card fields are there because `Memory::DisplayState` is NOT the
+    // whole picture: a Le Chat Mauve "Eve" has its own $C0B0-$C0BF registers,
+    // which select the colour-TEXT renderer (and with it the 560-wide
+    // frame80), reach the card through SlotBus::broadcastVideoSwitch and —
+    // unlike $C05E/$C05F — push NO video event: right after `STA $C0B9` every
+    // other term of the key agrees, and the skip would serve a stale screen at
+    // the wrong geometry. That card is the //c PAL profile's built-in slot 7,
+    // the French Touch / DIX target hardware.
     //
-    // `textSharp` is in the key for the same reason: unchecking "Crisp full-screen TEXT"
-    // makes the OE-CPU path demodulate full-screen TEXT instead of painting it
-    // crisp (`oeDemodsText` in render()), and on the OE-GPU path it decides
-    // whether MainWindow presents this framebuffer at all. It is a host-side
-    // knob — no guest write, no video event — so like the colour mode it is
-    // invisible to every other term.
+    // `textSharp` ("Crisp full-screen TEXT") is a host-side knob, invisible to
+    // every other term like the colour mode: off, the OE-CPU path demodulates
+    // full-screen TEXT (`oeDemodsText` in render()); on the OE-GPU path it
+    // decides whether MainWindow presents this framebuffer at all.
     struct TextFrameKey {
         bool                 valid = false;
         Memory::DisplayState state{};        // POD of bools — compared wholesale
@@ -996,34 +943,29 @@ private:
     // it is published (`commitTextFrameKey`) at the very END of render() and
     // torn down by every framebuffer mutation. Two slots, not one:
     //   * `textFrameKey_`      — what the framebuffer currently holds. Any
-    //                            mutation clears it, whoever performs it and
-    //                            whenever: render()'s own painters (harmless,
-    //                            they are about to republish) or a caller
-    //                            poking the buffer AFTER render() returned
-    //                            (demodCompositeForCapture on the AI /screen
-    //                            path), which is the case a single well-placed
-    //                            invalidate call kept getting wrong.
+    //                            mutation clears it: render()'s own painters
+    //                            (harmless, they are about to republish) or a
+    //                            caller poking the buffer AFTER render()
+    //                            returned (demodCompositeForCapture on the AI
+    //                            /screen path).
     //   * `nextTextFrameKey_`  — this frame's candidate, filled by
     //                            staticTextFrameUnchanged() iff the frame is a
-    //                            skippable full-screen text frame. Everything
-    //                            else (beam-raced frames, CPU demods, graphics)
-    //                            leaves it invalid, so "those frames never
-    //                            enable a skip" falls out of the commit rather
-    //                            than out of scattered invalidations.
+    //                            skippable full-screen text frame. Every other
+    //                            frame (beam-raced, CPU demod, graphics) leaves
+    //                            it invalid and so never enables a skip.
     TextFrameKey textFrameKey_;
     TextFrameKey nextTextFrameKey_;
 
     // Per-scanline decode cache for the NTSC-LUT hi-res path (renderHiRes).
     // The 280 output pixels of a row are a pure function of its 40 doubled
     // words (bit7Mask already folded in) and the decode flavour (`key` =
-    // LUT row | square-filter); so the decode is skipped when both match
-    // the previous call and the cached pixels are copied instead. It caches
-    // INPUT → OUTPUT, never "the framebuffer already holds this", so it is
-    // correct no matter who else painted the row since (mixed-mode text,
-    // beam-raced column splits, a capture demod): the copy is made every
-    // time, only the decode is elided. Lode Runner's attract screen
-    // measured renderHiRes at a third of the whole disk-boot profile; with
-    // the cache a static row costs an 80-byte compare and a 1 KB memcpy.
+    // LUT row | square-filter); when both match the previous call the cached
+    // pixels are copied instead of decoded. It caches INPUT → OUTPUT, never
+    // "the framebuffer already holds this", so it is correct whoever else
+    // painted the row since (mixed-mode text, column splits, a capture demod).
+    // Without it renderHiRes was a third of the disk-boot profile on Lode
+    // Runner's attract screen; a static row costs an 80-byte compare and a
+    // 1 KB memcpy.
     struct HgrRowCache {
         uint16_t words[40];
         uint8_t  key   = 0;
@@ -1049,8 +991,7 @@ private:
     bool hblFetchNoted_ = false;
     std::array<uint8_t, 192 * 40> sevenMRows_{};
     /// Publishes this frame's candidate key. Called on every exit from
-    /// render() (RAII), so a future early return cannot leave the previous
-    /// frame's key describing pixels that have since been repainted.
+    /// render() (RAII), so an early return cannot leave a stale key.
     void commitTextFrameKey() {
         textFrameKey_ = std::move(nextTextFrameKey_);
         nextTextFrameKey_.valid = false;   // moved-from: `valid` was copied
@@ -1106,7 +1047,6 @@ private:
     // image, "Vertical freq./32"); [D] MAME apple2video.cpp:1170
     // @ mame0289 (`frame_number() & 0x10`, toggles every 16 frames) and
     // AppleWin NTSC.cpp:444 @ d3c98bae (`(++g_nTextFlashCounter & 0xF) == 0`).
-    // (Was 15 — ~6.7% too fast and inconsistent with the cited & 0x10 model.)
     static constexpr uint32_t kFlashHalfPeriodFrames = 16;
     // ][ / ][+: seconds a phase of the 555 at B3. [B] TI SLFS022K § 6.3.2 (text layer):
     // 0.693 (RA + RB) C = 229.5 ms high, 0.693 RB C = 228.7 ms low (parts: textFlashPhase).
@@ -1119,22 +1059,18 @@ private:
     int  flashOverride_ = -1;   // setFlashPhaseOverride
     int  palEncOverride_ = -1;  // setPalEncoderOverride
 
-    // `col0`/`col1` bound rendering to the 40-byte column window [col0, col1)
-    // for the beam-racing horizontal (mid-scanline) split; default (0, 40) is
-    // the full width and leaves every existing caller byte-identical. text/
-    // lo-res restrict their per-column write loop; hi-res still decodes the
-    // whole scanline (so the NTSC artifact window keeps its neighbour context)
-    // and only the write-back is clipped to the window.
-    // `state` is passed in (not re-read from mem) so beam-raced bands paint
-    // with the display state active for THAT band — page select (PAGE1/PAGE2),
-    // 80STORE base and ALTCHAR all switch mid-frame, not just the mode. The
-    // full-frame path passes render()'s published `state` down too.
+    // `col0`/`col1` bound rendering to the byte-column window [col0, col1) of
+    // a mid-scanline beam split; the default is the full width. Hi-res still
+    // decodes the whole scanline (the NTSC artifact window needs its
+    // neighbours) and clips only the write-back.
+    // `state` is passed in, never re-read from mem: page select, 80STORE base
+    // and ALTCHAR all switch mid-frame, not just the mode, so each band paints
+    // with its own. The full-frame path passes render()'s published `state`.
     //
     // `clipY0`/`clipY1` clip the row/block painters to exact scanlines for
     // non-row-aligned beam splits: bandRows() hands a straddled text row (or
-    // lo-res block row) to BOTH adjacent bands, and each band paints only the
-    // scanlines inside its own [clipY0, clipY1) window. Defaults cover the
-    // full frame, leaving every existing caller byte-identical.
+    // lo-res block row) to BOTH adjacent bands, and each paints only the
+    // scanlines inside its own [clipY0, clipY1) window.
     void renderText  (Memory& mem, const Memory::DisplayState& state,
                       int firstRow, int lastRow, int col0 = 0, int col1 = 40,
                       int clipY0 = 0, int clipY1 = kHeight);
@@ -1268,7 +1204,7 @@ private:
     // The MIXED text window under the card's HGR when the card says colour
     // text (Video-7 F/B, Eve TXT16): MAME renders mixed rows through
     // text_update, whose RGB branch ignores the upper part. False = not that
-    // case, nothing painted. (The window came out white on black.)
+    // case, nothing painted.
     bool renderChatMauveMixedColourText(Memory& mem, const Memory::DisplayState& state,
                                         int scanY0, int scanY1);
     // Horizontally double scanlines [first, last) of `frame` into `frame80`.
@@ -1277,7 +1213,10 @@ private:
 
     // Populate signalBuf from RAM for the active display state. Returns
     // true on success (HGR / DHGR / 40-col text / lo-res / DLGR).
-    // Called from render() for ColorCompositeOE, ColorCompositeOECpu and ColorAppleWin, and from finishBurstFrame on the LUT pipelines for a line whose dot stream reaches the monitor (a killed burst, or a PAL //e line whose trap is out).
+    // Called from render() for ColorCompositeOE, ColorCompositeOECpu and
+    // ColorAppleWin, and from finishBurstFrame on the LUT pipelines for a line
+    // whose dot stream reaches the monitor (a killed burst, or a PAL //e line
+    // whose trap is out).
     // `events` is the mid-frame video soft-switch log: when non-empty the
     // signal is recomposed band-by-band (beam-racing) so mid-scanline mode
     // switches land in the composite waveform; when empty the whole frame is

@@ -6,8 +6,8 @@
 // ThreadPriority — ask the OS, best effort, to schedule the emulation thread
 // ahead of ordinary work. The speaker and the cards' audio are made on that
 // thread: when a busy desktop (a Raspberry Pi behind a compositor) runs it
-// late, the audio device runs dry and crackles, and a Pi user had to renice
-// POM2 by hand to stop it (Apple II Enthusiasts, 2026-10-20).
+// late, the audio device runs dry and crackles (a Pi user's report, cured by
+// a renice by hand: Apple II Enthusiasts, 2026-10-20).
 //
 // Best effort and never real time: a SCHED_FIFO/RR thread that runs flat
 // out (the speed menu's MAX) would take a core from the desktop. Linux gets
@@ -59,7 +59,7 @@ inline std::string raiseCurrentThreadPriority()
     const auto tid = static_cast<id_t>(syscall(SYS_gettid));
     // The user's own nice wins either way: never lower one they raised
     // (`nice -n -15 POM2`, which -10 would undo), never raise one they
-    // lowered on purpose (`nice -n 5 POM2`) (bug hunt 2026-11-25).
+    // lowered on purpose (`nice -n 5 POM2`).
     errno = 0;
     const int current = getpriority(PRIO_PROCESS, tid);
     if (errno == 0 && (current <= target || current > 0))

@@ -48,10 +48,9 @@
 //
 // Output: every character the ACIA finishes sending is kept, stamped with
 // the CPU cycle it ended at and the slot-bus tick (the one the host times it
-// by: MidiOutByte::busTick), for the host to drain (PassportMidiCard::
-// drainMidiOut -> MidiOutputCoordinator). The card does not know what plays
-// it — a host MIDI port, a .mid recording — the way a printer card does not
-// know the ImageWriter.
+// by: MidiOutByte::busTick), for the host to drain (drainMidiOut ->
+// MidiOutputCoordinator). The card does not know what plays it
+// (a host MIDI port, a .mid recording).
 
 #ifndef POM2_PASSPORT_MIDI_CARD_H
 #define POM2_PASSPORT_MIDI_CARD_H
@@ -134,9 +133,8 @@ public:
     void    onPowerCycle() override;
     void    setCpuClock(double hz) override { busClock_.setCpuClock(hz); }
     // The machine's own clock wins over the menu's pacing, which comes first
-    // (SlotPeripheral.h): at x2 the 6840 and the MIDI line ran at half
-    // the machine's rate, as MockingboardCard's VIAs would without the same
-    // override.
+    // (SlotPeripheral.h): without this override the 6840 and the MIDI line
+    // would run at half the machine's rate at x2, as MockingboardCard's VIAs would.
     void    setMachineCpuClock(double hz) override { busClock_.setCpuClock(hz); }
     void    setStandardClock(double hz) override;
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;

@@ -2,6 +2,27 @@
 
 [← Back to the README](../README.md)
 
+| Looking for | Section |
+|---|---|
+| Downloads, Gatekeeper / SmartScreen, file associations, missing ROMs | [Install and first launch](#install-and-first-launch) |
+| Display mode, CRT, monitor, MIXED text | [The glow of the screen](#the-glow-of-the-screen) |
+| Panels, layouts, interface zoom | [Arrange the workspace](#arrange-the-workspace) |
+| Drives window, Disk Library, previews, catalogs | [The chatter of the drive](#the-chatter-of-the-drive) |
+| Copying, editing and repairing files on disk images | [Disk Commander](#disk-commander) |
+| Rewind, snapshots, sessions | [One more chance](#one-more-chance), [Quick save](#quick-save--quick-load), [session format](session-format.md) |
+| Gamepads, Joyport, SNES MAX, on-screen keyboard, printer | [Joysticks, keys and paper](#joysticks-keys-and-paper) |
+| Tapes | [Load and record a cassette](#load-and-record-a-cassette) |
+| Every key; kiosk mode | [Controls](#controls), [Fullscreen evenings](#fullscreen-evenings) |
+| Machines, slots, boot order, ADTPro Server window, VSDrive | [Choose your Apple II](#choose-your-apple-ii) |
+| Supported cards; network, FujiNet, VidHD, Liron limits | [Explore the hardware](#explore-the-hardware) |
+| Paint, sprite and text-page editors | [Draw](#draw-paint-sprites-and-text-pages) |
+| Debugger, memory, beam, page and disk inspectors | [Inspect and debug](#inspect-and-debug), [bank-aware debugger](debugger-banks.md) |
+| Mockingboard and AY panels, speech, drive sounds, MIDI, modem | [Sound, serial and network panels](#sound-serial-and-network-panels) |
+| Write-back, rescue copies, image formats, host folder | [Your disks and saves](#your-disks-and-saves) |
+| `state.cfg`, data folders, ROM filenames and search order | [Screenshots and settings](#screenshots-and-settings) |
+| Options, build-and-restart loop, named profiles, speed | [Command line](#command-line) |
+| Building, browser links, packaging | [Build from source](#build-from-source) |
+
 ## Install and first launch
 
 Desktop packages include fonts, interface artwork and the bundled disks, but no
@@ -42,6 +63,7 @@ chooser). ImageWriter's **Save sheet as PNG** and **Save PDF** ask for a
 destination directly; cancellation writes nothing. Without a native chooser,
 those exports use their existing generated filenames in the printout folder.
 
+### Missing firmware
 
 If POM2 starts with no system ROM it can use, the screen shows **Firmware
 missing** and the machine it waits for: the one you asked for, else the enhanced
@@ -63,149 +85,27 @@ without leaving it; **Open firmware setup** returns to the interface and opens
 ROM Status. In the browser, the notice directs you to a machine with bundled
 firmware or a supported saved session; it offers no download button.
 
+### First machine and first disk
+
 The first desktop launch uses an enhanced PAL //e. Choose another machine in
 **Machine → Profile**, then drop an image onto the window or open **File → Disk
 Library**. Selecting a profile resets the emulated machine. **F10** toggles
 fullscreen. If the machine keeps trying to boot an empty drive, press **F11**
 (Ctrl-Reset) to reach BASIC on an Applesoft-equipped profile.
 
-The Debugger's **Assemble** tab (under the listing) accepts one 6502/65C02
-instruction at a time. Stop the CPU, enter a hexadecimal address and a mnemonic
-such as `LDA #$00`, then choose **Assemble and advance**. The byte preview uses
-the selected CPU mode; out-of-range branches are rejected. Operands accept
-`$hex`, `%binary` and decimal; four hex digits force absolute addressing.
-The assembler patches the RAM shown in the listing, including visible
-Language Card RAM at `$D000-$FFFF`. To patch visible system or supported
-slot ROM temporarily, check **Allow ROM writes** (off by default).
-Unchecking it blocks further ROM edits. **Restore all ROMs** removes
-the patches. The original ROM files stay unchanged.
-The assembler takes numeric operands, not loaded symbols or expressions;
-it advances the patch address without changing the CPU's PC. See the
-[assembler reference](debugger-banks.md#assemble-instruction) for syntax
-and the effects on rewind/debugger history.
-
-The disassembly distinguishes reads from writes on keyboard and paging
-switches. For example, `LDA $C003` reads the keyboard latch and
-`STA $C003` selects auxiliary memory for reads on a //e. The listing
-also names the internal 80-column firmware and public BASIC.SYSTEM
-addresses when that software's jump table is visible. Loaded symbols
-take precedence.
-
-The debugger also supports bank-qualified breakpoints and watches, such as
-`aux1:$0800` or `lc2:$D000`, separate profiling/history for each code bank,
-and source-line correspondence through `.p2map` files or a cc65 `.dbg`. Unqualified addresses
-continue to match every bank. See [Bank-aware debugger](debugger-banks.md)
-for run controls, bank names, symbol syntax and the source-map format.
-A breakpoint focuses the Debugger. Each stop or step selects and centres the PC.
-An amber triangle marks the PC, a blue background marks a separate selection,
-and a solid red dot or hollow grey circle marks an active or disabled breakpoint.
-Addresses, machine bytes, operands, immediate values and registers use distinct
-colours. Narrow panels hide the byte column to keep the instruction visible.
-Going up through code is a guess (nothing in the bytes says where the
-instruction before an address began): the listing takes the longest run of
-ordinary instructions, lets the PC, what the CPU ran and your breakpoints and
-labels override it, and shows bytes it cannot place as `.BYTE`. The wheel and
-Page Up / Down move along the lines already shown, so scrolling back returns to
-them; Shift+Up / Down moves the listing by one byte. When a line starts at the
-wrong byte, right-click it and choose **Disassemble from here**.
-Click another instruction to inspect its effective address and byte with the
-current X and Y. A conditional branch at the selected PC shows whether it will
-be taken. **Right** follows the operand, **Left** goes back one hop and **Tab**
-returns to the PC. While stopped, **Right** on RTS or RTI follows the
-return address from the current stack. **Shift+Left** uses the RTI frame
-when the PC is on RTI and otherwise follows the caller's return address.
-Active flags appear in green, grouped as NVZC BI D.
-Use the checkbox in **Breakpoints** or the line menu to disable a breakpoint
-and keep its conditions and pass count. **Symbols → Show loaded symbols**
-hides or restores labels, including zero-page operands.
-
-A second ring means both an all-bank stop and a bank-specific stop match.
-Red means at least one is enabled. Right-click for separate conditions,
-pass counts, enable switches and removal. The profile selector beside
-**Go to** offers Classic, AppleWin, Semantic and High contrast. Operand
-symbols are green, operators grey and source directives magenta.
-
-The **PC** row previews the instruction on a private copy of the CPU view.
-The cycle count includes branch and page penalties for that opcode. IRQ
-entry, DMA and live peripheral responses are outside the prediction. The
-last run or step count is measured. Changed registers and flags flash for
-1.5 seconds, along with up to two changed bytes in unchanged mappings.
-
-**Symbols** accepts up to 16 files. Toggle a file to exclude its names
-from lookup, or use **Up** to give it priority. The first enabled definition
-wins. **Reload changed files** checks timestamps while the debugger is
-visible. Search by name and select **Refs** for possible references in
-the current CPU view. Data bytes may also decode as instructions.
-Sessions saved with paths preserve order and individual enable switches.
-
-In the breakpoint's **Conditions** editor, enable **Expression** to use
-`PC == entry && [table + X] == $42`. Names resolve when you apply the
-condition. Registers A, X, Y, P, SP and PC take precedence over names.
-Brackets peek at the mapped CPU byte without triggering I/O. Use decimal,
-`$FF` or `0xFF` constants and unsigned 16-bit arithmetic. Operators include
-`+`, `-`, `~`, `&`, `|`, `^`, comparisons, `!`, `&&`, `||` and parentheses.
-Use **Let the first** to skip qualifying passes. For memory breakpoints
-choose BPMR, BPMW or BPMRW and enter an inclusive range such as
-`aux0:2000..3FFF`. This replaces the access mode of every watch in the range.
-
-Open **Memory Heatmap** while recording Rewind to follow the counters
-through recorded frames. Keep the panel open. A frozen picture stays
-fixed until unfrozen. Older frames outside the retained history show
-an empty map. **View → Copy code/data CSV** copies one physical plane's
-touched addresses, counts and flags (R read, W write, X executed, D DMA).
-A byte with both X and W flags was executed and written during recording.
-
-The [VS Code adapter](../tools/vscode-pom2/README.md) connects to a local
-POM2 process to debug assembly by source line with a cc65 or POM2 map.
-
-With the Debugger focused, **Step** (Space or F7) advances one instruction and
-**Step Over** (F8 or Ctrl+Space) follows a JSR's return, including calls
-with inline arguments. **Run To Cursor** (F5 on the desktop, or Ctrl+Down)
-runs to the selected address in its bank. With a SoftCard Z80 holding
-the bus, a plain Step advances the Z80; the debugger display and breakpoints
-still describe the 6502.
-
-Select **Echo+ (TMS5220 + 2xAY)** in a free slot for the real Street
-Electronics speech/music card. Its TMS5220C speech is distinct from the
-**SSI263 speech card**. Both music chips and speech appear in the mixer.
-If a program runs out of speech data, the card immediately accepts commands
-again. A new Speak External command needs nine bytes before speech starts.
-
-Native IWM drives can now write GCR WOZ/MOOF captures while retaining flux
-timing and unrelated tracks/metadata. Header and file write protection still
-apply. SuperDrive writes update existing CRC-valid sectors in 1.44 MB
-MFM MOOF captures, preserving the rest of the track and container. GCR
-SmartPort block mounts remain protected; use
-`.po` conversion for block editing.
-
-A disk image rebuilt by another program (a cross-assembler, a build script) can
-be read again without a reboot: **Reload from file** in the Disk II panel, once
-the motor and the guest's writes are idle.
-
-The Disk II panel's **Magnetic transitions and head** section shows either
-drive's quarter-track head position, transition density over a revolution and
-a zoomed transition timeline. The angular cursor follows controller time.
-Sector images display reconstructed flux rather than an original capture.
-
-In the browser, **File > Import disk and boot...** imports a disk image from
-your computer. Clicking an empty drive imports into that drive without
-rebooting. See [browser disk import](#browser-disk-import) for formats,
-size limits and preserving changes.
+In the browser, **File > Import disk and boot...** and the empty drives take images
+from your computer: [browser disk import](#browser-disk-import).
 
 **Edit > Paste from file... > Choose text file...** uploads a
 text listing through the browser selector. Choose **Paste** to queue it at the
 Apple II keyboard. Files up to 1 MiB are accepted; the existing paste queue
 limit is 4096 characters and truncation is reported. **File > Save/Open
-session...** now transfers session archives through browser downloads/uploads.
+session...** transfers session archives through browser downloads/uploads.
 See [session support and automatic resume](session-format.md#using-it) for
 supported configurations and IndexedDB checkpoint behavior.
 
-Desktop file opening also depends on the package's host integration. The
-macOS bundle declares common Apple II disk extensions and receives Finder/Dock
-open events. Linux provides a desktop launcher and an Apple II disk MIME type;
-desktop integration must be installed for **Open With** to discover it. On
-Windows, pass an image to `POM2.exe`, drop it on the window, or run the package's
-`FileAssociations.ps1` once (above) to add POM2 to **Open with**.
+The macOS bundle also receives Dock open events. On Windows an image can also be
+passed to `POM2.exe` or dropped on the window.
 
 ## Make it yours
 
@@ -301,373 +201,6 @@ the others adapt to the window as it is. Beyond that, arrange the panels your
 own way and keep the arrangement with **View → Layout → Save current layout
 as…**; **Previous layout** undoes the last layout you chose.
 
-In **Tools**, the Paint Editor, Text Editor, HGR Sprite Editor, Speaker SFX editor and AY
-Keyboard appear under **Creative tools**, directly below the command palette. In the **Debugging** section,
-the **Memory** submenu appears after **Watch**, directly above **Memory Heatmap**.
-**Beam Inspector**, **Page Inspector** and **Disk Inspector** follow the heatmap.
-
-In **Beam Inspector**, choose **Display + HBL** to inspect all 65 cycles
-of a line, including horizontal blanking. The two lines above the picture
-are the last two of vertical blanking. The two below are the first two.
-Choose **Full VBL** for all blanking lines. Right-click a cycle to run to it.
-
-When no edit or drag is active, move the pointer between panes to change
-keyboard focus. Right-click a debugger line and choose **Assemble at**
-to start at that address or **Edit instruction here** to change it in place.
-
-The **Beam Inspector** also names each line's **colour burst** — the four
-states after horizontal sync that tell a composite monitor to decode colour,
-which TEXT cuts — and what the selected monitor does with it: the line under
-the mouse (else the line the top edge reads) in the readout, a summary of the
-frame under it (vertical-blanking lines included), and, with **Burst** ticked
-in its toolbar, a strip beside the mode column that is blank on a normal line
-and marked by shape everywhere else (the **Legend (?)** tooltip explains the
-marks). The monitor's answer is a model fitted to one monitor, not a
-measurement of yours; on a monochrome mode or an RGB card's picture the
-readout says there is nothing to decode.
-
-**Tools → Memory → Memory viewer** shows memory as hex: every row starts with its
-address and the bank it is in, as the Debugger names it (`main:$0800`,
-`aux0:$0400`, `lc1:$D000`, `rom0:$F800`, `slot6:$C600`), then the bytes, then
-the characters they are on the Apple II's text screen (inverse ones boxed,
-flashing ones in a dim box). Choose what it reads: the **CPU view** (what the
-6502 fetches at each address right now) or one bank (main RAM, an aux or
-RamWorks bank, a language-card bank, the ROM, a card's ROM). **CPU** and the
-boxes beside it do it in one click, in Hex and in Code: **Main** or **Aux** for
-the RAM, **LC1** or **LC2** for the language card, and **ALTZP** for the
-auxiliary page zero, stack and language card. They combine as the switches of
-the machine do; a second click clears one. In Code the banks chosen stand over
-the CPU view. The wheel moves
-three lines a notch; the arrows, Page Up/Down, Home and End move too. Click a
-byte to select it, drag for a range (its start, end and length show at the
-bottom), double-click a byte to jump to the 16-bit address stored there
-(Alt+← and Alt+→, or the mouse's back and forward buttons, restore the
-address and bank). Fixed-width rows scroll horizontally if the window is
-too narrow. The status line shows the selected byte's bank and value. Type
-two hex digits (or press Enter) to change the selected byte: the CPU view
-only, and never in `$C000-$CFFF` — the I/O page shows `--` because reading a
-soft switch would flip it. Changed bytes are highlighted: while running, for
-a moment; stopped, everything that changed since the previous stop. Right-
-click a byte for its breakpoints (BP / BPMR / BPMW), Watch, *Show in the
-Debugger*, or *Show in a new Memory Viewer*. **Copy as hex** copies a byte
-or a range and uses `--` for unreadable bytes. **Code** turns the window into
-the Debugger's own listing, with a breakpoint gutter (`*` on, `o` switched
-off) and a menu of its own, which stays where you put it. Double-click an instruction to follow its operand, or press Right
-or Enter. Left returns to the instruction, and Tab goes to the PC.
-**Shift+double-click** opens the operand in a second Code window so you can
-keep the caller in sight. Use the horizontal scrollbar to read long labels
-in a narrow tab. **Tools → Memory → New Memory Viewer** opens another one (up to eight), each with
-its own place, bank and view. Its title shows Hex or
-Code; with a bank chosen, the bank alone in Hex (`aux0`) and `Code aux0` in
-Code, so you can identify it among docked tabs. The windows return to their
-saved positions at the next launch.
-
-**Ctrl+G** focuses Go to. **Ctrl+F** opens Find, with **Find next** and
-**Find previous** for hex bytes or Apple II text. On macOS, use **Cmd**.
-Find searches the bank shown, in Hex and in Code.
-
-In **Hex**, open **Compare** and choose **Capture bank** or **Capture
-selection**. Run or step the program. The button shows how many bytes now
-differ from the reference. Blue highlights mark those bytes, and hovering
-shows their old and current values. The arrows jump to the previous or
-next difference. Each viewer keeps its own reference while you switch
-tabs. If you change banks, the comparison resumes when you return to the
-captured bank. To compare against a new snapshot, capture again. **Clear
-reference** returns to the ordinary change highlights.
-
-**Tools → Memory → Bank Viewers** opens a grid, a horizontal bar or a vertical bar of
-the CPU address space. Each opens in **Regions** by default. Switch between **Read banks**, **Write banks** and
-**Regions** in each window. One grid cell represents a 256-byte page. A
-contrasting corner shows the other access direction when its colour differs.
-Hover for both bank names, or click to open the address in the Memory Viewer.
-The PC and SP buttons jump to the instruction and stack pointer addresses.
-
-**Tools → Disk Inspector** draws a mounted disk as concentric rings.
-Track 0 is at the rim. WOZ images show quarter-tracks, while sector and
-nibble images show the whole tracks reconstructed by the emulator. Each
-turn starts at the top and runs clockwise. Hover over a ring to read its
-track, angle and number of flux transitions in that slice. The colour scale
-runs from dark blue (zero) to pale gold (50 or more). With **Formats** ticked
-(the default on a 5.25-inch disk), what DOS 3.3 could not read is drawn in orange
-(non-standard) or red (damaged); hover it to see why. The fields of Broderbund's
-RW18 format (*Prince of Persia*, *Airheart*), DOS sectors behind altered marks and
-the 10-sector disks of SSG and Nibbles Away II are named there, with their
-track and sector. Untick **Color** for
-grayscale. **Show head** marks the head track with a ring and its angular
-position with a coral dot. A tilde marks an angle estimated from the nibble
-cursor. The head updates live. **Refresh** captures writes to the surface.
-The **Disk Commander** button at the bottom opens the selected drive in that
-window. Choose **Import file…** to copy a host file into a writable raw or
-2IMG disk with a single DOS 3.3 or ProDOS filesystem. On ProDOS, open the
-destination directory before choosing the file. The same file types and
-`#TTAAAA` tags as the disk command-line tools apply, and a text Applesoft
-listing with a `.bas` extension is tokenized. POM2 asks before replacing an
-existing file. If the disk is mounted, wait for the motor to stop and guest
-writes to finish before importing.
-
-**View disk** shows the live surface or block activity for DOS and
-unrecognised volumes. ProDOS floppies offer **View disk** and **Block map**.
-ProDOS hard disks show **Block map**, including allocation and live access
-in the same view. The block grid adapts to the available space, with the
-colour legend below it. Hover a block to see what it holds, or click it to
-highlight the blocks it shares with the same file. For 5.25-inch sector
-images, **Refresh** rereads the saved allocation from the image.
-
-The **Timing** tab appears when the selected 5.25-inch WOZ disk contains
-recorded FLUX tracks.
-Select **Timing** for the interval histogram and pick a quarter-track in **Track**. The
-chart uses the mounted image's 125 ns ticks, includes the interval across
-the end of the revolution, and counts intervals of 16 µs or more separately.
-The vertical scale shows the count per bin. Hover a bar for its exact
-interval, count and share of all transitions. **Refresh** takes a new snapshot
-after writes. Use **View disk** to return to the head and density view.
-
-**Head trail** (on by default) leaves a ring on every track the head has
-passed over, in the Memory Heatmap's colours: blue where it read, red where
-it wrote. The **fade** slider sets how long they last (three seconds unless you move
-it, up to a minute; right-click it for three seconds again). They stop fading
-while the machine is paused, and last as long on screen while a disk loads at
-turbo speed. The same window shows 3.5-inch disks with both
-sides side by side (one above the other in a narrow window). With
-**Contents** ticked (the default) each sector has the colour of what it holds,
-with the same legend as a hard disk, and the file under the mouse is named;
-unticked, the disc shows its flux like a 5.25-inch disk. A WOZ or MOOF image
-is drawn as it was captured; a `.po` or `.2mg` has no capture, so its sectors
-are at their nominal place and its flux is what the drive writes for them (the
-window says so). Both heads move together; the one in use is
-outlined, the other dimmed. A SmartPort unit has no head of its own; its
-head is placed on the last block it served and marked *Derived from block
-access*. A hard disk (HDV, CFFA, SmartPort or Liron hard disk) shows a
-**block map** instead: every block of the volume in order, in the colour of
-what it holds (boot blocks, directories, bit map, indexes, programs, texts,
-pictures, other files, free space; the legend counts them), brighter the more
-varied its bytes. It lights up when it is read or written, with a faint tint
-on blocks used earlier and a ring on the last one. Hover a block for its
-number and the file it belongs to. A volume that is not ProDOS shows its
-contents only.
-
-Choose a drive at the top of **Disk Inspector**. **Drive in use** is the
-default. It follows the drive or volume being read or written, and stays on
-it when the machine stops using disks.
-
-In **Devices → Storage → Internal Disks & Media**, expand a drive to browse for an
-image, mount it or eject it. **Show unassigned units** reveals empty SmartPort
-positions where you can choose a drive type. **Inspect** opens the selected Disk II drive in
-the Disk Inspector. The boot button names the drive or unit it starts from.
-
-On HGR and HGR2, **Lock phase** preserves the high bit of each destination
-byte. Seven pixels share that bit. A different hue may appear when the chosen
-colour needs the other phase. **Compare NTSC** shows the scanline before and
-after a brush mark, shape or paste. The strips cover five adjacent bytes.
-The totals cover the whole operation, including mirrored marks. The addresses
-and hex values below the strips describe changes in that local window.
-
-In **Paint Editor**, right-click a swatch to choose the right-button colour
-(marked with a dot). Drag near the canvas edge to scroll while drawing.
-HGR colour strokes replace both dots in a colour pair. Each mode and page
-keeps its own undo and redo history. The modes share Apple II memory, so
-a conflicting undo or redo stops before writing anything. Undo the intervening
-edit in the other mode first, or press Ctrl+Z again: the step is undone where
-the page still shows it, and what was changed since stays (a Sprite Editor
-**Stamp to page**, or a running program's drawing, has no undo of its own).
-New raw files get an address tag. Replacing an existing file keeps its name.
-For TrueType, drag the size or Ctrl-click it to type a value. Type one
-character and choose **Fit to page** to centre its ink before stamping.
-Even a period can fill the page. The em size can reach 16,384 px for tiny
-marks. The sample and grid use at most 128 px. Glyph bitmaps above four
-million pixels (4 MiB) are skipped to keep the editor responsive.
-
-The line under the page gives the position, and beside it the size of the
-line, shape or selection you drag or of the clip you place, such as
-`x= 10 y=120 [w=30 h=20]`. Both count the mode's own points: blocks in GR
-and DLGR. A square on screen is therefore 15 x 30 in DHGR, whose points are
-twice as wide as high. Hold **Shift** for a square or a circle; the tool's name changes to
-**Square** or **Circle**. When a colour cannot light the dot under the
-pointer, *lights x=* names the one it lights.
-
-**Magnifier**, in the toolbar, shows two views: the page zoomed, where you draw,
-and the whole page beside it, or under it in a narrow window (a very small one keeps the zoomed view only). A yellow frame marks
-the zoomed part. Click or drag in the whole page to move there, and drag the bar
-between the views to share the room. You draw in the zoomed view only, and a
-floating paste or a shape being dragged shows there until it is on the page. The zoom
-buttons and the wheel act on the zoomed view. The choice is kept from one launch to
-the next.
-
-A pasted selection replaces everything under it, its black dots included.
-On HGR it is copied dot for dot, so pasting it an odd number of columns away
-turns blue into orange and violet into green, as on the Apple II. Move it one
-column with an arrow key to get the colour back.
-
-The Paint Editor's patterns mix two colours. The pencil, the line, the
-shapes and Fill paint the **primary** colour (left-click a swatch) where the
-pattern is set and the **secondary** colour (right-click a swatch) where it
-is clear. The secondary is black by default, as before. Tick **None** to leave
-the page as it is under the clear bits. The arrows button swaps the two
-colours of the palette shown. The pattern strip shows each pattern in the two colours. On HGR a
-dot alone shows the colour of its column, not white: odd dots are green or
-orange, even dots violet or blue. So a white 25 % shows orange or green dots.
-Tick **Shift** to move the pattern one dot and get its blue or violet twin.
-Violet and green cannot share a byte with blue and orange, because a byte
-has one palette bit. A mix of one from each pair is therefore made of whole
-bytes, and the panel shows **Mixed by whole bytes**. The Eraser and the
-right mouse button paint their colour solid.
-
-The **Rows** pattern, next to 50 %, puts the primary on the even lines and
-the secondary on the odd ones, as Blazing Paddles (Baudville) mixes two
-colours: violet and orange mix line by line, at full width, without the
-whole-byte texture. Below the patterns, the **Shades** row offers the primary
-with white and with black at 25, 50 and 75 %, light to dark; for white or
-black it offers three greys. Click one to take it. With **Rows** picked,
-the Shades row offers instead the pair's six **four-ink shades**, light to
-dark, as Blazing Paddles' textured hues: the primary still on the even lines
-and the secondary on the odd ones, but each line now carries its own texture
-of white or black dots, so a cell can hold four tints (green with white dots,
-then orange with black dots, say). The texture stays fixed to the screen, so
-strokes and fills join. With a colour and itself you get the shades of that
-one colour; with **None** the odd lines are left as they are; **Shift** moves
-the texture two dots. Click the outlined shade again for plain Rows. These
-shades are HGR only. Tick **Greys** with a
-black and white pattern to make it of dot pairs, which shows grey rather
-than violet and green stripes. The last row, **Recent**, holds the last mixes
-you painted with; click one to get it back.
-
-In **HGR Sprite Editor**, **Paste in Paint** opens a floating selection on
-the chosen page. Move it with the mouse or arrow keys and click or press Enter
-to place it. Esc cancels. Black is transparent. HGR sprites preserve their dot
-pattern. Moving one dot can change the artifact colours, as on the Apple II.
-Choose free placement or snap horizontally by 2, 7 or 14 dots. **Repeat**
-keeps the sprite ready for another stamp. Each placement has its own undo.
-**Opaque** clears the holes in the sprite. **OR**, **XOR** and **AND** combine
-its dots with the background while keeping the page's palette bit.
-
-To go the other way, select part of an HGR or DHGR page in Paint and choose
-**Edit as sprite**. The selection becomes a new frame and the previous drawing
-stays available. The editor rounds the width up to seven dots. It treats all
-non-black pixels as one shape with one HGR palette or one DHGR ink.
-
-**Frames** opens a strip of up to 64 shapes. Click a thumbnail to select it,
-then choose **Edit frame**. **Duplicate** starts a variation of the selected
-frame. **Onion skin** shows the previous shape in blue while drawing.
-**Play** previews the shapes in order. **FPS** sets the tick rate, so a frame
-with three ticks at 12 FPS stays visible for a quarter of a second. Choose
-**Loop** for repetition or **Ping-pong** for a round trip. **Save set** and
-**Open set** use a POM2 sprite project (.p2spr). The normal Save command still
-writes the current frame as raw bytes. Undo histories stay in memory only.
-
-In **Frames**, set **Pivot X / Y** on each pose. The orange cross marks
-the anchor in shape pixels. **Bottom centre** is a useful starting point for
-a walk cycle. Align each planted foot to the same anchor. Playback keeps the
-pivot fixed even when the frame widths change. **Stamp** places the pivot
-at the selected byte column and row on either HGR page, or at the selected
-colour pixel and row on DHGR. Anything outside the page is clipped.
-**Collision** shows a green rectangle. Enter its top-left corner and size
-in shape pixels. The rectangle supplies data for your game to use.
-
-Choose **Frames → Sheet...** to import a PNG, BMP or JPEG. Enter the cell
-width and height, the offset of the first cell, and the horizontal and
-vertical gaps. Choose light or dark artwork, or **Alpha only** for opaque
-silhouettes. Adjust the threshold and inspect the numbered cells. By default
-they run across each row. **Columns first** runs down each column.
-Incomplete cells are ignored and widths are padded on the right to a
-multiple of seven dots. **Replace frames** replaces the entire set and
-clears its undo histories. **Cancel** leaves the set untouched.
-
-**Tables...** exports HGR data for the current frame or the entire set in
-ca65, ACME, Merlin or raw binary format. It shows the byte count before export.
-Merlin labels are cut to 13 characters (`sprite_f0s0d` data, `…m` mask).
-**Original** has no shift. **Seven dot offsets** uses phase X modulo 7.
-**Fourteen colour phases** requires doubled HGR frames and uses X modulo 14
-to preserve the colour of each dot pair. For both shifted modes, start at
-byte column floor(X / 7) and allow one extra byte per row, even at phase zero.
-Clip writes at column 40. Output order is frame, then phase, then the complete
-row-major data block followed by its optional mask. Each mask bit set to one
-keeps the corresponding screen bit. Apply (screen AND mask) OR data.
-For a nonzero pivot or an enabled collision box, assembly also includes
-a geometry label per frame, for example `sprite_f0_geo` (`sprite_f0g` in
-Merlin). Read six signed little-endian 16-bit values in order. The first
-two give the sprite origin relative to the pivot, followed by the collision
-corner relative to the pivot and its width and height. Zero dimensions
-disable collision. All six values are scaled for doubled sprites. Add the
-origin offset before choosing a phase. The regular assembly export appends
-`_geo` to the sprite label.
-
-The binary file has no header or geometry. For DHGR use the regular **Export ASM** button
-to get the two planes.
-
-In **Tools → Paint Editor**, choose **Import** and set **Output target**
-before applying the image. **Composite** offers the NTSC models. **Le Chat
-Mauve (PAL / RGB)** uses the adapter’s HGR dot colours or its 16-colour palette
-in GR, DLGR and DHGR. **Composite + Le Chat Mauve** scores both outputs for a
-single page. Switch **Preview** between the two to inspect the same bytes.
-DHGR uses 140 colour cells per line for the RGB and shared targets.
-**Apply to page** uses the displayed decoder for the editor canvas.
-
-The toolbar's colour / black & white button switches the Apple II screen and the
-Paint Editor's canvas together; the editor's **View → Colour** changes the canvas
-alone.
-
-The Paint Editor's **Text** tool writes with the built-in 8x8 font, with the
-running machine's own characters (**Apple II characters**), or with a font of
-yours. The **Font** list holds them all: your **Recent** fonts (the last eight,
-each with its settings; one whose file has gone shows "(not found)"), the
-fonts that come **With POM2** (DejaVu Sans and DejaVu Sans Mono), **Load font
-file...** and **System fonts...**. **System fonts...** lists the font files
-installed on the computer: type part of a name (several words narrow it
-down), move with Up/Down, and Enter or a click loads it; a line under the list
-shows the selected font. You can also drop a `.ttf`, `.ttc`, `.otf` or `.bdf`
-file anywhere on POM2's window: the Paint Editor opens on the Text tool with
-it. A picture (PNG, BMP, GIF) holding a grid of characters is a font too: load
-it, or drop it on the Paint Editor while the Text tool is selected.
-
-A TrueType font has a **Size** (presets 8 to 32; the tooltip says how high the
-capitals come out on the page) and a **Weight** (Light, Regular, Bold, or the
-slider; raise it when thin strokes break up). For a picture you set the cell
-width and height, the **First character** (shown as `65 'A'`), the **Code
-page** of its upper half (Latin-1, or CP437 as the built-in font — the default
-for a 256-character sheet), **Invert** and **Proportional**. A line in the
-chosen font shows under the list, and **Characters...** shows everything the
-font holds: click a character to add it to the text.
-
-Click the page to place the caret and type: while the caret is there, the keys
-go to the text and never pick a tool. The text appears on the page as it will
-be drawn, and **Stamp** or Enter draws it, as one undo step (Ctrl+Z undoes it
-from the keyboard); Enter on an empty line moves the caret down a line. Esc
-clears the text, a second Esc lifts the caret. A character the font lacks is
-drawn as the other case of the letter, the font's default character or "?",
-and the panel counts them. The font and its settings are kept for the next
-launch; if its file has moved, the panel says so once and goes back to the
-built-in font. The lo-res pages (GR, DLGR) take no text. An OpenType font with
-TrueType outlines loads; one with PostScript outlines (most `.otf` files) is
-not read: the search shows it greyed, and loading it says why.
-
-**Tools → Text Editor** saves an 80-column page as two 1 KB files from the
-same view of the page. `NAME#06AAAA` holds the main bank and
-`NAME.AUX#06AAAA` holds the auxiliary bank. Keep the two files together and
-select either one to load the page. Older 2 KB exports still load as
-standalone files. If Save reports an error, the message identifies the
-failed file and gives the backup path if the original could not be restored.
-
-Picking a page or a mode in the **Paint Editor** or the **Text Editor**
-chooses the page you edit; it never changes what the Apple II screen
-shows, which stays the running program's. To see the page you edit, tick
-**Keep this page on screen** (Paint: **View** menu; Text: **Keep on
-screen**). Untick it, or close the window, and the program's own display
-comes back.
-
-**Tools → Page Inspector** shows the video pages as the machine holds them,
-live and read-only: it never writes a byte or a soft switch. It opens with
-two pages side by side, the page on screen and the page not displayed (the
-other page of the same mode, where a double-buffered program draws its next
-frame). Use the A and B selectors above their respective images to follow either page or
-choose any HGR, GR, DHGR, DLGR or TEXT page. With **Split** enabled, select
-**Stack vertically** to put A above B.
-The orientation is saved with personal layouts and between sessions. Untick **Split** for one page; the choice is remembered. Hover a
-page for the address, bank and value of the byte under the mouse. In split view,
-a cross marks the same screen position on both pages. The tooltip shows both
-memory locations and values, including the MAIN or AUX bank for each. **Zoom**
-fits each image to its column width or enlarges it 1x to 4x. Scroll down
-to reach the options in short windows. The Paint Editor is a separate tool:
-it edits pages and does not monitor them.
 These actions rearrange docking; open a hidden panel from its menu when needed.
 Slot-numbered device windows can be docked manually and retain that placement.
 
@@ -677,106 +210,9 @@ in addition to the monitor's display scaling. It does not change the guest's
 video mode or phosphor colour. Layout and appearance are saved on ordinary
 desktop launches; kiosk persistence follows the rules below.
 
-**Devices → Sound → MEGA Audio** can install both Mockingboards at once,
-alone or with the A.L.F. Apple Music II and four-DAC S.A.M. Hover to see
-the proposed slots. Existing devices are reused and only free slots are
-filled. Apply or discard pending edits in Slot Configuration first. Each
-Mockingboard can be inspected from the submenu. These controls configure
-the logical slots in POM2.
-
-If you have a dump of the physical board’s $C800–$CFFF window, put the
-2,048-byte file in `roms/megaaudio-slot4.bin` if slot 4 hosts the board
-and is assigned to a MEGA Audio Mockingboard or S.A.M. For the A.L.F.
-assignment use `roms/megaaudio-alf-slot4.bin` so a normal A.L.F. can
-still run without the panel. Substitute the physical slot number. Supply
-only one file per board. In the Apple monitor, enter `CFFF`, `C400` (for slot 4)
-and `C800G` on separate lines, as described in the
-[a2heaven manual, page 12](https://www.a2heaven.com/webshop/resources/pdf_document/18/86/3.pdf#page=12).
-The firmware window is experimental. POM2 models a flat ROM and does not
-implement undocumented FPGA control writes or EEPROM programming.
-Use the Devices menu for configuration. A saved session includes the
-supplied ROM, so bear that in mind before sharing the file.
-
-Open **Devices → Sound → Mockingboard (VIA + AY state)** to inspect a sound driver. If several
-cards are installed, choose the slot at the top. **Voices** shows the tone
-period, tone and noise switches, and volume for all six voices. **Env** means
-the AY envelope controls that voice's level. **IRQ & timers** shows each
-VIA's interrupt pin, timer modes, and which flags are pending or masked.
-**VIA** lists the register addresses and values. The Mockingboard 4c shows
-one shared VIA for its two AYs. **AY registers** compares both banks.
-**Bus** shows each AY's selected register and current command alongside the
-write, reset and strobe counters. Sound II cards also have a **Speech** tab.
-
-On a //c or //c Plus with a Mockingboard 4c, **Devices → Sound →
-Mockingboard 4c: YM-style readback** selects the behaviour of the tone
-registers during chip detection. Normally R1, R3 and R5 return their low
-four bits. Enable this option for a board that returns the full byte
-immediately after a write. Selecting the register again restores the
-four-bit read. This setting leaves the sound generators unchanged.
-Sessions retain the selection.
-
-Open **AY Inspector** on the Mockingboard or Phasor panel. Select the slot
-and chip. **CPU** shows the most recent writes, **Audio** the values at the
-last mixer buffer boundary. The register table shows the last write cycle.
-The noise shift register and envelope step follow the audio side.
-**Freeze** holds the display while playback continues. Choose **All** or a
-register and use **Copy timeline CSV** for the last 256 events per chip,
-newest first. Register 255 denotes reset.
-
-For SC-01A speech choose **Mockingboard Sound/Speech I** in Slot Configuration.
-Install `roms/sc01a.bin` (512 bytes) through ROM Status before plugging the
-card. Sound II uses the SSI-263 instead.
-
-**AY sound chip** in Audio Mixer or Mockingboard selects either the original
-AY-3-8910 sound (default) or the AY-3-8913 model based on die 90-32120 001.
-Switching restarts the generators with the current register values. The
-part that guest software detects still depends on the installed card.
-
-In **Envelope A/B**, click **Capture 3 s** while the music plays, or **Freeze now**
-to finish early. Select the socket, then click an R11, R12 or R13 write to place
-the cursor on its bus cycle. The upper curve shows the 8910 envelope, the
-lower curve the 8913 model. Zoom to inspect the length of the plateau at the
-cursor. **Play 8910** and **Play 8913** audition the same socket from that
-point to the end. Both models start from the captured registers with freshly
-initialised generators. The optional 20 Hz filter applies to both previews.
-Capture stops at three seconds of guest time or 65,536 writes, whichever comes first.
-For the hardware comparison that motivated this tool, see
-[Fenarinarsa and Grouik’s measurements on Digidream 2](https://www.fenarinarsa.com/?p=3183).
-
-**Mouse Inspector** shows where the host pointer is and, when a clamp range
-is known, where the Apple mouse cursor is. Open **Details** for raw counters,
-firmware fields and CSV logging. In **Phasor**, choose an AY under
-**Registers** and optionally compare it with another chip. Registers with
-different values are highlighted in the comparison column.
-
-**Super Serial** shows the configured baud, handshake lines and byte
-counters for each port. **Traffic** keeps the latest 256 bytes per direction
-and can freeze the view, filter RX or TX, and show text or raw hex.
-
-To call a BBS from the desktop app, stop the listener and choose
-**Communications** mode. In **Configuration**, enter a DNS name or IPv4
-address in **BBS host** and set **TCP port**. The host defaults to
-`127.0.0.1`. Leave raw mode off for Telnet. Click **Start Hayes modem**.
-The guest can now call only that host and port. The connection uses
-plain TCP. Speaker, carrier and duplex commands (M, L, C, F) are accepted and do
-nothing. Carrier detect is always on (`&C0`, the factory setting) until `AT&C1` makes it follow the call; `A/` repeats the last command. **Stop modem** ends access and returns to listener mode.
-
-In ProTERM 3.1, select **Hayes Personal Modem 1200** and **Apple Super
-Serial Card**, enter the SSC slot (usually 2) and keep `ATX4&C0&D2`.
-Choose **Dial → Quick Dial**, enter **1** and dial. Use **Open Apple-H**
-to hang up. In a terminal, send `ATDT1` or the full destination, for
-example `ATDT bbs.example.org:2323` followed by Return. To enter command
-mode, pause one second before and after `+++` without Return. Use `ATO`
-to resume or `ATH` to disconnect. The pauses are the Apple II's own time:
-at a faster speed setting they pass faster, and a paused machine never
-escapes. `ATS12=10` shortens the guard to 0.2 s; `ATS2=` changes the
-escape character. The modem will not call POM2's own ports on this
-computer (the AI control server, the telnet listeners, FujiNet) unless
-`uthernet_allow_loopback` is set.
-
-**Ethernet** shows active W5100 sockets with RX and TX queue occupancy.
-Expand a socket to see its endpoints. **FujiNet** shows the timeout total
-and a rolling rate while the panel is visible.
+When no edit or drag is active, move the pointer between panes to change
+keyboard focus. Right-click a debugger line and choose **Assemble at**
+to start at that address or **Edit instruction here** to change it in place.
 
 ### The chatter of the drive
 
@@ -1046,45 +482,6 @@ images. POM2 preserves recorded track lengths and half tracks and uses
 nominal bit timing. To retain nonempty track buffers that TrackStore
 couldn't analyze, use `pom2_disk import-trackstar IN.app OUT.woz --recover-unanalysed`.
 Those buffers can contain residual data.
-
-In **Audio Mixer → Speech chip voice**, **Automatic** plays recorded SSI-263
-phonemes until the parameter ROM is available, then switches to the chip model.
-**Help → ROM Status → Download missing ROMs** fetches it; **Import ROM
-file...** there takes a copy of your own, `ssi263a.bin` or the
-Appletini SSI-263A `.mem` table. The choice applies to every SSI-263 in the
-machine. If you previously selected **Chip model** and the ROM is missing,
-the mixer uses recordings and keeps your chip-model preference.
-
-For drive sounds, the Audio Mixer's **Automatic** mode uses **MAME recordings for classic
-Disk II drives** and **Virtual II recordings for //c-family 5¼-inch drives**
-when you've supplied them. Without those recordings, it uses MAME. Automatic
-mode keeps MAME sounds for 3½-inch drives; manual bank selection is available.
-
-<details>
-<summary>Use your own Virtual II recordings</summary>
-
-In **Audio Mixer**, choose **Import sounds...**, enter your sound-folder path,
-and click **Validate and use**. Restart POM2 to activate the recordings.
-**Help → ROM Status → Virtual II recordings** shows which files POM2 finds in
-that folder, including accepted `.wav` alternatives.
-
-Required files, relative to that folder:
-
-```text
-lecteur/Disk Rotation.wav
-lecteur/Move arm.aiff
-lecteur/Disk Insertion.aiff
-lecteur/Disk Removal.aiff
-```
-
-WAV alternatives to the AIFF files are accepted. The dialog lists missing or
-unreadable files. Optional sounds include those under `interface/` and
-`imprimante/Matrix Printer.wav`.
-
-POM2 reads your recordings in place. They are user-supplied and are excluded
-from release packages.
-
-</details>
 
 ### One more chance
 
@@ -1573,7 +970,7 @@ For card keys, firmware details and implementation notes, see
   **6502**. Allow that port in the host firewall. `0.0.0.0` listens on all
   IPv4 interfaces; a specific LAN IP selects one interface. No rule publishes
   no port. This forwards IP services; it does not bridge Ethernet broadcasts
-  or non-IP traffic. [Full rule syntax](../DEV.md#the-built-in-virtual-network-builtinnatbackend).
+  or non-IP traffic. [Full rule syntax](dev/network-builtin-nat.md#the-built-in-virtual-network-builtinnatbackend).
 - **FujiNet:** The macOS, Windows x64 and Linux x64 desktop packages include
   [FujiNet-PC Apple v1.5.2](https://github.com/FujiNetWIFI/fujinet-firmware/releases/tag/v1.5.2)
   and its CONFIG disk. POM2 relays SmartPort calls to that program. Use an II+ / //e profile, add the FujiNet card in slot 7,
@@ -1647,6 +1044,663 @@ For card keys, firmware details and implementation notes, see
 
 </details>
 
+## Draw: Paint, sprites and text pages
+
+In **Tools**, the Paint Editor, Text Editor, HGR Sprite Editor, Speaker SFX editor and AY
+Keyboard appear under **Creative tools**, directly below the command palette. In the **Debugging** section,
+the **Memory** submenu appears after **Watch**, directly above **Memory Heatmap**.
+**Beam Inspector**, **Page Inspector** and **Disk Inspector** follow the heatmap.
+
+Picking a page or a mode in the **Paint Editor** or the **Text Editor**
+chooses the page you edit; it never changes what the Apple II screen
+shows, which stays the running program's. To see the page you edit, tick
+**Keep this page on screen** (Paint: **View** menu; Text: **Keep on
+screen**). Untick it, or close the window, and the program's own display
+comes back.
+
+### Paint Editor
+
+In **Paint Editor**, right-click a swatch to choose the right-button colour
+(marked with a dot). Drag near the canvas edge to scroll while drawing.
+HGR colour strokes replace both dots in a colour pair. Each mode and page
+keeps its own undo and redo history. The modes share Apple II memory, so
+a conflicting undo or redo stops before writing anything. Undo the intervening
+edit in the other mode first, or press Ctrl+Z again: the step is undone where
+the page still shows it, and what was changed since stays (a Sprite Editor
+**Stamp to page**, or a running program's drawing, has no undo of its own).
+New raw files get an address tag. Replacing an existing file keeps its name.
+For TrueType, drag the size or Ctrl-click it to type a value. Type one
+character and choose **Fit to page** to centre its ink before stamping.
+Even a period can fill the page. The em size can reach 16,384 px for tiny
+marks. The sample and grid use at most 128 px. Glyph bitmaps above four
+million pixels (4 MiB) are skipped to keep the editor responsive.
+
+The line under the page gives the position, and beside it the size of the
+line, shape or selection you drag or of the clip you place, such as
+`x= 10 y=120 [w=30 h=20]`. Both count the mode's own points: blocks in GR
+and DLGR. A square on screen is therefore 15 x 30 in DHGR, whose points are
+twice as wide as high. Hold **Shift** for a square or a circle; the tool's name changes to
+**Square** or **Circle**. When a colour cannot light the dot under the
+pointer, *lights x=* names the one it lights.
+
+**Magnifier**, in the toolbar, shows two views: the page zoomed, where you draw,
+and the whole page beside it, or under it in a narrow window (a very small one keeps the zoomed view only). A yellow frame marks
+the zoomed part. Click or drag in the whole page to move there, and drag the bar
+between the views to share the room. You draw in the zoomed view only, and a
+floating paste or a shape being dragged shows there until it is on the page. The zoom
+buttons and the wheel act on the zoomed view. The choice is kept from one launch to
+the next.
+
+A pasted selection replaces everything under it, its black dots included.
+On HGR it is copied dot for dot, so pasting it an odd number of columns away
+turns blue into orange and violet into green, as on the Apple II. Move it one
+column with an arrow key to get the colour back.
+
+The Paint Editor's patterns mix two colours. The pencil, the line, the
+shapes and Fill paint the **primary** colour (left-click a swatch) where the
+pattern is set and the **secondary** colour (right-click a swatch) where it
+is clear. The secondary is black by default. Tick **None** to leave
+the page as it is under the clear bits. The arrows button swaps the two
+colours of the palette shown. The pattern strip shows each pattern in the two colours. On HGR a
+dot alone shows the colour of its column, not white: odd dots are green or
+orange, even dots violet or blue. So a white 25 % shows orange or green dots.
+Tick **Shift** to move the pattern one dot and get its blue or violet twin.
+Violet and green cannot share a byte with blue and orange, because a byte
+has one palette bit. A mix of one from each pair is therefore made of whole
+bytes, and the panel shows **Mixed by whole bytes**. The Eraser and the
+right mouse button paint their colour solid.
+
+The **Rows** pattern, next to 50 %, puts the primary on the even lines and
+the secondary on the odd ones, as Blazing Paddles (Baudville) mixes two
+colours: violet and orange mix line by line, at full width, without the
+whole-byte texture. Below the patterns, the **Shades** row offers the primary
+with white and with black at 25, 50 and 75 %, light to dark; for white or
+black it offers three greys. Click one to take it. With **Rows** picked,
+the Shades row offers instead the pair's six **four-ink shades**, light to
+dark, as Blazing Paddles' textured hues: the primary still on the even lines
+and the secondary on the odd ones, but each line now carries its own texture
+of white or black dots, so a cell can hold four tints (green with white dots,
+then orange with black dots, say). The texture stays fixed to the screen, so
+strokes and fills join. With a colour and itself you get the shades of that
+one colour; with **None** the odd lines are left as they are; **Shift** moves
+the texture two dots. Click the outlined shade again for plain Rows. These
+shades are HGR only. Tick **Greys** with a
+black and white pattern to make it of dot pairs, which shows grey rather
+than violet and green stripes. The last row, **Recent**, holds the last mixes
+you painted with; click one to get it back.
+
+On HGR and HGR2, **Lock phase** preserves the high bit of each destination
+byte. Seven pixels share that bit. A different hue may appear when the chosen
+colour needs the other phase. **Compare NTSC** shows the scanline before and
+after a brush mark, shape or paste. The strips cover five adjacent bytes.
+The totals cover the whole operation, including mirrored marks. The addresses
+and hex values below the strips describe changes in that local window.
+
+In **Tools → Paint Editor**, choose **Import** and set **Output target**
+before applying the image. **Composite** offers the NTSC models. **Le Chat
+Mauve (PAL / RGB)** uses the adapter’s HGR dot colours or its 16-colour palette
+in GR, DLGR and DHGR. **Composite + Le Chat Mauve** scores both outputs for a
+single page. Switch **Preview** between the two to inspect the same bytes.
+DHGR uses 140 colour cells per line for the RGB and shared targets.
+**Apply to page** uses the displayed decoder for the editor canvas.
+
+The toolbar's colour / black & white button switches the Apple II screen and the
+Paint Editor's canvas together; the editor's **View → Colour** changes the canvas
+alone.
+
+The Paint Editor's **Text** tool writes with the built-in 8x8 font, with the
+running machine's own characters (**Apple II characters**), or with a font of
+yours. The **Font** list holds them all: your **Recent** fonts (the last eight,
+each with its settings; one whose file has gone shows "(not found)"), the
+fonts that come **With POM2** (DejaVu Sans and DejaVu Sans Mono), **Load font
+file...** and **System fonts...**. **System fonts...** lists the font files
+installed on the computer: type part of a name (several words narrow it
+down), move with Up/Down, and Enter or a click loads it; a line under the list
+shows the selected font. You can also drop a `.ttf`, `.ttc`, `.otf` or `.bdf`
+file anywhere on POM2's window: the Paint Editor opens on the Text tool with
+it. A picture (PNG, BMP, GIF) holding a grid of characters is a font too: load
+it, or drop it on the Paint Editor while the Text tool is selected.
+
+A TrueType font has a **Size** (presets 8 to 32; the tooltip says how high the
+capitals come out on the page) and a **Weight** (Light, Regular, Bold, or the
+slider; raise it when thin strokes break up). For a picture you set the cell
+width and height, the **First character** (shown as `65 'A'`), the **Code
+page** of its upper half (Latin-1, or CP437 as the built-in font — the default
+for a 256-character sheet), **Invert** and **Proportional**. A line in the
+chosen font shows under the list, and **Characters...** shows everything the
+font holds: click a character to add it to the text.
+
+Click the page to place the caret and type: while the caret is there, the keys
+go to the text and never pick a tool. The text appears on the page as it will
+be drawn, and **Stamp** or Enter draws it, as one undo step (Ctrl+Z undoes it
+from the keyboard); Enter on an empty line moves the caret down a line. Esc
+clears the text, a second Esc lifts the caret. A character the font lacks is
+drawn as the other case of the letter, the font's default character or "?",
+and the panel counts them. The font and its settings are kept for the next
+launch; if its file has moved, the panel says so once and goes back to the
+built-in font. The lo-res pages (GR, DLGR) take no text. An OpenType font with
+TrueType outlines loads; one with PostScript outlines (most `.otf` files) is
+not read: the search shows it greyed, and loading it says why.
+
+### HGR Sprite Editor
+
+In **HGR Sprite Editor**, **Paste in Paint** opens a floating selection on
+the chosen page. Move it with the mouse or arrow keys and click or press Enter
+to place it. Esc cancels. Black is transparent. HGR sprites preserve their dot
+pattern. Moving one dot can change the artifact colours, as on the Apple II.
+Choose free placement or snap horizontally by 2, 7 or 14 dots. **Repeat**
+keeps the sprite ready for another stamp. Each placement has its own undo.
+**Opaque** clears the holes in the sprite. **OR**, **XOR** and **AND** combine
+its dots with the background while keeping the page's palette bit.
+
+To go the other way, select part of an HGR or DHGR page in Paint and choose
+**Edit as sprite**. The selection becomes a new frame and the previous drawing
+stays available. The editor rounds the width up to seven dots. It treats all
+non-black pixels as one shape with one HGR palette or one DHGR ink.
+
+**Frames** opens a strip of up to 64 shapes. Click a thumbnail to select it,
+then choose **Edit frame**. **Duplicate** starts a variation of the selected
+frame. **Onion skin** shows the previous shape in blue while drawing.
+**Play** previews the shapes in order. **FPS** sets the tick rate, so a frame
+with three ticks at 12 FPS stays visible for a quarter of a second. Choose
+**Loop** for repetition or **Ping-pong** for a round trip. **Save set** and
+**Open set** use a POM2 sprite project (.p2spr). The normal Save command still
+writes the current frame as raw bytes. Undo histories stay in memory only.
+
+In **Frames**, set **Pivot X / Y** on each pose. The orange cross marks
+the anchor in shape pixels. **Bottom centre** is a useful starting point for
+a walk cycle. Align each planted foot to the same anchor. Playback keeps the
+pivot fixed even when the frame widths change. **Stamp** places the pivot
+at the selected byte column and row on either HGR page, or at the selected
+colour pixel and row on DHGR. Anything outside the page is clipped.
+**Collision** shows a green rectangle. Enter its top-left corner and size
+in shape pixels. The rectangle supplies data for your game to use.
+
+Choose **Frames → Sheet...** to import a PNG, BMP or JPEG. Enter the cell
+width and height, the offset of the first cell, and the horizontal and
+vertical gaps. Choose light or dark artwork, or **Alpha only** for opaque
+silhouettes. Adjust the threshold and inspect the numbered cells. By default
+they run across each row. **Columns first** runs down each column.
+Incomplete cells are ignored and widths are padded on the right to a
+multiple of seven dots. **Replace frames** replaces the entire set and
+clears its undo histories. **Cancel** leaves the set untouched.
+
+**Tables...** exports HGR data for the current frame or the entire set in
+ca65, ACME, Merlin or raw binary format. It shows the byte count before export.
+Merlin labels are cut to 13 characters (`sprite_f0s0d` data, `…m` mask).
+**Original** has no shift. **Seven dot offsets** uses phase X modulo 7.
+**Fourteen colour phases** requires doubled HGR frames and uses X modulo 14
+to preserve the colour of each dot pair. For both shifted modes, start at
+byte column floor(X / 7) and allow one extra byte per row, even at phase zero.
+Clip writes at column 40. Output order is frame, then phase, then the complete
+row-major data block followed by its optional mask. Each mask bit set to one
+keeps the corresponding screen bit. Apply (screen AND mask) OR data.
+For a nonzero pivot or an enabled collision box, assembly also includes
+a geometry label per frame, for example `sprite_f0_geo` (`sprite_f0g` in
+Merlin). Read six signed little-endian 16-bit values in order. The first
+two give the sprite origin relative to the pivot, followed by the collision
+corner relative to the pivot and its width and height. Zero dimensions
+disable collision. All six values are scaled for doubled sprites. Add the
+origin offset before choosing a phase. The regular assembly export appends
+`_geo` to the sprite label.
+
+The binary file has no header or geometry. For DHGR use the regular **Export ASM** button
+to get the two planes.
+
+### Text Editor
+
+**Tools → Text Editor** saves an 80-column page as two 1 KB files from the
+same view of the page. `NAME#06AAAA` holds the main bank and
+`NAME.AUX#06AAAA` holds the auxiliary bank. Keep the two files together and
+select either one to load the page. Older 2 KB exports still load as
+standalone files. If Save reports an error, the message identifies the
+failed file and gives the backup path if the original could not be restored.
+
+## Inspect and debug
+
+### Debugger
+
+The Debugger's **Assemble** tab (under the listing) accepts one 6502/65C02
+instruction at a time. Stop the CPU, enter a hexadecimal address and a mnemonic
+such as `LDA #$00`, then choose **Assemble and advance**. The byte preview uses
+the selected CPU mode; out-of-range branches are rejected. Operands accept
+`$hex`, `%binary` and decimal; four hex digits force absolute addressing.
+The assembler patches the RAM shown in the listing, including visible
+Language Card RAM at `$D000-$FFFF`. To patch visible system or supported
+slot ROM temporarily, check **Allow ROM writes** (off by default).
+Unchecking it blocks further ROM edits. **Restore all ROMs** removes
+the patches. The original ROM files stay unchanged.
+The assembler takes numeric operands, not loaded symbols or expressions;
+it advances the patch address without changing the CPU's PC. See the
+[assembler reference](debugger-banks.md#assemble-instruction) for syntax
+and the effects on rewind/debugger history.
+
+The disassembly distinguishes reads from writes on keyboard and paging
+switches. For example, `LDA $C003` reads the keyboard latch and
+`STA $C003` selects auxiliary memory for reads on a //e. The listing
+also names the internal 80-column firmware and public BASIC.SYSTEM
+addresses when that software's jump table is visible. Loaded symbols
+take precedence.
+
+The debugger also supports bank-qualified breakpoints and watches, such as
+`aux1:$0800` or `lc2:$D000`, separate profiling/history for each code bank,
+and source-line correspondence through `.p2map` files or a cc65 `.dbg`. Unqualified addresses
+continue to match every bank. See [Bank-aware debugger](debugger-banks.md)
+for run controls, bank names, symbol syntax and the source-map format.
+A breakpoint focuses the Debugger. Each stop or step selects and centres the PC.
+An amber triangle marks the PC, a blue background marks a separate selection,
+and a solid red dot or hollow grey circle marks an active or disabled breakpoint.
+Addresses, machine bytes, operands, immediate values and registers use distinct
+colours. Narrow panels hide the byte column to keep the instruction visible.
+Going up through code is a guess (nothing in the bytes says where the
+instruction before an address began): the listing takes the longest run of
+ordinary instructions, lets the PC, what the CPU ran and your breakpoints and
+labels override it, and shows bytes it cannot place as `.BYTE`. The wheel and
+Page Up / Down move along the lines already shown, so scrolling back returns to
+them; Shift+Up / Down moves the listing by one byte. When a line starts at the
+wrong byte, right-click it and choose **Disassemble from here**.
+Click another instruction to inspect its effective address and byte with the
+current X and Y. A conditional branch at the selected PC shows whether it will
+be taken. **Right** follows the operand, **Left** goes back one hop and **Tab**
+returns to the PC. While stopped, **Right** on RTS or RTI follows the
+return address from the current stack. **Shift+Left** uses the RTI frame
+when the PC is on RTI and otherwise follows the caller's return address.
+Active flags appear in green, grouped as NVZC BI D.
+Use the checkbox in **Breakpoints** or the line menu to disable a breakpoint
+and keep its conditions and pass count. **Symbols → Show loaded symbols**
+hides or restores labels, including zero-page operands.
+
+A second ring means both an all-bank stop and a bank-specific stop match.
+Red means at least one is enabled. Right-click for separate conditions,
+pass counts, enable switches and removal. The profile selector beside
+**Go to** offers Classic, AppleWin, Semantic and High contrast. Operand
+symbols are green, operators grey and source directives magenta.
+
+The **PC** row previews the instruction on a private copy of the CPU view.
+The cycle count includes branch and page penalties for that opcode. IRQ
+entry, DMA and live peripheral responses are outside the prediction. The
+last run or step count is measured. Changed registers and flags flash for
+1.5 seconds, along with up to two changed bytes in unchanged mappings.
+
+**Symbols** accepts up to 16 files. Toggle a file to exclude its names
+from lookup, or use **Up** to give it priority. The first enabled definition
+wins. **Reload changed files** checks timestamps while the debugger is
+visible. Search by name and select **Refs** for possible references in
+the current CPU view. Data bytes may also decode as instructions.
+Sessions saved with paths preserve order and individual enable switches.
+
+In the breakpoint's **Conditions** editor, enable **Expression** to use
+`PC == entry && [table + X] == $42`. Names resolve when you apply the
+condition. Registers A, X, Y, P, SP and PC take precedence over names.
+Brackets peek at the mapped CPU byte without triggering I/O. Use decimal,
+`$FF` or `0xFF` constants and unsigned 16-bit arithmetic. Operators include
+`+`, `-`, `~`, `&`, `|`, `^`, comparisons, `!`, `&&`, `||` and parentheses.
+Use **Let the first** to skip qualifying passes. For memory breakpoints
+choose BPMR, BPMW or BPMRW and enter an inclusive range such as
+`aux0:2000..3FFF`. This replaces the access mode of every watch in the range.
+
+The [VS Code adapter](../tools/vscode-pom2/README.md) connects to a local
+POM2 process to debug assembly by source line with a cc65 or POM2 map.
+
+With the Debugger focused, **Step** (Space or F7) advances one instruction and
+**Step Over** (F8 or Ctrl+Space) follows a JSR's return, including calls
+with inline arguments. **Run To Cursor** (F5 on the desktop, or Ctrl+Down)
+runs to the selected address in its bank. With a SoftCard Z80 holding
+the bus, a plain Step advances the Z80; the debugger display and breakpoints
+still describe the 6502.
+
+### Memory viewer, banks and heatmap
+
+**Tools → Memory → Memory viewer** shows memory as hex: every row starts with its
+address and the bank it is in, as the Debugger names it (`main:$0800`,
+`aux0:$0400`, `lc1:$D000`, `rom0:$F800`, `slot6:$C600`), then the bytes, then
+the characters they are on the Apple II's text screen (inverse ones boxed,
+flashing ones in a dim box). Choose what it reads: the **CPU view** (what the
+6502 fetches at each address right now) or one bank (main RAM, an aux or
+RamWorks bank, a language-card bank, the ROM, a card's ROM). **CPU** and the
+boxes beside it do it in one click, in Hex and in Code: **Main** or **Aux** for
+the RAM, **LC1** or **LC2** for the language card, and **ALTZP** for the
+auxiliary page zero, stack and language card. They combine as the switches of
+the machine do; a second click clears one. In Code the banks chosen stand over
+the CPU view. The wheel moves
+three lines a notch; the arrows, Page Up/Down, Home and End move too. Click a
+byte to select it, drag for a range (its start, end and length show at the
+bottom), double-click a byte to jump to the 16-bit address stored there
+(Alt+← and Alt+→, or the mouse's back and forward buttons, restore the
+address and bank). Fixed-width rows scroll horizontally if the window is
+too narrow. The status line shows the selected byte's bank and value. Type
+two hex digits (or press Enter) to change the selected byte: the CPU view
+only, and never in `$C000-$CFFF` — the I/O page shows `--` because reading a
+soft switch would flip it. Changed bytes are highlighted: while running, for
+a moment; stopped, everything that changed since the previous stop. Right-
+click a byte for its breakpoints (BP / BPMR / BPMW), Watch, *Show in the
+Debugger*, or *Show in a new Memory Viewer*. **Copy as hex** copies a byte
+or a range and uses `--` for unreadable bytes. **Code** turns the window into
+the Debugger's own listing, with a breakpoint gutter (`*` on, `o` switched
+off) and a menu of its own, which stays where you put it. Double-click an instruction to follow its operand, or press Right
+or Enter. Left returns to the instruction, and Tab goes to the PC.
+**Shift+double-click** opens the operand in a second Code window so you can
+keep the caller in sight. Use the horizontal scrollbar to read long labels
+in a narrow tab. **Tools → Memory → New Memory Viewer** opens another one (up to eight), each with
+its own place, bank and view. Its title shows Hex or
+Code; with a bank chosen, the bank alone in Hex (`aux0`) and `Code aux0` in
+Code, so you can identify it among docked tabs. The windows return to their
+saved positions at the next launch.
+
+**Ctrl+G** focuses Go to. **Ctrl+F** opens Find, with **Find next** and
+**Find previous** for hex bytes or Apple II text. On macOS, use **Cmd**.
+Find searches the bank shown, in Hex and in Code.
+
+In **Hex**, open **Compare** and choose **Capture bank** or **Capture
+selection**. Run or step the program. The button shows how many bytes now
+differ from the reference. Blue highlights mark those bytes, and hovering
+shows their old and current values. The arrows jump to the previous or
+next difference. Each viewer keeps its own reference while you switch
+tabs. If you change banks, the comparison resumes when you return to the
+captured bank. To compare against a new snapshot, capture again. **Clear
+reference** returns to the ordinary change highlights.
+
+**Tools → Memory → Bank Viewers** opens a grid, a horizontal bar or a vertical bar of
+the CPU address space. Each opens in **Regions** by default. Switch between **Read banks**, **Write banks** and
+**Regions** in each window. One grid cell represents a 256-byte page. A
+contrasting corner shows the other access direction when its colour differs.
+Hover for both bank names, or click to open the address in the Memory Viewer.
+The PC and SP buttons jump to the instruction and stack pointer addresses.
+
+Open **Memory Heatmap** while recording Rewind to follow the counters
+through recorded frames. Keep the panel open. A frozen picture stays
+fixed until unfrozen. Older frames outside the retained history show
+an empty map. **View → Copy code/data CSV** copies one physical plane's
+touched addresses, counts and flags (R read, W write, X executed, D DMA).
+A byte with both X and W flags was executed and written during recording.
+
+### Beam Inspector
+
+In **Beam Inspector**, choose **Display + HBL** to inspect all 65 cycles
+of a line, including horizontal blanking. The two lines above the picture
+are the last two of vertical blanking. The two below are the first two.
+Choose **Full VBL** for all blanking lines. Right-click a cycle to run to it.
+
+The **Beam Inspector** also names each line's **colour burst** — the four
+states after horizontal sync that tell a composite monitor to decode colour,
+which TEXT cuts — and what the selected monitor does with it: the line under
+the mouse (else the line the top edge reads) in the readout, a summary of the
+frame under it (vertical-blanking lines included), and, with **Burst** ticked
+in its toolbar, a strip beside the mode column that is blank on a normal line
+and marked by shape everywhere else (the **Legend (?)** tooltip explains the
+marks). The monitor's answer is a model fitted to one monitor, not a
+measurement of yours; on a monochrome mode or an RGB card's picture the
+readout says there is nothing to decode.
+
+### Page Inspector
+
+**Tools → Page Inspector** shows the video pages as the machine holds them,
+live and read-only: it never writes a byte or a soft switch. It opens with
+two pages side by side, the page on screen and the page not displayed (the
+other page of the same mode, where a double-buffered program draws its next
+frame). Use the A and B selectors above their respective images to follow either page or
+choose any HGR, GR, DHGR, DLGR or TEXT page. With **Split** enabled, select
+**Stack vertically** to put A above B.
+The orientation is saved with personal layouts and between sessions. Untick **Split** for one page; the choice is remembered. Hover a
+page for the address, bank and value of the byte under the mouse. In split view,
+a cross marks the same screen position on both pages. The tooltip shows both
+memory locations and values, including the MAIN or AUX bank for each. **Zoom**
+fits each image to its column width or enlarges it 1x to 4x. Scroll down
+to reach the options in short windows. The Paint Editor is a separate tool:
+it edits pages and does not monitor them.
+
+### Disk Inspector
+
+**Tools → Disk Inspector** draws a mounted disk as concentric rings.
+Track 0 is at the rim. WOZ images show quarter-tracks, while sector and
+nibble images show the whole tracks reconstructed by the emulator. Each
+turn starts at the top and runs clockwise. Hover over a ring to read its
+track, angle and number of flux transitions in that slice. The colour scale
+runs from dark blue (zero) to pale gold (50 or more). With **Formats** ticked
+(the default on a 5.25-inch disk), what DOS 3.3 could not read is drawn in orange
+(non-standard) or red (damaged); hover it to see why. The fields of Broderbund's
+RW18 format (*Prince of Persia*, *Airheart*), DOS sectors behind altered marks and
+the 10-sector disks of SSG and Nibbles Away II are named there, with their
+track and sector. Untick **Color** for
+grayscale. **Show head** marks the head track with a ring and its angular
+position with a coral dot. A tilde marks an angle estimated from the nibble
+cursor. The head updates live. **Refresh** captures writes to the surface.
+The **Disk Commander** button at the bottom opens the selected drive in that
+window. Choose **Import file…** to copy a host file into a writable raw or
+2IMG disk with a single DOS 3.3 or ProDOS filesystem. On ProDOS, open the
+destination directory before choosing the file. The same file types and
+`#TTAAAA` tags as the disk command-line tools apply, and a text Applesoft
+listing with a `.bas` extension is tokenized. POM2 asks before replacing an
+existing file. If the disk is mounted, wait for the motor to stop and guest
+writes to finish before importing.
+
+**View disk** shows the live surface or block activity for DOS and
+unrecognised volumes. ProDOS floppies offer **View disk** and **Block map**.
+ProDOS hard disks show **Block map**, including allocation and live access
+in the same view. The block grid adapts to the available space, with the
+colour legend below it. Hover a block to see what it holds, or click it to
+highlight the blocks it shares with the same file. For 5.25-inch sector
+images, **Refresh** rereads the saved allocation from the image.
+
+The **Timing** tab appears when the selected 5.25-inch WOZ disk contains
+recorded FLUX tracks.
+Select **Timing** for the interval histogram and pick a quarter-track in **Track**. The
+chart uses the mounted image's 125 ns ticks, includes the interval across
+the end of the revolution, and counts intervals of 16 µs or more separately.
+The vertical scale shows the count per bin. Hover a bar for its exact
+interval, count and share of all transitions. **Refresh** takes a new snapshot
+after writes. Use **View disk** to return to the head and density view.
+
+**Head trail** (on by default) leaves a ring on every track the head has
+passed over, in the Memory Heatmap's colours: blue where it read, red where
+it wrote. The **fade** slider sets how long they last (three seconds unless you move
+it, up to a minute; right-click it for three seconds again). They stop fading
+while the machine is paused, and last as long on screen while a disk loads at
+turbo speed. The same window shows 3.5-inch disks with both
+sides side by side (one above the other in a narrow window). With
+**Contents** ticked (the default) each sector has the colour of what it holds,
+with the same legend as a hard disk, and the file under the mouse is named;
+unticked, the disc shows its flux like a 5.25-inch disk. A WOZ or MOOF image
+is drawn as it was captured; a `.po` or `.2mg` has no capture, so its sectors
+are at their nominal place and its flux is what the drive writes for them (the
+window says so). Both heads move together; the one in use is
+outlined, the other dimmed. A SmartPort unit has no head of its own; its
+head is placed on the last block it served and marked *Derived from block
+access*. A hard disk (HDV, CFFA, SmartPort or Liron hard disk) shows a
+**block map** instead: every block of the volume in order, in the colour of
+what it holds (boot blocks, directories, bit map, indexes, programs, texts,
+pictures, other files, free space; the legend counts them), brighter the more
+varied its bytes. It lights up when it is read or written, with a faint tint
+on blocks used earlier and a ring on the last one. Hover a block for its
+number and the file it belongs to. A volume that is not ProDOS shows its
+contents only.
+
+Choose a drive at the top of **Disk Inspector**. **Drive in use** is the
+default. It follows the drive or volume being read or written, and stays on
+it when the machine stops using disks.
+
+In **Devices → Storage → Internal Disks & Media**, expand a drive to browse for an
+image, mount it or eject it. **Show unassigned units** reveals empty SmartPort
+positions where you can choose a drive type. **Inspect** opens the selected Disk II drive in
+the Disk Inspector. The boot button names the drive or unit it starts from.
+
+The Disk II panel's **Magnetic transitions and head** section shows either
+drive's quarter-track head position, transition density over a revolution and
+a zoomed transition timeline. The angular cursor follows controller time.
+Sector images display reconstructed flux rather than an original capture.
+
+## Sound, serial and network panels
+
+### Sound cards
+
+**Devices → Sound → MEGA Audio** can install both Mockingboards at once,
+alone or with the A.L.F. Apple Music II and four-DAC S.A.M. Hover to see
+the proposed slots. Existing devices are reused and only free slots are
+filled. Apply or discard pending edits in Slot Configuration first. Each
+Mockingboard can be inspected from the submenu. These controls configure
+the logical slots in POM2.
+
+If you have a dump of the physical board’s $C800–$CFFF window, put the
+2,048-byte file in `roms/megaaudio-slot4.bin` if slot 4 hosts the board
+and is assigned to a MEGA Audio Mockingboard or S.A.M. For the A.L.F.
+assignment use `roms/megaaudio-alf-slot4.bin` so a normal A.L.F. can
+still run without the panel. Substitute the physical slot number. Supply
+only one file per board. In the Apple monitor, enter `CFFF`, `C400` (for slot 4)
+and `C800G` on separate lines, as described in the
+[a2heaven manual, page 12](https://www.a2heaven.com/webshop/resources/pdf_document/18/86/3.pdf#page=12).
+The firmware window is experimental. POM2 models a flat ROM and does not
+implement undocumented FPGA control writes or EEPROM programming.
+Use the Devices menu for configuration. A saved session includes the
+supplied ROM, so bear that in mind before sharing the file.
+
+Open **Devices → Sound → Mockingboard (VIA + AY state)** to inspect a sound driver. If several
+cards are installed, choose the slot at the top. **Voices** shows the tone
+period, tone and noise switches, and volume for all six voices. **Env** means
+the AY envelope controls that voice's level. **IRQ & timers** shows each
+VIA's interrupt pin, timer modes, and which flags are pending or masked.
+**VIA** lists the register addresses and values. The Mockingboard 4c shows
+one shared VIA for its two AYs. **AY registers** compares both banks.
+**Bus** shows each AY's selected register and current command alongside the
+write, reset and strobe counters. Sound II cards also have a **Speech** tab.
+
+On a //c or //c Plus with a Mockingboard 4c, **Devices → Sound →
+Mockingboard 4c: YM-style readback** selects the behaviour of the tone
+registers during chip detection. Normally R1, R3 and R5 return their low
+four bits. Enable this option for a board that returns the full byte
+immediately after a write. Selecting the register again restores the
+four-bit read. This setting leaves the sound generators unchanged.
+Sessions retain the selection.
+
+Open **AY Inspector** on the Mockingboard or Phasor panel. Select the slot
+and chip. **CPU** shows the most recent writes, **Audio** the values at the
+last mixer buffer boundary. The register table shows the last write cycle.
+The noise shift register and envelope step follow the audio side.
+**Freeze** holds the display while playback continues. Choose **All** or a
+register and use **Copy timeline CSV** for the last 256 events per chip,
+newest first. Register 255 denotes reset.
+
+For SC-01A speech choose **Mockingboard Sound/Speech I** in Slot Configuration.
+Install `roms/sc01a.bin` (512 bytes) through ROM Status before plugging the
+card. Sound II uses the SSI-263 instead.
+
+**AY sound chip** in Audio Mixer or Mockingboard selects either the original
+AY-3-8910 sound (default) or the AY-3-8913 model based on die 90-32120 001.
+Switching restarts the generators with the current register values. The
+part that guest software detects still depends on the installed card.
+
+In **Envelope A/B**, click **Capture 3 s** while the music plays, or **Freeze now**
+to finish early. Select the socket, then click an R11, R12 or R13 write to place
+the cursor on its bus cycle. The upper curve shows the 8910 envelope, the
+lower curve the 8913 model. Zoom to inspect the length of the plateau at the
+cursor. **Play 8910** and **Play 8913** audition the same socket from that
+point to the end. Both models start from the captured registers with freshly
+initialised generators. The optional 20 Hz filter applies to both previews.
+Capture stops at three seconds of guest time or 65,536 writes, whichever comes first.
+For the hardware comparison that motivated this tool, see
+[Fenarinarsa and Grouik’s measurements on Digidream 2](https://www.fenarinarsa.com/?p=3183).
+
+Select **Echo+ (TMS5220 + 2xAY)** in a free slot for the real Street
+Electronics speech/music card. Its TMS5220C speech is distinct from the
+**SSI263 speech card**. Both music chips and speech appear in the mixer.
+If a program runs out of speech data, the card immediately accepts commands
+again. A new Speak External command needs nine bytes before speech starts.
+
+### Speech voice, drive sounds and MIDI
+
+In **Audio Mixer → Speech chip voice**, **Automatic** plays recorded SSI-263
+phonemes until the parameter ROM is available, then switches to the chip model.
+**Help → ROM Status → Download missing ROMs** fetches it; **Import ROM
+file...** there takes a copy of your own, `ssi263a.bin` or the
+Appletini SSI-263A `.mem` table. The choice applies to every SSI-263 in the
+machine. If you previously selected **Chip model** and the ROM is missing,
+the mixer uses recordings and keeps your chip-model preference.
+
+For drive sounds, the Audio Mixer's **Automatic** mode uses **MAME recordings for classic
+Disk II drives** and **Virtual II recordings for //c-family 5¼-inch drives**
+when you've supplied them. Without those recordings, it uses MAME. Automatic
+mode keeps MAME sounds for 3½-inch drives; manual bank selection is available.
+
+<details>
+<summary>Use your own Virtual II recordings</summary>
+
+In **Audio Mixer**, choose **Import sounds...**, enter your sound-folder path,
+and click **Validate and use**. Restart POM2 to activate the recordings.
+**Help → ROM Status → Virtual II recordings** shows which files POM2 finds in
+that folder, including accepted `.wav` alternatives.
+
+Required files, relative to that folder:
+
+```text
+lecteur/Disk Rotation.wav
+lecteur/Move arm.aiff
+lecteur/Disk Insertion.aiff
+lecteur/Disk Removal.aiff
+```
+
+WAV alternatives to the AIFF files are accepted. The dialog lists missing or
+unreadable files. Optional sounds include those under `interface/` and
+`imprimante/Matrix Printer.wav`.
+
+POM2 reads your recordings in place. They are user-supplied and are excluded
+from release packages.
+
+</details>
+
+In **Audio Mixer → MIDI out**, **Record .mid** starts the exported timeline
+at the first MIDI channel message or SysEx event. MIDI clock messages alone
+leave the recorder armed. On the Passport card, a byte waiting during
+BREAK starts transmitting when the program releases BREAK. In the timer's
+frequency measurement mode, writing a new preset leaves the current count
+unchanged. POM2 models the gates as fixed low. The desktop supports MIDI
+output only.
+
+### Mouse, serial, clock and network panels
+
+**Mouse Inspector** shows where the host pointer is and, when a clamp range
+is known, where the Apple mouse cursor is. Open **Details** for raw counters,
+firmware fields and CSV logging. In **Phasor**, choose an AY under
+**Registers** and optionally compare it with another chip. Registers with
+different values are highlighted in the comparison column.
+
+**Super Serial** shows the configured baud, handshake lines and byte
+counters for each port. **Traffic** keeps the latest 256 bytes per direction
+and can freeze the view, filter RX or TX, and show text or raw hex.
+
+**Ethernet** shows active W5100 sockets with RX and TX queue occupancy.
+Expand a socket to see its endpoints. **FujiNet** shows the timeout total
+and a rolling rate while the panel is visible.
+
+Without a Thunderware ROM, the ThunderClock+ card supports numeric
+reads (`#`) and the rate commands `,` (64 Hz), `.` (256 Hz) and `/`
+(2,048 Hz). The ProDOS TUT utility supports only 64 and 256 Hz. Text
+formats and setting the time with `!` require the full Thunderware ROM.
+
+For the CCS 7710 serial card, seven-bit receive formats strip the parity
+bit. Select an eight-bit format when the program needs all eight bits.
+
+### Call a BBS (Hayes modem)
+
+To call a BBS from the desktop app, stop the listener and choose
+**Communications** mode. In **Configuration**, enter a DNS name or IPv4
+address in **BBS host** and set **TCP port**. The host defaults to
+`127.0.0.1`. Leave raw mode off for Telnet. Click **Start Hayes modem**.
+The guest can now call only that host and port. The connection uses
+plain TCP. Speaker, carrier and duplex commands (M, L, C, F) are accepted and do
+nothing. Carrier detect is always on (`&C0`, the factory setting) until `AT&C1` makes it follow the call; `A/` repeats the last command. **Stop modem** ends access and returns to listener mode.
+
+In ProTERM 3.1, select **Hayes Personal Modem 1200** and **Apple Super
+Serial Card**, enter the SSC slot (usually 2) and keep `ATX4&C0&D2`.
+Choose **Dial → Quick Dial**, enter **1** and dial. Use **Open Apple-H**
+to hang up. In a terminal, send `ATDT1` or the full destination, for
+example `ATDT bbs.example.org:2323` followed by Return. To enter command
+mode, pause one second before and after `+++` without Return. Use `ATO`
+to resume or `ATH` to disconnect. The pauses are the Apple II's own time:
+at a faster speed setting they pass faster, and a paused machine never
+escapes. `ATS12=10` shortens the guard to 0.2 s; `ATS2=` changes the
+escape character. The modem will not call POM2's own ports on this
+computer (the AI control server, the telnet listeners, FujiNet) unless
+`uthernet_allow_loopback` is set.
+
 ## Your disks and saves
 
 Images are **writable by default**. Games can save scores and progress back to
@@ -1717,13 +1771,24 @@ desktop, however, a DiskCopy 4.2 image (`.dc`, `.dc42`, or a `.image` whose
 header is DiskCopy's) that you drop, choose or name on the command line is
 converted first into a local copy that mounts; a raw `.image` mounts as it is. GCR capture block mounts remain
 write-protected; native IWM capture writes and SuperDrive MFM sector writes
-follow the limits described above.
+follow the limits described below.
 
 The Floppy Emu panel routes a selection by its emulation mode: Disk II,
 external Sony on //c+, or intelligent SmartPort/Liron media. Its Favorites
 menu reads `favdisks.txt` inside the configured SD folder; paths must stay
 inside that folder. The `automount N` directive is parsed but does not trigger
 startup mounting. See the [SD-folder instructions](../floppyemu/README.txt).
+
+Native IWM drives write GCR WOZ/MOOF captures while retaining flux
+timing and unrelated tracks/metadata. Header and file write protection still
+apply. SuperDrive writes update existing CRC-valid sectors in 1.44 MB
+MFM MOOF captures, preserving the rest of the track and container. GCR
+SmartPort block mounts remain protected; use
+`.po` conversion for block editing.
+
+A disk image rebuilt by another program (a cross-assembler, a build script) can
+be read again without a reboot: **Reload from file** in the Disk II panel, once
+the motor and the guest's writes are idle.
 
 ### Share a ProDOS folder
 
@@ -2273,21 +2338,7 @@ the real date, a network or serial connection talks to the real world, and
 MIDI notes sent to the computer's synthesiser follow the tempo but not the
 pitch.
 
-Without a Thunderware ROM, the ThunderClock+ card supports numeric
-reads (`#`) and the rate commands `,` (64 Hz), `.` (256 Hz) and `/`
-(2,048 Hz). The ProDOS TUT utility supports only 64 and 256 Hz. Text
-formats and setting the time with `!` require the full Thunderware ROM.
-
-In **Audio Mixer → MIDI out**, **Record .mid** starts the exported timeline
-at the first MIDI channel message or SysEx event. MIDI clock messages alone
-leave the recorder armed. On the Passport card, a byte waiting during
-BREAK starts transmitting when the program releases BREAK. In the timer's
-frequency measurement mode, writing a new preset leaves the current count
-unchanged. POM2 models the gates as fixed low. The desktop supports MIDI
-output only.
-
-For the CCS 7710 serial card, seven-bit receive formats strip the parity
-bit. Select an eight-bit format when the program needs all eight bits.
+### More startup options
 
 For the //c+, `--35-disk1`, `--35-disk2` and `--35-disk3` mount GCR
 400/800 KiB media in the internal Sony, first external Sony and second
@@ -2309,13 +2360,13 @@ F6 and the Rewind panel control machine time-travel.
 For desktop automation, `--ai-control=6503` starts the optional loopback HTTP
 server. It exposes CPU/memory inspection and editing, keyboard/mouse input,
 Disk II insertion, image synchronization and snapshot/session operations.
-See the [HTTP reference and examples](../DEV.md#ai-control-server-aicontrolserver)
+See the [HTTP reference and examples](dev/ai-control-server.md#ai-control-server-aicontrolserver-security-http-threading)
 for request shapes, authentication, path limits and available routes.
 
 An MCP client can use the same local server at
 `http://127.0.0.1:6503/mcp`. Configure Streamable HTTP and the same
 `X-POM2-Token` header as the other requests. See the
-[MCP debugger workflow](../DEV.md#mcp-debugger-workflow).
+[MCP debugger workflow](dev/debugger-mcp.md#mcp-debugger-workflow).
 
 ## Copy and inspect screen text
 

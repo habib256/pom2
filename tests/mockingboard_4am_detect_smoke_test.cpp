@@ -31,19 +31,15 @@
 //       cmp #$F8
 //       beq found
 //
-// The trap pre-fix: POM2 advanced slot peripherals in batched slices
-// (at the end of each CPU run), so the two T1CL reads landed at the
-// same VIA cycle count and produced delta = 0. The detection routine
-// then concluded "no Mockingboard in this slot" and moved on. Every
-// Total-Replay-derived driver (which is most modern Apple II games
-// shipping Mockingboard support) was broken by this. With the lazy-
-// sync added in `Mockingboard::syncToCpuCycle()`, each `slotRomRead`
-// catches the VIAs up to `cpu->getCycleCountNow()` so the second read
-// observes a counter 8 cycles further down.
+// The trap: slot peripherals advance in batched slices, at the end of each
+// CPU run, so without `Mockingboard::syncToCpuCycle()` both T1CL reads land on
+// the same VIA cycle, delta = 0, and every Total-Replay-derived driver (most
+// modern games with Mockingboard support) concludes "no Mockingboard in this
+// slot". The lazy sync catches the VIAs up to `cpu->getCycleCountNow()` on
+// each `slotRomRead`.
 //
-// This test stages the *exact* CPU-driven sequence (not a synthetic
-// MMIO call) so it pins the end-to-end behaviour, including how
-// `getCycleCountNow()` interacts with mid-instruction `cycles`
+// The *exact* CPU-driven sequence, not a synthetic MMIO call, so it also pins
+// how `getCycleCountNow()` interacts with mid-instruction `cycles`
 // accumulation.
 
 #include "Memory.h"
@@ -111,13 +107,9 @@ int main_impl()
     for (int i = 0; i < 5; ++i) cpu.step();
 
     const uint8_t result = cpu.getAccumulator();
-    // Real 6522: between the two T1CL reads exactly 8 CPU cycles pass
-    // (5-cycle LDA + 3-cycle STA), so the second read returns a value
-    // 8 lower than the first. SBC computes (first - second) = +8, but
-    // the routine actually computes (second - first) via the swap of
-    // STA/SBC order — re-read: STA stored the FIRST read; SBC subtracts
-    // that stored value from A which holds the SECOND read; so
-    // A = second - first = -8 = $F8.
+    // Real 6522: exactly 8 CPU cycles pass between the two T1CL reads
+    // (5-cycle LDA + 3-cycle STA). STA stored the FIRST read and SBC
+    // subtracts it from A, the SECOND: A = second - first = -8 = $F8.
     constexpr uint8_t kExpected = 0xF8;
     if (result != kExpected) {
         std::fprintf(stderr,

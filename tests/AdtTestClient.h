@@ -1,8 +1,8 @@
 // POM2 Apple II Emulator — GPL-3.0-or-later
 // Copyright (C) 2026 VERHILLE Arnaud
 //
-// AdtTestClient — the ADTPro client's side of the protocol for the transport
-// tests (adt_udp, adt_audio, adt_cassette), written from the client's own
+// AdtTestClient — the ADTPro client's side of the protocol for adt_udp,
+// adt_audio, adt_session and adt_volumes, written from the client's own
 // source ([C] ADTPro 2.1.0 `src/client/prodos/ethernet/ethproto.asm` and
 // `audio/audproto.asm` @ 3580637b: FNREQUEST, PUTACKBLK, PUTFINALACK,
 // HOMEREQUEST, SENDWIDE, RECVWIDE — the same bytes on every transport).

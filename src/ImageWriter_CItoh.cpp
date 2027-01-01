@@ -327,22 +327,14 @@ void ImageWriter::keptPropDots()
 void ImageWriter::setLeftMarginColumn(int column, double cpi)
 {
     const bool empty = curX_ == leftMargin_ && !lineInked_;
-    // Margin columns are ZERO-based, and nnn IS the column count: "When
-    // you turn the power on, your Apple ImageWriter II is set to start
-    // each line of print as far left as the print head can travel. This
-    // is called position 0 … The default value is 000", Table 5-2 gives
-    // the ranges as 000-071 … 000-135, and the worked example is blunt —
-    // "sets the left margin to the 36th character position (note that,
-    // since the first character position is in column 0, the 36th
-    // position is in column 35): PRINT CHR$(27);"L035"". POM2 subtracted
-    // one, so every margin sat a whole character too far left and
-    // `ESC L 000` produced a NEGATIVE one that clipped the first glyph.
-    //
-    // A margin off the paper goes back to column 000 (the ROM, below):
-    // `ESC L 999` once put it 83" out and every page came out blank.
-    // Columns count from position 0, the power-on home (kHomeX, Tech.
-    // Ref. p. 59) — not from the paper edge: `ESC L 000`, the default
-    // drivers send back, moved every line 1/4" left of where it printed.
+    // Margin columns are ZERO-based, nnn IS the column count, and they count from
+    // position 0, the power-on home (kHomeX, Tech. Ref. p. 59: "as far left as the
+    // print head can travel"), not the paper edge. "The default value is 000";
+    // Table 5-2 gives the ranges as 000-071 … 000-135. Its example "sets the left
+    // margin to the 36th character position (note that, since the first character
+    // position is in column 0, the 36th position is in column 35): PRINT
+    // CHR$(27);"L035"". Subtracting one would put `ESC L 000`, which drivers send
+    // back, left of home and clip the first glyph.
     // [C] IW II ROM $30B6-$30E0: nnn >= 140, or at/past the right bound, RESETS it to column 000.
     leftMargin_ = kHomeX + column / cpi;
     if (column >= 140 || leftMargin_ >= rightMargin_) leftMargin_ = kHomeX;

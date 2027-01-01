@@ -16,20 +16,12 @@
 
 // SlotConnectors — what THIS machine actually has to plug things into.
 //
-// Slot Configuration used to render one shape for every machine: seven rows
-// labelled "Slot 1".."Slot 7", plus two pseudo-rows for the AUX connector.
-// That shape is only true of a II/II+///e. An Apple //c has **no expansion
-// bus at all** (`ProfileConfig::noPhysicalSlots`): its peripherals are
-// soldered or hang off connectors on the back panel. The panel modelled that
-// by greying seven rows that correspond to nothing you can point at on the
-// real machine — and on a //c PAL, where the profile also ships the Chat
-// Mauve on-board, the single remaining row (slot 3) was dead in every
-// direction: a control that could never do anything.
-//
-// So the window is built from the machine's own connector inventory instead.
-// A row exists here only if the connector exists on the hardware, it is
-// named the way the manual names it, and its KIND says what the user may do
-// with it:
+// Slot Configuration is built from this inventory, because seven "Slot n"
+// rows are only true of a II/II+///e: an Apple //c has **no expansion bus at
+// all** (`ProfileConfig::noPhysicalSlots`), its peripherals are soldered or
+// hang off back-panel connectors. A row exists here only if the connector
+// exists on the hardware, it is named the way the manual names it, and its
+// KIND says what the user may do with it:
 //
 //   * `ExpansionSlot`   — a real slot on a real bus: pick any card.
 //   * `BuiltIn`         — soldered in. Read-only, shown so the user knows
@@ -42,13 +34,11 @@
 //   * `AuxSlot`         — the //e auxiliary connector (80-column card).
 //   * `AuxMemory`       — the RamWorks size that connector carries.
 //
-// The POM2 slot index each row drives is kept in `slot`, so persistence
-// (`slotCardSettingKey`) and the plug back-end are untouched: a connector is a
-// LABEL over a slot index, not a new mechanism. On a //c the two
-// user-choosable connectors map to the two slots the profile leaves free —
-// the DB-15 video expansion to slot 7 (the canonical Chat Mauve slot) and
-// the internal header to slot 3 — which is what makes an existing
-// `state.cfg` keep working across this change.
+// A connector is a LABEL over the POM2 slot index kept in `slot`, which is
+// what persistence (`slotCardSettingKey`) and the plug back-end use. On a //c
+// the two user-choosable connectors map to the two slots the profile leaves
+// free: the DB-15 video expansion to slot 7 (the canonical Chat Mauve slot)
+// and the internal header to slot 3, so an existing `state.cfg` keeps working.
 
 #ifndef POM2_SLOT_CONNECTORS_H
 #define POM2_SLOT_CONNECTORS_H
@@ -269,14 +259,12 @@ inline std::vector<ConnectorSection> buildConnectorLayout(const ProfileConfig& c
 }
 
 /// How many staged edits the Slot Configuration window is holding — the
-/// number on its badge, and the gate on its Apply button.
+/// number on its badge, and the gate on its Apply button. Here rather than in
+/// the panel so a headless test can pin it.
 ///
-/// Extracted from the panel because it is the window's one real invariant and
-/// ImGui offers no seam to test it through: **a row the user cannot edit must
-/// never make Apply offer a cold boot.** The panel force-feeds the draft with
-/// the profile's built-in cards (a //c has five), so counting all seven slots
-/// would light up "5 staged changes" on a machine where nothing is editable,
-/// and Apply wipes RAM.
+/// Invariant: **a row the user cannot edit must never make Apply offer a cold
+/// boot** (it wipes RAM). The panel force-feeds the draft with the profile's
+/// built-in cards (a //c has five), so those slots must not count.
 ///
 /// `chatMauveDraft` empty and `ramWorksDraft` negative are the "nothing
 /// staged" sentinels, not values. A //c-class profile never stages the Chat
@@ -292,9 +280,9 @@ inline int pendingChangeCount(const ProfileConfig& cfg,
     int pending = 0;
     for (std::size_t s = 1; s <= 7; ++s) {
         if (cfg.builtInSlots[s].has_value()) continue;
-        // A change Apply will not persist is not a staged change: counting
-        // one armed Apply, cold-booted, and put the old card back (hunt
-        // #21). `slotKeyIsUserChoice` is the rule Apply itself follows.
+        // A change Apply will not persist is not a staged change: counted, it
+        // would cold-boot and put the old card back. `slotKeyIsUserChoice`
+        // is the rule Apply itself follows.
         if (draft[s] != live[s] &&
             slotKeyIsUserChoice(cfg, static_cast<int>(s), draft[s], live[s]))
             ++pending;
@@ -302,15 +290,11 @@ inline int pendingChangeCount(const ProfileConfig& cfg,
     if (!cfg.noPhysicalSlots && !chatMauveDraft.empty() &&
         chatMauveDraft != chatMauveLive)
         ++pending;
-    // Gated exactly like the row that stages it. `buildConnectorLayout` emits
-    // the AuxMemory row under `if (cfg.iieMode)`, and the //c-class branch
-    // returns before reaching it — so a ][+ and every //c layout have no such
-    // row. Without this gate a size staged on a //e and left behind by a
-    // profile switch kept counting on the next machine: the panel badged
-    // "1 staged change" pointing at no row at all, Apply stayed armed, and
-    // pressing it wrote `ramworks_banks` for a machine that cannot show it and
-    // cold-booted, wiping RAM. MainWindow also clears the draft on a rebuild;
-    // this is the half that holds even if some other path forgets to.
+    // Gated exactly like the AuxMemory row in `buildConnectorLayout`: a ][+
+    // and every //c have no such row. Otherwise a size staged on a //e and
+    // left behind by a profile switch would keep Apply armed for a row that
+    // does not exist, write `ramworks_banks` and cold-boot. MainWindow also
+    // clears the draft on a rebuild; this holds if some other path forgets to.
     if (cfg.iieMode && !cfg.noPhysicalSlots &&
         ramWorksDraft >= 0 && ramWorksDraft != ramWorksLive)
         ++pending;

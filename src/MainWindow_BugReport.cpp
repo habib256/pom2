@@ -15,14 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MainWindow — what Help ▸ Report a bug says about the session without
-// being asked (BugReportUrl.h builds the issue from it). One concern: turn
-// the machine's state into "key: value" facts, most useful first.
+// being asked (BugReportUrl.h builds the issue from it): "key: value" facts,
+// most useful first.
 //
-// The questions a report always needed a round trip for: which machine and
-// video standard, which cards in which slots, which disks, at what speed,
-// stopped or running, where the CPU was and what was paged in, on which GPU.
-// Disks are named by FILE NAME only — a path names the user's folders, and
-// the report is about to be posted in public.
+// Disks are named by FILE NAME only: a path names the user's folders, and the
+// report is about to be posted in public.
 
 #include "MainWindow.h"
 

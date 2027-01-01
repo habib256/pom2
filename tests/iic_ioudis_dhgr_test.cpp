@@ -16,9 +16,8 @@
 
 // //c-class: IOUDIS gates $C05E/$C05F, not just the VBL pair.
 //
-// `vbl_ioudis_annunciator` pins the VBL half of the same IOU decode. This
-// pins the DISPLAY half, which had been carried in the TODO as an open MAME
-// deviation long after the 2026-07-30 IOUDIS work actually closed it.
+// `vbl_ioudis_annunciator` pins the VBL half of the same IOU decode; this pins
+// the DISPLAY half.
 //
 // IOUDIS CLEAR — $C058-$C05F are the IIc IOU's switches (DisXY/EnbXY,
 // DisVBL/EnVBL, and the X0/Y0 edge selects at $C05C-$C05F). MAME's
@@ -34,8 +33,7 @@
 // the second thing pinned here. MAME answers it in `c000_iic_r` ONLY
 // (`apple2e.cpp:2286-2288 @ mame0289`): `(m_ioudis ? 0x80 : 0x00) | uFloatingBus7`.
 // A plain //e has no case for it in `c000_r` at all and drops out to
-// `return uFloatingBus;`. POM2 answered on every IIe-class machine and
-// clamped bits 0-6 to zero.
+// `return uFloatingBus;`.
 //
 // RDDHIRES ($C079/$C07B/$C07D/$C07F) — the odd half: bit 7 = 1 while double
 // hi-res is OFF.
@@ -70,8 +68,7 @@
 //
 // $C060 gets the same treatment (`:2177-2185`, `case 0x60: case 0x68:`):
 // the cassette comparator in bit 7, the floating bus in bits 0-6, on BOTH
-// halves of the `.mirror(0x8)` pair — POM2's $C060 branch dropped it while
-// its $C068 twin kept it.
+// halves of the `.mirror(0x8)` pair.
 
 #include "IIcMouse.h"
 #include "M6502.h"
@@ -317,9 +314,7 @@ int main()
         }
 
         // ── RDDHIRES on a //c: bit 7 = 1 while double hi-res is OFF ──
-        // The IIc Technical Reference (© 1984, 1986) Tables 2-6 and 5-8
-        // print "(1 = on)"; that is an erratum, corrected in the 1989 Second
-        // Edition, and the ROM below depends on the polarity pinned here.
+        // The manual's "(1 = on)" is an erratum: see POLARITY at the top.
         mem.memWrite(0xC07E, 0);          // SETIOUDIS: $C05E/$C05F reach DHGR
         (void)mem.memRead(0xC05E);        // DHGR on
         for (uint16_t a : { 0xC079, 0xC07B, 0xC07D, 0xC07F }) {
@@ -337,12 +332,9 @@ int main()
         expect(mem.memRead(0xC068) == bus7, rom + ": $C068 lost the bus");
 
         // ── The ROM's own reader agrees ─────────────────────────────────
-        // Every //c ROM has, in bank 0 at $F3CB, `LDA $C079 / EOR #$80 /
-        // AND $C018 / AND $C01F / ASL / RTS`: carry set = double hi-res on
-        // AND 80STORE AND 80COL (the double lo-res width, called from
-        // $D8FB, $F775 and $F7BB). Run its five instructions and read the
-        // carry: with the manual's "(1 = on)" the ROM would see double
-        // lo-res while DHGR is off.
+        // $F3CB (listing at the top): run its five instructions and read the
+        // carry. With the manual's "(1 = on)" the ROM would see double lo-res
+        // while DHGR is off.
         static const uint8_t kF3CB[] = { 0xAD, 0x79, 0xC0, 0x49, 0x80,
                                          0x2D, 0x18, 0xC0, 0x2D, 0x1F,
                                          0xC0, 0x0A, 0x60 };

@@ -25,11 +25,10 @@
 // error re-poll, on EVERY path, not just after a write stream.
 //
 // So one legitimately failing ProDOS call (a volume scanner reading past the
-// end of the volume, ProDOS ONLINE on an empty bay, a bad-block probe) armed
-// $C0nF for the rest of the session: the next SmartPort READ_BLOCK / STATUS
-// delivered the payload into the caller's buffer and then returned carry-set
-// with A = $27 "I/O error". A caller that believes the carry throws the good
-// data away; ProDOS 8 reports I/O ERROR on a disk that is fine.
+// end of the volume, ProDOS ONLINE on an empty bay, a bad-block probe) must
+// not arm $C0nF: the next SmartPort READ_BLOCK / STATUS would deliver its
+// payload and still return carry-set with A = $27 "I/O error", on a disk that
+// is fine.
 //
 // Both halves are driven through the REAL firmware on a 6502 — the point is
 // what the guest sees in (C, A), not what the C++ engine returns.
@@ -214,8 +213,7 @@ int main()
     }
     // The byte count comes back in X (low) / Y (high), as the Liron's own
     // exit returns it ($CDC1, liron-if.asm): 4 for the general status, 25
-    // for a DIB. The handler returned the error code in X and whatever its
-    // copy loop left in Y (bug hunt 2026-10-23).
+    // for a DIB.
     if (r.x != 4 || r.y != 0) {
         std::printf("FAIL: STATUS count X/Y = $%02X/$%02X (want 4/0)\n", r.x, r.y);
         ++failures;

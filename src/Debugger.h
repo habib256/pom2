@@ -16,19 +16,10 @@
 
 // Run-control debugger: breakpoints, watchpoints, and the stop reason.
 //
-// Why this exists, in the words of the 2026-08-22 architecture audit: POM2 had
-// every brick of a debugger except the machinery that stops the machine.
-// `Disassembler6502` and `MemoryViewer_ImGui` were already there, and
-// `EmulationController` already had a Step mode — but nothing anywhere could
-// answer "stop when the PC reaches $C600" or "stop when somebody writes $3F0".
-// The cost of that gap was not hypothetical and it was countable: `tests/` had
-// accumulated 24 one-off trace / dump / probe binaries, 5535 lines, of which
-// 4129 were registered as no test at all and simply rebuilt on every build.
-// Every parity hunt was paying for a throwaway binary because there was no way
-// to interrogate a running machine.
-//
-// So this is not a user feature. It is the instrument POM2 is debugged WITH,
-// and the item whose return is every other item in the backlog.
+// This is the instrument POM2 itself is debugged with ("stop when the PC
+// reaches $C600", "stop when somebody writes $3F0"): use it before writing a
+// one-off trace or dump binary. Behaviour and UI:
+// docs/dev/debugger-overview.md § Debugger: architecture, the CPU hook, where a stop happens.
 //
 // ── Threading ────────────────────────────────────────────────────────────
 // State is guarded by the emulator's stateMutex, except for transient
@@ -39,14 +30,14 @@
 // without acquiring the non-recursive state lock. See that method below.
 //
 // ── Cost when nobody is debugging ────────────────────────────────────────
-// armed() includes breakpoints, watches, transients, profiling, history, call tracking, Break on BRK, an instruction trace, the heatmap and the 6502 OS-call traces.
-// With all disabled, the production CPU/memory fast paths stay intact:
+// With everything armed() tests disabled, the production CPU/memory fast
+// paths stay intact:
 //
 //   * `M6502::run` picks between two loops ONCE per call — per 4096-cycle
 //     chunk, not per instruction — so an un-armed debugger is unmeasurable.
 //   * Write watches divert addresses through writable[]; read watches use
 //     derived fast-read gates. Neither adds a pointer test per bus access.
-//     See MemoryWatch.cpp and DEV.md § Debugger for the measurements.
+//     See MemoryWatch.cpp and docs/dev/debugger-overview.md § Debugger: architecture, the CPU hook, where a stop happens for the measurements.
 
 #ifndef POM2_DEBUGGER_H
 #define POM2_DEBUGGER_H
@@ -145,12 +136,11 @@ public:
     void setCondition(DebugAddress at, bool on, Condition condition, const M6502& cpu);
 
     // ── Gates: "stop only when…" ─────────────────────────────────────────
-    // French Touch's request (2026-11-27). A breakpoint — on the PC or on a
-    // memory access — may carry a gate: a window of the BEAM it must be in
-    // (stop on a write to $C054 only outside horizontal blanking), a test
-    // on the byte read or written (memory breakpoints only), and a number
-    // of qualifying passes to let go by first. Every breakpoint counts its
-    // qualifying passes, gate or not.
+    // A breakpoint — on the PC or on a memory access — may carry a gate: a
+    // window of the BEAM it must be in (stop on a write to $C054 only outside
+    // horizontal blanking), a test on the byte read or written (memory
+    // breakpoints only), and a number of qualifying passes to let go by
+    // first. Every breakpoint counts its qualifying passes, gate or not.
     //
     // The beam is the one of BeamPosition.h: V = line in the frame, H =
     // cycle in the 65-cycle line. A PC breakpoint is tested at the
@@ -260,12 +250,11 @@ public:
     void onStepCompleted(const M6502& cpu, uint16_t pc, int cycles) override;
     void noteHaltedIdle(bool idle, bool arrival) override { haltedIdle_ = idle; haltedArrival_ = idle && arrival; }
     void onInterruptEntered(const M6502& cpu, uint16_t interruptedPc, int cycles) override;
-    /// Disarm without firing. Safe to call from a thread that does NOT hold
-    /// `stateMutex` — the only member of this class for which that is true,
-    /// and deliberately so: `EmulationController::setMode(Mode::Stopped)` is
-    /// the Stop verb and MUST NOT take the lock (some of its callers reach it
-    /// already holding it, and the lock is non-recursive). See the
-    /// `transientArmed_` declaration.
+    /// Disarm without firing. The only member safe to call from a thread that
+    /// does NOT hold `stateMutex`: the Stop verb,
+    /// `EmulationController::setMode(Mode::Stopped)`, MUST NOT take the lock
+    /// (some callers, such as the Disk II Library's boot buttons, already hold
+    /// it, and it is non-recursive). See `transientArmed_`.
     void clearTransient();
     bool hasTransient() const {
         return transientArmed_.load(std::memory_order_relaxed);
@@ -380,23 +369,16 @@ public:
 
     /// Drop every per-TIMELINE transient. Called when the machine jumps in
     /// time — a rewind scrub, a `.pom2snap` load, an AI `/snapshot/load`.
-    ///
-    /// All four pieces of state below name an address in a timeline that no
-    /// longer exists. The armed resume amnesty is the one that bit: it
-    /// suppresses the breakpoint at ONE pc for ONE instruction, and after a
-    /// restore that pc is wherever the user last resumed from, so the first
-    /// breakpoint the restored machine reaches at that address is silently
-    /// skipped. The latched `hit_` is worse in the other direction — it
-    /// still reads `stopRequested()`, so the controller parks the worker
-    /// again the instant it resumes, reporting a breakpoint the restored
-    /// machine never hit.
+    /// A resume amnesty left armed would silently skip the first breakpoint
+    /// the restored machine reaches at that pc; a latched `hit_` still reads
+    /// `stopRequested()`, so the worker would park again at once on a
+    /// breakpoint the restored machine never hit.
     ///
     /// Breakpoints and watchpoints themselves are USER state and survive:
     /// they are addresses in a program, not in a timeline. Caller must hold
-    /// `stateMutex`.
-    /// `keepMeasurements`: Step Back and Run Back keep the profile and the
-    /// history (trimmed by the caller) — wiping the trail on every step
-    /// back emptied the very list the user was walking back through.
+    /// `stateMutex`. `keepMeasurements`: Step Back and Run Back keep the
+    /// profile and the history (trimmed by the caller), the very list the
+    /// user is walking back through.
     void clearForTimeJump(bool keepMeasurements = false);
     /// Forget the newest history entry if it is the instruction at `pc`
     /// (the one a Step Back just un-did); or all of it (Run Back).
@@ -429,8 +411,7 @@ private:
     // (A halted CPU — KIL, STP, a WAI with nothing pending — is offered its
     // PC every two cycles. Those idle offers are not passes (gateOpens,
     // haltedIdle_), except the first when the halt left the PC on a new
-    // address (haltedArrival_). Until then a gated breakpoint there counted
-    // every offer; the 2026-11-27 attempt was removed the same day.)
+    // address (haltedArrival_).)
     bool steppedOffAmnesty_ = false;      // see beginStep
     bool breakpointStops(uint16_t pc);    // the PC-breakpoint half of onInstruction
     uint64_t serial_ = 0;                 // instructions offered, for countedAt
@@ -458,9 +439,8 @@ private:
     std::size_t historyHead_ = 0;
     std::size_t historyCount_ = 0;
 
-    // 64 Ki addresses, one bit each = 8 KiB. Flat, O(1), no allocation on the
-    // check path, and it fits in L1 alongside everything else the CPU loop
-    // touches. Allocated lazily so a session that never debugs never pays it.
+    // 64 Ki addresses, one bit each = 8 KiB: flat, O(1), fits in L1 beside the
+    // CPU loop's data. Allocated lazily: a session that never debugs pays none.
     std::vector<uint8_t> bpBits_;
     // Two bits per address (read / write) packed as one byte for simplicity:
     // watchpoints are rare enough that 64 KiB is not worth compressing, and a
@@ -490,22 +470,18 @@ private:
     std::array<uint8_t, 256> stepStackAtStart_{};
     bool stepOutPopIsAReturn(int after) const;
     /// Atomic, alone among this class's members, because Stop clears it from
-    /// the UI thread while the CPU worker may be reading it in
-    /// `onInstruction`. Everything else here is guarded by `stateMutex`
-    /// (see § Threading), but the Stop verb — `setMode(Mode::Stopped)` —
-    /// cannot take that lock: callers such as the Disk II Library's boot
-    /// buttons already hold it when they reach setMode, and it is not
-    /// recursive. A relaxed load is exactly the cost of the plain bool it
-    /// replaces, and only on the debugged loop. `transientAddr_`/`Reason`
-    /// stay plain: they are only ever READ once this flag is seen true, and
-    /// the clear never rewrites them.
+    /// the UI thread, without `stateMutex` (see clearTransient), while the CPU
+    /// worker may be reading it in `onInstruction`. A relaxed load costs what
+    /// a plain bool would, and only on the debugged loop.
+    /// `transientAddr_`/`Reason` stay plain: they are only ever READ once this
+    /// flag is seen true, and the clear never rewrites them.
     std::atomic<bool> transientArmed_{false};
 
     /// Resume amnesties (armResumeFrom). Usually one; more only while an
     /// interrupt holds up the instruction an earlier one names: stop on X
     /// with an IRQ due, Run, stop on the handler's H, Run — X's must survive
     /// H's, or X stops again after the RTI having executed nothing, its pass
-    /// counted twice (stabilisation pass 2026-11-27).
+    /// counted twice.
     struct Amnesty { uint16_t pc = 0; DebugBank bank{}; int sp = -1; };
     std::vector<Amnesty> amnesties_;
     Amnesty steppedOff_{};                // see beginStep / steppedOffAmnesty_

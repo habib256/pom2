@@ -62,9 +62,8 @@ Disk35Image::PendingWriteBack imagePayload(MountableMediaCard::PendingBayFlush&&
     return {true, std::move(f.path), std::move(f.bytes), f.seq, f.lineage, {}, std::move(f.bitstream), f.mounted};
 }
 
-/// How `ejectAllMedia` names one bay in a failure line. Preserved verbatim
-/// from the three per-family loops it replaced, so the strings a user (and
-/// the tests) see do not change with the refactor.
+/// How `ejectAllMedia` names one bay in a failure line. The user (and
+/// the tests) see these strings: keep them stable.
 std::string ejectAllBayLabel(SlotPeripheral* peripheral, int slot, int bay)
 {
     if (dynamic_cast<SmartPortCard*>(peripheral)) {
@@ -102,7 +101,7 @@ bool bayHolds35(const MediaBayInfo& info)
 /// Save the outgoing medium before its replacement, with no state lock held.
 /// Capture is locked; commit is unlocked; failure restores dirty state and
 /// refuses the mount. This keeps whole-file writes/fsyncs out of adoptBay's
-/// locked phase (a dirty 32 MiB HDV previously held it for 179 ms).
+/// locked phase (a dirty 32 MiB HDV holds it for 179 ms otherwise).
 /// Optional capturedMount names the medium observed with the payload, so
 /// callers can refuse to replace a newcomer after the unlocked work.
 bool storage_detail::flushOutgoingBay(
@@ -129,14 +128,11 @@ bool storage_detail::flushOutgoingBay(
             return false;
         }
         // `prepareEjectBay` declining with an EMPTY error means "this bay is
-        // not block-backed", NOT "nothing to write" — a Liron 3.5" bay lands
-        // exactly there. Reading it as nothing-to-do left the write to the
-        // LOCKED phase: `mountBay` → `Disk35Image::loadFile`, whose first
-        // statement is `saveDirty()` — 800 KB plus two fsyncs with
-        // `stateMutex` held, freezing the CPU worker and the painter behind
-        // it (CLAUDE.md's standing rule). The card already offers the
-        // whole-file capture that `flushAll` uses; ask for it here too, and
-        // the later locked save finds the bay already clean.
+        // not block-backed", NOT "nothing to write" (a Liron 3.5" bay lands
+        // here). Without the whole-file capture below, the write falls to the
+        // LOCKED phase: `mountBay` → `Disk35Image::loadFile`, which starts
+        // with `saveDirty()` — 800 KB plus two fsyncs under `stateMutex`.
+        // With it, that locked save finds the bay already clean.
         if (!twoPhase) {
             std::string flushError;
             if (!media->prepareFlushBay(bay, imageFlush, flushError) &&
@@ -237,11 +233,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountDiskII(
         return commandError("invalid Disk II drive " +
                             std::to_string(drive + 1));
 
-    // Phase 1, NO lock: read the file and run the nibble decode. Doing this
-    // under stateMutex is what MediaMount.h exists to prevent — the worker
-    // takes that lock every 4096 cycles and the UI takes it to paint, so a
-    // 12.8 ms warm-cache read freezes the machine and the window together.
-    //
+    // Phase 1, NO lock: read the file and run the nibble decode (why: MediaMount.h).
     // The write-back flag is read unlocked on purpose: prepareDisk only needs
     // it to decide whether the decode keeps its write buffers, and phase 2
     // re-checks the card it actually installs into.
@@ -264,16 +256,14 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountDiskII(
 
     // Save the OUTGOING disk now, unlocked, through the floppy autosave:
     // `installDisk` flushes a dirty outgoing medium inline, a sector
-    // re-encode + write + fsync with `stateMutex` held (CLAUDE.md's standing
-    // rule; bug hunt 2026-10-16). Normally a no-op; a failure here is not
-    // fatal — the inline flush stays the fallback and still refuses the
-    // swap when the medium cannot be saved.
+    // re-encode + write + fsync with `stateMutex` held. Normally a no-op; a
+    // failure here is not fatal — the inline flush stays the fallback and
+    // still refuses the swap when the medium cannot be saved.
     { std::string ignored; (void)controller.syncFloppyMedia(ignored); }
 
     // Phase 2 — re-resolve by SLOT, never through a pointer carried across
-    // the gap. This is the caller contract MediaMount.h spells out for
-    // anything that is not plain UI-thread code: the bus can have been
-    // rebuilt while the read was running.
+    // the gap: the bus can have been rebuilt while the read was running
+    // (caller contract, MediaMount.h).
     {
         auto state = controller.lockState();
         auto& bus = state.memory().slotBus();
@@ -301,12 +291,10 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::ejectDiskII(
 {
     MediaCommandResult result;
     std::vector<SettingUpdate> updates;
-    // Two-phase, exactly as `mountDiskII` above: `DiskIICard::ejectDisk` does
-    // a full sector re-encode, a write and two fsyncs, and doing that with
-    // `stateMutex` held froze the CPU worker and the window together (the
-    // eject side of the v0.8.5 mount split — CLAUDE.md, MediaMount.h). Phase 1
-    // lifts the medium out under the lock; phase 2 writes it with the lock
-    // released; a failed phase 2 puts the medium back so the user can retry.
+    // Two-phase, because `DiskIICard::ejectDisk` does a full sector re-encode,
+    // a write and two fsyncs inline. Phase 1 lifts the medium out under the
+    // lock; phase 2 writes it with the lock released; a failed phase 2 puts
+    // the medium back so the user can retry.
     std::shared_ptr<DiskImage> pending;
     bool hadDisk = false;
     {
@@ -373,9 +361,8 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountMediaBay(
     MediaCommandResult result;
     std::vector<SettingUpdate> updates;
 
-    // Phase 1, NO lock: read the image. An HDV is up to 32 MiB and this ran
-    // under stateMutex before — 25.8 ms with the machine and the window both
-    // stopped, against a 20 ms PAL frame.
+    // Phase 1, NO lock: read the image. An HDV is up to 32 MiB: 25.8 ms,
+    // against a 20 ms PAL frame.
     if (pom2::imageMountedElsewhereAt(controller, slot, bay, path, result.error))
         return result;
     sweepMountDirDebris(path);
@@ -417,13 +404,11 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountMediaBay(
                 mounted = true;
         }
         if (!mounted) {
-            // Fall back to the one-phase path on ANY adopt miss, not only on
-            // "this bay has no block backing". adoptBay takes the plain
-            // 512-byte-block route, while mountBay goes through each card's
-            // own loader, which accepts more than that (a 2MG header, an odd
-            // trailing partial block). Treating an adopt failure as fatal here
-            // would reject images the one-phase path mounts happily, so the
-            // fast path is an optimisation and mountBay stays authoritative.
+            // Fall back on ANY adopt miss, not only "this bay has no block
+            // backing": adoptBay takes plain 512-byte blocks, while mountBay
+            // uses each card's own loader, which accepts more (a 2MG header,
+            // an odd trailing partial block). The fast path is an
+            // optimisation; mountBay stays authoritative.
             if (!media->mountBay(bay, path, result.error)) {
                 if (result.error.empty()) result.error = prepareError;
                 return result;
@@ -463,7 +448,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountBlockBytes(
     //
     // Repeated when the guest writes to the SAME folder's volume during the
     // unlocked save: `bytes` would be older than what it just wrote, and its
-    // next save of that file would go to `.pom2-conflicts` (2026-12-23). A
+    // next save of that file would go to `.pom2-conflicts`. A
     // guest that writes through every round is refused, its volume mounted.
     std::string outgoingFolder;   // the bay's folder, as the backing spells it
     bool sameFolder = false;
@@ -494,18 +479,13 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountBlockBytes(
         if (twoPhase && pending.valid) {
             const std::vector<std::uint32_t> captured = pending.dirtyIndices;
             // The SAME folder, re-mounted with unsaved guest writes: `bytes`
-            // was synthesised from the folder BEFORE the flush below puts
-            // those writes into it, so installing it would mount the
-            // pre-save snapshot over files that now hold the save. Not lost
-            // yet — but the stale volume's next flush rewrites every file
-            // whose bytes differ from its copy, and the mount stamp taken
-            // after this flush is newer than the files it wrote, so nothing
-            // preserves them: the guest's first round of saves is reverted
-            // by its second. The file-image path has the same hazard and
-            // re-reads under the lock (`Block512Backing::adoptImage`); the
-            // synth path re-synthesises after the commit.
-            // Any spelling of the folder, not only the same string (bug
-            // hunt 2026-09-29: "/x/f" then "/x/f/" mounted the stale copy).
+            // predates the flush below, so it is re-synthesised after the
+            // commit. Installed stale, its next flush would rewrite every
+            // file that differs from its copy, and the mount stamp, newer
+            // than those files, would preserve none: the first round of saves
+            // reverted by the second. (File images: `Block512Backing::adoptImage`
+            // re-reads under the lock.) Any spelling of the folder counts
+            // ("/x/f", "/x/f/").
             const bool sameFolderDirty = pending.synth && sameFolder;
             std::string error;
             const std::string folder = pending.synth ? pending.hostFolder : std::string();
@@ -797,9 +777,8 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::setMediaBayType(
             return commandError("medium changed during type change; retry");
         // Whatever phase 1 could not lift out (a 3.5" unit has no block
         // backing, and the guest may have dirtied more blocks while phase 2
-        // ran unlocked) is flushed inline here. `flushBay` is the honest test:
-        // the base default REFUSES a dirty bay with no flush path, and
-        // SmartPortCard now overrides it with the real saveDirty.
+        // ran unlocked) is flushed inline here. The base `flushBay` REFUSES a
+        // dirty bay with no flush path; SmartPortCard's is the real saveDirty.
         flushError.clear();
         if (!media->flushBay(bay, flushError))
             return commandError(
@@ -827,17 +806,14 @@ StorageCoordinator::EjectAllResult StorageCoordinator::ejectAllMedia(
     std::vector<SettingUpdate> updates;
     std::array<bool, 3> onboardDisk35Loaded{};
 
-    // Three critical sections, the shape `ejectDiskII` and `ejectMediaBay`
-    // already use — this was the last inline holdout, and "eject everything"
-    // is precisely the command that can queue several whole-image rewrites at
-    // once with `stateMutex` held (CLAUDE.md's standing rule; a 32 MiB HDV is
-    // 30 ms of it on its own).
+    // Three phases: this command can queue several whole-image rewrites at
+    // once (a 32 MiB HDV is 30 ms on its own), never under `stateMutex`.
     //   1. locked   — capture every write-back payload; Disk II media leaves
     //                 the drive here, bay media stays MOUNTED
     //   2. unlocked — commit, and undo the capture on failure
     //   3. locked   — drop the bay media that committed, and persist
-    // Aggregated-failure semantics are unchanged: a medium whose write-back
-    // fails stays mounted and is reported, without aborting the others.
+    // A medium whose write-back fails stays mounted and is reported, without
+    // aborting the others.
     struct PendingDiskII {
         int slot = 0;
         int drive = 0;
@@ -849,11 +825,9 @@ StorageCoordinator::EjectAllResult StorageCoordinator::ejectAllMedia(
         int bay = 0;
         std::string label;
         Block512Backing::PendingWriteBack pending;
-        /// The 3.5" half of the same idea. `prepareEjectBay` serves only
-        /// block-backed bays, so a Liron 3.5" left `twoPhase` false and its
-        /// 800 KB image was written INLINE by phase 3's `ejectBay`, under
-        /// `stateMutex` — on every quit and every profile switch, which is
-        /// exactly when this function runs.
+        /// The 3.5" half: `prepareEjectBay` serves only block-backed bays, and
+        /// without this capture phase 3's `ejectBay` would write a Liron's
+        /// 800 KB image inline, under `stateMutex`.
         MountableMediaCard::PendingBayFlush imageFlush;
         /// What phase 1 found mounted. Phase 2 runs unlocked, so the bay may
         /// hold ANOTHER disk by phase 3, mounted after this eject-all began;
@@ -888,9 +862,7 @@ StorageCoordinator::EjectAllResult StorageCoordinator::ejectAllMedia(
             }
         }
         // ONE walk for every mountable bay — block devices, SmartPort units
-        // and the generic cards alike. They took three separate loops through
-        // three different APIs before, which is how the generic one ended up
-        // being the only inline-eject holdout twice over.
+        // and the generic cards alike — so no family misses the two-phase form.
         for (int slot = 1; slot < SlotBus::kSlotCount; ++slot) {
             auto* peripheral = bus.peripheral(slot);
             auto* media = dynamic_cast<MountableMediaCard*>(peripheral);
@@ -1023,8 +995,8 @@ StorageCoordinator::EjectAllResult StorageCoordinator::ejectAllMedia(
             if (entry.failed) continue;
             auto* peripheral = bus.peripheral(entry.slot);
             auto* media = dynamic_cast<MountableMediaCard*>(peripheral);
-            // bayLimit(), as phase 1: a disk in a unit past the count was
-            // saved, then left mounted with no failure reported.
+            // bayLimit(), as phase 1: a unit past the count may hold a disk,
+            // which must not stay mounted unreported.
             if (!media || entry.bay >= media->bayLimit()) continue;
             // Swapped meanwhile: the newcomer stays mounted. By mount
             // identity when the card reports one — the same file mounted
@@ -1059,13 +1031,8 @@ StorageCoordinator::EjectAllResult StorageCoordinator::ejectAllMedia(
     // EmulationController::eject35 owns the same state lock internally, so
     // on-board media must be handled after the slot-media critical section.
     // It is two-phase inside, for the same reason as everything above.
-    //
-    // BEFORE the persist below, and appending its own keys. This ran after
-    // `settings.save()` and wrote nothing: `disk35_path_N` kept naming the
-    // image that had just been ejected, so the next launch mounted it again
-    // — "Eject all" undone by a restart, for the on-board 3.5" drives, the
-    // ones that are not a slot card. Every other eject path here persists through the same
-    // `appendOnboardDisk35SettingUpdates`.
+    // BEFORE the persist below, appending its own keys: a `disk35_path_N`
+    // still naming the ejected image would mount it again at the next launch.
     for (int drive = 0; drive < EmulationController::kSony35Drives; ++drive) {
         if (!onboardDisk35Loaded[drive]) continue;
         if (controller.eject35(drive)) {
@@ -1104,8 +1071,8 @@ bool StorageCoordinator::flushAll(const SlotBus& bus,
     const auto cards = topology(bus);
     for (auto* card : cards.diskIICards) {
         if (!card) continue;
-        // Per drive: the card's folded result named drive 1's error for a
-        // drive 2 that failed (bug hunt 2026-12-09).
+        // Per drive: the card's folded result would name drive 1's error for
+        // a drive 2 that failed.
         for (int d = 0; d < DiskIICard::kDriveCount; ++d)
             if (!card->flushDrive(d))
                 recordFailure("Disk II slot " + std::to_string(card->getSlot()) +
@@ -1131,12 +1098,11 @@ bool StorageCoordinator::flushAll(const SlotBus& bus,
         }
     }
     // Every OTHER mountable-media card — the Liron (whose bays are
-    // `Disk35Image`s), the DAN ][ and the SCSI card — that no branch above reaches. `topology()` only knows the
-    // three historical card families, so a card outside them was flushed by
-    // nothing at all: quit and profile-switch both destroyed its medium with
-    // the session's writes still in RAM, and the remount read the untouched
-    // file back. `genericMediaCard` is the same "cards with no keyspace of
-    // their own" filter the settings path uses, so nothing is flushed twice.
+    // `Disk35Image`s), the DAN ][ and the SCSI card. `topology()` knows only
+    // the three historical families; unflushed here, a card outside them
+    // loses the session's writes at quit and profile switch.
+    // `genericMediaCard` is the filter the settings path uses, so nothing is
+    // flushed twice.
     for (int slot = 1; slot < SlotBus::kSlotCount; ++slot) {
         auto* media = genericMediaCard(bus.peripheral(slot));
         if (!media) continue;
@@ -1147,8 +1113,7 @@ bool StorageCoordinator::flushAll(const SlotBus& bus,
             // capture here (a memcpy), write outside the lock. `flushAll`
             // runs on every quit, profile switch and slot rebuild with
             // `stateMutex` held, and a Liron bay is an 800 KB image plus two
-            // fsyncs — the CPU worker and the paint thread both block behind
-            // it (CLAUDE.md's standing rule).
+            // fsyncs.
             if (deferred) {
                 DeferredFlush capture;
                 std::string prepareError;

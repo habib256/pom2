@@ -18,18 +18,15 @@
 //
 // Every write-back path in POM2 (DiskImage, Disk35Image, Block512Backing,
 // ProDOSVolume, Settings, PrinterHistory, CassetteDevice, ImageWriter)
-// commits through `replaceFileAtomic`, which since 2026-08-14 also flushes
-// the data to the medium before publishing the rename — a power cut used to
-// be able to leave a 0-byte file where the user's only copy of a disk image
-// was.
+// commits through `replaceFileAtomic`, which flushes the data to the medium
+// before publishing the rename: otherwise a power cut can leave a 0-byte file
+// where the user's only copy of a disk image was.
 //
-// What this pins is the part a regression would actually break: the flush is
-// on the SUCCESS path of every save, so a platform where it reports failure
-// (or refuses to open the file) would turn every write-back into an error
-// and lose the user's data far more reliably than the crash it guards
-// against. Hence: the replace still succeeds, still swaps the bytes exactly,
-// and a filesystem that cannot honour the flush is not treated as an I/O
-// failure.
+// The flush is on the SUCCESS path of every save, so a platform where it
+// reports failure (or refuses to open the file) would turn every write-back
+// into an error. Hence: the replace still succeeds, still swaps the bytes
+// exactly, and a filesystem that cannot honour the flush is not treated as an
+// I/O failure.
 
 #include "TestTempPath.h"
 #include "AtomicFileReplace.h"
@@ -204,10 +201,9 @@ int main()
     // Callers vet the TARGET — the AI control server refuses a path outside
     // the working directory, refuses a symlink and demands a .pom2snap
     // extension — but `<target>.tmp` is derived afterwards and inherits none
-    // of it, while ofstream(trunc) follows symlinks like any other open. A
-    // file planted there redirected the write onto whatever it pointed at,
-    // and the rename then moved the symlink away, leaving the destroyed
-    // victim behind with nothing to show what had happened.
+    // of it, while ofstream(trunc) follows symlinks like any other open: the
+    // write would destroy whatever the link points at, and the rename would
+    // then move the link away and hide the cause.
     {
         const fs::path victim  = dir / "precious.txt";
         const fs::path tmpLink = dir / "target.bin.tmp";
@@ -249,9 +245,9 @@ int main()
 
     // ── A hard link planted at the temp name must not reach the target ──
     // A regular file at <target>.tmp that is a hard link TO the target
-    // shares its inode: the old "regular = our own leftover; trunc is fine"
-    // rule truncated the user's file before anything was committed,
-    // violating the "target untouched on every failure path" contract.
+    // shares its inode: treating it as our own leftover and truncating it
+    // would truncate the user's file before anything is committed, against
+    // the "target untouched on every failure path" contract.
 #ifndef _WIN32
     {
         const fs::path victim = dir / "victim.img";
@@ -281,12 +277,10 @@ int main()
 
 
     // ── The temp name is unique per process AND per call ────────────────
-    // It used to be derived from the target alone (`<target>.tmp` /
-    // `<target>.pom2tmp`), i.e. the name every POM2 on the machine picks. Two
-    // instances sharing one $HOME — a second window, a kiosk session, a
-    // headless run — both opened it with trunc, interleaved their writes, and
-    // whichever renamed last published a file made of both.
-    // (Bug hunt 2026-09-06 #H7.)
+    // A name derived from the target alone is the one every POM2 on the
+    // machine picks: two instances sharing one $HOME (a second window, a
+    // kiosk session, a headless run) would interleave their writes in it, and
+    // the last rename would publish a file made of both.
     {
         const fs::path t = dir / "unique.bin";
         assert(pom2::tempSiblingPath(t) != pom2::tempSiblingPath(t));
@@ -333,9 +327,8 @@ int main()
 
     // ── A symlinked TARGET is followed, not replaced ────────────────────
     // Renaming over `~/.config/POM2/state.cfg` when it is a symlink into a
-    // dotfiles repo turned the link into a regular file: the user's setup was
-    // quietly dismantled and their repo stopped tracking the file. Nobody
-    // symlinks a path in order to have it replaced. (Bug hunt 2026-09-06 #H24.)
+    // dotfiles repo would turn the link into a regular file, and the repo
+    // would stop tracking it.
 #ifndef _WIN32
     {
         const fs::path real = dir / "real_store.cfg";
@@ -359,9 +352,9 @@ int main()
 
     // ── …and its temp file sits next to the TARGET, not the link ───────
     // The rename that publishes the temp cannot cross a filesystem. With the
-    // temp beside the link, a disk image symlinked onto a USB stick failed
-    // EVERY commit with cross_device_link: eject and swap refused, the flush
-    // at quit failed, the session's writes were lost (bug hunt 2026-09-16).
+    // temp beside the link, a disk image symlinked onto a USB stick fails
+    // EVERY commit with cross_device_link: eject and swap refused, the
+    // session's writes lost at quit.
     // Two filesystems cannot be summoned portably here, so pin the rule
     // itself: the link lives in one directory, its target in another, and
     // the temp must be in the target's.
@@ -394,9 +387,9 @@ int main()
     // ── Stale temp debris is swept, live debris is not ─────────────────
     // A process killed between the write and the rename leaves its
     // `<target>.<pid>-<n>.pom2tmp` behind for good — the pid in the name
-    // means no later run ever picks it up, and nothing collected them. Inside
-    // a folder served as a ProDOS volume they are not even inert: the scan
-    // turns them into files on the guest's volume. (Bug hunt 3 R6.)
+    // means no later run ever picks it up. Inside a folder served as a ProDOS
+    // volume they are not even inert: the scan turns them into files on the
+    // guest's volume.
     {
         const fs::path sweepDir = dir / "sweep";
         fs::create_directories(sweepDir, ec);
@@ -427,11 +420,10 @@ int main()
     }
 
     // A media commit carries the image's mode across the inode swap as it is
-    // AT THE RENAME. It used to read it before writing the payload, so a
-    // notch set meanwhile (the Disk Library, during a 32 MiB HDV autosave)
-    // was undone by the rename. The notch waits for the commit's lock, and
-    // the commit waits for the notch's — pinned here with the lock held
-    // across the window the old code left open. (Bug hunt 2026-09-16.)
+    // AT THE RENAME: read before the payload is written, it would undo a notch
+    // set meanwhile (the Disk Library, during a 32 MiB HDV autosave). The
+    // notch waits for the commit's lock, and the commit waits for the notch's
+    // — pinned here with the lock held across that window.
     {
         const fs::path image = dir / "notched.po";
         writeFile(image, pattern(64, 0x10));
@@ -469,9 +461,9 @@ int main()
     }
 
     {   // ── writeNewFileUnderFreeName: the takes saved at quit ──────────
-        // The Mockingboard VGM/YM saved at quit tried one name once and lost
-        // the capture when it was taken (bug hunt 2026-12-17); it now walks
-        // the suffixes the .mid take does, never over a file.
+        // The Mockingboard VGM/YM saved at quit walks the same suffixes as the
+        // .mid take, never over a file: trying one name only would lose the
+        // capture when that name is taken.
         const fs::path sub = dir / "takes";
         const std::string a = "first take", b = "second take";
         fs::path written;

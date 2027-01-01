@@ -70,12 +70,10 @@ std::string timestampedName(const char* prefix, const char* ext)
 
 /// A stem for which `dir/<stem><probeSuffix>` does not already exist.
 ///
-/// The timestamp has ONE-SECOND resolution and the export buttons are one
-/// click apart: "Save sheet as PNG" twice in the same second wrote the same
-/// filename twice and the second export silently replaced the first, while
-/// the status line reported both as saved. `probeSuffix` is what the caller
-/// really appends — the multi-sheet save adds "-p01.png", not the bare
-/// extension — so the test is on the file that will actually be written.
+/// The timestamp has ONE-SECOND resolution: two exports in the same second
+/// must not silently replace each other. `probeSuffix` is what the caller
+/// really appends ("-p01.png" for the multi-sheet save, not the bare
+/// extension), so the test is on the file that will actually be written.
 std::string uniqueStem(const std::string& dir, const char* prefix,
                        const char* probeSuffix)
 {
@@ -195,9 +193,7 @@ void ImageWriter_ImGui::trimSheetTextures(int frame)
 
 // Two-finger pinch / Ctrl+wheel over the paper (PinchZoom.h): one rung of
 // the zoom ladder per ×1.25 of gesture, about the fingers — the paper point
-// under them stays put. From "Fit width" the first rung is the one next to
-// the fitted scale in the gesture's direction (pinch::ladderMove). A smart
-// magnify goes back to Fit width. Called
+// under them stays put. A smart magnify goes back to Fit width. Called
 // inside the paper child, before the frame's scale is taken.
 void ImageWriter_ImGui::pinchZoom(float fitScale)
 {
@@ -343,8 +339,7 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         texPage_  = -2;
         status_   = "Paper tray emptied.";
     }
-    // Beside the buttons when it fits, on its own wrapped line when not: a
-    // narrow window cut it at "fed by Super Serial (p".
+    // Beside the buttons when it fits, on its own wrapped line when not.
     {
         const char* src = host.haveSource ? host.sourceLabel.c_str()
                                           : "no printer interface card plugged";
@@ -380,22 +375,15 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     }
 
     // ─── Sheet selection ─────────────────────────────────────────────────
-    // Which sheet the panel is showing is DERIVED state over a vector the
-    // printer owns, so it is resolved on demand and never cached across a
+    // DERIVED state over a vector the printer owns: never cache it across a
     // call into `iw`. Any eject invalidates it two ways:
-    //
     //   * `newPage()` push_back()s into `pages_`, which reallocates — a
-    //     `const Page&` taken before it dangles (ASan caught exactly that
-    //     on the "Print now" path below, which calls flushPending());
-    //   * at the cap `retireSheet` erases the oldest blank sheet (else the oldest) and shifts without
-    //     reallocating, so no reference dangles but every index silently
-    //     names a different sheet, and `shown` / `nDone` / the texture
-    //     cache key stop agreeing with each other.
-    //
-    // Hence: mutate first, `resolve()` after, and pass `sheet(sel)` into
-    // the call that needs it rather than holding it. "Form feed", "Reset
-    // printer" and "Clear all" above sit before the first resolve for the
-    // same reason.
+    //     `const Page&` taken before it dangles;
+    //   * at the cap `retireSheet` erases the oldest blank sheet (else the
+    //     oldest) without reallocating: every index silently names another sheet.
+    // Hence: mutate first, `resolve()` after, and pass `sheet(sel)` into the
+    // call that needs it. "Tear off", "Reset printer" and "Clear all"
+    // above sit before the first resolve for the same reason.
     struct Selection {
         size_t nDone  = 0;   // completed sheets on the stack
         bool   prev   = false; // + the fanfold sheet above the head, still attached
@@ -410,8 +398,7 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         // "Follow" means "show me what is being printed". After a form feed
         // the sheet under the head is blank and the interesting one is on
         // the stack, so follow the last *inked* sheet until the new one
-        // gets ink — otherwise a one-page job looks like it printed nothing
-        // at all.
+        // gets ink — otherwise a one-page job looks like it printed nothing.
         if (follow_) {
             viewPage_ = (s.nTotal > 1 && iw.currentPageBlank())
                             ? s.nTotal - 2
@@ -429,10 +416,9 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     auto sheet = [&sheetAt](const Selection& s) -> const ImageWriter::Page& {
         return sheetAt(s, s.shown);
     };
-    // A completed sheet's texture key is its ejection serial (Page::serial):
-    // when the cap drops a sheet, every index after it renames a different
-    // page, and a bare index (or droppedPageCount() plus an index, once the
-    // cap dropped blank sheets first) showed another sheet's pixels under
+    // A completed sheet's texture key is its ejection serial (Page::serial),
+    // never an index, nor droppedPageCount() plus an index: the cap drops
+    // blank sheets first, so either would show another sheet's pixels under
     // this sheet's label (sheetTexture).
 
     Selection sel = resolve();
@@ -472,7 +458,6 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         noteAfter(dropped);
     }
 
-    // ─── Printer settings ────────────────────────────────────────────────
     // ─── Print history (printer plan phase E) ────────────────────────────
     if (ImGui::CollapsingHeader("Print history")) {
         if (host.history.empty()) {
@@ -963,8 +948,9 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                                               : "(printer is feeding)");
         }
         if (iw.guestA8() >= 0) {
-            // ESC D / ESC Z with bit 7 changed switch A-8 (DEV § ImageWriter
-            // II printer): obeyed with On / Off, recorded in Auto.
+            // ESC D / ESC Z with bit 7 changed switch A-8: obeyed with
+            // On / Off, recorded in Auto.
+            // See docs/dev/printer-imagewriter.md § ImageWriter printer: where it sits and who feeds it
             ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.20f, 1.0f),
                 "A-8 changed by the Apple II (ESC D / ESC Z): %s%s",
                 iw.guestA8() == 1 ? "line feed after CR" : "no line feed after CR",
@@ -1171,8 +1157,7 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     // ─── Status line ─────────────────────────────────────────────────────
     // The head, wrapped to the window; then what the printer is doing, in
     // the same words as the line under the buttons (panelActivity /
-    // panelStatus) — they used to disagree ("Error light: out of paper" up
-    // there, "printing… 171 B queued" down here).
+    // panelStatus): the two must not disagree.
     const ImageWriter::Status st = iw.status();
     ImGui::Separator();
     {
@@ -1222,15 +1207,11 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
             std::vector<uint8_t> px;
             int hw = 0, hh = 0;
             if (host.loadHistoryPage(row.file, px, hw, hh)) {
-                // Reaching here means the FILE under this row changed, so the
-                // cached texture is stale by definition — invalidate before
+                // The FILE under this row changed, so invalidate before
                 // uploading. The key alone cannot say so: it is derived from
                 // viewHistory_, and archiving a new sheet pushes it onto the
                 // front of the newest-first list, changing the file under a
-                // FIXED index. That left the previously viewed page's pixels
-                // (and its paper decoration) on screen under the new page's
-                // label, permanently. The live pages key on
-                // Page::serial for the same reason.
+                // FIXED index.
                 texPage_ = -2;
                 // Negative keys: a stored page can never collide with a live
                 // page index in the texture cache.
@@ -1275,11 +1256,9 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     // 9.5" wide paper = the 8.5" printable body plus a 0.5" pin-feed
     // strip each side, each strip perforated off along a vertical line
     // of holes on 0.5" centres, and one sheet joined to the next by a
-    // horizontal perforation. Drawing only the printable raster made
-    // POM2's paper look like an inkjet A4 sheet. The strips are paper,
-    // not ink — they're decoration around the raster, so the page
-    // bitmap and the "Save sheet as PNG" export stay pure printable
-    // area. (Apple, *ImageWriter II Owner's Manual*, "Paper".)
+    // horizontal perforation. (Apple, *ImageWriter II Owner's Manual*,
+    // "Paper".) The strips are decoration around the raster: the page
+    // bitmap and the PNG export stay pure printable area.
     // Cut sheets have no pin-feed strips: the same margins, bare paper.
     const bool pinFeed = iw.paperKind() == ImageWriter::PaperKind::Fanfold;
     auto drawSheet = [pinFeed](const ImVec2& p0, int w, int h, int dpi, float scale,
@@ -1354,11 +1333,9 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         }
     } else {
         // ── The fanfold: every sheet on the stack, then the one in the
-        // printer, joined top to bottom as the paper is. The scrollbar on
-        // the right pulls the earlier pages back into view — until
-        // 2026-11-18 the panel showed ONE sheet and the bar only moved
-        // within it. Only the sheets in view hold a texture (a 32-sheet
-        // stack at 288 dpi would be a gigabyte of them).
+        // printer, joined top to bottom as the paper is; the scrollbar
+        // pulls the earlier pages back. Only the sheets in view hold a
+        // texture (a 32-sheet stack at 288 dpi would be a gigabyte of them).
         const int   dpi     = iw.dpi();
         const float stripPx = 0.5f * dpi;
         const ImageWriter::Page& live = iw.currentPage();

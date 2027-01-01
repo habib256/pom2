@@ -1,9 +1,9 @@
 // POM2 Apple II Emulator — GPL-3.0-or-later
 // Copyright (C) 2026 VERHILLE Arnaud
 //
-// imagewriter_escape — escape-sequence parsing defects found by the
-// 2026-10-27 bug hunt, kept out of imagewriter_smoke (at its size budget):
-// high-bit ESC V count digits, and Epson SO's one-line expansion.
+// imagewriter_escape — escape-sequence parsing of every printer head
+// (ImageWriter I / II, DMP, C. Itoh, NEC, Epson, Diablo) against its manual;
+// kept out of imagewriter_smoke (at its size budget).
 
 #include "ImageWriter.h"
 #include "PrinterCard.h"
@@ -23,8 +23,8 @@
 using pom2::ImageWriter;
 
 // ── Epson SO is one line wide; ESC W 1 is not ────────────────────────────
-// They shared one style bit: `SO "TITLE" CR LF` left the whole document
-// expanded, and DC4 cancelled a persistent ESC W 1.
+// Two states, not one style bit: `SO "TITLE" CR LF` must not leave the whole
+// document expanded, nor DC4 cancel a persistent ESC W 1.
 void testEpsonOneLineExpanded()
 {
     auto cpiAfter = [](const std::vector<uint8_t>& job) {
@@ -44,8 +44,8 @@ void testEpsonOneLineExpanded()
 
 // ── ESC V's count digits are digits with bit 7 set too ──────────────────
 // ESC V unmasks bit 7 when the command letter arrives (for the pattern
-// byte), which also left the four count digits unmasked: Applesoft's
-// high-bit "0100" read as a count of 0 and nothing printed.
+// byte), so the four count digits arrive unmasked too: Applesoft's high-bit
+// "0100" must not read as a count of 0.
 void testRepeatCountAcceptsHighBitDigits()
 {
     auto run = [](const std::vector<uint8_t>& job) {
@@ -101,12 +101,12 @@ void testEpsonControlsAndLists()
     };
     const double home = ImageWriter::kHomeX, cell = 0.1;   // Pica
     auto near = [](double a, double b) { return std::fabs(a - b) < 1e-6; };
-    // Undefined control codes print nothing and do not move the head (they
-    // drew CP437 glyphs); NUL is ignored.
+    // Undefined control codes print nothing (no CP437 glyphs) and do not move
+    // the head; NUL is ignored.
     assert(near(run({ 'A', 0x00, 0x1E, 0x10, 'B' })->status().headX, home + 2 * cell));
     // HT: power-on stops every 8 Pica columns from the margin.
     assert(near(run({ 'A', 0x09 })->status().headX, home + 0.8));
-    // ESC D n1 n2 NUL: a list, consumed whole — its 10 used to line-feed.
+    // ESC D n1 n2 NUL: a list, consumed whole — its 10 is not a line feed.
     {
         auto iw = run({ 0x1B, 'D', 10, 20, 0, 0x09 });
         assert(near(iw->status().headX, home + 1.0));
@@ -126,8 +126,7 @@ void testEpsonControlsAndLists()
 }
 
 // Diablo 630 (SPI § 3, ECS/API § 3.4): ESC US n is the HORIZONTAL index,
-// ESC RS n the vertical — POM2 had them swapped — and control codes print
-// nothing.
+// ESC RS n the vertical, and control codes print nothing.
 void testDiablo630()
 {
     auto run = [](const std::vector<uint8_t>& job) {
@@ -165,10 +164,6 @@ void testDiablo630()
 //              Offset Selection, Auto Justify, Auto Center. Increased
 //              carriage settling time and proportional space mode are not
 //              cancelled by ESC X."
-//
-// POM2 dropped both, so a driver that tightened the HMI for one passage
-// printed the whole rest of the job at that HMI, and ESC X left bold and
-// underline standing.
 void testDiabloEscSandX()
 {
     auto run = [](const std::vector<uint8_t>& job) {
@@ -182,9 +177,8 @@ void testDiabloEscSandX()
     const double home = ImageWriter::kHomeX;
     // The profile's own pitch, measured with no HMI ever set: the "SPACING
     // switch" position this head powers up in. The HMI the test sets below
-    // is deliberately NOT equal to it — an earlier draft picked 12/120 =
-    // 0.1", which is this head's own 10 cpi cell, so the assertion held
-    // whether ESC S worked or not.
+    // is deliberately NOT equal to it: 12/120 = 0.1" is this head's own
+    // 10 cpi cell, and the assertion would hold whether ESC S worked or not.
     const double cell = run({ 'A' })->status().headX - home;
     assert(cell > 0.0);
     // ESC US 25 sets HMI = 24/120 = 0.2", twice the cell.
@@ -212,28 +206,11 @@ void testDiabloEscSandX()
     std::printf("  ok: Diablo ESC S returns the HMI, ESC X spares prop space\n");
 }
 
-// ── ESC CR P and ESC SUB I really do re-initialise the head ─────────────
-//
-// API manual § 3.23.1: *"This command [ESC SUB I] will cause the Model 630 to
-// unconditionally execute an initialize sequence regardless of any error
-// conditions... This command is executed immediately when received over the
-// interface, unlike the corresponding remote reset sequence ESC CR P which is
-// queued along with other commands. The Model 630 will default to the same
-// conditions that exist at power-up."* And § 3.9.4: *"The ESC CR P (Remote
-// Reset) sequence may also be used here to cancel all optional format factors
-// and return to the format selected by the SPACING switch."*
-//
-// POM2 consumed the parameter byte of both and did nothing with it, so a
-// driver that opened its job with a remote reset — the normal way to clear
-// whatever the last job left — inherited the previous job's HMI, VMI, tabs
-// and styles. POM2's input stream IS the queue, so the immediate/queued
-// distinction has no analogue here and both land on `resetPrinter()`, the
-// same power-up path `ESC c` takes on the Epson head.
 void testNecDotSpaceDigits()
 {
     // An ASCII digit after ESC is ignored on the NEC (its dot spaces are the
     // binary 1-6) — with no parameter owed from the command before it, which
-    // ate that many characters of the text.
+    // would eat that many characters of the text.
     auto text = [](const std::string& job) {
         auto iw = std::make_unique<ImageWriter>(72, ImageWriter::PaperSize::Letter);
         iw->setModel(pom2::IwModel::NecPc8023A);
@@ -454,6 +431,20 @@ void testDiabloProportionalAndHalfBackspace()
     std::printf("  ok: Diablo proportional glyphs keep their width, ESC BS\n");
 }
 
+// ── ESC CR P and ESC SUB I re-initialise the head ───────────────────────
+//
+// API manual § 3.23.1: *"This command [ESC SUB I] will cause the Model 630 to
+// unconditionally execute an initialize sequence regardless of any error
+// conditions... This command is executed immediately when received over the
+// interface, unlike the corresponding remote reset sequence ESC CR P which is
+// queued along with other commands. The Model 630 will default to the same
+// conditions that exist at power-up."* And § 3.9.4: *"The ESC CR P (Remote
+// Reset) sequence may also be used here to cancel all optional format factors
+// and return to the format selected by the SPACING switch."*
+//
+// POM2's input stream IS the queue, so the immediate/queued distinction has
+// no analogue here and both land on `resetPrinter()`, the same power-up path
+// `ESC c` takes on the Epson head.
 void testDiabloRemoteReset()
 {
     auto run = [](const std::vector<uint8_t>& job) {
@@ -488,11 +479,9 @@ void testDiabloRemoteReset()
 }
 
 
-/// The five divergences the 2026-11-01 ImageWriter parity slice found against
-/// the ImageWriter II Technical Reference. POM2 inherited all five from the
-/// GSport / greg-kennedy reference, and web-a2e shares most of them: three
-/// emulators against the manual.
-/// `docs/audits/parite-imagewriter-2026-11-01.md`.
+/// Five defaults where the ImageWriter II Technical Reference contradicts the
+/// GSport / greg-kennedy reference (and mostly web-a2e): the manual wins.
+/// `docs/archive/parite-imagewriter-2026-11-01.md`.
 void testImageWriterManualDefaults()
 {
     auto run = [](const std::vector<uint8_t>& job) {
@@ -509,13 +498,13 @@ void testImageWriterManualDefaults()
            "the printer powers up on the draft font");
 
     // [B] TR Table 4-1 p. 39: ESC m = ESC a 0, ESC M = ESC a 2 (Apple Scribe
-    // compatibility). Both were swallowed as a "typeface variant".
+    // compatibility).
     assert(run({ 0x1B, 'm' })->quality() == ImageWriter::Quality::Correspondence);
     assert(run({ 0x1B, 'M' })->quality() == ImageWriter::Quality::NLQ);
 
     // [B] TR Table 5-14 p. 75: CR insertion before LF is ON by default, so a
     // bare LF returns the carriage; ESC l 1 turns it off and the text
-    // staircases, which is what POM2 always did.
+    // staircases.
     assert(near(run({ 'A', 'B', 'C', 0x0A })->status().headX, home) &&
            "a bare LF returns the carriage (CR insertion is the default)");
     {
@@ -561,12 +550,12 @@ void testImageWriterManualDefaults()
     std::printf("  ok: ImageWriter power-on defaults follow the TR, not the reference\n");
 }
 
-// Bug hunt 2026-11-01 round 3. PRN-3: ESC D NUL cancels every horizontal
-// stop (ESC/P C-43: HT is then ignored); an empty list used to mean "the
-// power-on stops", so HT still jumped 8 columns. A margin command restores
-// the defaults (FX-80 p. 121). PRN-4: a Diablo page with no room for one line
-// (ESC L at home, ESC FF 1) ejected a blank sheet on every LF, into the
-// durable print history; refused now, as ESC H and ESC N refuse theirs.
+// PRN-3: ESC D NUL cancels every horizontal stop (ESC/P C-43: HT is then
+// ignored); an empty list is not "the power-on stops". A margin command
+// restores the defaults (FX-80 p. 121). PRN-4: a Diablo page with no room for
+// one line (ESC L at home, ESC FF 1) is refused, as ESC H and ESC N refuse
+// theirs: it would eject a blank sheet on every LF, into the durable print
+// history.
 void testTabCancelAndPageFloor()
 {
     auto run = [](pom2::IwModel model, const std::vector<uint8_t>& job) {
@@ -600,8 +589,8 @@ void testTabCancelAndPageFloor()
 }
 
 // Data streams the parser swallows whole cost no mechanism time: a custom
-// font download's $0C columns, an ESC/P tab list (bug hunt 2026-11-07). Each
-// $0C used to be charged a form-feed slew, holding a Grappler+'s BUSY.
+// font download's $0C columns, an ESC/P tab list. Charging each $0C a
+// form-feed slew would hold a Grappler+'s BUSY.
 void testSwallowedDataCostsNothing()
 {
     auto drain = [](pom2::IwModel m, std::vector<uint8_t> b) {
@@ -1116,8 +1105,8 @@ int main()
     // `ESC 1` (horizontal) and `ESC -` (vertical) cost no mechanism time, so
     // the paced drain's only brake is kCatchUpBytes — ~8192 pushes per UI
     // frame. Unbounded, and with `ESC -` re-sorting the whole vector on every
-    // insert, `1B 2D` in a loop grew it without limit at O(N^2) ON THE UI
-    // THREAD: the window stops painting, cancel button included. A real 630's
+    // insert, `1B 2D` in a loop would cost O(N^2) ON THE UI THREAD: the
+    // window stops painting, cancel button included. A real 630's
     // rack is one bit per column position, and POM2's two other heads bound
     // theirs at 32/16.
     {

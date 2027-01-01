@@ -6,9 +6,10 @@
 // keyboard sends for the characters that are not ASCII. Pure tables: the host
 // side is MainWindow_Input.cpp (typing) and MainWindow_FileInput.cpp (paste).
 //
-// One switch turned the keyboard ROM and the character ROM together (DEV.md
-// § Character generators), so the character set the user chose names the
-// keyboard. An American set, and any ][ / ][+, has none of these keys.
+// One switch turned the keyboard ROM and the character ROM together, so the
+// character set the user chose names the keyboard. An American set, and any
+// ][ / ][+, has none of these keys.
+// See docs/dev/display-char-roms.md § Character generators, the Videx LOWER CASE CHIP, national keys.
 //
 // [B] Apple IIc Technical Reference, 2nd ed. (page images): Table E-2 p. 483
 //     (British), E-3 pp. 484-485 (French), E-4 p. 486 (Canadian), E-5

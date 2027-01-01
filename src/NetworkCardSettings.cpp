@@ -1,8 +1,7 @@
 // POM2 — GPL-3.0-or-later
-// NetworkCardSettings — see the header. Moved out of plugSlotsFromSettings
-// (MainWindow_SlotConfig.cpp) unchanged, so Slot Config and a session load
-// cannot drift apart: a restored card used to come back with no backend, no
-// socket factory and no transport at all.
+// NetworkCardSettings — see the header. Shared by Slot Config and a session
+// load so the two cannot drift apart: a restored card needs its backend,
+// socket factory and transport too.
 
 #include "NetworkCardSettings.h"
 
@@ -87,28 +86,24 @@ void configureUthernetII(UthernetIICard& card, const Settings& settings)
     // backend at all; the backend only serves MACRAW/IPRAW.
     // The host socket factory and resolver: the W5100 cannot build them, and
     // without them its TCP/UDP modes stay CLOSED.
-    // `uthernet_slirp_restricted` reaches this card too: its TCP and UDP
-    // sockets are HOST sockets, and with the key set a guest still connected
-    // to any address and bound UDP ports on every interface, while the
-    // setting's own description promised a card "present but inert" (bug
-    // hunts 2026-12-19 and -20). No factory, no host socket: OPEN leaves the
-    // socket CLOSED, and MACRAW / IPRAW go through the restricted NAT.
-    // Set BOTH ways: a session load wires the card with them first
-    // (wireNetSessionCard), and an add-only branch left a restricted card
-    // its host sockets, its DNS and its reopened saved sockets (2026-12-22).
+    // Under `uthernet_slirp_restricted` there is no factory, so no host
+    // socket: OPEN leaves the socket CLOSED, and MACRAW / IPRAW go through the
+    // restricted NAT. Set BOTH ways: a session load wires the card with them
+    // first (wireNetSessionCard), and an add-only branch would leave a
+    // restricted card its host sockets, DNS and reopened saved sockets.
     setW5100HostAccess(card.chip(), !settings.getBool("uthernet_slirp_restricted", false));
     card.setBackend(makeEthernetBackend(settings, "UthernetII"));
     // Virtual DNS is an emulator extension (not on real silicon) that lets a
     // guest connect by hostname without carrying a resolver. On by default,
     // matching AppleWin, and detectable by software as PTIMER == 0.
     card.chip().setVirtualDnsEnabled(settings.getBool("uthernet2_virtual_dns", true));
-    // Guest-to-host SSRF fence (bug hunt #3 S1): the W5100's sockets are HOST
-    // sockets, so a guest could CONNECT to 127.0.0.1:6503 and drive the AI
-    // control server. Loopback is refused unless the user opts in here.
+    // Guest-to-host SSRF fence (S1): the W5100's sockets are HOST sockets, so
+    // a guest could CONNECT to 127.0.0.1:6503 and drive the AI control
+    // server. Loopback is refused unless the user opts in here.
     card.chip().setAllowLoopback(settings.getBool("uthernet_allow_loopback", false));
     // ...and POM2's own listening ports as configured, not only their
     // defaults: with the opt-in, a guest LISTEN on a moved AI port while the
-    // server was stopped took the agent's token (bug hunt 2026-12-04).
+    // server is stopped would take the agent's token.
     // One list with the Hayes modem's dial fence (OwnListenerPorts.h).
     std::vector<uint16_t> own = ownListenerPorts(settings);
     card.chip().setOwnListenerPorts(std::move(own));
@@ -143,13 +138,12 @@ bool configureFujiNet(FujiNetCard& card, const Settings& settings, int slot)
 
     // Built-in N:, on by default. The FujiNet desktop build's own network
     // device answers the guest's open with success and then never opens a
-    // socket, so relaying faithfully to it means the guest can never fetch
-    // anything; POM2 serving N: itself is the difference between a machine
-    // that browses and one that does not. Everything else still goes to the
-    // peer. Set `fujinet_builtin_network_slot<N> = false` for a peer whose
-    // own N: works and does far more than plain HTTP (no board firmware
-    // speaks SP-over-SLIP: DEV.md § FujiNet) — that N: is outside POM2's
-    // loopback fence.
+    // socket, so a guest relayed to it can never fetch anything: POM2 serves
+    // N: itself and everything else still goes to the peer. Set
+    // `fujinet_builtin_network_slot<N> = false` for a peer whose own N: works
+    // and does far more than plain HTTP (no board firmware speaks
+    // SP-over-SLIP: docs/dev/card-fujinet.md § FujiNet card: the guest side) — that N: is
+    // outside POM2's loopback fence.
     card.setBuiltInNetwork(settings.getBool("fujinet_builtin_network" + sk, true));
 
     const std::string transport = settings.getString("fujinet_transport" + sk, "tcp");

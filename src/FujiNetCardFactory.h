@@ -19,14 +19,8 @@
 //
 // FujiNetCard takes its link, transport and `N:` device by injection so that
 // it can stay a DEVICE: a card may not own a thread or a socket, and holding
-// SpOverSlipLink by value was what forced the card up into RUNTIME. The cost
-// of that is a three-argument constructor nobody wants to spell at a call
-// site, so this is the counterweight — production code says
-// `makeFujiNetCard(slot)` and gets the real wiring.
-//
-// Keeping the choice here also means there is exactly ONE edit to make if the
-// production transport ever changes, and exactly one place to read to find out
-// what a real card is made of.
+// SpOverSlipLink by value would force it up into RUNTIME. Production code
+// calls `makeFujiNetCard(slot)` and gets the real wiring.
 
 #ifndef POM2_FUJINET_CARD_FACTORY_H
 #define POM2_FUJINET_CARD_FACTORY_H

@@ -16,20 +16,15 @@
 
 // CommandPalette_ImGui — fuzzy "type what you want" launcher (Ctrl+Shift+P).
 //
-// When it was written POM2 had 42 menu items across 8 menus and ~33
-// toggleable panels (49 panels in the palette today), and only keyboard
-// shortcuts. Finding "Mockingboard" means
-// remembering it lives under Devices ▸ Sound; finding the char-ROM locale
-// means remembering it is a toolbar combo and not a menu at all. The palette
-// removes the remembering: type "mock", "amber", "pal", "eject" and hit Enter.
+// It saves remembering where a thing lives (Mockingboard under Devices ▸
+// Sound, the char-ROM locale in a toolbar combo and no menu at all): type
+// "mock", "amber", "pal", "eject" and hit Enter.
 //
 // Same snapshot/result contract as the other `*_ImGui` panels: the host
-// (`MainWindow`) fills a command list every frame the palette is open, the palette does
-// the matching and the keyboard work, and returns the id of whatever the user
-// picked. The palette never touches the emulator — it doesn't even know what a
-// command *does*, only its label. That keeps dispatch in one place
-// (`MainWindow::runCommand`) and makes a command's availability the host's
-// business.
+// (`MainWindow`) fills a command list every frame the palette is open, the
+// palette matches and handles the keyboard, and returns the id picked. It
+// never touches the emulator and knows only a command's label: dispatch stays
+// in `MainWindow::runCommand`, and availability is the host's business.
 
 #ifndef POM2_COMMANDPALETTE_IMGUI_H
 #define POM2_COMMANDPALETTE_IMGUI_H

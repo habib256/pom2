@@ -18,11 +18,10 @@
 // layouts: the ImGui half. The decisions (names, file names, order, file
 // format, the undo swap) are in UserLayouts.h, where a test reaches them.
 //
-// A preset rebuilds the dock tree and opens and closes panels; until
-// 2026-11-29 nothing could undo it (Grouik tried French Touch Dev on a small
-// laptop screen and lost the dock he had arranged by hand). Now every layout
-// the user CHOOSES — a preset or one of his own — first keeps what is on
-// screen, and "Previous layout" puts it back.
+// A preset rebuilds the dock tree and opens and closes panels, so every
+// layout the user CHOOSES — a preset or one of his own — first keeps what is
+// on screen, and "Previous layout" puts it back.
+// See docs/dev/ui-user-layouts.md § Previous layout and personal layouts.
 
 #include "MainWindow.h"
 
@@ -369,9 +368,8 @@ void MainWindow::layoutMenuRows()
 // ── The name dialog ─────────────────────────────────────────────────────────
 //
 // Opened at the top level of the frame (render() calls this), never from
-// inside the menu: an OpenPopup issued inside BeginMenu lives on the menu's
-// ID stack, and the modal would have to be begun there too — in a menu that
-// closes on the click that asked for it.
+// inside the menu: an OpenPopup issued inside BeginMenu lives on the ID stack
+// of a menu that closes on the click that asked for it.
 
 void MainWindow::renderLayoutDialogs()
 {

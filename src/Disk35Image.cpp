@@ -159,10 +159,9 @@ bool Disk35Image::loadFileUnchecked(const std::string& imgPath)
         return false;
     }
 
-    // Host-filesystem write protection (same rationale as Block512Backing):
-    // with write-back on, a chmod-read-only image accepted a session of
-    // writes and lost them at flush. Probe once; OR-ed into both branches'
-    // header/extension-derived flag below.
+    // The host file's read-only bit, probed once: a chmod-read-only image must
+    // not accept a session of writes only to lose them at flush (as
+    // Block512Backing).
     return parseImageBytes(buf, imgPath, pom2::mediaFileIsReadOnly(imgPath));   // MediaNotch.h
 }
 
@@ -176,8 +175,8 @@ bool Disk35Image::loadPrepared(std::vector<uint8_t>&& bytes, const std::string& 
     // installing them would put the pre-write image back under the guest —
     // and the next autosave would write that stale copy over the file. Flush,
     // then read the file again here, as Block512Backing::adoptImage,
-    // DiskIICard::installDisk and EmulationController::mount35 already do.
-    // The rare remount pays the inline read (bug hunt 2026-11-01).
+    // DiskIICard::installDisk and EmulationController::mount35 do. The rare
+    // remount pays the inline read.
     if (loaded_ && Block512Backing::sameFile(path_, imgPath)) return loadFileClaimed(imgPath, claim);
     if (!saveDirty()) return false;
     return installPreparedBytes(bytes, imgPath, hostReadOnly, claim);
@@ -230,9 +229,8 @@ bool Disk35Image::parseImageBytes(std::vector<uint8_t>& buf, const std::string& 
 
     // A MacBinary envelope (legacy Mac downloads; MacBinary.h). Stripped only
     // when that turns an unrecognised file into a recognised 3.5" image, as
-    // DiskImage does for 5.25". It used to be refused on its size. The mount
-    // is read-only: a save would write the bare payload over the wrapped
-    // file, and re-wrapping is not done here (bug hunt 2026-11-01 round 4).
+    // DiskImage does for 5.25". The mount is read-only: a save would write
+    // the bare payload over the wrapped file, and re-wrapping is not done here.
     macBinaryWrapped_ = false;
     {
         auto known35 = [&](const uint8_t* q, std::size_t len) {
@@ -347,21 +345,13 @@ bool Disk35Image::parseImageBytes(std::vector<uint8_t>& buf, const std::string& 
                 " doesn't look ProDOS-formatted at block 2");
         }
         blocks_ = std::move(buf);
-        // Writability is decided by the FILE, not by its extension. All
-        // three names reaching here (.po, .dsk, .image) hold raw block
-        // payloads and take the same save path for each accepted geometry,
-        // so there was never a technical reason to treat them
-        // differently — the old rule marked .dsk/.image physically WP on
-        // the grounds that such dumps are "sometimes read-only by
-        // convention".
-        //
-        // That is the wrong layer for a convention. `fileWriteProtected_`
-        // is the PHYSICAL tab: it overrides the user's own
-        // `setWriteBackEnabled` policy, so an 800K .dsk stayed read-only
-        // even after the user explicitly asked for write-back and got no
-        // explanation why. Writes still require an enabled write-back
-        // policy (enabled by default) and a writable host file. GCR
-        // capture block restrictions are handled separately.
+        // Writability is decided by the FILE, not by its extension: .po, .dsk
+        // and .image all hold raw block payloads and share one save path.
+        // `fileWriteProtected_` is the PHYSICAL tab and overrides the user's
+        // `setWriteBackEnabled`, so no naming convention may set it. Writes
+        // still require an enabled write-back policy (enabled by default) and
+        // a writable host file. GCR captures have their own block-write
+        // limits (Disk35Image.h, loadFile).
         fileWriteProtected_ = false;
         kind_   = n == kBytesPerImage400 ? ImageKind::Raw400k :
                   n == kBytesPerImage1440 ? ImageKind::Raw1440k : ImageKind::Raw800k;
@@ -460,9 +450,8 @@ bool Disk35Image::exportRawTo(const std::string& outPath,
         errOut = "no 400K, 800K or 1.44M image loaded";
         return false;
     }
-    // Refuse to overwrite: the caller picks the name, and silently replacing
-    // an existing image with a different disk is the one mistake this feature
-    // could make that the user cannot undo.
+    // Refuse to overwrite: replacing an existing image with a different disk
+    // is the one mistake here the user could not undo.
     std::error_code ec;
     if (std::filesystem::exists(pom2::fsPath(outPath), ec)) {
         errOut = outPath + " already exists";
@@ -471,9 +460,7 @@ bool Disk35Image::exportRawTo(const std::string& outPath,
     // Same temp-then-rename discipline as saveDirty: a partial 800 KB write
     // must never be left behind looking like a mountable image.
     const std::string tmp = pom2::utf8(tempSiblingPath(pom2::fsPath(outPath)));
-    // …and the same temp-path scrutiny as `saveDirty` below: the target was
-    // just checked for existence, but the sibling temp name was not, and a
-    // symlink there would send the 800 KB write somewhere else entirely.
+    // Same temp-path scrutiny as `writeWholeFile` below.
     std::error_code prepEc;
     if (!prepareTempPath(pom2::fsPath(tmp), prepEc)) {
         errOut = "temp path unusable " + tmp + ": " + prepEc.message();
@@ -510,8 +497,7 @@ bool Disk35Image::exportRawTo(const std::string& outPath,
 bool Disk35Image::saveDirty()
 {
     // Composed from the two-phase pair so there is ONE copy of the write
-    // logic (same shape as `Block512Backing::saveDirty`). The phases are
-    // simply not separated in time here.
+    // logic (same shape as `Block512Backing::saveDirty`).
     PendingWriteBack pending = takeWriteBack();
     if (!pending.valid) return true;
     std::string error, divertedTo;
@@ -532,16 +518,15 @@ Disk35Image::PendingWriteBack Disk35Image::takeWriteBack()
     // Write-back off: a SUCCESSFUL no-op. Opting out means "discard on
     // eject", not "refuse to eject" — dirty_ is left set so re-enabling
     // write-back before the eject still saves the session's writes.
-    // Treating that as a hard error wedged the 3.5" paths for the rest of
-    // the session (eject, disk swap, the //c+ mount35 flush gate).
+    // A hard error here would wedge the 3.5" paths for the rest of the
+    // session (eject, disk swap, the //c+ mount35 flush gate).
     //
-    // The notch (hostReadOnly_) is NOT in this gate. Folding it in was
-    // the Block512Backing defect `isMediumLocked()` closed: guest writes
-    // block N → dirty → user ticks "Write-protected" → takeWriteBack
-    // refused → saveDirty returned true with dirty_ still set → eject()
-    // dropped the only copy. A chmod-read-only file still accepts the
-    // temp-sibling rename (AtomicFileReplace.h). A medium locked at
-    // mount (WOZ / 2IMG header) can hold no dirty block at all.
+    // The notch (hostReadOnly_) is NOT in this gate (`isMediumLocked()`):
+    // guest writes block N → dirty → user ticks "Write-protected" →
+    // takeWriteBack would refuse → saveDirty would return true with dirty_
+    // still set → eject() would drop the only copy. A chmod-read-only file
+    // still accepts the temp-sibling rename (AtomicFileReplace.h). A medium
+    // locked at mount (WOZ / 2IMG header) can hold no dirty block at all.
     if (detachedSession_ || !writeBackEnabled_ || fileWriteProtected_) return out;
 
     out.valid = true;
@@ -635,17 +620,13 @@ bool Disk35Image::writeWholeFile(const PendingWriteBack& pending,
                                  const std::string& target, std::string& error)
 {
 
-    // Never open the user's image with `trunc` and rewrite it in place:
-    // save-on-eject writes 800 KB, and an ENOSPC / removable-media / network
-    // -share failure part-way through then leaves the ONLY copy of the disk
-    // truncated — the rest lives in `pending.bytes`, which dies with the
-    // process. Same discipline (and same reason) as `DiskImage::saveDirty`'s
-    // writeFileAtomic: emit a sibling temp file — same directory, therefore
-    // same filesystem, therefore `rename` is atomic and cannot fail
-    // cross-device — and only swap it in once the write fully succeeded.
-    // Unique per process AND per call: a fixed `<path>.pom2tmp` is the name
-    // every POM2 instance derives, so two of them saving the same image
-    // interleaved their writes into one temp file. See tempSiblingPath().
+    // Never open the user's image with `trunc` and rewrite it in place: an
+    // ENOSPC / removable-media / network-share failure part-way through would
+    // leave the ONLY copy of the disk truncated. A sibling temp file (same
+    // directory, so the rename is atomic and cannot fail cross-device) is
+    // swapped in once the write fully succeeded, as `DiskImage::saveDirty`.
+    // Its name is unique per process AND per call, or two POM2 instances
+    // saving one image would share a temp file. See tempSiblingPath().
     const std::string tmp = pom2::utf8(tempSiblingPath(pom2::fsPath(target)));
     // Same temp-path scrutiny as every AtomicFileReplace caller: a symlink
     // or hard link planted at <path>.pom2tmp would redirect the trunc onto
@@ -690,8 +671,7 @@ bool Disk35Image::writeWholeFile(const PendingWriteBack& pending,
         std::filesystem::remove(pom2::fsPath(tmp), ec2);
         return false;
     }
-    // Browser build: durable only once the IDBFS mount is flushed, and only
-    // Settings::save used to ask for that. No-op natively.
+    // Browser build: durable only once the IDBFS mount is flushed. No-op natively.
     markPersistentStateDirty();
     return true;
 }
@@ -747,8 +727,8 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
 
     // The MOOF and WOZ headers store CRC32 of all chunks. Zero is the
     // format's explicit "not calculated" value, also used by synthetic
-    // fixtures. A WOZ went unchecked, so a corrupt 3.5" one mounted silently
-    // where the 5.25" loader flags the same file (it mounts it read-only since 2026-11-05).
+    // fixtures. A mismatch is refused here; the 5.25" loader mounts such a
+    // file read-only.
     {
         const uint32_t expected = rd32(buf.data() + 8);
         if (expected != 0) {
@@ -793,16 +773,13 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
     // within this image. A 5.25 disk will always be 1. A 3.5 disk can be 1
     // or 2."
     //
-    // MOOF is different and POM2 reads it right: there the disk type DOES
-    // carry it (1 = SSDD GCR 400K, 2 = DSDD GCR 800K, 3 = DSHD MFM). But
-    // `moof && diskType == 1` left `singleSide` FALSE for every WOZ, so a
-    // 400K single-sided 3.5" capture came up as 1600 blocks with
-    // `headCount() == 2` — and `blockIndexFor` then doubled every track's
-    // base. Track 0 (blocks 0-11) is right, so the ProDOS volume directory
-    // and bitmap read fine and the volume mounts with its real name and
-    // catalogue; track 1 sector 0 lands at block 24 instead of 12 and track
-    // 79 sector 0 at 1584 instead of 792. Silent read corruption on an image
-    // that looks healthy.
+    // MOOF is different: there the disk type DOES carry it (1 = SSDD GCR
+    // 400K, 2 = DSDD GCR 800K, 3 = DSHD MFM). The trap: a 400K WOZ taken for
+    // double-sided (1600 blocks, `headCount()` 2) has every track's base doubled
+    // by `blockIndexFor`. Track 0 (blocks 0-11) is still right, so the volume
+    // mounts with its real name and catalogue, but track 1 sector 0 lands at
+    // block 24 instead of 12 and track 79 sector 0 at 1584 instead of 792:
+    // everything past track 0 reads corrupt in silence.
     const bool singleSide = moof ? diskType == 1
                                  : (infoLen >= 38 && buf[infoOff] >= 2 &&
                                     buf[infoOff + 37] == 1);
@@ -811,12 +788,12 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
         lastError_ = "Disk35Image: 1.44M MFM requires an Apple IIe SuperDrive controller";
         return false;
     }
-    // A WOZ must SAY it is a 3.5" disk. `singleSide` alone let every 5.25"
-    // WOZ 2 through — [B] WOZ 2 reference, INFO +37 "Disk Sides … A 5.25
-    // disk will always be 1" (applesaucefdc.com/woz/reference2, re-read
-    // 2026-12-03) — and one with a FLUX chunk then skipped the later
-    // "nothing decoded" refusal: it mounted as a blank, WRITABLE 400K disk,
-    // and a guest write was saved into the user's 5.25" capture.
+    // A WOZ must SAY it is a 3.5" disk; `singleSide` cannot tell — [B] WOZ 2
+    // reference, INFO +37 "Disk Sides … A 5.25 disk will always be 1"
+    // (applesaucefdc.com/woz/reference2, re-read 2026-12-03). A 5.25" one with
+    // a FLUX chunk also escapes the "nothing decoded" refusal below: it would
+    // mount as a blank, WRITABLE 400K disk and take guest writes into the
+    // user's 5.25" capture.
     if (!moof ? diskType != 2 : (diskType != 2 && !singleSide && !mfm)) {
         lastError_ = "Disk35Image: " + imgPath + " has unsupported " +
                      (moof ? "MOOF" : "WOZ") + " disk type " +
@@ -827,7 +804,7 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
     }
     // A WOZ's INFO+39 outside MOOF's [8,64] is ignored (the 3.5" nominal 16,
     // 2 us — [B] WOZ 2.1 reference, INFO "Optimal Bit Timing"), as the 5.25"
-    // loader ignores its own: a 1 or a 255 made every period up to 16x off.
+    // loader ignores its own: a 1 or a 255 makes every period up to 16x off.
     const uint8_t wozTiming = infoLen >= 40 ? buf[infoOff + 39] : 0;
     const uint8_t bitTiming = moof ? buf[infoOff + 4] :
         wozTiming >= 8 && wozTiming <= 64 ? wozTiming : 16;
@@ -854,21 +831,20 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
     std::vector<uint8_t> seen(expectedBlocks, 0);
     int decoded = 0;
 
-    // Caps on what a FILE may make this loader allocate and chew through.
-    // DiskImage::loadWozBytes has carried these since it was written; this loader
-    // did not, and the omission is a hang rather than a crash, which is why
-    // the fuzzer never flagged it. A WOZ2 claiming bitCount 0xFFFFFFFF over a
-    // 15 MB payload, with all 160 TMAP slots pointing at that one track, took
-    // 31 s and 294 MB before failing anyway — and mount35() holds the
-    // emulator's state mutex across the call, so the CPU worker and the whole
-    // UI are frozen for the duration. A real 3.5" track is ~75 000 bits.
+    // Caps on what a FILE may make this loader allocate and chew through, as
+    // DiskImage::loadWozBytes. Without them the failure is a hang, which the
+    // fuzzer does not flag: a WOZ2 claiming bitCount 0xFFFFFFFF over a 15 MB
+    // payload, all 160 TMAP slots on that one track, took 31 s and 294 MB. A
+    // mount that parses with the state mutex held (loadPrepared, a same-file
+    // mount35) freezes the CPU worker and the whole UI for the duration.
+    // A real 3.5" track is ~75 000 bits.
     constexpr uint32_t    kMaxTrackBits     = 1u << 20;    // 12x the real thing
     const std::size_t kMaxExpandedBytes = (mfm ? 192u : 64u) << 20;
     std::size_t expandedBytes = 0;
     // Tracks the map names but whose record cannot be read (a count larger
-    // than its blocks, blocks past the file, over the caps). They were skipped
-    // in silence on a WRITABLE mount; now as DiskImage::loadWozBytes does.
-    // Map entry 0xFF and a record with a zero count are absent, not damage.
+    // than its blocks, blocks past the file, over the caps): the mount is then
+    // write-protected with a warning, as DiskImage::loadWozBytes does. Map
+    // entry 0xFF and a record with a zero count are absent, not damage.
     std::vector<int> damaged;
 
     for (int slot = 0; slot < 160; ++slot) {
@@ -903,12 +879,10 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
             const uint64_t cellCount =
                 (totalTicks + bitTiming / 2) / bitTiming;
             // Charge what the slot keeps: one byte a cell, and four for each
-            // transition the list below receives (one per non-255 byte). The
-            // old charge, five a cell, assumed at most one transition a cell;
-            // a crafted track of 1-tick deltas has 16 a cell, and a 1 MB file
-            // aliased over 160 slots pinned about 560 MiB (bug hunt
-            // 2026-12-09). A real capture has fewer transitions than cells,
-            // so it costs no more than before.
+            // transition the list below receives (one per non-255 byte). Not
+            // a flat five a cell: a crafted track of 1-tick deltas has 16
+            // transitions a cell, and a 1 MB file aliased over 160 slots would
+            // pin about 560 MiB. A real capture has fewer transitions than cells.
             const uint64_t charge = cellCount + transitionBytes * 4;
             if (!cellCount || cellCount > kMaxTrackBits ||
                 charge > kMaxExpandedBytes - expandedBytes) { damaged.push_back(slot); continue; }
@@ -923,7 +897,7 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
                 // 2026-11-01): every non-255 byte is a transition, the last
                 // one included — it closes the loop at tick == period, i.e.
                 // angular position 0. [D] MAME as_dsk.cpp:81-102 @ mame0289
-                // pushes it as MG_F|0. Dropping it lost one transition per
+                // pushes it as MG_F|0. Dropping it loses one transition per
                 // revolution (audit parite-flopimg-as_dsk-wozfdc, constat 1).
                 if (delta == 255) continue;
                 const uint64_t at = j + 1 == bitCount ? 0 : tick;
@@ -967,8 +941,8 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
 
     if (decoded < expectedBlocks) {
         // Report rather than refuse: a dump with a few unreadable sectors is
-        // still worth mounting, and saying WHICH is the difference between
-        // "POM2 can't read this" and "this dump has holes".
+        // still worth mounting, and the count tells a dump with holes from one
+        // POM2 cannot read.
         pom2::log().warn("Disk35",
             (moof ? "MOOF " : "WOZ ") + imgPath + ": decoded " + std::to_string(decoded) +
             " of " + std::to_string(expectedBlocks) +

@@ -1,13 +1,12 @@
 // Paint editor model pins — bug hunt #11.
 //
-//  1. fillRegion honours the MacPaint fill pattern. The tool panel offers the
-//     pattern strip for the Fill tool in every mode and the three 16-colour
-//     fills sample it; the 280-HGR fill was the one tool that filled solid.
+//  1. fillRegion honours the MacPaint fill pattern, as the three 16-colour
+//     fills do (the tool panel offers the strip for Fill in every mode).
 //  2. rotateClipCW is block-aware for lo-res clips. A GR/DLGR clip is stored
-//     at canvas-pixel resolution but one sample is a 7x4 block; the sample-
-//     space transpose turned a 3x3-block selection into a 2x6 smear with a
+//     at canvas-pixel resolution but one sample is a 7x4 block; a sample-
+//     space transpose turns a 3x3-block selection into a 2x6 smear with a
 //     whole source column dropped.
-//  3. Two-colour patterns (2026-12-16): fillRegion's old output is
+//  3. Two-colour patterns: the single-colour fillRegion's output is
 //     fillRegionMix's with a black secondary, byte for byte (against the old
 //     recolour loop, kept here as the oracle); every pattern x every pair of
 //     colours writes exactly its two colours' bits, one bit 7 per byte (the
@@ -91,9 +90,9 @@ void mixFail(const std::string& s)
     if (g_mixFailures++ < 20) std::printf("FAIL: %s\n", s.c_str());
 }
 
-// 3a. The old recolour, verbatim (fillRegion until 2026-12-16): clear the
-// region, then stamp c's parity, the pattern read per dot (black, white) or
-// per pair (a hue), its gaps left black.
+// 3a. The single-colour recolour, the oracle, kept verbatim: clear the region,
+// then stamp c's parity, the pattern read per dot (black, white) or per pair
+// (a hue), its gaps left black.
 void legacyRecolour(uint8_t* page, const std::vector<std::pair<int, int>>& region, HgrColor c,
                     const std::function<bool(int, int)>& pattern)
 {
@@ -210,9 +209,9 @@ void testTwoColours()
                                 else if (group >= 0 && ((byte >> 7) & 1) != group)
                                     mixFail(what + ": bit 7 is not its colours' group");
                             }
-                    // Two hues (or a hue over black): every lit dot reads as
-                    // one of the two (colorAt: two adjacent lit dots are white).
-                    // Two hues never light neighbouring dots (white sliver).
+                    // Two hues never light neighbouring dots (a white sliver).
+                    // Two hues, or a hue over black or none: every lit dot reads
+                    // as one of the two (colorAt: two adjacent lit dots are white).
                     if (isPairHue(p) && !m.secondaryNone && isPairHue(m.secondary))
                         for (int y = 0; y < kHiresHeight; ++y)
                             for (int x = 0; x + 1 < kHiresWidth; ++x)
@@ -344,8 +343,8 @@ void testRows()
 // 5. Greys — POM2's rule: a black/white mix with `pairCells` reads the
 // pattern once a dot PAIR, so its dots come in lit or dark pairs ("##.."):
 // never a lone lit dot (which the screen shows as a colour). Without it the
-// mix is read per dot, as before. A mix with a hue is read per pair anyway:
-// the flag changes nothing there, byte for byte.
+// mix is read per dot. A mix with a hue is read per pair anyway: the flag
+// changes nothing there, byte for byte.
 void testGreys()
 {
     const int before = g_mixFailures;
@@ -430,7 +429,7 @@ void testPenMixes()
     if (parsePenMixes(text + ";" + text, 9, 2).size() != 2) mixFail("recent parse cap");
     std::printf("  recent mixes: order, cap, settings string: %s\n", g_mixFailures == before ? "OK" : "FAIL");
 }
-// 3f. Four-ink shades (2026-12-16), the rule's own table: every ordered pair
+// 7. Four-ink shades, the rule's own table: every ordered pair
 // of the six colours x the six levels x both phases (Shift). Each line of a
 // hue shows only its hue, white and black; a black line beside a hue only
 // that hue's dots; every byte a line lights carries that line's bit 7; at
@@ -596,7 +595,7 @@ int main()
     }
 
     // ── 1b. A hue reads the pattern once a colour pair ───────────────────
-    // Per dot, "V lines" lit nothing in green or orange (2026-12-14).
+    // Read per dot, "V lines" would light nothing in green or orange.
     {
         const auto lit = [](HgrColor c, bool (*pattern)(int, int)) {
             std::vector<uint8_t> page(kHiresSize, 0);

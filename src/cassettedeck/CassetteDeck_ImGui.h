@@ -15,11 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // CassetteDeck_ImGui — procedural late-80s consumer cassette deck widget,
-// ported from POM1. Draws the chassis, counter window, cassette
-// compartment, brand strip and piano-key transport buttons entirely with
-// ImDrawList. Owns a small mechanical transport state machine
-// (STOP / PLAY / REC / REW / FF + PAUSE overlay) with realistic interlock
-// rules: REC alone acts as REC+PLAY, PAUSE only latches on Play/Rec,
+// ported from POM1, drawn entirely with ImDrawList. Owns a mechanical
+// transport state machine (STOP / PLAY / REC / REW / FF + PAUSE overlay) with
+// interlocks: REC alone acts as REC+PLAY, PAUSE only latches on Play/Rec,
 // STOP releases everything, REW/FF release PLAY.
 //
 // Render a snapshot and return ordered actions for the host to apply.
@@ -95,9 +93,9 @@ public:
     bool        loadDialogOpen = false;
     bool        saveDialogOpen = false;
     std::string dialogPath;       // the Load modal's
-    /// The Save modal's own path, never the loaded tape's: sharing one field
-    /// opened Save on the tape just loaded, and one click replaced a WAV or
-    /// MP3 rip of a real cassette with the recording (bug hunt 2026-12-20).
+    /// The Save modal's own path, never the loaded tape's: with one shared
+    /// field, one click replaces a WAV or MP3 rip of a real cassette with the
+    /// recording.
     std::string saveDialogPath;
     std::string lastSavedPath;    // the one existing file Save may replace
 

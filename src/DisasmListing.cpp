@@ -14,9 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// DisasmListing — see the header. The body was the Debugger's own listing,
-// moved here on 2026-11-30 so a Memory Viewer draws the same one; since
-// 2026-12-13 `ListingFrame::debugger` gives the Debugger a drawing of its own.
+// DisasmListing — see the header. `ListingFrame::debugger` gives the Debugger
+// a drawing of its own; a Memory Viewer draws the plain one.
 
 #include "DisasmListing.h"
 
@@ -335,7 +334,7 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
             // would take this line, and the menu with it, off the list.
             c.lookingAround = true;
             // For a line that starts at the wrong byte: a Go to landed on an
-            // operand, or data was read as code (Grouik, 2026-12-31).
+            // operand, or data was read as code.
             if (ImGui::MenuItem("Disassemble from here")) c.disassembleAt(view, f.banks, addr);
             ImGui::Separator();
             if (hooks.lineMenu) hooks.lineMenu(addr, len, mnem, isBp, wildcard);

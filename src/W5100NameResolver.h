@@ -18,11 +18,9 @@
 //
 // The real W5100 has no name resolution; POM2 adds it so a guest can write a
 // hostname into the socket's DNS registers and get an address back
-// ([D] AppleWin `Uthernet2.cpp:1012-1037` @ d3c98bae). That is a HOST lookup, and those block:
-// the whole design here exists to keep a slow or dead resolver from stalling
-// the CPU thread, which calls this under stateMutex.
-//
-// Three rules, and each one is load-bearing:
+// ([D] AppleWin `Uthernet2.cpp:1012-1037` @ d3c98bae). That is a HOST lookup,
+// and those block: a slow or dead resolver must not stall the CPU thread,
+// which calls this under stateMutex. Three rules, each load-bearing:
 //   * the lookup runs off-thread with a BOUNDED wait. A timed-out lookup is
 //     not cancelled — it parks its answer in a mailbox that poll() drains on
 //     the CPU thread, so the cache stays single-threaded.
@@ -68,9 +66,6 @@ public:
     W5100NameResolver(const W5100NameResolver&) = delete;
     W5100NameResolver& operator=(const W5100NameResolver&) = delete;
 
-    // Status and Result are inherited from W5100Resolver: they are the
-    // question's vocabulary, not this implementation's.
-
     /// Resolve within `waitMs`. Answers from the cache without waiting.
     Result resolve(const std::string& name, int waitMs) override;
 
@@ -87,26 +82,23 @@ public:
     /// Bound on concurrent resolver threads, and on the cache.
     static constexpr int         kMaxInFlight = 8;
     static constexpr std::size_t kMaxCache    = 512;
-    /// How long a FAILED lookup is remembered. Negative caching stops a guest
-    /// retrying a bad name from starting a resolver thread per attempt, but
-    /// kept for the whole session it also pinned a name that failed while
-    /// the host network was still coming up: unresolvable until a cold boot.
+    /// How long a FAILED lookup is remembered: long enough that a guest
+    /// retrying a bad name does not start a resolver thread per attempt,
+    /// short enough that a name which failed while the host network was
+    /// still coming up is asked again.
     static constexpr std::chrono::seconds kFailureTtl{ 30 };
     void setFailureTtl(std::chrono::steady_clock::duration ttl) { failureTtl_ = ttl; }
-    /// How long a RESOLVED address is trusted. It used to never expire
-    /// (until 2026-12-02), while the virtual DNS tells the guest to
-    /// re-ask after 60 s (NatDns kTtlSeconds): the re-query got the first
-    /// answer for the whole session, so a host whose address moved (CDN
-    /// rotation, network change) stayed unreachable until a cold boot. Keep
-    /// this equal to the TTL the proxy announces.
+    /// How long a RESOLVED address is trusted. Keep it equal to the TTL the
+    /// virtual DNS announces to the guest (NatDns kTtlSeconds), so a re-query
+    /// follows a host whose address moved (CDN rotation, network change).
     ///
     /// An address past this lifetime is not thrown away before its
     /// replacement exists: resolve() starts ONE refresh and, while that
     /// refresh is slow, refused by the meter or could not start, keeps
-    /// answering the old address. Erasing it first made a name the guest
-    /// had reached a minute ago fail outright whenever the host took longer
-    /// than the bounded wait. An address from the refresh replaces the entry
-    /// when it lands; a "no" does not take the old address away (kMaxStale).
+    /// answering the old address; erased first, a name that worked a minute
+    /// ago would fail whenever the host outlasts the bounded wait. An address
+    /// from the refresh replaces the entry when it lands; a "no" does not take
+    /// the old one away (kMaxStale).
     static constexpr std::chrono::seconds kPositiveTtl{ 60 };
     /// How long past its lifetime an address may still be served while its
     /// refresh fails or does not answer. The host's resolver cannot tell
@@ -124,11 +116,11 @@ public:
     ///
     /// The in-flight cap bounds how many resolver THREADS exist at once; it
     /// does not bound how many queries leave the machine, because a lookup
-    /// that answers instantly frees its slot instantly. A guest looping OPEN
-    /// over `<payload>.attacker.example` therefore had an unmetered channel
-    /// out through the host's resolver. Four per second is far above anything
-    /// a period network client does (a name is resolved once per connection
-    /// and then cached here) and far below a useful data rate.
+    /// that answers instantly frees its slot instantly: unmetered, a guest
+    /// looping OPEN over `<payload>.attacker.example` has a channel out
+    /// through the host's resolver. Four per second is far above anything a
+    /// period network client does (a name is resolved once per connection and
+    /// then cached here) and far below a useful data rate.
     ///
     /// CACHE HITS DO NOT SPEND A TOKEN: a guest reconnecting to the same host
     /// in a loop is ordinary behaviour and never touches the network.
@@ -148,9 +140,8 @@ private:
     /// Take one token, refilling at kResolvesPerSecond. False = refused.
     bool takeRateToken();
 
-    /// A late answer, stamped when the WORKER had it. Stamped when poll()
-    /// folded it instead, an answer that sat in the mailbox for hours came
-    /// out as new and was trusted for a whole lifetime.
+    /// A late answer, stamped when the WORKER had it, not when poll() folds
+    /// it: an answer that sat in the mailbox for hours must not pass for new.
     struct Pending {
         std::string                           name;
         uint32_t                              address = 0;
@@ -219,12 +210,11 @@ private:
     std::chrono::steady_clock::time_point  rateStamp_{};
     ClockFn                                rateClock_;
 
-    /// The rate-limit and in-flight refusals have been logged. A guest looping
-    /// OPEN over fresh names meets them on every lap, and each lap used to
-    /// cost a log write on the CPU thread under stateMutex: said once, then
-    /// silent, re-armed by clearCache() (the chip's power-cycle reset — the
-    /// W5100Resolver interface has no other reset). CPU thread only, like the
-    /// cache; never in a session record.
+    /// The rate-limit and in-flight refusals have been logged. Said once, then
+    /// silent: a guest looping OPEN over fresh names meets them on every lap,
+    /// and a log write runs on the CPU thread under stateMutex. Re-armed by
+    /// clearCache() (the chip's power-cycle reset — the W5100Resolver
+    /// interface has no other). CPU thread only; never in a session record.
     bool                                   rateWarned_     = false;
     bool                                   inFlightWarned_ = false;
 };

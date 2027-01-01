@@ -17,26 +17,19 @@
 // AyEventRing — the cycle-stamped register queue of a sound card, with its
 // storage allocated ONCE.
 //
-// Why it exists (bug hunt #19). Both AY cards carried their queues in a
-// `std::deque`: the producer pushed under the card mutex, and the audio
-// thread spliced, popped and erased — `operator new` / `operator delete` on
-// every deque block boundary, ON THE REALTIME THREAD, inside the same lock
-// the CPU thread takes for every MMIO access. `Mockingboard.cpp` states the
-// rule itself, for its speech scratch buffer: "this runs on the realtime
-// audio thread, where a heap allocation per buffer tick is the canonical
-// source of underruns/clicks". The queues broke that rule 160 lines below
-// it. Steady-state music is a few hundred events per frame, so it is not a
-// constant glitch — it is a latency cliff, which is worse to diagnose.
+// Why not a `std::deque`: the audio thread splices, pops and erases under the
+// lock the CPU thread takes for every MMIO access, and a deque allocates and
+// frees at every block boundary. A heap call on the realtime thread is the
+// canonical source of underruns and clicks. At a few hundred events per
+// frame that is a latency cliff, not a constant glitch: hard to diagnose.
 //
-// What it is: a fixed-capacity FIFO with random access, sized in the
-// constructor and never resized again. Deliberately NOT lock-free — the
-// cards' mutex already orders producer and consumer, and the point here is
-// the allocator, not the lock.
+// A fixed-capacity FIFO with random access, sized in the constructor and
+// never resized. Deliberately NOT lock-free: the cards' mutex already orders
+// producer and consumer.
 //
-// Storage lives in a `std::vector` rather than a `std::array` member: a
-// consumer ring is ~0.5 MB, and several tests build a card on the STACK,
-// where macOS's 512 KB thread stacks would overflow (CLAUDE.md's standing
-// rule — "DiskImage is 242 KB, never stack it on a thread").
+// Storage is a `std::vector`, not a `std::array` member: a consumer ring is
+// ~0.5 MB, and several tests build a card on the STACK, where macOS's 512 KB
+// thread stacks would overflow.
 
 #ifndef POM2_AY_EVENT_RING_H
 #define POM2_AY_EVENT_RING_H
@@ -85,7 +78,7 @@ public:
     const Ev& front() const noexcept { return buf_[head_]; }
     void pop_front() noexcept { if (!empty()) head_ = advance(head_); }
 
-    /// Indexed from the head, like the deque this replaces.
+    /// Indexed from the head.
     const Ev& operator[](std::size_t i) const noexcept
     {
         std::size_t k = head_ + i;
@@ -93,8 +86,7 @@ public:
         return buf_[k];
     }
 
-    /// Drop the first `n` events (the `erase(begin, begin + n)` this
-    /// replaces). `n` larger than `size()` empties the ring.
+    /// Drop the first `n` events. `n` larger than `size()` empties the ring.
     void eraseFront(std::size_t n) noexcept
     {
         const std::size_t have = size();

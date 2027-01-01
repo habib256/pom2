@@ -127,7 +127,7 @@ constexpr double kReleaseTauSec   = 0.004;
 /// formants are the table's at that clock and scale with it.
 constexpr double kNominalFilterHz = 20000.0;
 /// A numerical limit only: [B] data sheet p. 2 (page image), "seven octaves of pitch",
-/// 31 Hz to about 4 kHz. Casso's 400 Hz cut every higher note (bug hunt 2026-12-30).
+/// 31 Hz to about 4 kHz. Casso's own limit, 400 Hz, cuts every higher note.
 constexpr double kMinPitchHz = 30.0, kMaxPitchHz = 4000.0;
 /// [F] the limits Casso puts on the tract.
 constexpr double kMinTract = 0.5, kMaxTract = 2.0;
@@ -242,7 +242,7 @@ void Ssi263FormantVoice::render(float* out, int frames, uint32_t sampleRate, con
     // pitch only). A one-sample unit impulse carries energy in 1/fs and
     // white noise in 1/sqrt(fs): both are scaled to what they are at the
     // 44.1 kHz the constants were tuned at ([F], Casso's). Unscaled, the
-    // voice was twice as loud at x2 and half at 50 % (bug hunt 2026-12-08).
+    // voice is twice as loud at x2 and half at 50 %.
     const float impulseArea = static_cast<float>(fs / 44100.0);
     const float noiseScale  = static_cast<float>(std::sqrt(fs / 44100.0));
     const float  radScale  = static_cast<float>(fs / 44100.0);

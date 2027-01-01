@@ -96,8 +96,7 @@ void AdtAudioLink::cancelSend()
 {
     // Cancel is for a FILE (the window's bar): one that waits is dropped
     // here, one being played by the pump. An engine answer in hand plays
-    // out — cut, it left the Apple II a truncated packet while the waiting
-    // bootstrap played in full after it (bug hunt 2026-12-09).
+    // out: cut, it would leave the Apple II a truncated packet.
     std::lock_guard<std::mutex> lk(mutex_);
     file_.clear();
     fileWaiting_ = false;
@@ -256,8 +255,9 @@ bool AdtAudioLink::pump(AdtEngine& engine, double seconds, const std::atomic<boo
         }
         if (bytes.empty()) engine.take(bytes, 1u << 16, seconds);
     } else {
-        // Playing is not the Apple's silence (a 4-block packet lasts 12 s, the
-        // limit was 15): nothing is taken, and no time passes.
+        // Playing is not the Apple's silence (a 4-block packet lasts 12 s, and
+        // silence ends a transfer, AdtEngine::kStaleTransferSeconds): nothing
+        // is taken, and no time passes.
         engine.take(bytes, 0, 0.0);
     }
     if (!bytes.empty()) {

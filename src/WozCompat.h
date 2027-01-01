@@ -5,17 +5,13 @@
 // WozCompat — what a WOZ image says about the machine it was made for, and
 // the sentence to show when that is not the machine it was put in.
 //
-// A WOZ carries, since version 2, the list of machines its software is known
-// to run on and the RAM it needs. Nothing read them: a //e-only disk put in a
-// ][+ just failed, somewhere in its own loader, with whatever that loader
-// does on the wrong machine — a crash, a hang, a garbled screen — and the
-// natural conclusion was that the emulator had a bug. The disk had said so
-// all along.
+// Why: a //e-only disk in a ][+ crashes, hangs or garbles the screen somewhere
+// in its own loader, which reads as an emulator bug.
 //
-// It is a HINT and is treated as one. The field records where the software is
-// KNOWN to work, by whoever imaged the disk; a machine missing from it may
-// run the disk perfectly. So this never refuses a mount and never changes
-// what the machine does: it says one line, in the drive's panel.
+// It is a HINT: the disk's list (INFO chunk, below) records where the software
+// is KNOWN to work, by whoever imaged the disk; a machine missing from it may
+// run the disk perfectly. So this never refuses a mount and never changes what
+// the machine does: it says one line, in the drive's panel.
 //
 // [B] WOZ 2.1 reference (applesaucefdc.com/woz/reference2), INFO chunk:
 //     +40 uint16 "Compatible Hardware — Bit field with a 1 indicating known

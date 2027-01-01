@@ -32,16 +32,14 @@
 // header's file count before `maxEntries` can be checked.
 //
 // The same ceiling holds for the whole reader: every block decoded counts
-// against `maxFolderBytes`, each time it is decoded. A block's size is not
-// the cost of reading its members — only the last block decoded is kept, so
-// a reader that goes back and forth between two blocks decodes each again
-// every time — and a few kilobytes of archive can name a thousand blocks of
-// 256 MiB of zeros each. Counted per decode, no order of reads and no number
-// of blocks gets past the bound; a caller that reads a block's members
-// together decodes it once. A block that fails to decode is refused from
-// then on without being tried again (the bytes in memory do not change), and
-// a member that fails its own CRC leaves its block decoded: the others in it
-// are still read from it.
+// against `maxFolderBytes`, each time it is decoded. Only the last block
+// decoded is kept, so going back and forth between two blocks decodes each
+// again every time, and a few kilobytes of archive can name a thousand blocks
+// of 256 MiB of zeros each: counted per decode, no order of reads and no
+// number of blocks gets past the bound. Read a block's members together.
+// A block that fails to decode is refused from then on without being tried
+// again (the bytes in memory do not change); a member that fails its own CRC leaves its block decoded, and the
+// others in it are still read from it.
 // Nothing throws on bad content: the libretro core runs in RetroArch's web
 // build, where a throw ends the page.
 #pragma once
@@ -67,11 +65,9 @@ public:
         std::uint64_t size = 0;
         bool          directory = false;
         /// The solid block that holds it, and what that whole block unpacks
-        /// to: reading one member decodes its whole block, so the cost of
-        /// reading a set is the sum of the blocks it DECODES, not of its
-        /// sizes — each distinct block once when its members are read
-        /// together. kNoBlock for an entry with no bytes (a folder, an empty
-        /// file): reading it decodes nothing.
+        /// to: reading one member decodes its whole block, so a set costs the
+        /// sum of the blocks it DECODES, not of its sizes. kNoBlock: reading
+        /// the entry decodes nothing.
         std::uint32_t block = kNoBlock;
         std::uint64_t blockBytes = 0;
     };

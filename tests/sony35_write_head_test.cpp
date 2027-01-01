@@ -16,20 +16,13 @@
 
 // The 3.5" guest-write path: `Sony35Drive::writeFlux` → `decodeAndCommit`.
 //
-// Nothing in ctest exercised it before this file. It is the only route by
-// which a program running on the emulated machine can change an 800K image
-// through the IWM, and the commit is driven by what the CELLS say, not by
-// what the drive knows.
-//
-// `decodeAndCommit` filtered the decoded address fields by TRACK
-// (`Sony35Gcr.h`: "a stray address field from a neighbouring track would
-// commit blocks the guest never wrote") but not by SIDE — while
-// `writeStart()` latches `writeHead_` for exactly that reason. A sector whose
-// side byte disagreed with the head that wrote it was therefore committed to
-// the OTHER side of the platter: at track 20, eleven blocks (483-493) the
-// head could not physically reach were overwritten, and the eleven blocks
-// under the head (472-482) kept their old contents. A head cannot write the
-// far side of a disk.
+// It is the only route by which a guest program can change an 800K image
+// through the IWM, and the commit is driven by what the CELLS say, not by what
+// the drive knows. So `decodeAndCommit` must filter the decoded address fields
+// by TRACK (`Sony35Gcr.h`: "a stray address field from a neighbouring track
+// would commit blocks the guest never wrote") and by SIDE, against the
+// `writeHead_` that `writeStart()` latches: a head cannot write the far side
+// of a disk (at track 20, side 0 is blocks 472-482 and side 1 is 483-493).
 //
 // Pinned here:
 //   1. a full-revolution splice on (track, side) commits exactly that

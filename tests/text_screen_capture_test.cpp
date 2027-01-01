@@ -51,7 +51,7 @@ int main()
     Memory m;
     m.setIIEMode(true);
     // Seated BEFORE the screen is written: it wipes the auxiliary memory,
-    // the visible bank included (since 2026-12-03 — it used to keep it).
+    // the visible bank included.
     m.setRamWorksBanks(4);
     for (uint16_t a = 0x400; a < 0xC00; ++a) m.memWrite(a, 0xA0);
     std::fill(m.auxDataMutable() + 0x400, m.auxDataMutable() + 0xC00, 0xA0);

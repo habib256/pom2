@@ -18,26 +18,17 @@
 // stream.
 //
 // Ported from the design in mikedaley/web-a2e's `src/js/printer/screen-dump.js`
-// (MIT, (c) 2025 Mike Daley), whose central insight is worth restating because
-// it is what makes this honest rather than a screenshot pasted onto paper:
-//
-//   THE DUMP SYNTHESISES THE WIRE FORMAT PERIOD SOFTWARE WOULD HAVE SENT, AND
-//   PUSHES IT THROUGH THE PRINTER'S REAL PARSER.
-//
-// Nothing here paints a page pixel. It emits the same `ESC G` byte stream a
-// Grappler ROM or Print Shop drives the head with, hands it to
-// `ImageWriter::queueBytes`, and lets the existing bit-image path do the rest.
-// So the dump exercises the graphics parser, obeys the ribbon and the pacing,
-// lands in the paper tray and the PDF export, and cannot drift away from what
-// a real driver produces.
+// (MIT, (c) 2025 Mike Daley). Nothing here paints a page pixel: the dump builds
+// the wire format period software would have sent (the `ESC G` stream of a
+// Grappler ROM or Print Shop) and pushes it through the printer's real parser
+// (`ImageWriter::queueBytes`), so it obeys the ribbon and the pacing and lands
+// in the paper tray and the PDF export.
 //
 // ── The scan ──────────────────────────────────────────────────────────────
 //
 // The head prints a horizontal BAND at a time: 8 vertical dots packed into one
 // column byte, one byte per horizontal position, then a line feed to the next
-// band. The framebuffer walk is identical for every printer in the family;
-// only the wire format differs, which is why the protocol constants sit in one
-// place rather than being sprinkled through the loop.
+// band. Only the wire format differs between printers:
 //
 // ImageWriter / Apple DMP:            `ESC G` + 4 ASCII digits, bit 0 = top
 // C. Itoh 8510A / NEC PC-8023A:       `ESC S` + 4 ASCII digits, bit 0 = top
@@ -75,19 +66,19 @@ struct ScreenDumpOptions {
     /// image is done (ImageWriter::pitchCommand()), or 0 to leave the dump's
     /// own pitch selected. The dump picks a pitch for its graphics density
     /// (`ESC n`/`E`/`p`/`P`), and pitch persists: without this the next text
-    /// job printed at 9 cpi, or proportional.
+    /// job would print at 9 cpi, or proportional.
     uint8_t restorePitch = 0;
     /// The same for the line spacing, in 1/144" (ImageWriter::lineSpacing144):
     /// -1 restores 6 lpi. The DMP, 8510A and NEC allow zero spacing.
     int restoreSpacing144 = -1;
     /// The guest's `ESC r` (ImageWriter::reverseFeed): the dump sends `ESC f`
-    /// before its bands and `ESC r` back at its end.
-    /// Left on, every band's feed ran backward and the picture printed upward.
+    /// before its bands and `ESC r` back at its end. Left on, every band's feed
+    /// would run backward and the picture print upward.
     bool restoreReverse = false;
     /// The guest's left margin as an `ESC L` column (ImageWriter::
     /// leftMarginColumn), sent back after the pitch; 0 = home. The dump moves
     /// the margin home first: the carriage stops 8" from home whatever the
-    /// margin, so a picture started at a 1" margin lost its last inch.
+    /// margin, so a picture started at a 1" margin would lose its last inch.
     int restoreLeftColumn = 0;
 };
 
@@ -125,8 +116,8 @@ enum class EpsonDumpCmd {
 };
 
 /// Build the byte stream for an Epson ESC/P head (a binary count and bit 7 as
-/// the topmost dot of the band — both the opposite of the C. Itoh family,
-/// which is exactly why this is a second builder and not a flag).
+/// the topmost dot of the band: both the opposite of the C. Itoh family,
+/// hence a second builder and not a flag).
 /// Uses the same raster and append rules as the ImageWriter builder.
 void buildScreenDumpEpson(const uint32_t* pixels, int w, int h, int stride,
                           const ScreenDumpOptions& opt,

@@ -111,11 +111,9 @@ void MainWindow::renderToolbar()
 
 void MainWindow::switchToolbarCharRom(pom2::CharRomLocale wanted)
 {
-    // Hot swap: Memory::loadCharRom rewrites the csbits table
-    // in place; Apple2Display re-reads `mem.charRom()` on every
-    // frame so the new glyphs show up at the next render. No
-    // cold reset needed.
-    // Taken only once loaded: a missing file must not rename the set shown.
+    // Hot swap, no cold reset: Apple2Display re-reads `mem.charRom()` every
+    // frame. `charRomLocale` is taken only once loaded: a missing file must
+    // not rename the set shown.
     const bool byProfile = wanted == pom2::CharRomLocale::ProfileDefault;
     // What the profile starts with, rebuilt 1983 set included.
     pom2::ProfileCharRom own = byProfile ? pom2::loadProfileCharRom(activeProfile)
@@ -123,16 +121,11 @@ void MainWindow::switchToolbarCharRom(pom2::CharRomLocale wanted)
     const std::string newPath = own.path;
     namespace fs = std::filesystem;
     if (!newPath.empty() && fs::exists(pom2::fsPath(newPath))) {
-        // The lock scope ends at `loadCharRom`. `settings->save()`
-        // is a write + fsync + rename — hundreds of microseconds to
-        // tens of milliseconds — and stateMutex is taken by the CPU
-        // worker every 4096-cycle chunk AND by this very thread to
-        // paint the next frame, so holding it across the commit
-        // freezes machine and window together. Same shape as
-        // StorageCoordinator::ejectDiskII: mutate under the lock,
-        // persist outside it.
-        // The file is read BEFORE the lock too (bug hunt 2026-12-09):
-        // only the swap of finished bytes happens under it.
+        // Only the swap of finished bytes happens under the lock: the file is
+        // read before it, and `settings->save()` (write + fsync + rename, up
+        // to tens of ms) runs after it. The CPU worker takes stateMutex every
+        // 4096-cycle chunk and this thread takes it to paint, so file I/O
+        // under it freezes machine and window together.
         bool loaded = false;
         if (!own.bytes.empty()) {
             auto st = controller->lockState();

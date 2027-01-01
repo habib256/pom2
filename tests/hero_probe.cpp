@@ -83,8 +83,6 @@ int main(int argc, char** argv)
     }
 
     // ── 1. Scan the nibble buffer for the D5 AA 96 prologue. ──────────
-    // Use Memory's per-byte data via getNibble? DiskImage exposes
-    // nibbleAt(track, idx).
     const int qt = probeTrack * 4;
     int matches = 0;
     int firstMatch = -1;

@@ -19,8 +19,8 @@
 // path) pixel-for-pixel. Without GL — re-simulates the full GLSL demod in
 // C++ (subcarrier phase, kernel sharpness mix, the PAL delay line,
 // hue rotation) and compares on HGR + DHGR, at neutral knobs AND with
-// hue/sharpness/PAL engaged (those used to be GPU-only — the CPU demod
-// silently ignored them). Also pins the textSharp=false path: full-screen
+// hue/sharpness/PAL engaged (a CPU demod that ignores those knobs must fail
+// here). Also pins the textSharp=false path: full-screen
 // TEXT must demodulate on the CPU exactly like the GPU shader does. And a PAL
 // //e's own colour encoder (PalColourEncoder.h, the shader's uPalEnc): the
 // same 2x2 map on U/V in both, before the delay line.
@@ -29,10 +29,8 @@
 #include "Memory.h"
 
 // std::max's initializer_list overload lives here. libc++ and GCC's own
-// libstdc++ both drag <algorithm> in transitively, so this compiled on macOS
-// and on the Linux GCC leg for as long as it existed; Ubuntu clang against
-// libstdc++ 14 does not, and said so the first time the coverage job built
-// the tree. Third compiler combination, first sighting.
+// libstdc++ drag <algorithm> in transitively; Ubuntu clang against
+// libstdc++ 14 (the coverage job) does not.
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -70,9 +68,9 @@ uint32_t packRgb(float r, float g, float b)
 // enters the subcarrier phase exactly ONCE, π/2·((xi + po) & 3), matching
 // MAME rotl4(absX+1) / AppleWin lut[(x + phase) & 3]; the chroma kernel is
 // mix(soft, sharp, clamp((sharpness-0.5)·2)); PAL is the delay line (U/V
-// averaged with the line before); hue rotates U/V afterwards. (An earlier revision applied the
-// phase offset twice here AND in the shader, replicating the CPU path's
-// double-application bug instead of pinning the correct phase.)
+// averaged with the line before); hue rotates U/V afterwards. Trap: a
+// phase offset applied twice here, in the shader AND in the CPU path would
+// still match, so this pins the phase only while it stays correct here.
 uint32_t demodGpuStyle(const uint8_t* row, const uint8_t* prevRow, int x, int phaseOffset,
                        float hue, float sharpness, bool palMode,
                        float chromaGain = 1.0f, const float* enc = nullptr)

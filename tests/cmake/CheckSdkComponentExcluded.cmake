@@ -7,10 +7,11 @@
 # `cmake --install` installs every component, and the plain form is what every
 # packager runs (packaging/linux/build_appimage.sh, build_dist.sh,
 # packaging/raspberry/build_in_bookworm_pi.sh, and CPack for the .deb and the
-# tarball). Until 2026-09-09 all of them shipped usr/lib/libpom2_core.a — 55 MB
-# as the tree builds it — plus usr/include/pom2/ and usr/lib/cmake/pom2_core/,
-# and nothing looked: `stage_data.sh --verify` is pointed at usr/share/POM2,
-# and the AppImage verify step greps usr/lib for graphics drivers only.
+# tarball). Without EXCLUDE_FROM_ALL they all ship usr/lib/libpom2_core.a
+# (55 MB as the tree builds it), usr/include/pom2/ and
+# usr/lib/cmake/pom2_core/, and nothing else looks:
+# `stage_data.sh --verify` is pointed at usr/share/POM2, and the AppImage
+# verify step greps usr/lib for graphics drivers only.
 #
 # EXCLUDE_FROM_ALL is what makes the component opt-in. It shows up in the
 # GENERATED cmake_install.cmake as a guard with no `OR NOT

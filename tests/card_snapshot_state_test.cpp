@@ -14,24 +14,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Per-card snapshot/rewind serialization — pins the 2026-07-29 workflow
-// hunt's "cards serialize no state" findings.
-//
-// The project convention is that every slot card serializes its
+// Per-card snapshot/rewind serialization. Every slot card serializes its
 // guest-visible state, so a rewind or snapshot-load lands the guest's
-// firmware on the machine it was recorded against. These five carried
-// NOTHING (or, for SmartPortCard, everything except its protocol call
-// engine), so a restore mid-transfer resumed against the LIVE device:
+// firmware on the machine it was recorded against; without it a restore
+// mid-transfer resumes against the LIVE device. The state pinned per card:
 //
 //   * CffaCard      — ATA taskfile + in-flight PIO cursor (wordIdx_)
 //   * ProDOSHardDiskCard — selected block + byte cursor in it
 //   * SmartPortCard — the $Cn0D call engine (spResult_/spCollect_/…)
 //   * SuperSerialCard — ACIA command/control decode + sticky errors
 //   * ClockCard     — uPD1990AC 48-bit shift register + TP/IRQ timer
-//
-// A sixth joined them in bug hunt 8 — `EchoPlusTMS5220Card`, which landed
-// after that sweep and inherited the same gap: TMS status + both AY-3-8913
-// register banks, all read back by the guest at $Cs00/$Cs04-$Cs07.
+//   * EchoPlusTMS5220Card — TMS status + both AY-3-8913 register banks, all
+//     read back by the guest at $Cs00/$Cs04-$Cs07
+//   * NoSlotClock, Sony35Drive — matcher cursor; 3.5" mechanism
 //
 // Each case: drive the card into a distinctive non-default state, snapshot,
 // build a FRESH card, restore, and assert the observable state came across.
@@ -107,8 +102,7 @@ void testCffaAtaState()
     // RESET does NOT re-lock it; only power-up does. [B] CFFA Manual 2.11
     // Listing 1: CONFIG_ALLOW_WRITE = SRFF(…, VCC, VCC) — set by $C0n3,
     // cleared by $C0n4, and the CPLD has no RESET input. [D] MAME
-    // reset_from_bus re-locks (`m_writeprotect = true`); POM2 followed it,
-    // and this case asserted it, until 2026-11-29. The CPLD source wins.
+    // reset_from_bus re-locks (`m_writeprotect = true`). The CPLD source wins.
     e.onReset();
     e.expansionRomWrite(0x10, 0x11);
     assert(e.expansionRomRead(0x10) == 0x11 &&
@@ -157,10 +151,9 @@ void testCffaAtaState()
 void testProDosHdvStreamCursor()
 {
     ProDOSHardDiskCard a(7);
-    // Select a block and advance the byte cursor partway into it. Without
-    // serialization a rewind here left the LIVE cursor under the restored
-    // firmware's read loop — the rest of the 512-byte stream came out of
-    // the wrong offset.
+    // Select a block and advance the byte cursor partway into it. A LIVE
+    // cursor left under the restored firmware's read loop would serve the
+    // rest of the 512-byte stream from the wrong offset.
     a.deviceSelectWrite(0x1, 0x34);   // block low
     a.deviceSelectWrite(0x2, 0x12);   // block high
 
@@ -204,16 +197,16 @@ void testSmartPortCallEngine()
     std::vector<uint8_t> blob2;
     b.appendSnapshotState(blob2);
     // The v1.1 tail (spCollect_/spResult_/spResultPos_/spError_) must
-    // survive: pre-fix these were absent and a restore resumed streaming
-    // the LIVE card's result payload out of reg 0x9.
+    // survive, or a restore resumes streaming the LIVE card's result payload
+    // out of reg 0x9.
     assert(blob2 == blob);
 
     // An old (pre-tail) blob must still load, leaving a RESET engine
     // rather than letting the live one leak through.
     pom2::SmartPortCard c(5);
     c.setUnit(0, std::make_unique<pom2::SmartPortHdvUnit>());
-    // A v1 blob is two units and no tail; since v3 (2026-09-08, eight
-    // bays) the live blob carries kMaxUnits records, so the v1 shape is
+    // A v1 blob is two units and no tail; since v3 (eight bays) the live
+    // blob carries kMaxUnits records, so the v1 shape is
     // reconstructed: version byte 1, the first two records, nothing after.
     constexpr size_t kV1Bytes = 4 + 2 * (6 + 512);
     assert(blob.size() > kV1Bytes);
@@ -255,10 +248,9 @@ void testSscAciaRegisters()
     assert(!c.dtrAsserted());                 // foreign blob ignored
 
     // The TX pacing rate is DERIVED from the control register's baud divider,
-    // and is not itself serialized — restoring must recompute it. Restoring a
-    // slow-baud snapshot into a card currently programmed fast used to leave
-    // the fast rate in place, draining the TX ring far quicker than the
-    // restored ACIA configuration allows.
+    // and is not itself serialized — restoring must recompute it, or a
+    // slow-baud snapshot restored into a card programmed fast drains the TX
+    // ring far quicker than the restored ACIA configuration allows.
     SuperSerialCard slow(2);
     slow.deviceSelectWrite(0xB, 0x06);        // control: 300 baud
     const double slowRate = slow.bytesPerSecond();
@@ -272,7 +264,7 @@ void testSscAciaRegisters()
     fast.loadSnapshotState(slowBlob.data(), slowBlob.size());
     assert(fast.bytesPerSecond() == slowRate);
 
-    // And the other direction, so the fix can't be a hard-coded slow default.
+    // And the other direction: a hard-coded slow default must not pass.
     std::vector<uint8_t> fastBlob;
     SuperSerialCard fast2(2);
     fast2.deviceSelectWrite(0xB, 0x0F);
@@ -298,8 +290,8 @@ void testClockShiftRegister()
     auto ap = ClockCard::makeForTest(4, &fixedTime);
     ClockCard& a = *ap;
     // MODE_TIME_READ + STB rising edge snapshots the time into the 48-bit
-    // shift register, then CLK pulses shift it out. Stop PARTWAY: that
-    // half-shifted register is exactly what a rewind used to lose.
+    // shift register, then CLK pulses shift it out. Stop PARTWAY: a rewind
+    // must carry the half-shifted register.
     a.deviceSelectWrite(0x0, 0x1C);           // TIME_READ + STB: latch the time
     a.deviceSelectWrite(0x0, 0x08);
     a.deviceSelectWrite(0x0, 0x0C);           // SHIFT + STB: CLK shifts only here
@@ -332,12 +324,9 @@ void testClockShiftRegister()
     std::printf("  ok: ThunderClock shift register + TP state round-trips\n");
 }
 
-/// Sixth case, added by bug hunt 8. `EchoPlusTMS5220Card` landed after the
-/// 2026-07-29 sweep and inherited the same gap it fixed: it serialized
-/// nothing, while every byte it owns is guest-readable — `$Cs00` returns the
-/// TMS status and `$Cs04-$Cs07` return the selected AY register. A rewind
-/// therefore restored the machine around a card still holding the abandoned
-/// timeline's registers.
+/// Every byte this card owns is guest-readable — `$Cs00` returns the TMS
+/// status and `$Cs04-$Cs07` return the selected AY register — so all of it
+/// must come across a rewind.
 void testEchoPlusTms5220Registers()
 {
     EchoPlusTMS5220Card a(2);
@@ -378,15 +367,14 @@ void testEchoPlusTms5220Registers()
 }
 
 
-// ─── 2026-09-06 bug hunt #2, section S ──────────────────────────────────
+// ─── Media identity, No-Slot Clock, 3.5" mechanism, TP period ────────────
 
 void testSmartPortMediaIdentity()
 {
-    // S6. The card restores a PRIMED 512-byte write block. Pre-v2 the blob
-    // carried no media identity, so swapping a bay and then rewinding past
-    // the swap flushed the OLD volume's block into the NEW disk. v2 stamps
-    // one FNV-1a hash of each unit's image path next to the transfer state
-    // and drops the prime when it does not match.
+    // S6. The card restores a PRIMED 512-byte write block. Swapping a bay and
+    // rewinding past the swap must not flush the OLD volume's block into the
+    // NEW disk: since v2 the blob stamps one FNV-1a hash of each unit's image
+    // path next to the transfer state, and the prime is dropped on a mismatch.
     pom2::SmartPortCard a(5);
     a.setUnit(0, std::make_unique<pom2::SmartPortHdvUnit>());
 
@@ -458,9 +446,9 @@ void testSmartPortMediaIdentity()
 void testNoSlotClockCursors()
 {
     // S9. The DS1216E is a bit-serial state machine walked across many CPU
-    // reads. It had no snapshot at all, so a restore mid-key left the
-    // driver feeding bits to a chip that had silently moved — and a
-    // mismatched bit is STICKY, so the clock then stayed dead.
+    // reads. A restore mid-key that lost the cursor would leave the driver
+    // feeding bits to a chip that had silently moved — and a mismatched bit
+    // is STICKY, so the clock would then stay dead.
     pom2::NoSlotClock a;
     // Feed 20 of the 64 magic-key bits (A2 = 0 → write cycle; A0 carries
     // the bit, so the address encodes it).
@@ -507,9 +495,9 @@ void testNoSlotClockCursors()
 
 void testSony35Mechanism()
 {
-    // S4. The 13 mechanism members had no snapshot while IWMDevice restored
-    // its whole state machine, so a rewind left the controller reading cells
-    // at the head position / side / motor state of the abandoned future.
+    // S4. IWMDevice restores its whole state machine, so the 13 mechanism
+    // members must come too, or the controller reads cells at the head
+    // position / side / motor state of the abandoned future.
     pom2::Sony35Drive a;
     a.seekPhaseW(2); a.seekPhaseW(10); a.seekPhaseW(2); // Sony MotorOn command
     a.ssW(true);              // side 1
@@ -539,12 +527,10 @@ void testSony35Mechanism()
     assert(d.loadSnapshotState(bad.data(), bad.size()));
     assert(d.track() >= 0 && d.track() < 80);
 
-    // R10 (2026-09-07): the version test used to be strict equality, which
-    // makes the NEXT bump reject every .pom2snap the shipped build wrote —
-    // the user gets "MEX truncated" on a file that is not truncated. The
-    // cards all read tolerantly; these two device sections did not. The
-    // window is [1, current]: a version from the future is still refused,
-    // because this reader genuinely cannot know what the fields mean.
+    // R10. The version window is [1, current]. Strict equality would make the
+    // NEXT bump reject every .pom2snap the shipped build wrote ("MEX
+    // truncated" on a file that is not). A version from the future is
+    // refused: this reader cannot know what its fields mean.
     std::vector<uint8_t> future = blob;
     future[4] = 0xFF; future[5] = 0xFF;
     pom2::Sony35Drive e;
@@ -564,11 +550,10 @@ void testSony35Mechanism()
 
 void testClockCardRederivesTpPeriod()
 {
-    // S15. `tpHalfPeriodCycles_` is DERIVED from the TP rate and the
-    // machine's CPU clock. Restoring the blob's value verbatim imported the
-    // period of the machine the snapshot came from — an NTSC snapshot loaded
-    // on a PAL profile left the ThunderClock ticking off-rate for the
-    // session. The loader now re-derives it.
+    // S15. `tpHalfPeriodCycles_` is DERIVED from the TP rate and the machine's
+    // CPU clock. The loader re-derives it: the blob's value is the period of
+    // the machine the snapshot came from, and an NTSC snapshot on a PAL
+    // profile would leave the ThunderClock off-rate for the session.
     ClockCard a(4);
     a.setCpuClock(1020000.0);
     std::vector<uint8_t> blob;

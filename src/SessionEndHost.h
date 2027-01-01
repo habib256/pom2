@@ -24,8 +24,8 @@
 // when the session really ends, and the process may be killed any time after
 // the window procedure returns. So whatever must reach the disk is written
 // INSIDE that message: a close request for the main loop would come too late.
-// [C] GLFW 3.4 (win32_window.c) handles neither: DefWindowProc agrees, and the
-// process died without its quit saves.
+// [C] GLFW 3.4 (win32_window.c) handles neither: DefWindowProc agrees, and
+// without this hook the process dies without its quit saves.
 //
 // Other hosts: nothing to install. macOS sends a quit through GLFW, Linux a
 // SIGTERM or SIGHUP; both reach the ordinary quit.

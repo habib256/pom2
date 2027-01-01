@@ -40,14 +40,8 @@
 #include <utility>
 #include <vector>
 
-// Bottom-of-viewport status bar. Carries the machine/mode/graphics summary,
-// plus the three things that used to require opening a panel to answer:
-// is a drive spinning and on what image, is the machine actually keeping up
-// with the requested clock, and is host caps-lock on.
-//
 // Everything past the machine/mode/graphics group is optional and dropped
-// when the window is too narrow (widths are measured in em so the pruning
-// behaves the same at any UI scale).
+// when the window is too narrow.
 void MainWindow::renderStatusBar()
 {
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -115,32 +109,21 @@ void MainWindow::renderStatusBar()
             }
 
             // ── Mounted media, every bay, each with its own access LED ───
-            // Walked off the SlotBus rather than the named card aliases so a
-            // second Disk II, a second CFFA or a SmartPort's two units all
-            // appear — the aliases only ever remember one card per kind.
+            // Walked off the SlotBus: the named card aliases remember only one
+            // card per kind. Order is the Drives rack's (`renderDriveRackWindow`,
+            // the //e slot scan): slot 7 down to 1, drives/bays ascending,
+            // so the layout does not reshuffle as drives spin up.
+            // Entries that do not fit are dropped silently.
             //
-            // The bar is one line and the machine can carry a lot of media,
-            // so each entry is added only while `roomFor` still says yes and
-            // the rest are dropped silently. Entries go slot 7 down to 1,
-            // then each card's drives/bays ascending — the order the Drives
-            // rack uses (`renderDriveRackWindow`), which is the //e slot
-            // scan — so the bar reads as a flattened copy of that rack and
-            // a given machine's layout stays put instead of reshuffling as
-            // drives spin up.
+            // LEDs differ on purpose: a Disk II lights on real spindle motion,
+            // a block device has no mechanics and bleeds off an activity
+            // counter (`Block512Backing::isBusy`, `bayInfo().busy`).
             //
-            // LED semantics differ per bay and that is deliberate: a Disk II
-            // lights on real spindle motion, while a block device has no
-            // mechanics and instead bleeds off an activity counter
-            // (`Block512Backing::isBusy`). A SmartPort or Liron unit reports
-            // its own through `bayInfo().busy`.
-            //
-            // Built as a VALUE snapshot under `stateMutex`, then rendered
-            // with the lock released. Both halves matter: `getDiskPath()`
-            // hands back a reference into live `DiskImage` state that the AI
-            // server's HTTP thread rewrites on /disk and /eject, and holding
-            // `stateMutex` across ImGui calls is what deadlocked the memory
-            // viewer (a non-recursive mutex, and ImGui callbacks can re-enter
-            // host code). Snapshot, unlock, draw.
+            // Snapshot BY VALUE under `stateMutex`, unlock, then draw:
+            // `getDiskPath()` returns a reference into live `DiskImage` state
+            // that the AI server's HTTP thread rewrites, and holding the
+            // non-recursive mutex across ImGui calls can deadlock (ImGui
+            // callbacks can re-enter host code).
             struct MediaRow {
                 bool        active = false;
                 const char* icon   = nullptr;
@@ -213,9 +196,8 @@ void MainWindow::renderStatusBar()
                     }
 
                     // Everything else that can hold an image advertises bays,
-                    // and each bay reports its own activity — a SmartPort's
-                    // two units light independently, which a card-wide flag
-                    // could not express.
+                    // each with its own activity (a SmartPort's two units
+                    // light independently).
                     auto* media = dynamic_cast<pom2::MountableMediaCard*>(per);
                     if (!media) continue;
 
@@ -249,19 +231,11 @@ void MainWindow::renderStatusBar()
                     ImGui::PushID(rowIdx++);
                     pom2::verticalRule();
                     pom2::indicatorDot(row.active, pal.warn, 4.0f, lineH);
-                    // Each chip is a control, not a label: clicking it opens
-                    // an eject menu for THAT bay. Brightening on hover is what
-                    // says so — a status bar is read as read-only furniture
-                    // until something under the pointer reacts.
-                    //
-                    // Reserved as a REAL item (an InvisibleButton the exact
-                    // size of the text) and painted through the draw list,
-                    // rather than drawn as text with a hand-rolled
-                    // IsMouseHoveringRect. That call is not z-order aware, so
-                    // the chip lit up through anything drawn over it — its own
-                    // eject popup included — while the click, which goes
-                    // through IsItemClicked, correctly did not. One item now
-                    // answers hover, tooltip and click alike.
+                    // A control: it brightens on hover to say so. A REAL item
+                    // (InvisibleButton) answers hover, tooltip and click alike;
+                    // IsMouseHoveringRect is not z-order aware and would light
+                    // the chip through anything drawn over it, its own eject
+                    // popup included.
                     const std::string chip =
                         std::string(row.icon) + " " + row.label;
                     const ImVec2 chipSz  = ImGui::CalcTextSize(chip.c_str());
@@ -278,11 +252,9 @@ void MainWindow::renderStatusBar()
                     if (hot)
                         ImGui::SetTooltip("%s\n\nClick to eject.",
                                           row.tip.c_str());
-                    // A menu rather than eject-on-click: the bar is a dense
-                    // strip of small targets right under the screen, and an
-                    // accidental click would pull a disk out from under a
-                    // running program. One extra click also buys room to name
-                    // the bay and to warn about unsaved changes.
+                    // A menu rather than eject-on-click: on such small targets
+                    // an accidental click would pull a disk out from under a
+                    // running program.
                     if (ImGui::IsItemClicked()) ImGui::OpenPopup("##ejectmenu");
                     if (ImGui::BeginPopup("##ejectmenu")) {
                         ImGui::TextDisabled("%s", row.tip.c_str());
@@ -301,9 +273,8 @@ void MainWindow::renderStatusBar()
             }
 
             // ── Mouse capture ────────────────────────────────────────────
-            // The ONLY capture indicator now that the on-screen caption is
-            // gone — this is the badge a user looks for when the pointer
-            // "disappeared". Only ever shown while captured.
+            // The ONLY capture indicator: what a user looks for when the
+            // pointer "disappeared".
             if (mouseGrabbed_ && roomFor(9.0f)) {
                 pom2::verticalRule();
                 ImGui::TextColored(u32(pal.accent),
@@ -314,12 +285,9 @@ void MainWindow::renderStatusBar()
                         "Card: motion no longer stops at the edge of the\n"
                         "screen widget, and the OS cursor is hidden.\n"
                         "Ctrl+Alt+G or a middle click gives it back.");
-                // Spell the way out in full, in the bar, for a good while
-                // after the capture — long enough to read without hunting
-                // for a tooltip, and it costs nothing but bar width. It is
-                // written out rather than left to the tooltip above because
-                // a user who cannot find their pointer is not in a mood to
-                // go hovering things to find out why.
+                // The way out, written in the bar for a while after the
+                // capture: a user who cannot find their pointer cannot hover
+                // for the tooltip above.
                 if (lastFrameTime < mouseGrabHintUntil_ && roomFor(30.0f)) {
                     ImGui::SameLine();
                     ImGui::TextColored(u32(pal.textDim),
@@ -328,21 +296,11 @@ void MainWindow::renderStatusBar()
                 }
             } else if (!mouseGrabbed_ && screenHovered_ && !mouseAbsoluteActive_ &&
                        mouseCoordinator_->capture().plugged() && roomFor(30.0f)) {
-                // Not captured, but the pointer is over the emulated screen
-                // with a Mouse Card on the bus — the exact moment the user is
-                // about to wonder why the guest cursor won't follow theirs.
-                // Say how to hand it over, here rather than on the screen:
-                // the on-screen captions were removed for being noise over a
-                // running game, and this is the same information in the one
-                // place that is already a status surface.
-                //
+                // The capture hint lives here, not on the screen, where a
+                // caption is noise over a running game.
                 // `screenHovered_` is ImGui's z-order-aware verdict from
-                // renderScreenWindow(), which runs earlier this frame — so a
-                // menu or a docked panel drawn over the screen correctly
-                // suppresses the hint. Gated on a card being plugged because
-                // `shouldToggleGrab` would refuse to capture without one, and
-                // advertising a shortcut that then does nothing is worse than
-                // silence.
+                // renderScreenWindow(), which runs earlier this frame. Gated
+                // on a plugged card: `shouldToggleGrab` refuses without one.
                 pom2::verticalRule();
                 ImGui::TextColored(u32(pal.textDim),
                                    ICON_FA_ARROW_POINTER
@@ -358,8 +316,7 @@ void MainWindow::renderStatusBar()
             }
 
             // ── Host caps-lock ───────────────────────────────────────────
-            // Only ever shown when ON: a permanent "CAPS off" badge would be
-            // noise. Explains the classic "the game ignores my keys" report.
+            // Explains the classic "the game ignores my keys" report.
             if (hostCapsLock_ && roomFor(8.0f)) {
                 pom2::verticalRule();
                 ImGui::TextColored(u32(pal.warn), ICON_FA_KEYBOARD " CAPS");
@@ -371,11 +328,9 @@ void MainWindow::renderStatusBar()
                         "//e and //c software.");
             }
 
-            // A print in progress has to be visible without the paper tray
-            // being open: the printer runs at 250 cps of the machine's time,
-            // so a page takes minutes at x1, and with the real handshake
-            // enabled the guest is deliberately frozen for that whole
-            // stretch. Unexplained, that reads as a hung emulator.
+            // Visible without the paper tray open: at 250 cps of the machine's
+            // time a page takes minutes at x1, and with the real handshake the
+            // guest is frozen meanwhile, which reads as a hung emulator.
             bool printing = false;
             size_t printQueue = 0;
             if (auto* mech = printerCoordinator_->mechanism(); mech && imageWriter) {
@@ -400,9 +355,7 @@ void MainWindow::renderStatusBar()
                         "watch the sheet, or \"Print now\" to skip the wait.");
             }
 
-            // Transient disk load / boot (and other) status messages, shown
-            // right-aligned and auto-expiring (tapeStatusUntil). This is the
-            // text that used to float in a separate overlay near the bottom.
+            // Transient status messages (disk load, boot, other), right-aligned.
             if (!tapeStatusMessage.empty() && lastFrameTime < tapeStatusUntil) {
                 const float msgW = ImGui::CalcTextSize(
                     tapeStatusMessage.c_str()).x;

@@ -16,34 +16,24 @@
 
 // PersistentFs — the second half of browser persistence.
 //
-// `pom2::userConfigDir()` answers WHERE a durable file goes; under Emscripten
-// that is `/persistent`, an IDBFS mount. This header answers WHEN it actually
-// becomes durable, which is the part that has no native analogue: a write to
-// IDBFS lands in an in-memory image of the mount and reaches IndexedDB only
-// when something calls `FS.syncfs(false, …)`. Without that call every write
-// succeeds, every read back within the session succeeds, and the whole lot
-// evaporates on reload — the failure mode POM2's own backlog names most
-// often: a mechanism that reports success while doing nothing.
+// `pom2::userConfigDir()` answers WHERE a durable file goes: under Emscripten,
+// `/persistent`, an IDBFS mount. This header answers WHEN it becomes durable:
+// a write lands in an in-memory image of the mount and reaches IndexedDB only
+// through `FS.syncfs(false, …)`. Without that call every write and read-back
+// succeeds, and everything is gone on reload.
 //
-// The flush is asynchronous and not free (it walks the mount), so it is
-// **debounced**: writers call `markPersistentStateDirty()`, and the frame
-// loop calls `pumpPersistentState()` once per frame, which starts at most
-// one flush per `kFlushDebounceSeconds` and never starts one while another
-// is still in flight. Coalescing matters because the settings store is saved
-// from many call sites, several of which fire together when a profile switch
-// rewrites the slot map.
+// The flush walks the mount, so it is debounced: writers call
+// `markPersistentStateDirty()`, the frame loop calls `pumpPersistentState()`.
+// Many settings saves fire together (a profile switch rewrites the slot map).
 //
-// `FS.syncfs` cannot be made synchronous, so no entry point here blocks —
-// `flushPersistentStateNow()` skips the debounce but still returns before the
-// data has landed, and a `beforeunload` handler could not wait for it either.
-// Durability therefore comes from flushing shortly AFTER each write rather
-// than just before the tab closes, which is why the debounce is a couple of
-// seconds and not a minute.
+// `FS.syncfs` cannot be made synchronous, so nothing here blocks and a
+// `beforeunload` handler could not wait for it: durability comes from flushing
+// shortly AFTER each write, hence a debounce of seconds, not a minute.
 //
-// Everything here compiles to nothing on native builds: the desktop write
-// path is `AtomicFileReplace` (fsync, then rename). When it returns the data
-// has left the operating system's cache; on macOS only a media image is also
-// pushed past the drive's cache (F_FULLFSYNC: syncFileContents).
+// Compiles to nothing on native builds: the desktop write path is
+// `AtomicFileReplace` (fsync, then rename). When it returns the data has left
+// the operating system's cache; on macOS only a media image is also pushed
+// past the drive's cache (F_FULLFSYNC: syncFileContents).
 
 #ifndef POM2_PERSISTENT_FS_H
 #define POM2_PERSISTENT_FS_H
@@ -71,7 +61,7 @@ inline void markPersistentStateDirty()
 /// Whether this visit's writes can reach the browser's storage at all: false
 /// once the startup populate timed out (shell.html's watchdog) or a flush
 /// failed. Automatic resume says so instead of claiming to be on, and writes
-/// no checkpoint that can never land (bug hunt 2026-12-10).
+/// no checkpoint that can never land.
 inline bool persistentStoreAvailable()
 {
 #ifdef __EMSCRIPTEN__
@@ -87,11 +77,9 @@ inline bool persistentStoreAvailable()
 inline void pumpPersistentState()
 {
 #ifdef __EMSCRIPTEN__
-    // The whole policy lives in this one EM_ASM rather than being split
-    // across C++ and JS: the state it tests (in flight? dirty? when was the
-    // last one?) is owned by the async callback, and reading it back into
-    // C++ every frame just to decide would cost a call per frame for a
-    // decision JS can make in three comparisons.
+    // The whole policy lives in this one EM_ASM: the state it tests is owned
+    // by the async callback, on the JS side; reading it back into C++ to decide
+    // would cost a call per frame.
     EM_ASM({
         // pom2PersistDisabled: the startup populate timed out (shell.html's
         // watchdog). A push now would reconcile IndexedDB to an empty MEMFS
@@ -116,23 +104,14 @@ inline void pumpPersistentState()
                 // IndexedDB. Nothing POM2 can do about it, but silence here
                 // is what makes "my settings do not stick" unreportable.
                 console.warn('POM2: could not persist settings:', err);
-                // A failed flush stored nothing: the state is still dirty,
-                // and clearing the flag before starting had already said
-                // otherwise. Without this, one quota error made every later
-                // write invisible to the pump until something else set the
-                // flag again.
+                // A failed flush stored nothing: the state is still dirty.
                 Module.pom2StateDirty = true;
             }
-            // Run the flush that asked while this one was in flight — the
-            // same second syncfs flushPersistentStateNow()'s own callback
-            // starts. Re-arming `pom2StateDirty` was not enough: the pump
-            // debounces for kFlushDebounceSeconds after a flush, and the
-            // requester is "the user is leaving" (pagehide), which has no
-            // next frame to be debounced into — so the write the user left
-            // with was dropped whenever it landed during a pump flush.
-            // A request made during THIS flush too: the chained flush used
-            // to ignore one, and the last checkpoint written at pagehide
-            // stayed in memory (bug hunt 2026-12-09). Loops until none.
+            // Run the flush requested while this one was in flight
+            // (flushPersistentStateNow), and one requested during THAT flush:
+            // loops until none. Re-arming `pom2StateDirty` alone would lose
+            // the write: the pump debounces, and a page being left (pagehide)
+            // has no next frame.
             if (!Module.pom2RunRequestedFlush) Module.pom2RunRequestedFlush = function() {
                 if (!Module.pom2FlushRequested) return;
                 Module.pom2FlushRequested = false;
@@ -157,20 +136,16 @@ inline void pumpPersistentState()
 
 /// Start a flush right now, ignoring the debounce (but still not while one
 /// is in flight). For the moment the user is leaving: a `visibilitychange`
-/// to hidden, or a `pagehide`. Still asynchronous — nothing can make
-/// `FS.syncfs` synchronous — so this is best-effort by construction, which
-/// is why the debounced pump above exists rather than a flush-on-exit.
+/// to hidden, or a `pagehide`. Still asynchronous, so best-effort: it may
+/// return before the data has landed.
 inline void flushPersistentStateNow()
 {
 #ifdef __EMSCRIPTEN__
     EM_ASM({
         if (Module.pom2PersistDisabled) return;   // see pumpPersistentState()
         if (Module.pom2FlushInFlight) {
-            // Ask the in-flight flush's callback to run another one. Setting
-            // only `pom2StateDirty` was not enough: the pump ignores it for
-            // `kFlushDebounceSeconds` after the running flush completes, and
-            // this call site is "the user is leaving" — there is no next
-            // frame to be debounced into.
+            // Ask the in-flight flush's callback to run another one;
+            // `pom2StateDirty` alone is not enough (pumpPersistentState()).
             Module.pom2StateDirty = true;
             Module.pom2FlushRequested = true;
             return;
@@ -185,9 +160,7 @@ inline void flushPersistentStateNow()
                 console.warn('POM2: could not persist settings:', err);
                 Module.pom2StateDirty = true;   // stored nothing — still dirty
             }
-            // A request made during THIS flush too: the chained flush used
-            // to ignore one, and the last checkpoint written at pagehide
-            // stayed in memory (bug hunt 2026-12-09). Loops until none.
+            // Requests made during this flush: see pumpPersistentState().
             if (!Module.pom2RunRequestedFlush) Module.pom2RunRequestedFlush = function() {
                 if (!Module.pom2FlushRequested) return;
                 Module.pom2FlushRequested = false;

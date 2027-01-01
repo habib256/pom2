@@ -97,7 +97,7 @@ void GrapplerClassicCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(dataLatch_);
     out.push_back(strobe_ ? 1 : 0);
     out.push_back(ackLatch_ ? 1 : 0);
-    // Tail (2026-09-29): the byte the printer is holding, with its flag.
+    // Tail (absent from older blobs): the byte the printer is holding.
     out.push_back(printer_.hasPending() ? 1 : 0);
     out.push_back(printer_.pendingByte());
 }

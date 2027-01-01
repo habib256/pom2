@@ -24,25 +24,16 @@
 // `PR#n` ROM — on a //c, $C100 is internal ROM — and it gates every
 // character on the 6551 status register, spinning until the masked value
 // `status & (SR_DCD|SR_TDRE)` reads "carrier present, transmitter empty".
-// SuperSerialCard reported DCD/DSR INACTIVE whenever no telnet client was
-// attached, which is right for the modem port (MAME `mos6551.cpp:37-39`
-// inits `m_dsr(1), m_dcd(1)`; AppleWin `SerialComms.cpp:864` returns
-// ST_DSR|ST_DCD "when nothing is attached") but wrong at an armed printer
-// tap: an ImageWriter cabled to the port IS a DCE sitting there, and a
-// printer has no carrier to acquire. The guest hung inside the firmware on
-// `PR#1`, and no byte ever reached the spool — on ALL THREE //c profiles,
-// with no workaround, because no alternative card is pluggable.
+// DCD/DSR INACTIVE with nothing attached is right for a modem port (MAME
+// `mos6551.cpp:37-39` inits `m_dsr(1), m_dcd(1)`; AppleWin
+// `SerialComms.cpp:864` returns ST_DSR|ST_DCD "when nothing is attached")
+// but wrong at an armed printer tap: an ImageWriter cabled to the port IS a
+// DCE sitting there, with no carrier to acquire. Get it wrong and `PR#1`
+// hangs inside the firmware on all three //c profiles. So
+// `deviceAttached()` (= telnet peer OR tapped printer) drives the pins.
 //
-// That is the regression this pins. It shipped between two dated entries:
-// CHANGELOG 2026-07-28 ("The //c prints for real") was undone on
-// 2026-07-30 by the DCD/DSR polarity correction — itself a legitimate fix,
-// so the guard has to be the printer tap, not a revert. `deviceAttached()`
-// (= telnet peer OR tapped printer) is what the pins now answer to.
-//
-// Why the existing ssc_acia_smoke did not catch it: it exercises the tap
-// against the CARD's synthetic PR#n ROM, which only checks TDRE and is
-// therefore blind to DCD. Nothing booted a //c profile and ran PR#1
-// through to the spool.
+// ssc_acia_smoke cannot catch this: it exercises the tap against the CARD's
+// synthetic PR#n ROM, which only checks TDRE and is blind to DCD.
 //
 // What this pins:
 //   * status contract — an armed printer tap must read "device present"
@@ -261,9 +252,8 @@ int testIIcPrintsThroughPR1(const char* tag, const std::string& romPath,
         return 1;
     }
 
-    // Pre-fix this wedged inside the printer firmware and never returned:
-    // the PC stopped advancing ($C2BA on the 32 KB dump) and "PR#1" was
-    // not even echoed.
+    // A wedge in the printer firmware shows here: the PC stops advancing
+    // ($C2BA on the 32 KB dump) and "PR#1" is not even echoed.
     typeLine(mem, cpu, "PR#1\r");
     runUntil(cpu, 20'000'000, [&] { return shown(mem, "PR#1"); });
     const uint16_t pcAfterPr = cpu.getProgramCounter();
@@ -276,11 +266,8 @@ int testIIcPrintsThroughPR1(const char* tag, const std::string& romPath,
     typeLine(mem, cpu, "PRINT \"HI\"\r");
     // "HI" and its CR: the program's output, not the echoed command.
     runUntil(cpu, 20'000'000, [&] { return printed(*tap).find("HI\r") != std::string::npos; });
-    // No "PC frozen" heuristic here any more. It sampled the PC at two fixed
-    // instants and called equality a hang — but an idle machine sits in the
-    // keyboard loop ($FD20) at BOTH instants once the command has run, so the
-    // check tripped on 2026-11-01 when a Disk II timing change shifted DOS's
-    // post-PR#1 schedule by a few cycles, while "HI" had reached the printer.
+    // No "PC frozen" heuristic: an idle machine sits in the keyboard loop
+    // ($FD20) at any two sampled instants once the command has run.
     // The spool below is the observable; `pcAfterPr` stays for the message.
     (void)pcAfterPr;
 

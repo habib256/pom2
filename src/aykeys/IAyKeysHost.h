@@ -24,8 +24,7 @@
 // (it registers the engine on its mixer), the Apple bus clock of the
 // machine it emulates (the "Mockingboard" target clock, the default; Atari
 // ST and Spectrum are fixed — AyTimeline.h — and "As written" is the
-// tune's own), and the file system's
-// native picker and gzip inflater.
+// tune's own), and the file system's native picker and gzip inflater.
 
 #ifndef AYKEYS_I_AY_KEYS_HOST_H
 #define AYKEYS_I_AY_KEYS_HOST_H

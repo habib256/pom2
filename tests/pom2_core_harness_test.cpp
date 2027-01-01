@@ -418,9 +418,8 @@ void testDisplayModes()
 // (PalColourEncoder.h fittedTo): a //c PAL sends no PAL signal. Which machine
 // a 32 KiB dump is (the //c test) is known once the ROM is loaded, so a host
 // that picks its display mode first must get the same picture as one that
-// picks it after — until bug hunt round 6, setDisplayMode decided the delay
-// line on the spot, and a //c PAL configured display-first averaged every
-// line's chroma with the one above.
+// picks it after: setDisplayMode must not decide the delay line on the spot,
+// or a //c PAL averages every line's chroma with the one above.
 void testPalDelayLineFollowsTheMachine()
 {
     const std::string rom = gSource + "/roms/apple2c-32Kv0.rom";
@@ -770,7 +769,7 @@ void testNoSlotClock()
     std::tm restored = readNoSlotClock(core);
     assert(std::mktime(&restored) == std::mktime(&atSave) && "a restore reads the snapshot's date");
     {   // A start date past 2^40 s is refused, by the call and by a restore
-        // (its sum with the elapsed time overflowed), the machine untouched.
+        // (its sum with the elapsed time can overflow), the machine untouched.
         pom2::Core far = makeIIe();
         assert(!far.attachNoSlotClock(std::int64_t{1} << 40) && !far.noSlotClockAttached());
         assert(far.attachNoSlotClock((std::int64_t{1} << 40) - 1));
@@ -960,8 +959,7 @@ void testAccelerator()
     assert(!ii.setAccelerator(pom2::Accelerator::FastChip) && ii.setAccelerator(pom2::Accelerator::ZipChip));
     // A Custom machine without //e memory (the libretro core's ][+ with a
     // 65C02) is a ][ / ][+ too: Memory never decodes a FASTChip there, so
-    // seating one must be refused, not reported as fitted (bug hunt
-    // 2026-12-22, round 3).
+    // seating one must be refused, not reported as fitted.
     pom2::CoreConfig customII;
     customII.cpu = pom2::CpuModel::CMOS65C02;
     customII.iieMemory = false;
@@ -1093,8 +1091,8 @@ void testRamWorks()
     runGuest(core, {0xA9, 0x02, 0x8D, 0x73, 0xC0});
     assert(aux2000() == 0x5A && "the state restored bank 2");
 
-    // Re-seating the card with bank 2 SELECTED wipes what is visible too:
-    // until 2026-12-03 the selected bank's bytes were relabelled bank 0.
+    // Re-seating the card with bank 2 SELECTED wipes what is visible too: the
+    // selected bank's bytes must not come back relabelled bank 0.
     assert(core.setRamWorksBanks(4));
     assert(aux2000() == 0x00 && "the visible bank is wiped (power-on fill)");
     runGuest(core, {0xA9, 0x02, 0x8D, 0x73, 0xC0});

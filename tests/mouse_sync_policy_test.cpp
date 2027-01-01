@@ -18,11 +18,11 @@
 //
 // A model of the loop: the UI sees the card's position through a snapshot,
 // pushes a correction, and the card applies it later, on its own thread —
-// here, every SECOND pointer event. With the correction computed against a
-// stale position (the old rule) the second event stacked a second copy of
-// the same move and the cursor jumped past the target (A2FILECMD, 2026-09-08).
-// With MouseSync's rule — push only once the previous push is drained — the
-// position walks monotonically to the target and stops there.
+// here, every SECOND pointer event. A correction computed against a stale
+// position stacks a second copy of the same move and the cursor jumps past the
+// target (seen in A2FILECMD). With MouseSync's rule — push only once the
+// previous push is drained — the position walks monotonically to the target and
+// stops there.
 
 #include "MouseSync.h"
 

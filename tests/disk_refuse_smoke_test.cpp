@@ -15,19 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Pins the "refuse + clear error" behaviour of DiskImage::loadFile for
-// inputs that don't match any supported format.
+// inputs that match no supported format: detectFormat refuses up front, and
+// never falls through to the DOS 3.3 path to nibblize garbage.
 //
-// Pre-refactor (before commit 22d5e9b), an unrecognised file silently
-// fell through to the DOS 3.3 path and either returned false with a
-// generic "expected 143360 bytes" or, worse, attempted to nibblize
-// garbage. The new dispatcher refuses up front via detectFormat and
-// populates getLastError() with a specific, user-actionable message.
-//
-// Each case below verifies that:
-//   - loadFile returns false
-//   - getLastError() is non-empty
-//   - getLastError() contains a substring that identifies the failure
-//     mode, so a future UI can surface it directly.
+// Each case verifies that loadFile returns false and that getLastError()
+// names the failure mode, so the UI can surface it directly.
 
 #include "DiskImage.h"
 
@@ -78,9 +70,7 @@ bool refuses(const std::string& path,
     return true;
 }
 
-// 1. Wrong size — 100 000-byte random blob has no plausible
-//    interpretation. Pre-refactor: silently tried as DOS. Post: refuses
-//    with size-mismatch message.
+// 1. Wrong size — a 100 000-byte blob has no plausible interpretation.
 bool caseWrongSize()
 {
     std::vector<uint8_t> blob(100000, 0xA5);

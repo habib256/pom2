@@ -47,10 +47,7 @@ and its result. Its tab distances are now a test.
 
 ## Not changed
 
-- A UDP packet above 1472 bytes leaves whole; the W5100's sibling cuts it. Noted as a limit
-  (cut since the [fifth round](bug-hunt-2026-12-30-round5.md)).
 - Rev A of the IWM turns the drive back on at a mode write; POM2 models rev B.
-
 
 ## Unknown
 

@@ -21,18 +21,11 @@
 // what this file reproduces is AppleWin's picture, not a monitor's. The
 // algorithm, the three IIR filters, their coefficients and the YIQ→RGB
 // matrix below are ported line for line and cited inline; what POM2 takes
-// and what it deliberately does not is the pin table in DEV.md § AppleWin
-// NTSC.
+// and what it deliberately does not is the pin table in docs/dev/display-applewin-ntsc.md § AppleWin NTSC (`ColorAppleWin`).
 //
-// Why this replaced the previous gaussian-moving-average approximation:
-// the old code computed luma as a narrow gaussian (sigma 1.5) that did
-// NOT notch the fs/4 colour subcarrier, so the luma estimate absorbed
-// the subcarrier; demodulating `signal - luma` then cancelled the chroma
-// inside steady colour fills, leaving only edge fringing (the "almost no
-// colour" bug). AppleWin instead band-passes the chroma with a dedicated
-// 2-pole IIR and low-passes the luma with a separate one — proper
-// luma/chroma separation, which is what actually produces saturated
-// artifact colour.
+// Trap: the chroma needs its own band-pass. A luma filter that does not notch
+// the fs/4 subcarrier absorbs it, and demodulating `signal - luma` then
+// cancels the chroma inside steady fills, leaving only edge fringes.
 //
 // [D] Every `NTSC.cpp:line` below is AppleWin @ d3c98bae (master, 2026-11-29;
 // NTSC.cpp unchanged since 3e8054b462).
@@ -86,10 +79,9 @@ constexpr int kSeqCount = 1 << kSeqBits; // NTSC_NUM_SEQUENCES 4096 (NTSC.cpp:13
 // 980-986) and runs the filters in double (`#define real double`, :70). So a
 // coefficient is the float nearest the decimal, widened; an angle is
 // computed in float and then accumulated in double; the YIQ sum is double,
-// clamped as float and scaled by 255 in float. Until 2026-12-05 POM2 used
-// double constants throughout: 1182 Monitor and 1591 TV entries were 1/255
-// off (pi alone explained all but 3 TV ones — the float coefficients the
-// rest).
+// clamped as float and scaled by 255 in float. Double constants throughout
+// put 1182 Monitor and 1591 TV entries 1/255 off (pi alone explains all but
+// 3 TV ones, the float coefficients the rest).
 constexpr float kPiF          = 3.1415926535898f;   // PI        (NTSC.cpp:58)
 constexpr float kRad45F       = kPiF * 0.25f;       // RAD_45    (:60)
 constexpr float kRad90F       = kPiF * 0.5f;        // RAD_90    (:61)
@@ -131,10 +123,8 @@ double g_cycleStartOffset = 0.0;
 
 // AppleWin's filter functions keep their x[]/y[] taps in `static` locals,
 // i.e. the filter state is NOT reset between the 4096 sequences nor the 4
-// phases — it streams continuously through the whole table build. We mirror
-// that quirk faithfully by holding one instance of each filter across the
-// entire buildPhaseTables() pass (fresh, zero-initialised, per rebuild — the
-// canonical "first call" state). NTSC.cpp:1111-1162.
+// phases. Mirrored by holding one zero-initialised instance of each filter
+// across a whole buildPhaseTables() pass. NTSC.cpp:1111-1162.
 struct Iir2
 {
     double x0 = 0, x1 = 0, x2 = 0, y0 = 0, y1 = 0, y2 = 0;
@@ -180,10 +170,9 @@ inline void yiqToRgb(double y, double i, double q, float& r, float& g, float& b)
 }
 
 // Build every table in one pass, mirroring AppleWin's loop nesting and
-// continuous filter state — NTSC.cpp:919-1080.
+// continuous filter state (see Iir2) — NTSC.cpp:919-1080.
 void buildPhaseTables()
 {
-    // One filter set, streamed across the whole build (see Iir2 note).
     Iir2 fSignal, fChroma, fLuma0, fLuma1;
 
     for (int phase = 0; phase < kPhases; ++phase) {
@@ -268,10 +257,7 @@ void AppleWinNtsc::ensureInitialized()
 
 void AppleWinNtsc::rebuildForPhase(float phaseShiftRadians)
 {
-    // Reinterpreted for the faithful port: the argument is now an additive
-    // offset to CYCLESTART used to pin the column→hue alignment, replacing
-    // the old gaussian decoder's free-floating demod phase. The render
-    // tool's sweep finds the value that matches the MAME reference hues.
+    // See AppleWinNtsc.h (rebuildForPhase).
     g_cycleStartOffset = static_cast<double>(phaseShiftRadians);
     buildPhaseTables();
 }

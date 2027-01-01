@@ -227,16 +227,15 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
     bool ended = false;
     // Writes to one register on one sample are one write: the last value is
     // what the chip holds when the sample is rendered (an R13 store restarts
-    // the envelope once whatever the count). Without the merge a file of N
-    // writes on one tick and a one-sample loop made the audio thread apply
-    // all N on every sample (bug hunt 2026-12-09: 100 000 writes, 600 times
-    // slower than real time). A tick now holds at most 28 events (56 when
-    // the loop offset falls between two writes of one sample).
+    // the envelope once whatever the count). Without the merge, a file of N
+    // writes on one tick and a one-sample loop makes the audio thread apply
+    // all N on every sample (2026-12-09: 100 000 writes, 600 times slower
+    // than real time). A tick holds at most 28 events (56 when the loop offset falls
+    // between two writes of one sample).
     std::array<std::size_t, 28> sameTick{};
     uint64_t sameTickAt = UINT64_MAX;
-    // Keyed on the STORED tick (clamped to 32 bits): keyed on the raw sample,
-    // every write past 2^32 samples had its own key and still landed on one
-    // tick (round 3 of the same hunt).
+    // Keyed on the STORED tick (clamped to 32 bits), not the raw sample: the
+    // writes past 2^32 samples all land on one tick and must share its key.
     const auto storedTick = [&] { return std::min<uint64_t>(sample, 0xFFFFFFFFu); };
     const auto forgetSameTick = [&] { sameTick.fill(SIZE_MAX); sameTickAt = storedTick(); };
     std::size_t p = dataStart;
@@ -301,7 +300,7 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
     // $66 whatever the header's total says, and replaces a total that
     // disagrees with the samples it counted ([D] vgmplay-legacy
     // VGMPlay/VGMPlay.c:4873-4905 @ 8262c685). Trusting a larger header total
-    // gave a looping tune up to 27 h of silence first (bug hunt 2026-12-22).
+    // gives a looping tune up to 27 h of silence before its loop.
     const uint32_t counted = static_cast<uint32_t>(std::min<uint64_t>(sample, 0xFFFFFFFFu));
     if (b.le32(0x18) != counted)
         out.notes.push_back("the header's length differs from the stream's: the stream's is used");
@@ -386,9 +385,9 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
         // Refused on purpose (2026-12-08), where [B] ST-Sound Ymload.cpp:270,
         // 287, 305 @ a27c2933 count (fileSize-4)/14 frames and play them: the
         // data are INTERLEAVED, and a remainder is either padding (harmless)
-        // or a cut — and a cut moves every register plane past R0 to the
-        // wrong byte, so what ST-Sound plays then is not the tune. The reader
-        // cannot tell the two apart. And no file needs the tolerance: of the
+        // or a cut, which moves every register plane past R0 to the wrong
+        // byte (what ST-Sound plays then is not the tune), and the reader
+        // cannot tell the two apart. No file needs the tolerance: of the
         // 415 YM2!/YM3!/YM3b in nguillaumin/ym-jukebox @ a0acaa0 (the
         // BrainBug ST-Sound archive and Modland, unpacked with lha) every
         // YM2!/YM3! is exactly 4 + 14n bytes and every YM3b 4 + 14n + 4
@@ -463,9 +462,8 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
             // 395-396 for every frame), YM_V2: R11, R12 and
             // R13 are written ONLY when R13 != $FF — R11 as found, R12 = 0,
             // shape 10 ("MADMAX specific"); in the other frames R12 is a
-            // digi-drum's timer divisor, so the chip keeps its R11/R12 (bug
-            // hunt 2026-12-17: the divisor landed in the envelope period).
-            // R10 bit 7 starts a digi-drum.
+            // digi-drum's timer divisor, not an envelope period, so the chip
+            // keeps its R11/R12. R10 bit 7 starts a digi-drum.
             if (writeR13) { regs[12] = 0; regs[13] = 10; }
             else          { regs[11] = prev[11]; regs[12] = prev[12]; }
             if (fr.reg(f, 10) & 0x80) effects = true;

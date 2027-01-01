@@ -353,10 +353,9 @@ int main()
     }
 
     // ── Re-enabling Record starts an EMPTY timeline ───────────────────────
-    // (bug hunt #8.) The splice fix above restarted only the delta base; the
-    // frames from before the pause stayed in the deque. Ten frames, a
-    // five-minute pause, ten more: the panel read "20 frames · 300 s" and one
-    // slider notch across the join jumped the machine five minutes back.
+    // Restarting only the delta base is not enough: with the frames from before
+    // the pause still in the deque, one slider notch across the join jumps the
+    // machine back by the whole pause (here five minutes).
     {
         pom2::RewindBuffer rb;
         rb.setEnabled(true);
@@ -385,7 +384,7 @@ int main()
         checkState(cpu, mem, 40, resumeAt);
     }
 
-    // ── (7) The /NMI edge latch is machine state (bug hunt 2026-11-17) ────
+    // ── (7) The /NMI edge latch is machine state ──────────────────────────
     // /NMI is edge-triggered: a capture taken between the edge and its
     // service must bring the pending NMI back (the E-Z Color's VDP holds
     // /INT low until the handler reads it — lose the edge and no other comes),
@@ -421,7 +420,7 @@ int main()
         assert(!cpu.nmiPending() && "the live NMI latch survived the restore");
 
         // …and so is the place right after a 65C02's one-cycle NOP, where no
-        // interrupt begins (2026-12-12).
+        // interrupt begins.
         cpu.setAfterOneCycleNop(true);
         std::vector<uint8_t> afterNop;
         capture(afterNop);
@@ -440,7 +439,7 @@ int main()
 
         // None of them moves the memory behind it: the ring stores a frame as
         // its difference at equal offsets, so each must only ADD bytes at the
-        // end (2026-12-14: two whole frames per CLI met at a frame's end).
+        // end (else a CLI met at a frame's end costs two whole frames).
         const auto addsAtTheEnd = [&](const char* what) {
             std::vector<uint8_t> blob;
             capture(blob);

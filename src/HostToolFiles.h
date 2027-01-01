@@ -27,8 +27,8 @@
 namespace pom2::hosttool {
 
 /// Every byte of a file or a pipe, or false. A folder is refused (some systems
-/// open one, and `put` then emptied the file), and so is a read that fails
-/// half-way (ReadWholeFile.h): `put` stored the part it got and said 0.
+/// open one, and `put` would then empty the file), and so is a read that fails
+/// half-way (ReadWholeFile.h): `put` must not store a part and return 0.
 inline bool readInput(const std::string& path, std::vector<std::uint8_t>& out)
 {
     std::error_code ec;
@@ -40,7 +40,7 @@ enum class OutputKind { File, Descriptor, Stdout };
 
 /// Whether `path`, or a link on its way, names an open descriptor. status()
 /// looks through one: with `/dev/stdout > file` it says "regular file", and a
-/// Mac then refused the temporary in /dev/fd (2026-12-23).
+/// Mac then refuses the temporary in /dev/fd.
 inline OutputKind outputKind(std::filesystem::path path)
 {
 #ifndef _WIN32
@@ -62,8 +62,8 @@ inline OutputKind outputKind(std::filesystem::path path)
 }
 
 /// What `get` and `list` extract. A regular file, or a new one, appears whole
-/// or not at all: written in place, a full disk left the beginning of the new
-/// file where the user's old one had been (2026-12-23). Anything else (a pipe,
+/// or not at all: written in place, a full disk would leave the beginning of
+/// the new file over the user's old one. Anything else (a pipe,
 /// /dev/stdout) cannot be renamed over and is written directly, and so is the
 /// user's own file in a folder that takes no new one.
 inline bool writeOutput(const std::string& path, const std::vector<std::uint8_t>& data)
@@ -115,10 +115,10 @@ inline bool writeOutput(const std::string& path, const std::vector<std::uint8_t>
 
 /// The turn a command that changes `image` takes among every tool and every
 /// POM2 on this computer (MediaCommitLock), held from BEFORE the image is read
-/// until the process ends: two `put` started together both read the same disk,
-/// both replaced it and both said 0, and one file was gone (2026-12-23). A
-/// command that only reads takes none. Best effort, as the lock is: past its
-/// wait the tool goes on.
+/// until the process ends: otherwise two `put` started together read the same
+/// disk, both replace it, both return 0, and one file is lost. A command that
+/// only reads takes none. Best effort, as the lock is: past its wait the tool
+/// goes on.
 class ImageTurn {
 public:
     ImageTurn(const std::string& image, const std::string& command)

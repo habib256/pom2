@@ -79,9 +79,8 @@ public:
         std::shared_ptr<const AdtBootstrapFiles> bootstrap;   ///< null: no Speediboot
         /// The client is the Apple II inside POM2 (true: the serial card, the
         /// network card, the cassette sockets) or a real one (AdtServer). Only
-        /// the emulated one's VSDrive writes are effects its rewind must not
-        /// cross; a real Apple II's cleared the emulated machine's history at
-        /// every block (bug hunt 2026-12-09).
+        /// the emulated one's VSDrive writes are effects the rewind must not
+        /// cross; a real one's must leave the machine's history alone.
         bool peerIsEmulated = true;
         /// The replies leave as UDP datagrams (the Ethernet client), not as a
         /// byte stream. [C] That client reads one byte a datagram and takes a
@@ -181,7 +180,6 @@ public:
     /// cut one. [C] SSCGET, adtpro.raw 2.1.0 $2B8A-$2BAD: 65536 turns of 31
     /// cycles, 1.99 s NTSC, 2.00 s PAL. [D] ADTPro's server waits 1 s for a
     /// payload or data byte (`waitForData(1)`), 5 s for an envelope one.
-    /// This was 2 s until 2026-12-25.
     static constexpr double kStaleEnvelopeSeconds = 1.0;
     /// A transfer the client stopped answering is abandoned after this.
     /// [D] ADTPro's server: 15 s an attempt (`pullEnvelopeWide`), 3 attempts

@@ -16,9 +16,8 @@
 
 // UiFonts — the fonts POM2's Dear ImGui UI is drawn with, loaded in ONE
 // place: main.cpp at start-up, and the probes that screenshot a window off
-// screen (tests/*_ui_probe.cpp) so their PNGs show what the user sees
-// — with the FontAwesome icons merged, not "?" (2026-11-28: the heatmap
-// probe's toolbar read "? Clear", "? Freeze").
+// screen (tests/*_ui_probe.cpp) so their PNGs show what the user sees:
+// without the merged FontAwesome icons every icon reads "?".
 
 #ifndef POM2_UI_FONTS_H
 #define POM2_UI_FONTS_H

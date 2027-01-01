@@ -17,9 +17,8 @@
 // DiskInspector_ImGui — the Disk Inspector window (Tools ▸ Disk Inspector): the
 // surface of a 5.25" disk, or the two sides of a 3.5" one side by side, with
 // the head and its fading trail, the timing of recorded WOZ FLUX tracks,
-// and the block map of a block device. A class of
-// its own (not a MainWindow member function) so `disk_inspector_ui_probe`
-// can draw the real window off screen over a real machine. The inventory and
+// and the block map of a block device. Its own class so that
+// `disk_inspector_ui_probe` can draw it off screen. The inventory and
 // the per-frame read of the machine are DiskInspectorDevices', the rules
 // DiskInspectorView's (GL-free, tested), the painting DiskInspectorPaint's.
 

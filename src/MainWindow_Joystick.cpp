@@ -10,9 +10,6 @@
 
 void MainWindow::restoreJoystickSettings()
 {
-    // The whole Joystick panel binding, not just the square gate:
-    // the pad the user chose, the deadzone they dialled and the two
-    // invert flags all used to reset to defaults on every launch.
     auto& jb = joystick->binding();
     jb.keyboard = settings->getBool("joystick_keyboard", false);
     const int secondHost = settings->getInt("joystick_second_host", -1);

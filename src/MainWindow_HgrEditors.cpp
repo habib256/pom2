@@ -58,11 +58,10 @@ void MainWindow::renderHgrPaintWindow()
 
 // A font dropped on POM2's window (onFileDrop, MainWindow_FileInput.cpp). A
 // .ttf/.ttc/.otf/.bdf is a font wherever it lands: the Paint editor opens on
-// its Text tool with it (it used to be refused as "neither a disk image nor
-// a known ROM dump"). A picture is a sheet of characters only when dropped
-// ON the Paint editor showing its Text tool; anywhere else it falls through
-// to the routes it always took. Runs inside glfwPollEvents, between two
-// frames: the editor is told, not drawn (offerFontFile calls no ImGui).
+// its Text tool with it. A picture is a sheet of characters only when dropped
+// ON the Paint editor showing its Text tool; anywhere else it falls through.
+// Runs inside glfwPollEvents, between two frames: the editor is told, not
+// drawn (offerFontFile calls no ImGui).
 bool MainWindow::routePaintFontDrop(int count, const char** paths, bool atPointer)
 {
     if (!hgrPaintEditor) return false;

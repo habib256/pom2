@@ -65,8 +65,8 @@ public:
     virtual void reset() = 0;
 
     /// Snapshot / rewind: the port's own registers and the transaction in
-    /// flight. Absent from a blob → the port starts clean (the pre-snapshot
-    /// behaviour); `loadSnapshotState` returns the bytes consumed, 0 if none.
+    /// flight. Absent from a blob → the port starts clean;
+    /// `loadSnapshotState` returns the bytes consumed, 0 if none.
     virtual void appendSnapshotState(std::vector<uint8_t>& /*out*/) const {}
     virtual std::size_t validateSnapshotState(const uint8_t*, std::size_t) const
     { return 0; }
@@ -76,21 +76,21 @@ public:
     // ── When the machine's own IWM carries the bus (the //c+) ────────────
     // The caller performs the access on that IWM and lets the port watch the
     // lines around it: same claim rule, same answers, no second tracker.
-    /// Before a write: true when the byte is the bus's — the caller then
-    /// sets `setBusCapture(true)` on the IWM so it stays out of the shifter.
     /// //c+ shared IWM: a Sony 3.5" drive is enabled ahead of this port on
     /// the chain. An enabled 3.5" drive forces every PHASE line low for the
     /// devices after it, so nothing downstream is reset or enabled by its
     /// register selects (CA0-CA2 / LSTRB are PH0-PH3). Set before each
     /// shared call below.
     virtual void setUpstreamSonyEnabled(bool /*enabled*/) {}
+    /// Before a write: true when the byte is the bus's — the caller then
+    /// sets `setBusCapture(true)` on the IWM so it stays out of the shifter.
     virtual bool sharedWantsWrite(const IWMDevice& /*iwm*/) { return false; }
     /// After the IWM took the write.
     virtual void sharedAfterWrite(const IWMDevice& /*iwm*/, uint8_t /*offset*/,
                                   uint8_t /*value*/, bool /*forBus*/) {}
     /// After the IWM answered a read at `offset` with `iwmValue`: true with
     /// the port's byte when the access was the bus's. An odd offset drives
-    /// nothing (IWMDevice::drivesBus): claimed as before, but no byte of the
+    /// nothing (IWMDevice::drivesBus): still claimed, but no byte of the
     /// device's reply is taken, and the caller answers its floating bus.
     virtual bool sharedAfterRead(const IWMDevice& /*iwm*/, uint8_t /*offset*/,
                                  uint8_t /*iwmValue*/, uint8_t& /*out*/) { return false; }

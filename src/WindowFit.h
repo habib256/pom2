@@ -23,12 +23,10 @@
 // entering it, or the saved one after a `--kiosk` launch, or a default when
 // neither exists), a personal layout's window size
 // (MainWindow::applyLayoutSnapshot) and the Mini-Apple II preset's resize
-// (MainWindow::applyDockLayout; both fitted since 2026-12-22). Only the first
-// was fitted to the screen (2026-12-18, the
-// 1366x768 laptop): a 1568x850 window saved on a 1920x1080 screen reopened
-// half off a 1366x768 one, and leaving kiosk on a machine that never ran
-// windowed put the title bar 41 pixels above the screen, where Windows gives
-// no way to drag it back.
+// (MainWindow::applyDockLayout). Each must be fitted: a 1568x850 window saved
+// on a 1920x1080 screen would reopen half off a 1366x768 one, and leaving kiosk
+// on a machine that never ran windowed can put the title bar above the top of
+// the screen, where Windows gives no way to drag it back.
 //
 // The rule is GLFW-free so a test can reach it (same shape and reason as
 // MouseGrab.h and KeyChord.h): given the wanted rectangle, the monitors' work

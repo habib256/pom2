@@ -18,14 +18,9 @@
 //
 // An exception that escapes the callable of a std::thread does not propagate
 // anywhere — it calls std::terminate(), which kills the whole process with no
-// log line and no message. For an emulator that allocates multi-MB rewind
-// blobs, mounts user-named files and talks to sockets on background threads,
-// that turns an ordinary std::bad_alloc or a filesystem_error into something
-// the user reports as "it just vanished", indistinguishable from a segfault.
-//
-// The rule was already written down for the CLI's deferred-action thread
-// (main.cpp) and applied to AiControlServer::runWorker; this header is that
-// same guard factored out so every thread entry point can wear it.
+// log line and no message: an ordinary std::bad_alloc or filesystem_error on a
+// background thread then looks like a segfault. Every long-lived thread
+// must wear this guard.
 //
 // Usage — the two shapes are equivalent, pick whichever reads better at the
 // call site:

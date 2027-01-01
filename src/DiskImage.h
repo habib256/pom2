@@ -58,8 +58,8 @@
 #include <string>
 #include <vector>
 
-/// Track storage is heap-backed: stack temporaries no longer carry 228 KiB
-/// of nibble buffers, and moving an image transfers those buffers.
+/// Track storage is heap-backed: a stack temporary does not carry 228 KiB of
+/// nibble buffers, and moving an image transfers those buffers.
 class DiskImage final : public pom2::AutosavedMedium
 {
 public:
@@ -83,10 +83,10 @@ public:
     /// text layer, and [C] DOS 3.2 INIT $BEE2-$BEF0, a 36-cycle loop:
     /// its own sync bytes are 9 cells; POM2's 10 read the same through the
     /// 16-sector P6 it runs and through the 341-0010). The slots from there to
-    /// kNibblesPerTrack hold $00 and are not on the track. Until 2026-12-13
-    /// they held sync bytes and a turn lasted 215 ms: ProDOS's formatter,
-    /// which measures the drive, answered "DISK II DRIVE TOO SLOW"
-    /// (AppleWin GH#125; STORAGE-010).
+    /// kNibblesPerTrack hold $00 and are not on the track: filled with sync
+    /// bytes they make a turn last 215 ms, and ProDOS's formatter, which
+    /// measures the drive, answers "DISK II DRIVE TOO SLOW" (AppleWin
+    /// GH#125; STORAGE-010).
     static constexpr int kSectorTrackNibbles   = 5808 + 473;
     static constexpr int kSectorTrackNibbles13 = 5603 + 637;
     static constexpr int64_t kTurnLssCycles    = 51'200 * 8;   // one revolution
@@ -113,11 +113,8 @@ public:
     /// sector P differs.
     enum class SectorOrder { Dos33, ProDOS };
 
-    /// What the content-driven format detector decides a buffer is. The
-    /// detector inspects the raw bytes (size, magic numbers, embedded
-    /// header positions) and produces an `ImageKind` plus the offsets
-    /// inside the buffer at which the payload starts and ends. Each kind
-    /// has a matching loader path inside loadFile().
+    /// What the content-driven format detector (detectFormat) decides a
+    /// buffer is. Each kind has a matching loader path inside loadFile().
     enum class ImageKind {
         Unknown,       // detection failed; loadFile refuses with lastError
         Woz,           // .woz bit-cell native
@@ -171,10 +168,9 @@ public:
     /// Non-empty when the image loaded DAMAGED and is therefore held
     /// write-protected: a WOZ whose CRC32 does not match its contents, or
     /// whose TMAP / FLUX index names track records that cannot be read. The
-    /// text says which. A damaged image still mounts — refusing it kept the
-    /// user from the tracks that ARE readable — but nothing is written to
-    /// it: a save would stamp a fresh CRC over the damage and make it look
-    /// sound.
+    /// text says which. A damaged image still mounts, for the tracks that ARE
+    /// readable, but nothing is written to it: a save would stamp a fresh CRC
+    /// over the damage and make it look sound.
     const std::string& integrityWarning() const { return integrityWarning_; }
 
     /// What a WOZ 2 image says about the machine it is for: the reference's
@@ -184,9 +180,7 @@ public:
     uint16_t wozCompatibleHardware() const { return wozCompatibleHardware_; }
     uint16_t wozRequiredRamK() const { return wozRequiredRamK_; }
 
-    /// Discard the loaded image. After eject, isLoaded() returns false
-    /// and the controller will see the same "no media" behaviour as if
-    /// the image had never been loaded.
+    /// Discard the loaded image: the controller then sees "no media".
     void eject();
 
     bool        isLoaded()       const { return loaded; }
@@ -195,10 +189,9 @@ public:
     /// The file that holds the disk as the guest sees it: the image, or the
     /// sibling this mount saves to since another program changed the image
     /// (MediaAutosave.h, "External change"). What a remount must open — a
-    /// slot rebuild, the next launch, a session's reopen. Remounting
-    /// `getPath()` there put the other program's file back in the drive and
-    /// the guest's next saves into it, while a diverted hard disk already
-    /// came back as its copy.
+    /// slot rebuild, the next launch, a session's reopen: `getPath()` there
+    /// would put the other program's file back in the drive, and the guest's
+    /// next saves into it.
     const std::string& persistedPath() const {
         return autosave_.divertedTo().empty() ? path : autosave_.divertedTo();
     }
@@ -219,52 +212,40 @@ public:
     /// fields, no sync — a diskette as it leaves the factory, before any
     /// INIT has been near it.
     ///
-    /// This is NOT what a zero-filled .dsk gives you. Every loader
-    /// NIBBLIZES on insert, so a 143 360-byte file of zeros mounts as a
-    /// perfectly formatted disk whose 560 sectors happen to hold zeros:
-    /// RWTS finds every address field and reads it happily. A brand-new
-    /// diskette has no address fields at ALL, and that is a different
-    /// medium — the one a format has to create rather than overwrite.
+    /// This is NOT what a zero-filled .dsk gives you: every loader NIBBLIZES
+    /// on insert, so that file mounts as a perfectly formatted disk whose 560
+    /// sectors hold zeros (docs/dev/storage-disk2-surface.md § Flux events and the revolution anchor).
     ///
-    /// Modelled as it is on the surface: every nibble $00, so every cell is
-    /// a 0 and the track carries ZERO flux events. Reads then take the two
-    /// paths MAME takes over unmagnetised media — `getNextTransition`
-    /// answers `kFluxNever` and `DiskIICard::lssSync` takes
-    /// read-amplifier noise from `blankTrackPulse`, or, once a format has written part of the
-    /// track, the weak-zone pulse train (`kWeakGapLss`, the WOZ reference's
-    /// 4-cell window) fills what is still blank. RWTS answers
-    /// I/O ERROR to every read, and a real format writes the address fields
-    /// through `writeFlux` exactly as it would on iron.
+    /// Every nibble is $00, so the track carries ZERO flux events. Reads then
+    /// take the two paths MAME takes over unmagnetised media:
+    /// `getNextTransition` answers `kFluxNever` and `DiskIICard::lssSync`
+    /// takes read-amplifier noise from `blankTrackPulse`; once a format has
+    /// written part of the track, the weak-zone pulse train (`kWeakGapLss`,
+    /// the WOZ reference's 4-cell window) fills what is still blank. RWTS
+    /// answers I/O ERROR until a format writes address fields (`writeFlux`).
     ///
-    /// Marks NOTHING dirty. An unformatted track has no sector to decode,
-    /// so a dirty one would make `saveDirty()` refuse the whole save — and
-    /// with it every eject, swap and flush of the drive. The tracks the
-    /// guest formats are dirtied by `writeFlux` and written back as usual;
-    /// the ones it never reaches leave the file as it was. The UNFORMATTED
-    /// state itself is not persistable in a .dsk/.do/.po (the container has
-    /// no way to say "no address field here") — it lives from this call
-    /// until the guest formats. A WOZ says it properly, with a TMAP entry of
-    /// $FF, and is left alone here: its surface is `bitStream`/`wozRaw`,
-    /// not the nibble buffer.
+    /// Marks NOTHING dirty: an unformatted track has no sector to decode, so
+    /// a dirty one would make `saveDirty()` refuse the whole save, and with it
+    /// every eject, swap and flush. Tracks the guest formats are dirtied by
+    /// `writeFlux`; the others leave the file as it was. A .dsk/.do/.po cannot
+    /// say "no address field here", so the UNFORMATTED state lives only until
+    /// the guest formats. A WOZ says it with a TMAP entry of $FF, and is left
+    /// alone here: its surface is `bitStream`/`wozRaw`, not the nibble buffer.
     ///
     /// No-op on a physically write-protected medium — you cannot erase a
     /// disk through a covered notch.
     void eraseSurface();
 
     /// Create an empty `kBytesPerImage`-byte 5.25" image at `path` — the
-    /// BACKING FILE for a blank diskette, which is not the same thing as a
-    /// blank diskette: mounted the ordinary way this file nibblizes into a
-    /// perfectly formatted disk. `eraseSurface()` above is what makes the
-    /// MEDIUM unformatted.
+    /// BACKING FILE for a blank diskette; `eraseSurface()` above is what
+    /// makes the MEDIUM unformatted.
     ///
     /// REFUSES to overwrite an existing file, and the refusal IS the create
-    /// (O_EXCL / _O_EXCL): "New blank disk" landing on a name the user
-    /// already has is how somebody's only copy of a game turns into 143 KB
-    /// of zeros, and there is no undo for it. A separate "does it exist?"
-    /// check before an atomic rename was not enough — the rename replaces
-    /// whatever got there in between. On refusal the caller picks another
-    /// name; `pom2::createDiskette` (NewDiskette.cpp) generates names until
-    /// one is free.
+    /// (O_EXCL / _O_EXCL): overwriting could zero somebody's only copy of a
+    /// game, and a "does it exist?" check before an atomic rename is not
+    /// enough — the rename replaces whatever got there in between. On refusal
+    /// the caller picks another name; `pom2::createDiskette`
+    /// (NewDiskette.cpp) generates names until one is free.
     ///
     /// Parent directories are created and the data is flushed to disk.
     /// Returns false with `error` filled in; a partial file it created is
@@ -290,8 +271,8 @@ public:
     void loadMediaSnapshot(const uint8_t* data, std::size_t len);
     /// The nibble-write framing per track (where a write burst stands in
     /// its cell grid), 32 bytes a track — the session encoding, shared by
-    /// the rewind's D2S1 v6 tail. Without it a rewind into a burst resumed
-    /// mid-nibble and corrupted the sector (bug hunt 2026-11-07).
+    /// the rewind's D2S1 v6 tail. Without it a rewind into a burst resumes
+    /// mid-nibble and corrupts the sector.
     static constexpr std::size_t kWriteFramingBytes = static_cast<std::size_t>(kTracks) * 32;
     void appendWriteFraming(std::vector<uint8_t>& out) const;
     /// Validates every field first; false leaves the framing untouched.
@@ -305,15 +286,14 @@ public:
     bool loadSessionMedia(const uint8_t* data, size_t len, std::string& error, bool allowWritable);
     // SDK restore can bind the prepared snapshot to a host-selected working
     // copy. A snapshot's own bytes never provide the write-back path.
-    // `live`: what the mount being replaced knew of that same file (the
-    // stamp of its last read or write). Kept instead of the file's current
-    // one, so a copy another program replaced meanwhile is still diverted at
-    // the next commit, not taken as the baseline and overwritten — a restore
-    // runs every frame under run-ahead (bug hunt 2026-11-25).
-    // Its lineage too, so the mount keeps its place in the commit order and
-    // a diversion already made: a fresh lineage diverted again on every
-    // restore, a new sibling each flush. Only a writable mount of the same
-    // copy counts (a read-only one never wrote it).
+    // `live`: the mount being replaced. Its file stamp (last read or write)
+    // is kept instead of the file's current one, so a copy another program
+    // replaced meanwhile is still diverted at the next commit, not taken as
+    // the baseline and overwritten — a restore runs every frame under
+    // run-ahead. Its lineage is kept too, so the mount keeps its place in the
+    // commit order and a diversion already made; a fresh lineage would divert
+    // again on every restore, a new sibling each flush. Only a writable mount
+    // of the same copy counts (a read-only one never wrote it).
     bool bindSnapshotBacking(const std::string& backing, const DiskImage* live = nullptr);
     const pom2::MediaFileStamp& fileStamp() const { return fileStamp_; }
     bool sessionCaptureReady() const { return !autosave_.inFlight(); }
@@ -383,15 +363,14 @@ public:
     /// [D] AppleWin's `PhaseToTrack` (DiskImageHelper.h:85 @ d3c98bae, `ceil(phase) >> 1`
     /// on half-track phases) gives exactly this. MAME leaves the off-track
     /// positions of a .dsk empty, and their writes never reach the file.
-    /// Rounding 4k+3 DOWN (the old `qt & ~3`) wrote fields naming k+1 into
-    /// track k, which the sector save then refused to decode.
+    /// Rounding 4k+3 DOWN (`qt & ~3`) writes fields naming k+1 into track k,
+    /// which the sector save then refuses to decode.
     static int wholeTrackOf(int qt) { return (qt + 1) >> 2; }
 
     /// A head EXACTLY between two tracks (4k+2). On a format that carries
     /// whole tracks only, a write made there has nowhere to go — and it must
-    /// not go to track k: until 2026-12-03 it REPLACED that track's stream
-    /// (a nibble copier or a protection writer stepping to track 2.5 wiped
-    /// track 2, and the next sector save refused the disk).
+    /// not go to track k: a nibble copier or a protection writer stepping to
+    /// track 2.5 would wipe track 2, and the next sector save refuse the disk.
     /// [B] Shugart ES 30172-0 (Aug 1981), head of the SA390/400/400L, § 2.0
     ///     sheet 4 (page image): a data track 0.0125 in wide between two
     ///     0.007 in tunnel-erase bands; the pitch is 1/48 = 0.0208 in. So a
@@ -419,10 +398,9 @@ public:
     int trackBitLength(int qt) const;
 
     /// Read one bit cell (0 or 1) from quarter-track `qt` (0..159) at
-    /// `bitIdx`. `bitIdx` wraps modulo trackBitLength(qt). First call
-    /// per (image, qt) lazily expands the bit-cell cache; subsequent
-    /// reads are O(1) array index. `writeNibbleAt` invalidates the
-    /// containing whole-track's cache.
+    /// `bitIdx` (wraps modulo trackBitLength(qt)). The first call per
+    /// (image, qt) expands the bit-cell cache; `writeNibbleAt` invalidates
+    /// the containing whole track's.
     uint8_t bitAt(int qt, int bitIdx) const;
 
     // ── MAME-style flux event view ──────────────────────────────────────
@@ -559,9 +537,8 @@ public:
 
     /// Decode each dirty track back to the source-file format (.dsk/
     /// .do/.po: 16 logical sectors × 256 bytes per track; .nib: raw
-    /// nibble buffer) and overwrite the source file. Returns true on
-    /// success. On failure `getLastError()` has details. After save
-    /// the dirty bits are cleared.
+    /// nibble buffer) and overwrite the source file, then clear the dirty
+    /// bits. False on failure, with details in `getLastError()`.
     bool saveDirty();
 
     /// For the medium's LAST owner, after its final save (MediaRescue.h):
@@ -716,8 +693,7 @@ private:
     /// `track`'s nibble buffer (8 or 10 per the kSyncMinRun rule above).
     /// Linear circular run-length scan — writeFlux runs this on every
     /// ~30-transition LSS flush under stateMutex, so it must stay O(N)
-    /// and allocation-free (the old per-nibble ±4 neighbour probe was
-    /// O(9N) plus a heap vector per flush).
+    /// and allocation-free.
     static void computeNibSyncWidths(const uint8_t* buf, uint8_t* widths, int count);   // MAME a2_nib_format
     /// The kSyncMinRun rule on one bare nibble buffer (sector formats).
     static void computeSyncRunWidths(const uint8_t* buf, uint8_t* widths, int count);
@@ -737,12 +713,9 @@ private:
     /// LSS pipeline stays oblivious. `saveDirty()` truncates back to
     /// 6384/track on write, so a round-trip preserves the source layout.
     bool cnib2Format = false;
-    /// True iff the source carried a 2IMG / .2mg wrapper. The 64-byte
-    /// (or longer, if comment/creator chunks follow) header is captured
-    /// verbatim into `twoImgHeaderRaw` at load time; anything past the
-    /// payload goes into `twoImgTrailerRaw`. Write-back re-emits both
-    /// envelopes around the freshly composed payload so the file remains
-    /// a valid 2IMG after the round-trip.
+    /// True iff the source carried a 2IMG / .2mg wrapper. Write-back
+    /// re-emits its header and trailer verbatim around the freshly composed
+    /// payload, so the file remains a valid 2IMG.
     bool twoImgFormat = false;
     std::vector<uint8_t> twoImgHeaderRaw;
     std::vector<uint8_t> twoImgTrailerRaw;
@@ -851,10 +824,9 @@ private:
     //
     // The CRC32 header bytes are zero in `wozRaw` after the first capture
     // and are recomputed at commit time, off the lock, over the payload that
-    // reaches the file (`PendingWriteBack::wozCrc`). They used to be left at
-    // zero — the "not computed" sentinel the WOZ reference allows — which
-    // was legal and threw away the file's only integrity check the first
-    // time the guest wrote to it.
+    // reaches the file (`PendingWriteBack::wozCrc`). Zero in the file is the
+    // "not computed" sentinel the WOZ reference allows: legal, but it throws
+    // away the file's only integrity check.
     std::vector<uint8_t> wozRaw;
     std::array<size_t, kQuarterTracks> wozQtByteOff  {};
     std::array<size_t, kQuarterTracks> wozQtByteLen  {};
@@ -875,10 +847,9 @@ private:
     //     way (176/45 ticks per sequencer clock, revolution = tick sum).
     //     MAME `as_dsk.cpp:81-101` @ mame0289 instead stretches every flux
     //     track to exactly 200 ms.
-    // POM2 divided by a flat 4 until 2026-11-06, which played every flux
-    // track 2.27 % fast (1.56 % on a PAL machine): a cell an Apple II wrote
-    // — 4 bus cycles, 31.3 ticks — came back as 7.82 LSS cycles where the
-    // same cell on a BIT track is 8.
+    // Dividing by a flat 4 plays every flux track 2.27 % fast (1.56 % on a
+    // PAL machine): a cell an Apple II wrote — 4 bus cycles, 31.3 ticks —
+    // comes back as 7.82 LSS cycles where the same cell on a BIT track is 8.
     //
     // Rounding: a transition belongs to the LSS cycle it happens IN (floor),
     // a revolution lasts until its last tick is over (ceil), and a cycle
@@ -941,23 +912,19 @@ private:
     void expandTrackFlux(int qt) const;
 
     // ── Search cursor for getNextTransition (performance only) ───────────
-    // The binary search inside getNextTransition was ~20 % of a disk-active
-    // profile (callgrind on `pom2_bench --disk … --frames 1200`): a track
-    // holds tens of thousands of flux events, so every call paid ~16 probes
-    // — while the LSS actually walks the revolution STRICTLY SEQUENTIALLY
-    // and lands on the same index, or the very next one, nearly every time.
+    // The LSS walks the revolution sequentially and lands on the same index,
+    // or the next one, nearly every time; a full binary search (~16 probes,
+    // over tens of thousands of flux events a track)
+    // was ~20 % of a disk-active profile (callgrind on `pom2_bench --disk …
+    // --frames 1200`).
     //
     // These two members remember the previous answer. They are a HINT, never
     // an authority: the fast path re-verifies that the remembered index still
-    // *is* the lower bound (two comparisons) before using it, so a stale hint
-    // — a write splice that rebuilt the flux array, a track step, an eject,
-    // a snapshot restore — simply fails verification and falls back to the
-    // full search. Nothing has to invalidate them, and that is the point: an
-    // invalidation you can forget to place at one of its sites is a
-    // correctness bug waiting to happen, a self-verifying hint cannot be.
+    // *is* the lower bound (two comparisons), so a stale hint (write splice,
+    // track step, eject, snapshot restore) falls back to the full search and
+    // nothing has to invalidate them.
     //
-    // `mutable` because getNextTransition is const and this changes nothing
-    // observable. Not thread-safe and doesn't need to be: the flux read path
+    // Not thread-safe and doesn't need to be: the flux read path
     // runs on the CPU worker thread only (DiskIICard::lssSync,
     // IWMDevice::sync), both under `stateMutex`.
     mutable int    lbHintQt_  = -1;
@@ -971,8 +938,7 @@ private:
     /// since its unit (125 ns) is a quarter of the 500 ns LSS cycle. 32 for
     /// every image but a WOZ2 that says otherwise; Prisoner 2's needs 33
     /// (8.25 cycles), which `lssCyclesPerCell()` truncates to 8. The cell
-    /// grid below is built on this, so a non-multiple of 4 is honoured
-    /// while 32 gives the exact integers it always gave.
+    /// grid below is built on this, so a non-multiple of 4 is honoured.
     int cellQuarters() const { return optimalBitTiming >= 4 ? optimalBitTiming : 32; }
     /// The cell an LSS cycle falls in: floor(lss × 4 / quarters).
     int64_t cellAtLss(int64_t lss) const { return lss * 4 / cellQuarters(); }
@@ -1038,16 +1004,11 @@ private:
         SectorOrder order         = SectorOrder::Dos33;
         uint8_t     volumeNumber  = 254;
         bool        writeProtect  = false;  // 2IMG flags bit 31 (locked)
-        // Set when the source is wrapped in a 2IMG / .2mg envelope.
-        // `twoImgHeaderEnd` is the offset of the first payload byte —
-        // every byte before it is part of the header (which includes
-        // the 64-byte fixed prefix plus any inline comment/creator
-        // chunks); `twoImgTrailerStart` is the offset just past the
-        // payload, where trailing comment/creator chunks (if any) live.
-        // The loader copies [0, twoImgHeaderEnd) and
-        // [twoImgTrailerStart, file end) into `twoImgHeaderRaw` and
-        // `twoImgTrailerRaw` so a future write-back can re-emit them
-        // byte-for-byte around the modified payload.
+        // Set when the source is wrapped in a 2IMG / .2mg envelope: the
+        // header (64-byte fixed prefix plus any inline comment/creator
+        // chunks) is [0, twoImgHeaderEnd), trailing chunks start at
+        // `twoImgTrailerStart`. The loader keeps both verbatim in
+        // `twoImgHeaderRaw` / `twoImgTrailerRaw` for the write-back.
         bool        twoImgWrap         = false;
         std::size_t twoImgHeaderEnd    = 0;
         std::size_t twoImgTrailerStart = 0;
@@ -1056,10 +1017,9 @@ private:
     };
 
     /// Inspect the raw bytes of an image file and decide what it is.
-    /// Pure — no I/O, no member mutation. The file path is only used as
-    /// a hint (extension fallback when the content is ambiguous, e.g.
-    /// distinguishing a 143 360-byte ProDOS-skewed image from a
-    /// DOS-skewed one when the volume directory sniff returns nothing).
+    /// Pure — no I/O, no member mutation. The path is only a hint: its
+    /// extension decides the sector order of a 143 360-byte image when the
+    /// contents say nothing.
     static DetectResult detectFormat(const std::string& path,
                                      const std::vector<uint8_t>& bytes);
 
@@ -1067,12 +1027,8 @@ private:
     /// format-specific state) from the supplied byte slice, sets the
     /// appropriate `*Format` flags, and invalidates the bit-cell cache.
     /// Return false (with `lastError` filled) on internal failure.
-    ///
-    /// `nibblesPerTrack` controls how many source bytes are read per
-    /// track. The standard `.nib` format uses 6656 (= the runtime
-    /// storage width). The rarer CNib2 variant uses 6384; the loader
-    /// pads each track up to 6656 with $FF (sync gap) so the rest of
-    /// the controller is format-agnostic.
+    /// `nibblesPerTrack`: source bytes per track, 6656 for a .nib, 6384 for
+    /// the CNib2 variant (padded: see `cnib2Format`).
     bool loadNibFromBuffer(const uint8_t* data, std::size_t len,
                            int nibblesPerTrack,
                            const std::string& imgPath);

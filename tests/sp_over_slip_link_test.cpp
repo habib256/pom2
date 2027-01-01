@@ -28,9 +28,8 @@
 //      (ENDOFCHAIN) — a real device — and sends nothing for an INIT past it
 //      ([D] fujinet-firmware lib/bus/iwm/iwm.cpp handle_init @ v1.5.2
 //      a42569f / HEAD 3e27b25). The fake below models exactly that, so the
-//      last device is registered and no INIT goes past it. (Until 2026-12-03
-//      the fake answered a missing unit 3 with $01 — no firmware does — and
-//      pinned POM2 dropping the last device.)
+//      last device is registered and no INIT goes past it. No firmware
+//      answers a missing unit with $01.
 //   2. A BLOCK ROUND TRIP IS BYTE-EXACT. 512 bytes chosen to contain $C0 and
 //      $DB in quantity, because those are what the framing escapes — a
 //      broken escape corrupts disk data rather than failing loudly.
@@ -376,10 +375,9 @@ void testStaleResponseDiscarded()
 }
 
 // ── 3b. Bytes after a reply are not the start of the next one ────────────
-// Bug hunt 2026-11-17: a reply was returned as soon as it completed, the rest
-// of that read was dropped unfed, and the framer stayed INSIDE a frame. The
-// next exchange then decoded whatever came first — here a decoy with the
-// right sequence number and no leading $C0 — as its reply.
+// The rest of the read that completes a reply must still be fed: dropped, it
+// leaves the framer INSIDE a frame and the next exchange decodes whatever comes
+// first — here a decoy with the right sequence number and no leading $C0.
 void testLeftoverBytesAreNotAReply()
 {
     SpOverSlipLink link;
@@ -479,8 +477,8 @@ void testRemoteFujiDirectoryCanOutlastLocalIoBudget()
 
 /// The peer's own N: device connects inside CONTROL 'O' ([C] fujinet-firmware
 /// v1.5.2 network.cpp, TCP.cpp:335: up to 5 s). At the local budget three slow
-/// opens dropped the peer, disks included. A silent peer still costs one long
-/// wait only.
+/// opens would drop the peer, disks included. A silent peer still costs one
+/// long wait only.
 void testPeerNetworkOpenCanOutlastLocalIoBudget()
 {
     SpOverSlipLink link;
@@ -564,15 +562,11 @@ void testMountedFujiImageCanReadSlowNetworkBlocks()
 
 // ── A peer that never answers is dropped, not paid for on every call ────
 //
-// The bug this pins is not "a call can time out" — testTimeoutAndRecovery
-// covers that, and one timeout is an ordinary hiccup. It is that a bounded
-// stall repeated without bound is not bounded: transact() waits inside a
-// SmartPort call, on the CPU thread, holding the emulator's stateMutex, so a
-// helper that ACCEPTS writes and never replies used to cost the full budget
-// per call FOREVER. A ProDOS boot became a string of quarter-second freezes,
-// and the FujiNet panel's own Stop button was unreachable because drawing it
-// needs that same mutex. A write failure already declared the peer lost; a
-// silence did not.
+// One timeout is an ordinary hiccup (testTimeoutAndRecovery); a bounded stall
+// repeated without bound is not bounded. transact() waits inside a SmartPort
+// call, on the CPU thread, holding the emulator's stateMutex: a helper that
+// ACCEPTS writes and never replies would freeze the machine on every call, and
+// the FujiNet panel's Stop button, whose drawing needs that mutex, with it.
 void testSilentPeerIsDroppedRatherThanPaidForEveryCall()
 {
     SpOverSlipLink link;
@@ -743,16 +737,12 @@ void testCleanShutdown()
 // `isConnected()` / `describe()` / `lastError()` dereference the transport,
 // and they are called from threads that do not own it: FujiNetCard asks
 // isConnected() on every guest SmartPort access (CPU thread) and the panel
-// asks all three every frame (UI thread). `stop()` destroys the transport, and
-// it used to do so while those three took no lock at all — a use-after-free
-// that was survivable only by accident, because the panel's stop happened to
-// run under the emulator's stateMutex. Moving that stop off stateMutex
-// (NetworkCoordinator) removed the accident.
+// asks all three every frame (UI thread). `stop()` destroys the transport, off
+// the emulator's stateMutex (NetworkCoordinator), so without the link's own
+// lock this is a use-after-free.
 //
-// This hammers the window on purpose: a reader thread spinning on the three
-// methods while the main thread starts and stops the link. It is a probability
-// test, not a proof — but it is the shape a sanitiser build needs to see the
-// race at all, and under ASan/TSan it fails outright on the unlocked version.
+// A probability test, not a proof — but it is the shape a sanitiser build
+// needs to see the race: ASan/TSan fail outright on an unlocked version.
 void testStatusReadsAreSafeAgainstStop()
 {
     SpOverSlipLink link;
@@ -788,13 +778,11 @@ void testStatusReadsAreSafeAgainstStop()
 
 // ── A peer that leaves while the guest is idle must be noticed ───────────
 //
-// The worker owns peer lifetime (fujinet_plan.md §6.4), but for a while it
-// only slept once a peer was attached and left the discovery to the CPU
-// thread's failed reads. So a helper that exited while the guest sat at the
-// BASIC prompt was never noticed: isConnected() stayed true forever, the panel
-// kept naming a corpse, and because pollForPeer() is gated behind !isOpen() a
-// REPLACEMENT peer sat unaccepted in the listen backlog until the guest
-// happened to issue a SmartPort call.
+// The worker owns peer lifetime (docs/archive/fujinet_plan.md §6.4) and
+// must not leave the discovery to the CPU thread's failed reads: with the
+// guest at the BASIC prompt, isConnected() would stay true forever, and because
+// pollForPeer() is gated behind !isOpen() a REPLACEMENT peer would sit
+// unaccepted in the listen backlog until the next SmartPort call.
 void testIdlePeerDeathIsNoticed()
 {
     SpOverSlipLink link;
@@ -826,11 +814,9 @@ void testIdlePeerDeathIsNoticed()
 
 // ── stop() must not leave half a frame in the decoder ────────────────────
 //
-// peerLostLocked() resets the framer precisely so a dead peer's bytes cannot
-// glue onto the next peer's first packet. stop() tore the transport down
-// without doing the same, so a peer that went quiet mid-frame left the framer
-// in Body: the NEXT peer's leading $C0 then closed the stale body into a
-// bogus frame and its real response was swallowed as line noise.
+// Like peerLostLocked(), stop() must reset the framer: a peer that goes quiet
+// mid-frame leaves it in Body, the NEXT peer's leading $C0 closes the stale
+// body into a bogus frame, and its real response is swallowed as line noise.
 void testStopResetsTheFramer()
 {
     SpOverSlipLink link;
@@ -850,9 +836,7 @@ void testStopResetsTheFramer()
         link.stop();
     }
 
-    // A fresh peer on a fresh link must enumerate normally. With a stale body
-    // carried across the restart, its first frame was consumed as garbage and
-    // the INIT sweep lost a reply.
+    // A fresh peer on the restarted link must enumerate normally.
     const uint16_t port2 = startLink(link);
     {
         FakePeer peer(port2, standardHandler);
@@ -869,8 +853,8 @@ void testStopResetsTheFramer()
 /// is not merely misread: for a list SHORTER than two bytes the peer's
 /// iterator runs past the end of the packet, it throws std::length_error,
 /// does not catch it, and the whole FujiNet process aborts. A one-byte
-/// control list is a real request (that is a FujiNet device-control call),
-/// which is why this used to kill the peer in normal use.
+/// control list is a real request (a FujiNet device-control call), so a bare
+/// list kills the peer in normal use.
 void testControlListFraming()
 {
     SpOverSlipLink link;
@@ -908,9 +892,9 @@ void testControlListFraming()
     // The invariant the peer actually relies on: there IS a byte at 11+2.
     assert(got.size() > 11 + 2);
 
-    // A longer list keeps its prefix too — otherwise its first two bytes get
-    // eaten as the length, which is what made the guest-side CONFIG program
-    // read empty host and drive slots.
+    // A longer list keeps its prefix too: otherwise its first two bytes are
+    // eaten as the length, and the guest-side CONFIG program reads empty host
+    // and drive slots.
     const uint8_t five[5] = { 1, 2, 3, 4, 5 };
     const auto r2 = link.control(2, 0xE0, five, sizeof five);
     assert(r2.replied);
@@ -925,13 +909,10 @@ void testControlListFraming()
 // ── stop() must not wait out an enumeration sweep ────────────────────────
 //
 // `stop()` JOINS the worker, and the worker can be inside a device sweep of
-// up to kMaxUnits round trips. That join used to happen with the emulator's
-// state mutex held (NetworkCoordinator's panel apply, and ~FujiNetCard through
-// SlotBus::plug), which is the freeze CLAUDE.md forbids: CPU worker blocked on
-// its next chunk, UI thread blocked trying to paint, and the panel's own Stop
-// button unreachable because drawing it needs the same mutex. The stop is off
-// that lock now, and the sweep re-reads the stop flag once per unit so it
-// cannot outlast the unit it is on.
+// up to kMaxUnits round trips. That join must not happen with the emulator's
+// state mutex held (NetworkCoordinator's panel apply, ~FujiNetCard through
+// SlotBus::plug): CPU worker and UI would both block on it. The sweep re-reads
+// the stop flag once per unit so it cannot outlast the unit it is on.
 //
 // The peer here answers EVERY unit, 50 ms at a time, so a full sweep is
 // kMaxUnits × 50 ms ≈ 1.6 s. No timeouts are involved — that matters, because
@@ -1113,7 +1094,7 @@ void testGuestResetDuringEnumerationDoesNotWait()
     link.stop();
 }
 
-// ── The listener's clients are closed gracefully (2026-12-22) ───────────
+// ── The listener's clients are closed gracefully ────────────────────────
 // finishSendingAndDrain (SocketUtil.h), as the AI control server's: the
 // server's FIN first, then the client's unread bytes are read away. A plain
 // close() with bytes unread is a reset ([B] RFC 1122 § 4.2.2.13; Linux sends
@@ -1180,10 +1161,10 @@ void testClientsAreClosedGracefully()
 }
 
 /// The link itself, with a peer that reads and never answers: three unanswered
-/// INITs drop it on the WORKER, and that close is the graceful one. transact()
-/// closed the descriptor on the third time-out, so the drain written for this
-/// case found nothing left to drain (bug hunt 2026-12-23). The drain must not
-/// hold a lock either: a guest call made during it answers "no device" at once.
+/// INITs drop it on the WORKER, and that close is the graceful one: transact()
+/// must not close the descriptor on the third time-out, or nothing is left to
+/// drain. The drain must not hold a lock either: a guest call made during it
+/// answers "no device" at once.
 /// Both facts live in the 200 ms of the drain: a try the host's scheduler
 /// stretched past that says nothing and is made again.
 void testSilentPeerIsClosedGracefullyByTheWorker()

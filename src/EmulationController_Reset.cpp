@@ -14,10 +14,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// EmulationController_Reset — the three reset verbs (soft, hard, cold),
-// moved out of EmulationController.cpp on 2026-11-27. Each has a Locked
-// body, so a playback of recorded host input can apply a reset at the cycle
-// it was made at from inside the CPU slice, which already holds the lock.
+// EmulationController_Reset — the three reset verbs (soft, hard, cold).
+// Each has a Locked body, so a playback of recorded host input can apply a
+// reset at the cycle it was made at from inside the CPU slice, which already
+// holds the lock.
 // Also the worker thread's start and revival (ensureWorkerThread), which a
 // run after a boot shares with start() and every resume — here rather than in
 // a file of its own because every link line that builds the controller
@@ -52,16 +52,13 @@ void EmulationController::ensureWorkerThread(bool spawnFirst)
     if (workerAlive_.load() || exitRequested.load()) return;
     // A worker that DIED — the exception barrier below caught a throw out of
     // workerLoop (a rewind capture's bad_alloc is the documented live case) —
-    // is still `joinable()`. Treated as running, the next stop() — quit,
-    // profile switch, Slot-Config Apply — spun on `workerParked_` FOR EVER on
-    // the UI thread: the window wedged with no way out but killing the
-    // process, which loses every unflushed disk write. Reap the corpse and
-    // spawn a replacement. The barrier unwinds out of the chunk loop with
+    // is still `joinable()`. Treated as running, the next stop()
+    // (quit, profile switch, Slot-Config Apply) would spin on `workerParked_`
+    // for ever on the UI thread, and killing the process loses every unflushed
+    // disk write. So reap it and spawn a replacement: the barrier unwinds with
     // `stateMtx` released and the CPU at an instruction boundary, so the
-    // machine state is coherent and the user's Play means Play. Until the
-    // bug hunt of 2026-12-22 only start() did this, and no UI resume calls
-    // start(): Play after a death stored Running for a thread that no longer
-    // existed.
+    // machine state is coherent. Every UI resume must come through here, not
+    // only start(), or Play stores Running for a thread that does not exist.
     if (worker.joinable()) {
         worker.join();   // it has returned: workerAlive_ is its last store
         pom2::log().warn("Emul",
@@ -110,8 +107,7 @@ void EmulationController::hardResetLocked()
     mem.setIicSmartPortArmed(false);   // reboot → //c sees its real $C500 firmware
     // Same policy as softReset ([D] MAME apple2e.cpp:1404-1476, apple2.cpp:325-331 @ mame0289):
     // II/II+ preserve LC + display switches; IIe-class wipes MMU/IOU/LC.
-    // Pre-fix hardReset called resetSoftSwitches() unconditionally, which
-    // forced TEXT+no NTSC on every F12 even on II/II+.
+    // Not resetSoftSwitches(), which forces TEXT + no NTSC even on II/II+.
     mem.resetSoftSwitchesWarm();
     mem.slotBus().hardReset();
     if (spk)    spk->reset();
@@ -122,22 +118,17 @@ void EmulationController::hardResetLocked()
     mem.slotBus().iwmReset();
     if (hub)    hub->reset(/*powerCycle=*/false);
     if (tape)   tape->resetForTimeJump();   // RESET leaves the output's level: resetCpuSide()
-    // A step-over / run-to-cursor transient is armed at an address in the
-    // code that WAS running. After a reset (F12, and applyProfile step 11,
-    // which is a profile switch) that address means nothing, but the
-    // transient stays armed and fires the first time the PC happens past it
-    // — minutes later, with no visible cause. Disarm it and re-sync, because
-    // `armed()` counts the transient: dropping it may be what detaches the
-    // hook and puts the CPU back on its fast loop.
+    // A step-over / run-to-cursor transient names an address in the code that
+    // WAS running (F12, and applyProfile step 11): left armed it fires minutes
+    // later with no visible cause. Re-sync too: `armed()` counts the
+    // transient, so dropping it may detach the hook and put the CPU back on
+    // its fast loop.
     //
-    // clearForTimeJump, not clearTransient: a reset is a jump in the timeline
-    // for run-control state, and the LATCHED HIT is the piece that bit. It
-    // survived every reset, so the next Run consumed it in runCpuSlice via
-    // debugResume() — which grants a one-instruction amnesty at the POST-RESET
-    // pc. A breakpoint on the reset/boot entry point (break there, then hit
-    // Reset — the commonest move there is) was therefore skipped, and missed
-    // outright when that instruction is only reached once. Same set of state
-    // a rewind drops, and for the same reason (Debugger.h; bug hunt #9).
+    // clearForTimeJump, not clearTransient: the LATCHED HIT must go as well.
+    // The next Run would consume it in runCpuSlice via debugResume(), which
+    // grants a one-instruction amnesty at the POST-RESET pc, and a breakpoint
+    // on the reset/boot entry point would be skipped. Same set of state a
+    // rewind drops (Debugger.h).
     if (debugger_) { debugger_->clearForTimeJump(); syncDebugHook(); markReplayBarrier(); }
     processor.hardReset();
     pom2::log().debug("Emul", "Hard reset");
@@ -172,13 +163,7 @@ void EmulationController::softResetLocked()
     // The //c+ MIG has its own IWM reset. The plain //c already
     // cleared its 5.25" mode in resetSoftSwitchesWarm().
     if (hub) hub->warmReset();
-    // Parity with hardReset() / coldBoot() / bootFromSlot(): a step-over or
-    // run-to-cursor transient names an address in the code that was running,
-    // and Ctrl-Reset restarts the machine from $FFFC. Leaving it armed made a
-    // one-shot breakpoint fire minutes later with no visible cause — and
-    // `armed()` counts the transient, so dropping it is also what lets
-    // syncDebugHook put the CPU back on its undebugged loop. clearForTimeJump
-    // drops the latched hit too — see hardReset().
+    // The transient and the latched hit both go: see hardResetLocked().
     if (debugger_) { debugger_->clearForTimeJump(); syncDebugHook(); markReplayBarrier(); }
     processor.softReset();
     pom2::log().info("Emul", "Soft reset (Ctrl-Reset)");
@@ -205,9 +190,7 @@ void EmulationController::coldBootLocked()
     if (iwmDev) iwmDev->reset();
     if (hub)    hub->reset();
     if (tape)   tape->resetCpuSide();
-    // As in hardReset(): the transient names an address in a program that no
-    // longer exists — here its RAM has literally been wiped. The latched hit
-    // goes with it (clearForTimeJump) — see hardReset().
+    // The transient and the latched hit both go: see hardResetLocked().
     if (debugger_) { debugger_->clearForTimeJump(); syncDebugHook(); markReplayBarrier(); }
     processor.hardReset();
     rewind_.clear();   // RAM wiped → the recorded timeline is a different machine
@@ -221,16 +204,14 @@ void EmulationController::coldBootLocked()
 
 // bootFromSlot's three ways out run the machine. The invariants are setMode's
 // and start()'s — clear workerParked_ on the setter thread BEFORE the mode
-// leaves Stopped; the bus is silenced whenever the machine is not Running
-// (booting from a PAUSED machine used to run the whole session mute) — and
-// so is the hold: a Boot pressed while a scripted sequence holds the machine
+// leaves Stopped; un-silence the bus, which is suspended whenever the machine
+// is not Running (else a boot from a PAUSED machine runs mute).
+// So is the hold: a Boot pressed while a scripted sequence holds the machine
 // (MachineHold) owes it the run instead of starting the worker under it.
-// And so is the REBUILD gate (setModeGated's rule): a Boot pressed while a
+// So is the REBUILD gate (setModeGated's rule): a Boot pressed while a
 // profile switch rebuilds the machine — between two of its lock scopes —
 // defers the run to the rebuild's end (`runDeferredByRebuild_`), which
 // starts the machine (or, refused, honours the run on the intact one).
-// Until the bug hunt of 2026-12-03 these stored Running directly; the hold
-// check came first, the rebuild check in its second pass.
 void EmulationController::runAfterBoot()
 {
     stepsPending.store(0);   // Running cancels queued steps, as setMode()

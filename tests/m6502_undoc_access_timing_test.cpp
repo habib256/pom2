@@ -5,9 +5,9 @@
 // the same in-flight cycle as the documented opcode with the same addressing
 // mode. Devices stamp an access with `cycleCounter +
 // getCurrentInstructionCycles()` (Disk II latch, 6522 timers, speaker,
-// floating bus), and the undocumented handlers used to add their whole cost
-// first: `LAX $C0C0` read one cycle after `LDA $C0C0`, `SLO $C0C0` three
-// after `ASL $C0C0`. Cycle totals were right, so Tom Harte could not see it.
+// floating bus), so a handler that adds its whole cost first reads late:
+// `LAX $C0C0` one cycle after `LDA $C0C0`, `SLO $C0C0` three after
+// `ASL $C0C0`. The cycle totals stay right, so Tom Harte cannot see it.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -149,7 +149,7 @@ int main()
         mem.memWrite(0x0300, 0x60);
         check("RTS", 0x0300, 0xC0C1, 6, {0}, {5});
 
-        // The 65C02 drops the same reads (bug hunt 2026-12-30).
+        // The 65C02 drops the same reads.
         cpu.setCpuMode(M6502::CpuMode::CMOS);
         cpu.setStackPointer(0xFD);
         check("CMOS RTS", 0x0300, 0xC0C1, 6, {0}, {5});
@@ -367,17 +367,17 @@ int main()
         std::printf("\n");
         if (!ok) ++failures;
     };
-    // asl_aba: read @3, the old value written back @4, the new one @5. Both
-    // writes used to be stamped on the read's cycle.
+    // asl_aba: read @3, the old value written back @4, the new one @5.
+    // The trap: both writes stamped on the read's cycle.
     exact("ASL $C0C0 read/write/write", {0x0E, 0xC0, 0xC0}, {3, 4, 5});
     // sta_abx: the NMOS always reads base-page+low before the store, on the
-    // cycle before it (it shared the store's cycle).
+    // cycle before it, never on the store's own.
     exact("STA $C0C0,X dummy read, store", {0x9D, 0xC0, 0xC0}, {3, 4});
 
     // The Apple //e enhanced and //c carry an NCR (or GTE/CMD) 65C02, not a
     // Rockwell: $x7/$xF and $CB/$DB are one-byte, one-cycle NOPs on it
-    // (IIe/IIc Technical Reference, Appendix A). They used to run as
-    // RMB/BBR/WAI/STP — STP halted the machine.
+    // (IIe/IIc Technical Reference, Appendix A), not RMB/BBR/WAI/STP — STP
+    // would halt the machine.
     {
         Memory mem;
         M6502 cpu(&mem);

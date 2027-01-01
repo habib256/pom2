@@ -4,11 +4,9 @@
 //
 // `MountedMediaFileHold` (MediaAutosave.h) records the image files the drives
 // of this process hold, so the media cache never renames one under a drive
-// (MediaSource.cpp, `cacheCopyInUse`). That table is per process: with two
-// POM2 windows on one user data folder, opening an archive in one window
-// moved an older cache copy that sat in a drive of the other, whose saves
-// then went to a name nothing served again (open item of 2026-12-02). So each
-// hold also takes an operating-system lock that another process can TEST:
+// (MediaSource.cpp, `cacheCopyInUse`). That table is per process, and two
+// POM2 windows may share one user data folder, so each hold also takes an
+// operating-system lock that another process can TEST:
 //
 //   * one lock file per mounted path, in a folder of the user's own on the
 //     local temporary file system (`/tmp/pom2-media-locks-<uid>`, Windows'
@@ -24,19 +22,18 @@
 //     commits take turns on a second lock, MediaCommitLock);
 //   * a tester asks for an EXCLUSIVE lock without waiting and lets go at once.
 //
-// The operating system drops a lock with its process, however the process
-// ends: nothing survives a crash, nothing needs cleaning, no liveness check.
-// The last holder of a path also removes the file (POSIX: under the exclusive
-// lock, and a holder re-checks the file it locked is still the one at the
-// path; Windows: a holder's open refuses the delete), so the folder does not
-// keep one file per image ever mounted.
+// The operating system drops a lock with its process, so a crash leaves
+// nothing to clean. The last holder of a path also removes the file (POSIX:
+// under the exclusive lock, and a holder re-checks the file it locked is
+// still the one at the path; Windows: a holder's open refuses the delete), so
+// the folder does not keep one file per image ever mounted.
 //
 // ADVISORY AND BEST EFFORT. Every failure — no temporary folder, a folder
 // owned by someone else, a full disk, a file system without `flock` — leaves
-// the hold without its lock and the test answering "not held", which is the
-// behaviour before this file. Nothing here refuses or delays a mount or a
-// save: the holder never waits (a bounded retry against a tester's
-// microsecond-long exclusive lock, then it gives up). Known blind spots:
+// the hold without its lock and the test answering "not held". The claim
+// never refuses or delays a mount or a save: the holder never waits (a
+// bounded retry against a tester's microsecond-long exclusive lock, then it
+// gives up). Only MediaCommitLock waits. Known blind spots:
 //   * /tmp on NFS. [B] Linux emulates `flock` there with fcntl byte-range
 //     locks on the whole file (flock(2), "NFS details"), which belong to the
 //     PROCESS and go with ANY close of the file in it — a second claim on one
@@ -47,9 +44,8 @@
 //   * An older POM2 (before 2026-12-02) takes no lock and tests none: its
 //     drives are invisible here, and it moves files under this one's.
 //   * Windows: `%TEMP%` is the launching context's (GetTempPathW reads TMP,
-//     TEMP, USERPROFILE): a POM2 started with another TEMP — from a shell
-//     that set one, as another user, as a service — uses another folder,
-//     and the two do not see each other.
+//     TEMP, USERPROFILE): a POM2 started with another TEMP (a shell that set
+//     one, another user, a service) uses another folder and is not seen.
 //
 // TEMPORARY-FOLDER CLEANERS. A mount can last for days, and a lock file is
 // never written. [B] macOS's `tmp_cleaner` (macOS 14 and later; launchd job
@@ -69,22 +65,22 @@
 // delete. `pom2_headless` does not refresh (a run that lasts three days).
 //
 // OFF `stateMutex`, BOTH WAYS, BUT IN THE CASES LISTED BELOW — taking a
-// lock opens a file and letting the last one go unlinks it, file I/O that
-// CLAUDE.md keeps out of the machine lock. A mount takes its claim in phase 1, with no lock held
+// lock opens a file and letting the last one go unlinks it: file I/O, which
+// stays out of `stateMutex`. A mount takes its claim in phase 1, unlocked
 // (`Block512Backing::readImageFile` for the hard disks and every two-phase
 // 3.5" — SmartPort units, Liron bays —, `DiskImage::loadFile` from
 // `DiskIICard::prepareDisk`, `Disk35Image::loadFile` in `mount35`), and
 // phase 2 only moves it into the drive (`MountedMediaFileHold::adopt`). A
 // claim a drive gives up under the lock — an eject, a replacement, a card
-// torn down, a guest's own 3.5" eject — is not released there: a
-// `DeferMediaFileReleases` alive on that thread (every `StateAccess` carries
-// one, declared before its lock and so destroyed after it; the bare
-// `stateMtx` scopes that move media or run the guest declare their own:
-// MediaMount's phase 2, `mount35`, `eject35`, the 3.5" write-back
-// completion, the worker loop, `tickFrame`, `runToCycle`, Step Back / Run
-// Back, the profile switch's step 8) collects it, and lets it go once the
-// lock is released. A claim is still TAKEN under the lock, beside a whole
-// read of the image the lock already pays for, in exactly these cases:
+// torn down, a guest's own 3.5" eject — goes to the thread's
+// `DeferMediaFileReleases`, which releases it after the lock. Every
+// `StateAccess` carries one; a bare `stateMtx` scope that moves media or runs
+// the guest must declare its own, BEFORE its lock so that it is destroyed
+// after it (today: MediaMount's phase 2, `mount35`,
+// `eject35`, the 3.5" write-back completion, the worker loop, `tickFrame`,
+// `runToCycle`, Step Back / Run Back, the profile switch's step 8). A claim
+// is still TAKEN under the lock, beside a whole read of the image the lock
+// already pays for, in exactly these cases:
 //   * re-inserting an image in its own drive: Disk II `installDisk` (its
 //     re-read stages a new image), `mount35` when phase 1 skipped the read;
 //   * the one-phase fallback after a refused adopt: `mountBay` in
@@ -94,7 +90,7 @@
 //     `loadImage` in `mountSmartPortUnitAs` when phase 1's read failed, and
 //     MediaMount's inline fallback for a unit kind with no adopt (none today);
 //   * the inline restores: the settings restore at a slot rebuild or launch
-//     and the profile switch's remount (CLAUDE.md's documented exception).
+//     and the profile switch's remount (docs/conventions.md's exception).
 // Hosts with no `stateMutex` (the SDK, the libretro core, the CLI before
 // the worker starts) take claims inline, as any file read.
 //
@@ -213,12 +209,10 @@ inline MediaLockDirState& mediaLockDirState()
 }
 
 /// The lock folder, or empty when it cannot be had (every call then
-/// degrades). Made at the first call — and made AGAIN, rather than a dead
-/// path cached for the process's life, when `missing` says a lock file
-/// could not be created for want of it (a temporary-folder cleaner removes
-/// an empty folder: see the file comment), and on every call while it is
-/// unusable, so the locks come back with the folder. Each time the folder
-/// is lost the log says so, and says when it is back.
+/// degrades). Made at the first call, and made AGAIN when `missing` says a
+/// lock file could not be created for want of it (a temporary-folder cleaner
+/// removes an empty folder: see the file comment), and on every call while
+/// it is unusable. Its loss and its return are logged.
 inline std::filesystem::path mediaLockDir(bool missing = false)
 {
     const std::filesystem::path& dir = mediaLockDirPath();
@@ -455,16 +449,16 @@ private:
 
 /// One SAVE's turn on one image file, among every POM2 on this computer: taken
 /// before the save checks the file is still the one it knows, kept until the
-/// file it wrote has been stamped. Two processes whose saves overlapped both
-/// found the file unchanged and both replaced it: the first one's blocks were
-/// in no file, and it had reported them saved (2026-12-14). Within a process
-/// the commit mutexes already do this.
+/// file it wrote has been stamped — otherwise two overlapping saves both find
+/// the file unchanged, both replace it, and the first one's blocks are lost.
+/// Within a process the commit mutexes do this; there, take this lock FIRST
+/// (docs/dev/storage-media-locks.md § Two locks, one folder, "Lock order").
 ///
 /// An exclusive lock on a file of its own in the same folder (the mount's
 /// claim is another one). It WAITS for the other save, milliseconds to tenths
 /// of a second; past kWait, or when no lock can be had, the save goes on
-/// without it, as before this class. `key` names the file however it is
-/// spelled (mediaPathKey). File I/O: never under `stateMutex`.
+/// without it. `key` names the file however it is spelled (mediaPathKey).
+/// File I/O: never under `stateMutex`.
 class MediaCommitLock {
 public:
     static constexpr std::chrono::seconds kWait{10};
@@ -493,8 +487,7 @@ public:
             const int fd = ::open(file_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
             if (fd < 0) {
                 if (errno != ENOENT || remade) return;
-                // The folder went (a cleaner removes an empty one), and the
-                // save went ahead unlocked without a word: make it again.
+                // The folder went (a cleaner removes an empty one): again.
                 remade = true;
                 if (!remakeFolder(key)) return;
                 continue;
@@ -549,8 +542,7 @@ private:
 
 namespace detail {
 /// Where this thread's dropped locks and retired block images wait while a
-/// `DeferMediaFileReleases`
-/// is alive on it; null when none is.
+/// `DeferMediaFileReleases` is alive on it; null when none is.
 struct MediaFileLockSink {
     std::vector<std::unique_ptr<const MediaFileLock>> locks;
     std::vector<std::vector<std::uint8_t>> images;
@@ -593,8 +585,7 @@ struct MediaFileLockRelease {
 ///
 /// Nested ones are no-ops: the outermost releases. Moving one hands the
 /// duty over (a `StateAccess` is returned by value) — on the same thread.
-/// Nothing is lost: what it holds is released in its destructor at the
-/// latest, and with none alive a release happens at once, as before.
+/// With none alive a release happens at once.
 class DeferMediaFileReleases {
 public:
     DeferMediaFileReleases() noexcept

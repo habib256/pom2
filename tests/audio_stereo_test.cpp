@@ -14,9 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Stereo audio bus test — pins the 2026-08-01 mono → stereo conversion.
+// Stereo audio bus test.
 //
-// The bus carries interleaved stereo since the Mockingboard and the
+// The bus carries interleaved stereo because the Mockingboard and the
 // Phasor are stereo cards: MAME gives the Mockingboard one 2-channel
 // speaker with AY1 on channel 0 and AY2 on channel 1
 // (`a2mockingboard.cpp:159-165`), routes the card's speech chip to BOTH
@@ -26,15 +26,14 @@
 //
 // What must not regress, in order of how expensive the mistake would be:
 //
-//   1. LEVEL. Making the bus stereo must not move any existing source.
-//      A mono source sits at the default centre pan, which is unity on
-//      BOTH channels (a balance law, not constant power), and the mono
-//      fold-down of a stereo card reproduces its old summed render
-//      exactly — `/3` per side folds back to the `/6` the Mockingboard
-//      used, `/6` per side back to the Phasor's `/12`.
+//   1. LEVEL. A mono source sits at the default centre pan, which is
+//      unity on BOTH channels (a balance law, not constant power), and
+//      the mono fold-down of a stereo card is exactly the sum of its
+//      chips at one scale — `/3` per side folds to `/6` on the
+//      Mockingboard, `/6` per side to `/12` on the Phasor.
 //   2. PLACEMENT. Chip 0 must be audible on the left and silent on the
-//      right, and vice versa. This is the whole point: Digidream 1
-//      writes a deliberate A/B/C pan that the mono sum destroyed.
+//      right, and vice versa: Digidream 1 writes a deliberate A/B/C pan
+//      that a mono sum destroys.
 //   3. The mono-downmix switch must give back a centred image.
 //
 // Self-contained: drives AudioDevice::mixSources and the cards'
@@ -264,7 +263,7 @@ void testMockingboardChipPan()
 // This is the level guarantee. Two cards configured identically: one
 // rendered through the stereo path, one through the mono path. The mono
 // render must equal the average of the two stereo channels sample for
-// sample — i.e. exactly what the pre-stereo `/6` summed render produced.
+// sample, i.e. both chips summed at `/6`.
 void testMockingboardMonoFoldDown()
 {
     MockingboardCard stereoCard(4), monoCard(4);
@@ -368,9 +367,8 @@ void testPhasorPairPan()
 // ─── 7: end-to-end through the mixer ──────────────────────────────────
 //
 // A Mockingboard playing on chip 0 only, mixed by AudioDevice next to a
-// centred mono source. Left must carry both, right only the mono one —
-// the failure this whole change exists to prevent is the card's pan
-// being flattened by the bus after the card got it right.
+// centred mono source. Left must carry both, right only the mono one: the
+// bus must not flatten the card's pan.
 void testCardThroughMixer()
 {
     MockingboardCard card(4);

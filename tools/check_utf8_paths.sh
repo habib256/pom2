@@ -7,8 +7,8 @@
 # ANSI code page: `C:\Users\Jérôme\part5.bin` opens another name, or — MSVC's
 # path::string() on a character the page lacks — throws. The libretro core
 # runs in RetroArch's process and the host tools carry no manifest, so the
-# code page is not ours to fix; the code is. The sweep of 2026-11-29 converted
-# ~950 sites (DEV.md § Paths are UTF-8); this keeps it from rotting.
+# code page is not ours to fix; the code is. See
+# docs/dev/host-utf8-paths.md § UTF-8 paths (`Utf8Path.h`).
 #
 # Refused in first-party sources (src/, libretro/, third_party and stb out):
 #   .string() / .generic_string()        a path to ANSI text   -> pom2::utf8(p)
@@ -25,11 +25,10 @@
 #   .u8string() / .generic_u8string()    can throw on Windows on a lone
 #                                        surrogate (NTFS allows one)
 #                                                              -> pom2::utf8
-# (libretro/ spelt the last two out, ~100 sites, until 2026-12-22.)
 # A literal argument (`fs::path("roms")`, `fs::path()`) is ASCII by
-# construction and passes. What a text scan cannot see — an implicit
-# std::string -> path conversion (`fs::exists(str)`) — the sweep found with a
-# compiler pass, and the Windows CI test `utf8_paths` exercises.
+# construction and passes. What a text scan cannot see is an implicit
+# std::string -> path conversion (`fs::exists(str)`): finding those takes a
+# compiler pass, and the Windows CI test `utf8_paths` exercises them.
 #
 # Usage: tools/check_utf8_paths.sh [--self-test]
 # POM2_UTF8_ROOT overrides the tree to scan (the self-test uses it).

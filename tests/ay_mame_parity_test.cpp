@@ -235,10 +235,10 @@ void resetSelection()
 // back: AY-3-8913 → 3F 0E 0F (ReactiveMicro Mockingboard, both Phasor AYs);
 // AY-3-8910 (MB-K) and AY38912A/P (from a Mockingboard 4c) → FF 55 69, and
 // FF FF for both ports once set as INPUTS ([B] GI datasheet p. 5-19, "internal
-// pull-ups"). AUDIO-010 pinned the opposite here on 2026-10-24 — "the stored
-// byte, input or output, matching MAME" — a grade-D alignment against a
-// grade-A measurement; mb-audit then flagged every POM2 AY as an 8910.
-// `docs/audits/parite-ay8910-2026-11-01.md`.
+// pull-ups"). [D] MAME (revision above) returns the stored byte, input or
+// output: do not align on it against the [A] (AUDIO-010 did, and mb-audit
+// flagged every POM2 AY as an 8910).
+// `docs/archive/parite-ay8910-2026-11-01.md`.
 void portReadBack()
 {
     using Chip = pom2::Ay3_8910::Chip;

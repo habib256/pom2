@@ -34,30 +34,11 @@ the true rate lies roughly between 2 and 20 %. The faults were page numbers and
 editions rather than facts. Eight tests that rested on another emulator now cite
 a primary document, and two that gave a false reason were corrected.
 
-## What two more readers found in these corrections
-
-Two passes tried to break the corrections before they were committed:
-
-- a damaged session could make the 3.5" drive write outside its track, and a
-  session saved near the end of a whole-turn write lost it;
-- advice about a CP/M file that CP/M cannot see could destroy a live file of the
-  same name: the two are now listed apart, `pom2_cpm --unseen` reaches the first;
-- F12 left the Premium SoftCard's Z80 running over the next program's memory;
-- a fresh ThunderClock wrote a session record 1.3.3 refuses.
-
-All are fixed with a test. `uthernet2_w5100_smoke` failed 13 runs in 100 under
-load, before this work too: the test did not wait for its own client.
-
 ## Left as it is, with the reason
 
-- **TransWarp**: 20 microseconds at 1 MHz after a slot access is wrong (the
-  firmware's own test needs about 50 ms). "About 1/2 second" rests on one
-  article, and it would slow every program that uses the disk. Owner's choice.
 - **FORMAT on POM2's own SmartPort bus drive** does not erase. A UniDisk writes
   zeros. Owner's choice, since it would wipe an image. A guest that runs the
   real ROM's FORMAT does erase.
-- **80-column and double hi-res pictures start 7 dots early on a real //e**:
-  documented, the picture is unchanged.
 - **S.A.M.**: a read of its port latches the bus, because the board has no R/W
   contact ([A] photographs), but the latch's clock trace is not legible ([F]).
   An indexed store then adds a sample: 35.6 dB of signal over noise falls to
@@ -76,7 +57,6 @@ load, before this work too: the test did not wait for its own client.
   downloaded into the drive after 2.5 million cycles. The test formats a track.
 - A 1.3.3 session saved within a few instructions of the changed SmartPort
   handler would resume wrongly. The copy loops kept their addresses.
-- Two recorded corpus frames are out of date and were not recorded again:
-  `service-disk-1` (the ][ flash rate, changed by the first round) and `Bandits`
+- One recorded corpus frame is out of date and was not recorded again: `Bandits`
   (since 2a8f5aa4, 24 November).
 - About ninety tests still name an emulator and no primary source.

@@ -12,9 +12,9 @@
 //   2. the emulated machine changing under the server;
 //   3. the cable in use — and only its own causes: a sound device is never
 //      blamed on a serial cable, an adapter never on a network port.
-// It used to look for words anywhere in the error ("input", "audio",
-// "baud"…), so a file named /Users/x/audio/games.po failing to open sent the
-// user to the microphone settings, and a missing volume to the adapter.
+// Never look for words anywhere in the error ("input", "audio", "baud"…): a
+// file /Users/x/audio/games.po that does not open would send the user to the
+// microphone settings, and a missing volume to the adapter.
 
 #ifndef POM2_ADT_ADVICE_H
 #define POM2_ADT_ADVICE_H

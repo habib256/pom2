@@ -7,10 +7,6 @@
 namespace pom2::scsi {
 
 
-//
-//  ReadRegister
-//
-
 uint8_t Ncr5380::ReadRegister (int reg)
 {
     constexpr uint8_t  kIcrWritable = 0x9F;
@@ -59,10 +55,6 @@ uint8_t Ncr5380::ReadRegister (int reg)
 
     return value;
 }
-
-//
-//  WriteRegister
-//
 
 void Ncr5380::WriteRegister (int reg, uint8_t value)
 {
@@ -228,10 +220,6 @@ void Ncr5380::SendByte()
     }
 }
 
-//
-//  IsDrq
-//
-
 bool Ncr5380::IsDrq()
 {
     bool  isDmaMode = (m_mode & kModeDma) != 0;
@@ -247,10 +235,6 @@ bool Ncr5380::IsDrq()
 
     return m_dma == DmaMode::Send && isDmaMode && m_bus.IsReq() && IsPhaseMatch();
 }
-
-//
-//  Reset
-//
 
 void Ncr5380::Reset()
 {
@@ -332,10 +316,6 @@ bool Ncr5380::IsPhaseMatch() const
     return busPhase == (m_tcr & kPhaseBits);
 }
 
-//
-//  GetBusStatus
-//
-
 uint8_t Ncr5380::GetBusStatus() const
 {
     uint8_t  value = 0;
@@ -350,10 +330,6 @@ uint8_t Ncr5380::GetBusStatus() const
 
     return value;
 }
-
-//
-//  GetBusAndStatus
-//
 
 uint8_t Ncr5380::GetBusAndStatus()
 {

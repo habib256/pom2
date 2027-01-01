@@ -246,9 +246,9 @@ void testLadder()
 
 // A pinch on a discrete ladder (the ImageWriter paper's 25-200 %) never moves
 // the other way, and its first rung out of "Fit" is the one next to the
-// fitted scale. Until 2026-11-29 it started from the NEAREST rung and added
-// the step: a fitted 2.6 (a wide window, a 72-dpi page) pinched IN went to
-// 200 %, out; a fitted 0.9 pinched in skipped 100 % for 200 %.
+// fitted scale. Starting from the NEAREST rung and adding the step is wrong: a
+// fitted 2.6 (a wide window, a 72-dpi page) pinched IN would go to 200 %, out;
+// a fitted 0.9 pinched in would skip 100 % for 200 %.
 void testLadderMove()
 {
     const float z[] = {0.25f, 0.5f, 0.75f, 1.0f, 2.0f};

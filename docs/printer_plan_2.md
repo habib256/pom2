@@ -1,19 +1,17 @@
 # Printer emulation, round two — more heads, and the LaserWriter
 
-Follow-on to [`printer_plan.md`](printer_plan.md), which shipped the
-ImageWriter faces, the screen dump, the three C. Itoh heads and the Epson
-FX-80. That plan closed with four printers emulated. This one asks the
-question the Grappler+ was already asking: **the card in slot 1 models a
-seven-position printer-type DIP switch, so what are the other positions?**
+Follow-on to [`printer_plan.md`](printer_plan.md): the other positions of the
+Grappler+'s printer-type DIP switch, and the serial printers.
 
-**Status: all five items shipped**, with the Workstation Card at "boots,
-configures LocalTalk and answers AppleShare's driver" rather than "carries
-traffic" — see [§ 5](#5-the-apple-ii-workstation-card--it-boots) for exactly
-what that means and what is left (rechecked against the code 2026-10-06: one
-§ 5.3 step remains, the host-side LocalTalk endpoint; § 6 is not started).
-The living description is [DEV § ImageWriter](../DEV.md#imagewriter-ii-printer-host-side)
-for the heads and [DEV § Workstation Card](../DEV.md#apple-ii-workstation-card-workstationcard)
-for the card.
+**Status: all five items shipped.** What is left (rechecked against the code
+2026-10-06): the Workstation Card's host-side LocalTalk endpoint
+([§ 5.3](#53-what-is-left-in-order)) — the card boots, configures LocalTalk and
+answers AppleShare's driver but carries no traffic — and the HP LaserJet, not
+started ([§ 6](#6-still-proposed-the-hp-laserjet)).
+The living description is [DEV § ImageWriter](dev/printer-imagewriter.md#imagewriter-printer-where-it-sits-and-who-feeds-it)
+for the heads and [DEV § Workstation Card](dev/card-workstation.md#apple-ii-workstation-card-workstationcard-and-the-foreign-bus)
+for the card; the LaserWriter's two modes (§ 3, § 4) and the derivation of the
+card's memory map (§ 5.2) are described here.
 
 ## Table of contents
 
@@ -23,27 +21,18 @@ for the card.
 - [4. The LaserWriter, palier 2 — PostScript by delegation ✅](#4-the-laserwriter-palier-2--postscript-by-delegation-)
 - [5. The Apple II Workstation Card — it boots](#5-the-apple-ii-workstation-card--it-boots) · [5.1 the dump](#51-the-341-0358-a-dump) · [5.2 the memory map](#52-the-memory-map-the-dump-implies) · [5.3 what is left](#53-what-is-left-in-order)
 - [6. Still proposed: the HP LaserJet](#6-still-proposed-the-hp-laserjet)
-- [7. What changed against the plan](#7-what-changed-against-the-plan)
 
 ## 1. What the hardware actually supported
 
-Two distinct questions hide inside "what printers did the Apple II support",
-and keeping them apart is what makes this plan tractable.
+**Parallel, through the Grappler+.** `GrapplerCard::PrinterType` models the real
+S1 DIP: Epson, NEC 8023 / C. Itoh 8510 / DMP 85, Star Gemini, Anadex, Okidata
+82A/83A/92/93, Apple Dot Matrix, Okidata 84 — the families the Grappler firmware
+could emit graphics dumps for. A position with no matching head produces the
+wrong-DIP garbage a real desk would show.
 
-**Parallel, through the Grappler+.** `GrapplerCard::PrinterType` already models
-the real S1 DIP: Epson, NEC 8023 / C. Itoh 8510 / DMP 85, Star Gemini, Anadex,
-Okidata 82A/83A/92/93, Apple Dot Matrix, Okidata 84. Those seven positions are
-the families the Grappler firmware could emit graphics dumps for. Before this
-plan only two of them (Apple Dot Matrix, Epson) matched a head POM2 actually
-had; the rest produced the wrong-DIP garbage a real desk would show — correct,
-and frustrating.
-
-**Serial, through the Super Serial Card.** A different population entirely, and
-the one the LaserWriter belongs to. POM2 already carries it: the SSC's printer
-tap spools bytes with the same `drainSpoolFrom` shape a parallel card uses, and
-`PrinterCoordinator` consumes it. **The transport for a serial printer was
-already wired before this plan started** — which is most of why the LaserWriter
-turned out to be affordable.
+**Serial, through the Super Serial Card.** A different population, and the one
+the LaserWriter belongs to. The SSC's printer tap spools bytes with the same
+`drainSpoolFrom` shape a parallel card uses.
 
 | Printer | Lineage | State |
 |---|---|---|
@@ -66,9 +55,8 @@ Their screen dumps use ESC S and four graphics pitches. The parser
 distinguishes ASCII and binary proportional spacing commands. See
 [the hardware audit](audits/bug-hunt-2026-12-20.md) for the manuals.
 
-**The Epson generations needed a mechanism, not just rows.** ESC/P grew feature
-by feature across MX → RX → FX, so `IwModelProfile` gained `escPFeatures` and
-the parser gates on it:
+ESC/P grew feature by feature across MX → RX → FX; `IwModelProfile` has
+`escPFeatures` and the parser gates on it:
 
 | | MX-80 Type II | MX-80 Graftrax+ | RX-80 | FX-80 |
 |---|---|---|---|---|
@@ -94,45 +82,34 @@ no graphics at all, and no manual describes one with `ESC K` alone.
 A command the fitted head lacks is treated exactly like an unknown ESC —
 dropped with its ESC, following bytes printing as text — except the command's
 own parameter and graphics bytes, which are consumed. That is what the
-firmware did, and POM2 already reproduces wrong-DIP garbage on purpose
-(`GrapplerCard::PrinterType`), because a driver aimed at the wrong head
-*looking* wrong is the diagnosis.
+firmware did; a driver aimed at the wrong head *looking* wrong is the diagnosis.
 
-**Graphics was the exception, and needed real work.** Dropping `ESC *` while
-its data bytes still streamed would print a screenful of them, so `BitGraph`
-gained a `swallow` flag. A density of 0 could not express this: `dotW =
+**A gated command with a body is swallowed, not dropped.** Dropping `ESC *`
+while its data bytes still stream would print a screenful of them, hence
+`BitGraph`'s `swallow` flag. A density of 0 cannot express this: `dotW =
 1/horizDens` goes infinite and `fillDots` clamps that to a filled row.
 
-**The screen dump had to follow.** It emitted `ESC *` unconditionally for any
-Epson head — which an MX-80 prints as text. `buildScreenDumpEpson` takes the
-command now, and the panel picks it from the fitted head's mask. This is the
-kind of consequence a capability model surfaces and a bag of enum values
-hides.
+**The screen dump follows the fitted head**: `buildScreenDumpEpson` takes the
+graphics command, and the panel picks it from the head's mask (an MX-80 prints
+`ESC *` as text).
 
 ## 3. The LaserWriter, palier 1 — Diablo 630 ✅
 
-**The historical key.** The LaserWriter's back-panel switch did not only offer
-PostScript: it carried a **Diablo 630 emulation**, the daisywheel command set
+**The historical key.** Beside PostScript, the LaserWriter's back-panel switch
+offered a **Diablo 630 emulation**, the daisywheel command set
 of the era, so unmodified software could print text. Most Apple II word
-processors had a 630 driver. That is how an Apple II actually got pages out of
-one without speaking PostScript, over the serial port — the transport POM2
-already had.
+processors had a 630 driver, over the serial port.
 
-**It is a third parser over the same mechanism, not a new subsystem.** This was
-planned as a new `LaserWriter.h/.cpp` with its own 300 dpi canvas and revised on
-contact with the code: a Diablo 630 is fixed-pitch text on a page with no
-graphics at all, and `ImageWriter`'s mechanism — page, plotter, margins, paper,
-pacing, PDF export, print history — is already the right one. It is the FX-80's
-situation exactly, and the FX-80's answer generalises. So `escP` became an
-`IwLineage` enum: two lineages fit in a bool, three do not, and the bool was
-already lying about what it meant.
+**It is a third parser over the same mechanism, not a new subsystem**
+(`IwLineage`): a Diablo 630 is fixed-pitch text on a page with no graphics, and
+`ImageWriter`'s page, plotter, margins, paper, pacing, PDF export and print
+history already fit it.
 
 **What is genuinely different is the model of motion.** A daisywheel has no
 pitch and no line spacing; it has an HMI and a VMI, indices in 1/120 and 1/48
 inch that the driver sets explicitly. Those land straight in the mechanism's
-existing `hmi_`, which `printCharInternal` already documents as "the guest
-saying move exactly this far, which outranks the font". No parallel state was
-needed. Proportional mode (`ESC P`) is the exception: there "the HMI affects
+`hmi_`, "the guest saying move exactly this far, which outranks the font".
+Proportional mode (`ESC P`) is the exception: there "the HMI affects
 only tabbing and word space size (space and backspace)" (90440-00A § 3.9.3,
 p. 3-18), so a glyph keeps its own width.
 
@@ -141,75 +118,60 @@ printed the character, backed up one HMI and printed it again. The page model
 ORs ink, so accents and slashes emerge; a character struck twice in place comes
 out no bolder, which is what the LaserWriter does too (its Reference, p. 71).
 
-**Conservative on the grammar, and since 2026-11-01 no longer guessing.**
-Everything the parser does not decode falls through to "unknown ESC, dropped
-with its ESC", which is what the firmware did; guessing a parameter COUNT wrong
-does not lose one command, it desynchronises the rest of the job. That caution
-was the right default while the manual was unread — but **Diablo's own
-`90440-00A Model 630/630ECS API Interface Manual, Rev A (12/82)` was found on
-bitsavers** (`pdf/diablo/printer/630/`, with the Maintenance Manual beside it),
-and it settles every count:
+**Conservative on the grammar.** Everything the parser does not decode falls
+through to "unknown ESC, dropped with its ESC", which is what the firmware did;
+guessing a parameter COUNT wrong does not lose one command, it desynchronises
+the rest of the job. The counts are [B] Diablo's own `90440-00A Model 630/630ECS
+API Interface Manual, Rev A (12/82)`, on bitsavers (`pdf/diablo/printer/630/`,
+with the Maintenance Manual beside it):
 
 | Sequence | Manual | POM2 |
 |---|---|---|
 | `ESC US n` | § 3.9.4.1 — HMI = (n − 1) × 1/120", min 0, max 125 | ✅ |
-| `ESC RS n` | § 3.9.4.2 — VMI = (n − 1) × 1/48" | ✅ (round 2 fixed a swap; now on the primary source) |
+| `ESC RS n` | § 3.9.4.2 — VMI = (n − 1) × 1/48" | ✅ |
 | `ESC FF n` | § 3.9.4.3 — lines per page = **n itself**, 1..126 | ✅ decoded |
 | `ESC HT n` | § 3.13.1 — Horizontal Position = (n − 1) × HMI, leftmost = 1 | ✅ |
 | `ESC VT n` | § 3.13.2 — Vertical Position = (n − 1) × VMI, top line = 1 | ✅ |
 | `ESC BS` | § 3.24.7 — back 1/120" | ✅ |
 | `ESC L` / `ESC T` | p. 3-13 — lower / top page margin, **no parameter** | ✅ decoded |
 | `ESC O` / `ESC &` | § 3.24.4 — bold overprint on / off, also cleared by CR | ✅ |
-| `ESC S` | § 3.9.4.1 — returns HMI control to the SPACING switch; p. 3-13 — also clears proportional space | ✅ **landed 2026-11-01** |
-| `ESC X` | § 3.24.11 — cancels the WP modes, **but not** proportional space or settling time | ✅ **landed 2026-11-01** |
-| `ESC CR P` / `ESC SUB I` | § 3.9.4, § 3.23.1 — remote reset / initialize, *"the same conditions that exist at power-up"* | ✅ **landed 2026-11-01** (POM2's stream is the queue, so both take `resetPrinter()`) |
+| `ESC S` | § 3.9.4.1 — returns HMI control to the SPACING switch; p. 3-13 — also clears proportional space | ✅ |
+| `ESC X` | § 3.24.11 — cancels the WP modes, **but not** proportional space or settling time | ✅ |
+| `ESC CR P` / `ESC SUB I` | § 3.9.4, § 3.23.1 — remote reset / initialize, *"the same conditions that exist at power-up"* | ✅ (POM2's stream is the queue, so both take `resetPrinter()`) |
 | `ESC SUB R` / `1` / `3` / `SO` | § 3.23 — error reset, status bytes 1 and 3, memory test | ❌ consumed: POM2 has no error conditions to reset, no memory to test, and this head has no return path for a status byte |
 | `ESC W` | § 3.24.5 — shadow print, a second strike 1/120" over; the LaserWriter has it (*LaserWriter Reference*, 1988, p. 67) | ✅ |
 | `ESC %` / `ESC N` | § 3.24.6 — carriage settling time to 20 ms | ❌ no settling time in POM2's page model; dropped |
 | `ESC =` / `ESC M` | centre, justify: in the LaserWriter's Table 3-5 too | ❌ dropped: they need the whole line before it prints |
 | `ESC 3` / `ESC 4`, `ESC G`, `ESC V`, `ESC ,` | § 3.5, § 3.25 — HyPlot, API-2 only | ❌ "HY-Plot" is on the LaserWriter's unsupported list (its Reference, p. 71). Its `ESC .` is "normal printing mode", no parameter |
 
-So the source comment that named `ESC FF` and `ESC L` as "left out because the
-counts are uncertain" is gone: the counts are documented, and the code decoded
-both anyway. The two commands that really were missing — `ESC S` and `ESC X` —
-are now in, each with a mutation control. A driver that tightened the HMI for
-one passage used to print **the whole rest of the job** at that HMI.
+`ESC S` and `ESC X` each have a mutation control: without them, a driver that
+tightens the HMI for one passage prints the whole rest of the job at that HMI.
 
-**The face is a substitute and says so.** A real LaserWriter set Courier from
-its own font ROM, which POM2 has no dump of. Same honesty as the CP437 fallback
-the ImageWriter ROM banks replaced: the shape of the page — pitch, margins,
-motion — is right, the letterforms are borrowed.
+**The face is a substitute.** A real LaserWriter set Courier from its own font
+ROM, which POM2 has no dump of: the shape of the page — pitch, margins, motion —
+is right, the letterforms are borrowed.
 
 ## 4. The LaserWriter, palier 2 — PostScript by delegation ✅
 
-**Do not write an interpreter.** PostScript is not a command set. It is a
-Turing-complete stack language with a full graphics model: paths and Bezier
-flattening, even-odd and non-zero winding fills, clipping, halftones, and Type 1
-fonts that arrive encrypted and hinted. An interpreter would be larger than the
-whole rest of POM2's printer subsystem and would never be faithful — and the
-failure mode of an almost-right one is a page that is *subtly* wrong, which is
-worse than no page.
+**Do not write an interpreter.** PostScript is a Turing-complete language with a
+full graphics model and encrypted, hinted Type 1 fonts: an interpreter would be
+larger than the rest of POM2's printer subsystem, and an almost-right one gives pages that are *subtly* wrong, which is worse than no page.
+`ChildProcess` supervises Ghostscript as it does the FujiNet helper.
 
-**So run somebody else's.** `ChildProcess` supervises Ghostscript exactly as it
-supervises the FujiNet helper — the pattern was already in the tree.
+**Licensing.** Ghostscript is AGPL and POM2 is GPLv3. Running a **separate
+process is not linking**, so this is an optional runtime dependency, not a
+derived work: POM2 ships nothing of Ghostscript, detects it at runtime, and
+degrades to a message naming the Diablo mode as the alternative. Do not turn it
+into a library binding without revisiting that.
 
-**Licensing, stated where it can be found.** Ghostscript is AGPL and POM2 is
-GPLv3. Running a **separate process is not linking**, so this is an optional
-runtime dependency rather than a derived work: POM2 ships nothing of
-Ghostscript, detects it at runtime, and degrades to a message naming the Diablo
-mode as the alternative. `PostScriptRender.h` says not to turn this into a
-library binding without revisiting that.
-
-**PGM, not PNG.** `-sDEVICE=pgmraw` is a five-token ASCII header and raw bytes —
-thirty lines to parse. Asking for PNG would mean carrying a PNG *decoder* to
-read back what POM2 only ever writes.
+**PGM, not PNG.** `-sDEVICE=pgmraw` is a five-token ASCII header and raw bytes;
+PNG would mean carrying a PNG *decoder*.
 
 **`-dSAFER` is not optional.** The job comes from emulated software, and
 PostScript can open and delete host files.
 
 **Off the UI thread.** `PostScriptSpooler` owns a guarded worker and a mailbox.
-Rendering inline would freeze the window the way mounting an image under
-`stateMutex` used to freeze the machine. It joins its worker outside its own
+Rendering inline would freeze the window. It joins its worker outside its own
 mutex — the same shape, and the same reason, as `SpOverSlipLink::stop()` — and
 `reset()` waits for a render rather than abandoning an unreaped child.
 
@@ -217,19 +179,19 @@ mutex — the same shape, and the same reason, as `SpOverSlipLink::stop()` — a
 with a 1.5 s idle flush for the ones that simply stop. Bytes after the Ctrl-D
 start the next job rather than being lost.
 
-**`adoptRenderedPage` is the seam.** The page model was always an intensity ramp
-(`indexToRgb`) and merely had no source of greys before, so anti-aliased
-PostScript text keeps its edges instead of being thresholded to one bit.
+**`adoptRenderedPage` is the seam.** The page model is an intensity ramp
+(`indexToRgb`), so anti-aliased PostScript text keeps its edges instead of being
+thresholded to one bit.
+
+**The test** (`postscript_render`) runs mostly with no interpreter installed; the
+branch that needs one renders for real and asserts a drawn box lands where
+PostScript put it, because a blank page satisfies "ok" and would hide a wrong
+device or geometry.
 
 ## 5. The Apple II Workstation Card — it boots
 
-The card is built: its 65C02 runs Apple's own firmware, passes the power-on
-self-test and configures the 8530 for LocalTalk. The handshake between the two
-CPUs and SDLC framing are done; what is left is a host-side LocalTalk
-endpoint — § 5.3. This section keeps its history
-because the blocker moved three times (a missing dump, then missing MAME
-source, then the discovery that the board is a coprocessor), and each move
-changed what "support for this card" meant.
+The card's 65C02 runs Apple's own firmware, passes the power-on self-test and
+configures the 8530 for LocalTalk. What is left is § 5.3.
 
 **What it is.** The Apple II Workstation Card put a IIe on LocalTalk so it could
 reach an AppleShare server and the LaserWriters hanging off the same net —
@@ -237,46 +199,25 @@ which is how a LaserWriter was normally connected, the serial port being the
 fallback. On board: a **Zilog 8530 SCC** doing LocalTalk's SDLC framing, and a
 ROM carrying the card's half of the AppleTalk stack.
 
-**What it needs, in order:**
+**Where the seam is, and why.** LLE at the chip (`Scc8530Device`), the real ROM,
+and the card's own firmware driving it. AppleTalk has no published slot-firmware
+calling convention — unlike SmartPort (Apple IIc Technical Reference Manual, 2nd
+ed.; Apple IIGS Firmware Reference, ch. 7) — so a synthesised interface would be
+one no Apple II software knows how to call, and an HLE at the protocol layer is
+wrong here (`docs/lle_vs_hle.md`).
 
-1. **The card's ROM dump.** ~~Not in `roms/`~~ — **a dump has since been
-   identified** (see [§ 5.1](#51-the-341-0358-a-dump)), which lifts this one.
-   It mattered because POM2 could not synthesise around it the way it does for
-   SmartPort: there the firmware entry contract is *published* (Apple IIc
-   Technical Reference Manual, 2nd ed.; Apple IIGS Firmware Reference, ch. 7),
-   so real ProDOS drivers call a documented dispatch.
-   AppleTalk has no equivalent published slot-firmware calling convention —
-   guest software reaches the card through the 8530's registers and through
-   Apple's own ROM entry points, so a synthesised interface would be one no
-   actual Apple II software knows how to call.
-2. ~~**An 8530 SCC device.**~~ **Shipped** as `Scc8530Device`, a MAME port of
-   `z80scc.{h,cpp}` pinned by `scc8530_smoke`. Independently useful, as
-   predicted — the Mac and IIgs serial ports are the same chip.
-3. **The protocol stack above it**, to whatever depth the goal needs. For
-   reaching a LaserWriter that is LLAP → DDP → ATP → **PAP** (Printer Access
-   Protocol); for AppleShare it is also NBP and ASP. Note that on real hardware
-   much of this lives in software the guest loads from disk, not in the card —
-   so the emulation seam is genuinely at the chip, not at the protocol.
+**Above the chip**, reaching a LaserWriter is LLAP → DDP → ATP → **PAP** (Printer
+Access Protocol); AppleShare also needs NBP and ASP. On real hardware much of
+this lives in software the guest loads from disk, not in the card.
 
-**What it would buy, given palier 2 already shipped:** an *alternative
-transport* for the same PostScript that the serial path already carries. That
-is the honest accounting — the LaserWriter works today over the SSC, and this
-would make it work the way most sites actually wired it.
-
-**Recommended shape when the ROM is available:** LLE at the chip (2), real ROM
-(1), and let the guest's own AppleTalk software drive it — matching what
-`docs/lle_vs_hle.md` says about picking a level. An HLE at the protocol layer
-is the tempting shortcut and is the wrong one here, for the reason in (1).
-§ 5.2 shows why the seam is even lower than that paragraph assumed: the card
-is a coprocessor, so "let the guest's software drive it" is really "let the
-*card's* firmware drive it, and let the guest talk to the card".
+**What it would buy:** an *alternative transport* for the PostScript the serial
+path already carries (§ 4) — the way most sites wired a LaserWriter.
 
 ### 5.1 The 341-0358-A dump
 
 A 64 KiB dump (sha1 `59c8e8c8…`, crc32 `0x63819dcb`) has been identified as
 this card's firmware. The identification is from the CONTENTS, not from a
-part-number database — which is the stronger evidence, and worth writing down
-so a future reader can re-check it rather than trust it:
+part-number database:
 
 | Evidence | Offset | What it establishes |
 |---|---|---|
@@ -285,18 +226,13 @@ so a future reader can re-check it rather than trust it:
 | `Apple //e Boot` | `0x0D5A8` | The netboot path — a //e booting from an AppleShare server, which is what this card was for. |
 | `%%IncludeProcSet IWEm 1 1` | `0x04A1D` | A LaserWriter print path. `IWEm` is the **ImageWriter Emulator** procset: the card sends PostScript that asks the LaserWriter to render an ImageWriter-shaped page. |
 | 8 × 8 KiB banks, all distinct | — | 64 KiB of real content, banked — no mirroring, so the whole dump is live. |
-| No Pascal 1.1 signature, no ProDOS block trio, at any 256-byte alignment | — | Correct, and it means less than it looked like — see § 5.2. An AppleTalk card is no ProDOS block device, so the absence is what a *correct* `$Cn00` page for this card looks like — but the page served is not 256-aligned: see § 5.2. |
+| No Pascal 1.1 signature, no ProDOS block trio, at any 256-byte alignment | — | Correct for a card that is no ProDOS block device, but it proves little: the `$Cn00` page served is not 256-aligned (§ 5.2). |
 
 The "8 × 8 KiB banks, all distinct" row is the one to distrust: bank 3 (file
 `0x6000-0x7FFF`) is `$FF` fill apart from six bytes of vector table. § 5.2
 replaces that partitioning with the map the code actually implies.
 
-**What remains after the ROM.** Item (2), the 8530 SCC, **is now written** —
-`src/Scc8530Device.{h,cpp}`, a MAME port pinned by `scc8530_smoke`
-(→ [DEV § Z8530 SCC](../DEV.md#zilog-z8530-scc-scc8530device)). Item (3) does
-*not* take care of itself the way this section used to claim: MAME does not
-model SDLC either, so the framing LocalTalk runs on has no oracle. That is
-now the honest remaining gap, and § 5.3 says what is left in order.
+The SCC is [DEV § Z8530 SCC](dev/chip-scc8530.md#zilog-z8530-scc-scc8530device).
 
 ### 5.2 The memory map the dump implies
 
@@ -305,9 +241,7 @@ so it can be re-checked rather than trusted.
 
 **This is an intelligent card: it has its own 65C02.** The image is 65C02
 code (`STZ`, `BRA`, `TSB`, `TRB` throughout) with its own vector table, its
-own RAM and its own I/O — not a slot ROM the Apple II executes. That single
-fact reorganises everything below it, and it is why the card was never going
-to be a `SlotPeripheral` with a ROM in it.
+own RAM and its own I/O — not a slot ROM the Apple II executes.
 
 | Card-CPU address | What | Evidence |
 |---|---|---|
@@ -329,15 +263,14 @@ RESET `$C000` is the RAM-sizing probe. File `0x0000-0x7FFF` is a *second*
 32 KB image for the same window, self-consistent the same way, empty above
 `$E000`. Both are live: the LocalTalk strings (`THOMAS EAGER WROTE THE LAP
 DRIVERS`, `Apple //e Boot`) are in the upper image, the LaserWriter one
-(`%%IncludeProcSet IWEm 1 1`) is in the lower. The implementation now selects
+(`%%IncludeProcSet IWEm 1 1`) is in the lower. The implementation selects
 the half with **bit 1 of `$7C00`**: zero maps the upper file half and two maps
 the lower half. `WorkstationCard::ioWrite` (select `$C`) implements this mapping;
 the RAM-resident far-call trampoline at `$42D1` supplies the firmware evidence.
 `$7000` is a status/progress latch, not the ROM selector.
 
 **The Apple II side of the firmware is in the image, at a fixed offset.**
-This is the part the earlier note got backwards. File `0xC3DA-0xC4BC` is the
-slot `$Cn00` page — the card copies it into its RAM page `$0200` at boot
+File `0xC3DA-0xC4BC` is the slot `$Cn00` page — the card copies it into its RAM page `$0200` at boot
 (`$C0DA`) and the host's `$Cn00` is a window on that page — and
 `0xC800-0xCBFF` is its `$CC00-$CFFF` expansion ROM (the page's `JMP $CC00`);
 `$C800-$CBFF` is a window `$C0n0` pages over the card's memory. Listed below at file offsets:
@@ -370,25 +303,24 @@ card serves these bytes onto the Apple II bus while its own CPU treats them
 as data. It works in any slot because the `$Cn` in the code is discovered
 at run time, never assumed.
 
-That also disposes of the "no Pascal 1.1 signature" worry. The page as the
-host sees it (file `0xC3DA` on) does carry the ProDOS / autostart boot
+The page as the host sees it (file `0xC3DA` on) does carry the ProDOS / autostart boot
 signature in the `LDY #` idiom (`$Cn01 = $20`, `$Cn03 = $00`, `$Cn05 = $03`,
 `$Cn07 = $3C`), so the //e scan sees a bootable slot — the network boot. It
 has no Pascal 1.1 signature until the card replaces `$Cn00-$Cn13` (ROM `$C4D0`), about 4 s after power-on. Software finds it as an AppleTalk card —
 note the `ATLK` string at `0xC518` — not by scanning `$Cn05`/`$Cn07`.
 
-**What the host actually pokes.** The sixteen `$C08x,X` registers are the
-mailbox between the two CPUs: the `$Cn00` page writes `$71` to `$C080,X` and
-`$C081,X`, the expansion ROM writes `$50` to `$C080,X` and hits `$C08F,X`.
-The *semantics* of those bytes are not established, and cannot be by reading
-the host side alone — they are answered by firmware running on the card.
+**What the host pokes.** The `$Cn00` page writes `$71` to `$C080,X` and
+`$C081,X`; the expansion ROM writes `$50` to `$C080,X` and hits `$C08F,X`.
+`$C0n0` pages the `$C800-$CBFF` window (card address >> 10); the calls themselves
+go through the shared page (§ 5.3, `WorkstationCard.h` § THE HANDSHAKE). What
+each value means, and the [F] left (bit 6 of `$C0n0`, settled by a logic analyser
+on U11 during a driver call), is in that header's `$C0n0-$C0nF` entry.
 
 **The firmware runs, and it validates the SCC.** The map above is not a
 reading — it was executed. Driving the upper 32 KB with POM2's `M6502` over a
 flat test bus, with `Scc8530Device` at `$7500` and the other selects modelled
 as latches, the firmware completes its **power-on self-test** and goes on to
-program the chip. Two things fall out of that, and neither could be got from
-reading:
+program the chip. Two things follow:
 
 * **The clocks are derived, not guessed.** The POST's SCC test is a 255-byte
   loopback ping-pong on *both* channels inside a fixed 8000-poll budget
@@ -426,54 +358,37 @@ This is pinned as `scc8530_workstation_firmware`
 (`tests/scc8530_workstation_firmware_test.cpp`), ROM-gated so it skips
 cleanly. Read the header comment there before changing it: the harness is
 deliberately **not** a card emulation — it borrows `Memory` in flat test mode
-and shims the I/O page by decoding effective addresses around each step,
-precisely so this evidence did not have to wait for step 2 below.
+and shims the I/O page by decoding effective addresses around each step.
 
 ### 5.3 What is left, in order
 
-1. ~~An 8530 SCC device.~~ **Done** — `Scc8530Device`, MAME-cited, pinned
-   twice: against the datasheet and against this card's own firmware.
-2. ~~Give `M6502` a bus that is not `Memory`.~~ **Done**, and it cost the
-   Apple II nothing. `Memory::ForeignBus` folds into tests the bus paths were
-   already making rather than adding any — `docs/PERFORMANCE.md` § 9 has the
-   shape and the numbers, and § 8's measurements are why the two obvious
-   designs were never attempted.
-3. ~~Build the card.~~ **Done** — `WorkstationCard`, catalog `workstation`,
-   pinned by `workstation_card_smoke`. The firmware boots on the card's own
-   65C02, passes its POST and configures LocalTalk at 230400 bit/s with the
-   card in a real slot.
-4. ~~Map the host handshake.~~ **Done** (CHANGELOG 2026-08-31, "The
-   handshake works, and it was one wrong number") — and not at `$C0nX`: the
-   card patches the host's own code in the `$Cn00` page (the `JMP` operands
-   at `$CnBB`/`$CnBC`, the block-move operands, `SEC` over `CLC` to release
-   a spin), with data through `$CnEA` and `$02A9` as the handshake.
-   `WorkstationCard.h` § THE HANDSHAKE has the map; `$C0n0` pages the
-   `$C800-$CBFF` window (2026-12-25), the other `$C0nX` stay unmodelled
-   (`WorkstationCard.h`, the `$C0n0-$C0nF` entry). AppleShare IIe
-   Workstation's ATINIT passes the card's diagnostics and reaches its menu;
-   `workstation_card_smoke` services a driver call the way ATINIT makes one.
-   Original notes, kept for the history: This is what remains between the
-   card and a working AppleTalk guest: the driver writes `$71` to `$C080,X`
-   and `$C081,X` and `$50` from the expansion ROM, and the card firmware has
-   **no interrupt path** for any of it (`$EE07` counts anything that is
-   neither SCC nor timer as spurious), so the handshake is presumably a poll
-   of the shared page. `WorkstationCard::hostStrobeLog()` records what a guest
-   does; that plus an AppleTalk disk is the way in. (The card does interrupt the
-   host when an asynchronous call completes: `$C51D`, `$7B00` bit 2.)
-5. ~~SDLC framing.~~ **Done** — from the Zilog manual rather than MAME,
-   which does not model it; marked `SDLC (datasheet, not MAME)` at every site.
-   With it, the card's firmware acquires a LocalTalk node address and
-   transmits: `0B 0B 81` is lapENQ, and once it holds `$0B` it broadcasts
-   short DDP datagrams.
-6. ❌ **A host-side LocalTalk endpoint.** Not started (2026-10-06): the seam
-   exists and works (`Scc8530Device::setFrameCallback` / `receiveFrame`)
-   but nothing outside the chip and its tests
-   installs a callback; note the card disables its receiver
-   while transmitting, so an endpoint must wait for WR3 D0 before answering.
+❌ **A host-side LocalTalk endpoint.** Not started (2026-10-06): the seam exists
+and works (`Scc8530Device::setFrameCallback` / `receiveFrame`), but nothing
+outside the chip and its tests installs a callback. The card disables its
+receiver while transmitting, so an endpoint must wait for WR3 D0 before
+answering. Frozen by the scope ruling: [CARDS-002](backlog/cards.md).
 
-Step 1 is independently useful whatever happens to the card — the same chip is
-the Mac and IIgs serial port — and it is the best-evidenced part of the whole
-peripheral stack, because Apple's own driver signs off on it.
+Done, with where each is described:
+
+- The 8530 SCC, pinned against the datasheet and against this card's own
+  firmware (`scc8530_smoke`, `scc8530_workstation_firmware`). SDLC framing comes
+  from the Zilog manual, since MAME does not model it; every site is marked
+  `SDLC (datasheet, not MAME)`.
+- A bus for `M6502` that is not `Memory`: `Memory::ForeignBus`,
+  `docs/PERFORMANCE.md` § 9 (the numbers) and § 8 (why not the obvious designs).
+- The card: `WorkstationCard`, catalog `workstation`, `workstation_card_smoke`.
+  It acquires a LocalTalk node address and transmits: `0B 0B 81` is lapENQ, and
+  once it holds `$0B` it broadcasts short DDP datagrams.
+- The host handshake: not at `$C0nX` — the card patches the host's own code in
+  the `$Cn00` page (the `JMP` operands at `$CnBB`/`$CnBC`, the block-move
+  operands, `SEC` over `CLC` to release a spin), with data through `$CnEA` and
+  `$02A9` as the handshake. `WorkstationCard.h` § THE HANDSHAKE has the map;
+  `$C0nX` other than `$C0n0` and `$C0nF` bit 4 stay unmodelled. AppleShare IIe
+  Workstation's ATINIT passes the card's diagnostics and reaches its menu. The
+  card firmware counts anything that is neither SCC nor timer as a spurious
+  interrupt (`$EE07`); it does interrupt the host when an asynchronous call
+  completes (`$C51D`, `$7B00` bit 2). `WorkstationCard::hostStrobeLog()` records
+  what a guest does.
 
 ## 6. Still proposed: the HP LaserJet
 
@@ -491,27 +406,3 @@ margins, pitch) then PCL raster (`ESC *t#R`, `ESC *r#A`, `ESC *b#W` with
 compressions 0/1/2), which is what the AppleWorks driver actually emitted.
 Downloadable soft fonts are not worth implementing — consume `ESC )s#W` and
 `ESC (s#W` cleanly instead.
-
-## 7. What changed against the plan
-
-**The LaserWriter did not need its own files.** Planned as `LaserWriter.h/.cpp`
-with a separate 300 dpi canvas; delivered as a third parser over the existing
-mechanism. Reading `printCharInternal` is what settled it — `hmi_` was already
-exactly a Diablo HMI, and everything below the command layer was already right.
-The separate-canvas plan would have duplicated the paper, the PDF export and the
-print history to gain nothing.
-
-**`escP` had to become an enum.** A bool for "which of two grammars" does not
-survive a third, and it was already misnamed for what it decided.
-
-**A capability mask is not free.** `escPFeatures` looks like pure data until a
-gated command has a BODY: `ESC *`'s data bytes had to be swallowed rather than
-dropped, and the screen-dump builder had to learn which command the fitted head
-can answer. Both are consequences the table surfaced, and neither was in the
-plan.
-
-**Ghostscript is a runtime dependency, not a build one**, and the test says so
-out loud: most of `postscript_render` runs with no interpreter installed, and
-the branch that needs one renders for real and asserts a drawn box lands where
-PostScript put it — because a blank page satisfies "ok" and would hide a wrong
-device or a wrong geometry.

@@ -6,10 +6,10 @@ Open a page below only when the task touches it.
 | Page | For |
 |---|---|
 | [docs/conventions.md](docs/conventions.md) | **The full text of every rule below**: reasons, exceptions, tests. Read the entry before changing code it covers |
-| [docs/subsystem-map.md](docs/subsystem-map.md) | Files → subsystem → DEV section (search it) |
+| [docs/subsystem-map.md](docs/subsystem-map.md) | Files → subsystem → `docs/dev/` page (search it) |
 | [docs/machine-reference.md](docs/machine-reference.md) | Memory map, profiles, default slots, resets, keys, CLI |
 | [docs/distribution.md](docs/distribution.md) | Pins, what the repo may hold, ROM and test-media sources, version bumps, package payload |
-| `DEV.md` | Implementation detail, by subsystem (large: search it) |
+| `DEV.md` | Index of `docs/dev/`, one page per subsystem |
 | `docs/README.md` | Index of every other doc: sessions, debugger, SDK, printers, calibration disks, plans, audits |
 | `TODO.md`, `docs/backlog/` | Open work. Reproduce an old report on current main first; archive completions in `CHANGELOG.md` |
 | `docs/decisions/project-scope.md` | What is core, supported, frozen; an explicit request overrides it |

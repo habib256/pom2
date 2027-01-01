@@ -14,55 +14,31 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Mockingboard emuCycles TIMELINE regression test.
-//
-// `mockingboard_audio_quality` pins what the replay queue does while the
-// CPU cycle counter marches forward. This file pins what happens when it
-// does NOT — the two ways the cycle-stamped stream stops describing the
-// machine, both of which used to leave the card audibly wrong for
-// seconds or forever:
+// Mockingboard emuCycles TIMELINE regression test: what the replay queue does
+// when the CPU cycle counter does NOT simply march forward
+// (`mockingboard_audio_quality` covers the case where it does).
 //
 //   1. THE TIMELINE MOVES BACKWARDS (rewind, snapshot load). The audio
-//      thread's `pending` deque is a jitter buffer holding ~40 ms of
-//      un-rendered writes, and the render loop consumes it strictly
-//      front-ordered. Roll the cycle counter back and every one of those
-//      stamps lands in the future of the re-anchored cursor, so the queue
-//      front blocks everything behind it and the AY register bank freezes
-//      until the CPU has replayed its way back to the old stamps.
-//      Measured silence before the fix: 0.49 s / 2.00 s / >3 s for rewind
-//      depths of 0.5 / 2 / 5 s, bounded only by the 16384-event queue cap
+//      thread's `pending` deque holds ~40 ms of un-rendered writes, consumed
+//      strictly front-ordered. After a rollback every stamp is in the future
+//      of the re-anchored cursor, so a stale queue front would freeze the AY
+//      bank for the rewind depth (measured silence 0.49 s / 2.00 s / >3 s for
+//      depths of 0.5 / 2 / 5 s), bounded only by the 16384-event queue cap
 //      (~16 s on a typical write rate).
 //
-//   2. THE BANK IS WIPED OUT-OF-BAND (AY /RESET strobe, card reset). The
-//      wipe carried no cycle stamp, so the audio thread learned about it
-//      through a counter — at CPU-NOW, ~40 ms ahead of its own cursor.
-//      The ~40 ms of pre-reset writes still queued behind the cursor then
-//      replayed on top of the zeroed bank and put the note back. Nothing
-//      followed to change it, so a board the software had just silenced
-//      held its last note until the next program reinitialised it.
+//   2. THE BANK IS WIPED OUT-OF-BAND (AY /RESET strobe, card reset). The wipe
+//      must carry a cycle stamp: applied unstamped, at CPU-NOW, it lands ~40 ms
+//      ahead of the cursor, and the writes still queued replay on top of the
+//      zeroed bank and put the note back for good. DIX's inter-demo loader does
+//      this: `loader.a RESET_AY` (Fr3nchT0uch/DIX, GPLv3), called from every
+//      `LOAD_*` hand-off, silences both AYs with nothing but the strobe (DDRA =
+//      $FF, DDRB = $07, then ORB = $00 and $04, on each VIA; no volume writes).
+//      Demos that write 0 to R8/R9/R10 instead (CCII_2016's `RESETMOCKIN`) go
+//      through ordinary stamped writes.
 //
-//      This is the "note hangs when DIX switches demos" report, and DIX's
-//      own inter-demo loader is where it comes from. `loader.a RESET_AY`
-//      (Fr3nchT0uch/DIX, GPLv3) is called from every `LOAD_*` hand-off and
-//      silences the board with nothing but the strobe — no volume writes:
-//
-//          LDY #$03 / LDA #$FF / STA (MB_BASEADDR),Y   ; DDRA1 = $FF
-//          DEY      / LDA #$07 / STA (MB_BASEADDR),Y   ; DDRB1 = $07
-//          ... same for $C583 / $C582 ...
-//          LDY #$00 / LDA #$00 / STA (MB_BASEADDR),Y   ; ORB1 = $00 -> PB2 low
-//                     LDA #$04 / STA (MB_BASEADDR),Y   ; ORB1 = $04 -> released
-//          LDY #$80 / LDA #$00 / STA (MB_BASEADDR),Y   ; and on VIA2/AY2
-//                     LDA #$04 / STA (MB_BASEADDR),Y
-//
-//      Test 2 below emits that byte sequence verbatim. It also explains
-//      why the symptom was intermittent rather than constant: demos that
-//      silence by writing 0 to R8/R9/R10 instead — CCII_2016's
-//      `RESETMOCKIN` does exactly that — were never affected, because
-//      those are ordinary stamped register writes.
-//
-// Both are pinned end-to-end on the rendered signal, because both were
-// invisible to every register-level assertion: the CPU-side bank was
-// correct in each case, and only the audio thread's copy diverged.
+// Both are pinned on the rendered signal: the CPU-side bank is correct in each
+// case and only the audio thread's copy diverges, so no register-level
+// assertion can see them.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -108,11 +84,10 @@ void ayWrite(MockingboardCard& card, int chip, uint8_t reg, uint8_t v)
     writeVia(card, chip, 0x00, kPbInactive);
 }
 
-// Advance BOTH the memory cycle counter and the card, the way
-// `Memory::advanceCycles` dispatches to slot peripherals. Driving only
-// `mem` leaves `lastSyncCycle_` frozen between writes, which makes the
-// card look permanently idle to the replay cursor — an artefact no real
-// run has, and one that hides exactly the defects below.
+// Advance BOTH the memory cycle counter and the card, as
+// `Memory::advanceCycles` does for plugged cards. Driving only `mem` leaves
+// `lastSyncCycle_` frozen between writes: the card looks idle to the replay
+// cursor, which no real run does and which hides the defects below.
 void advance(Memory& mem, MockingboardCard& card, int cycles)
 {
     mem.advanceCycles(cycles);
@@ -130,10 +105,9 @@ double rms(const std::vector<float>& v, size_t from, size_t to)
 }
 
 // ─── A steady producer: volume-register PWM on channel A ────────────────
-// Tone and noise masked in R7, so the channel level IS the amplitude
-// register and the rendered waveform is exactly the square the CPU wrote.
-// Same technique as `mockingboard_audio_quality`'s test 3, chosen here
-// because its RMS is a direct read-out of whether the queue is flowing.
+// Tone and noise are masked in R7, so the rendered waveform is exactly the
+// square written to R8 (as in `mockingboard_audio_quality`'s test 3): its RMS
+// says whether the queue is flowing.
 struct PwmDriver {
     static constexpr int kHalfPeriodCycles = 1000;
     int  cyclesIntoHalf = 0;
@@ -143,7 +117,6 @@ struct PwmDriver {
         ayWrite(card, 0, 7, 0x3F);
         ayWrite(card, 0, 8, 0x00);
     }
-    // Run one video frame of production, toggling R8 on schedule.
     void frame(Memory& mem, MockingboardCard& card) {
         int remaining = kFrameCycles;
         while (remaining > 0) {
@@ -163,12 +136,10 @@ struct PwmDriver {
 
 // ─── Test 1: a rewind must not stall the replay queue ───────────────────
 // `kind` 0 = the cycle counter is rolled back and nothing else (the CLI
-// `--rewind`, `AiControlServer`, a card plugged after the snapshot was
-// taken); 1 = the full `MachineSnapshot` path, which restores the card's
-// own blob in the same pass that calls `mem.setCycleCounter`. The two
-// reach the card through different doors — `syncToCpuCycleAt`'s backward
-// -jump detector and `loadSnapshotState` — and both must break the
-// timeline.
+// `--rewind`, `AiControlServer`, a card plugged after the snapshot was taken);
+// 1 = the full `MachineSnapshot` path, which also restores the card's blob.
+// They reach the card through `syncToCpuCycleAt`'s backward-jump detector and
+// `loadSnapshotState`; both must break the timeline.
 void testRewindDoesNotStallReplay(double rewindSeconds, int kind)
 {
     Memory mem;
@@ -179,10 +150,9 @@ void testRewindDoesNotStallReplay(double rewindSeconds, int kind)
     card.setVolume(1.0f);
     card.setMuted(false);
     card.setCpuClock(kPalClockHz);
-    // The machine has been up for a minute, so a deep rewind lands where
-    // it was asked to instead of clamping at cycle 0 — which takes a
-    // completely different (and accidentally harmless) path through the
-    // cursor's re-anchor.
+    // Up for a minute, so a deep rewind does not clamp at cycle 0, which takes
+    // a different (and accidentally harmless) path through the cursor's
+    // re-anchor.
     mem.setCycleCounter(static_cast<uint64_t>(60.0 * kPalClockHz));
 
     PwmDriver drv;
@@ -205,8 +175,7 @@ void testRewindDoesNotStallReplay(double rewindSeconds, int kind)
             const uint64_t back =
                 static_cast<uint64_t>(rewindSeconds * kPalClockHz);
             if (kind == 1) {
-                // What RewindBuffer / MachineSnapshot actually do: restore
-                // the card's register blob, then re-anchor the clock.
+                // As RewindBuffer / MachineSnapshot: blob first, then clock.
                 card.appendSnapshotState(blob);
                 card.loadSnapshotState(blob.data(), blob.size());
             }
@@ -225,8 +194,8 @@ void testRewindDoesNotStallReplay(double rewindSeconds, int kind)
     assert(pre > 0.02 && "producer was not audible before the rewind");
 
     // Worst RMS over any 1024-sample window in the second following the
-    // rewind, skipping the first four windows: the jitter buffer is
-    // allowed to refill its target lag, which is two PAL frames = 40 ms.
+    // rewind, skipping the first four: the jitter buffer may refill its target
+    // lag, two PAL frames = 40 ms.
     constexpr size_t kWin  = 1024;
     constexpr size_t kSkip = 4 * kWin;                  // 93 ms
     double worst = 1e9;
@@ -238,21 +207,17 @@ void testRewindDoesNotStallReplay(double rewindSeconds, int kind)
                 "following second = %.4f\n",
                 rewindSeconds, (kind == 0) ? "clock only" : "full snapshot",
                 pre, worst);
-    // Before the timeline generation existed this was flat zero for the
-    // whole rewind depth.
     assert(worst > pre * 0.5);
 }
 
 // ─── Test 2: silencing the board must actually silence it ───────────────
-// The DIX "note hangs between demos" report. A pattern player dumps all
-// 14 registers per video tick — so the queue always carries a full frame
-// of backlog — and then the board is silenced and nothing else is
-// written. The card must go quiet and stay quiet.
+// A pattern player dumps all 14 registers per video tick, so the queue always
+// carries a full frame of backlog; then the board is silenced and nothing else
+// is written. The card must go quiet and stay quiet.
 //
-// `useCardReset` picks which of the two wipe paths does the silencing:
-// false = the AY /RESET strobe (VIA port B bit 2 low), which is what a
-// demo emits on its way out; true = `MockingboardCard::onReset`, which is
-// F12 / cold boot / a profile switch.
+// `useCardReset`: false = the AY /RESET strobe (VIA port B bit 2 low), what a
+// demo emits on its way out; true = `MockingboardCard::onReset` (F12 / cold
+// boot / a profile switch).
 void testSilencingStopsTheNote(bool useCardReset)
 {
     Memory mem;
@@ -315,10 +280,9 @@ void testSilencingStopsTheNote(bool useCardReset)
     const double tail = rms(all, all.size() - 8192, all.size());
     assert(pre > 0.02 && "the note was not audible before silencing");
 
-    // How long the card took to go quiet. The replay cursor runs a
-    // deliberate two-PAL-frame lag behind the producer, so the silence is
-    // legitimately ~40 ms late — that is the reset landing at its true
-    // cycle stamp, with the music before it intact.
+    // The replay cursor runs a deliberate two-PAL-frame lag behind the
+    // producer, so the silence is legitimately ~40 ms late: the reset lands at
+    // its true cycle stamp, with the music before it intact.
     constexpr size_t kWin = 1024;
     size_t quiet = all.size();
     for (size_t i = silencedAt; i + kWin < all.size(); i += kWin) {
@@ -328,8 +292,6 @@ void testSilencingStopsTheNote(bool useCardReset)
     std::printf("  %-18s pre=%.4f  tail=%.4f  time to silence = %.3f s\n",
                 useCardReset ? "card reset" : "AY /RESET strobe",
                 pre, tail, secs);
-    // Before the fix `tail` came back equal to `pre` and the card never
-    // went quiet at all.
     assert(tail < pre * 0.02);
     assert(secs < 0.20);
 }

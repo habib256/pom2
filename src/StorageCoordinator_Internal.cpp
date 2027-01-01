@@ -141,10 +141,9 @@ bool appendMediaBaySettingUpdates(
 namespace {
 
 /// The ONE definition of the on-board 3.5" keys (drive 0 = internal bay,
-/// drives 1 and 2 = external Sony drives). Written on every mount / eject / write-back
-/// toggle, not only at shutdown: a mid-session mount that was never persisted
-/// came back only if the user quit cleanly, and `disk35_writeback_N` did not
-/// exist at all — the drive returned write-protected after every restart.
+/// drives 1 and 2 = external Sony drives). Written on every mount / eject /
+/// write-back toggle, not only at shutdown: a mid-session mount must survive
+/// a quit that is not clean.
 std::string disk35PathSettingKey(int drive)
 {
     return "disk35_path_" + std::to_string(drive + 1);
@@ -168,27 +167,19 @@ void appendOnboardDisk35SettingUpdates(std::vector<SettingUpdate>& updates,
                       pom2::persistedWriteBack(image.isWriteBackEnabled()));
 }
 
-/// A mount or an eject makes every frame already in the rewind ring describe
-/// a machine with DIFFERENT media in it. Restoring one then puts the old
-/// disk's in-flight controller state — a SmartPort card's primed 512-byte
-/// write block, a Disk II write burst — back on top of whatever is in the bay
-/// NOW, and the next commit writes it into the new image. Only `DiskIICard`
-/// checks a media identity hash on restore; nothing else does.
+/// A rewind frame from before a mount or eject would put the old disk's
+/// in-flight controller state (a SmartPort card's primed 512-byte write
+/// block, a Disk II write burst) on top of the medium in the bay NOW, and the
+/// next commit would write it into the new image: only `DiskIICard` checks a
+/// media identity hash on restore.
 ///
-/// The guest's own writes to media that cannot be captured already restart
-/// the history through `pom2::mediaWriteEpoch()`; a HOST-side swap is the
-/// other half of the same rule, and it is cleared immediately rather than at
-/// the next capture point because a mount can happen with the machine
-/// stopped, where no capture point runs and a scrub would still find frames
-/// from the previous disk.
+/// The host-side half of `pom2::mediaWriteEpoch()`'s rule. Cleared at once,
+/// not at the next capture point: with the machine stopped none runs, and a
+/// scrub would still find the previous disk's frames.
 ///
 /// A recording of host input ends here too, as `noteHostMediaSwap`
 /// (MediaMount.cpp) ends it for the raw helpers: its session holds the disks
-/// it started with, so a playback cannot replay the change. Only the ring
-/// was cleared here, and a disk dropped on a drive mid-recording left it
-/// running — its playback then stopped at the next checkpoint, "the machine
-/// left the recording", instead of the recording ending at the swap (bug
-/// hunt 2026-12-17).
+/// it started with, so a playback cannot replay the change.
 void invalidateRewindForMediaChange(EmulationController& controller)
 {
     // Under the lock, like `MainWindow::applyProfile`'s clear: the worker
@@ -202,19 +193,13 @@ void invalidateRewindForMediaChange(EmulationController& controller)
 
 /// Clear crash debris out of the directory an image is being mounted from.
 ///
-/// Every write-back in POM2 commits through a sibling `*.pom2tmp` and renames
-/// it over the target. A process killed between the two leaves the temp file
-/// behind FOREVER: its name carries the dead pid, so no later run reuses it
-/// and nothing collects it. It accumulates exactly where the user keeps their
-/// disk images, and in a folder served as a ProDOS volume it is not even
-/// inert — `buildVolumeFromFolder` scans the directory, so yesterday's failed
-/// save becomes a file on the guest's volume today.
+/// Every write-back commits through a sibling `*.pom2tmp` renamed over the
+/// target. A process killed between the two leaves the temp file for good (its
+/// name carries the dead pid, so no later run reuses it), and in a folder
+/// served as a ProDOS volume `buildVolumeFromFolder` would show it to the guest.
 ///
-/// A mount is the natural moment: it is the one point where POM2 knows the
-/// directory matters to the user, and the sweep is a single directory listing
-/// off the state lock (this runs in the unlocked phase of every mount). Only
-/// files older than a day go, so a second POM2 mid-write in the same folder
-/// is never the one deleted.
+/// One directory listing, in the unlocked phase of every mount. Only files
+/// older than a day go, so a second POM2 mid-write in the same folder is safe.
 void sweepMountDirDebris(const std::string& imagePath)
 {
     if (imagePath.empty()) return;

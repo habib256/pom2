@@ -139,8 +139,8 @@ void VidexUltratermCard::onReset()
 
 void VidexUltratermCard::onPowerCycle()
 {
-    // As the Videoterm: nothing here survives power-off (bug hunt
-    // 2026-11-18). Control 2, which RESET keeps, goes too.
+    // As the Videoterm: nothing here survives power-off. Control 2, which
+    // RESET keeps, goes too.
     vram_.fill(0);
     ctrl2_ = 0;
     crtc_ = {};

@@ -171,14 +171,12 @@ bool testMixedStatus()
     if ((readReg(card, 0x4) & 0x80) != 0) {
         std::printf("FAIL: loaded HDV status bit7 still set\n"); return false;
     }
-    // ONE rule per card (TODO.md R1, settled by G5-1): a unit is
-    // write-protected when the medium is, OR when write-back is off — the
-    // contract `SmartPortUnit.h` declares and the 3.5" unit has always
-    // honoured. This test used to pin the opposite for the HDV unit ("WP
-    // bit stays clear either way"), which made two bays of the same card
-    // answer the same toggle differently, and let a write-back-off HDV take
-    // a session of writes into RAM and drop them at eject. Media are
-    // writable by default since 2026-09-08, so protect the HDV explicitly.
+    // ONE rule per card (R1 in docs/archive/todo-2026-10-05.md, settled by
+    // G5-1), the contract `SmartPortUnit.h` declares: a unit is
+    // write-protected when the medium is, OR when write-back is off. Otherwise two bays answer the same toggle
+    // differently, and a write-back-off HDV takes a session of writes into RAM
+    // and drops them at eject. Media are writable by default, so protect the
+    // HDV explicitly.
     uraw->setWriteBackEnabled(false);
     if ((readReg(card, 0x4) & 0x40) == 0) {
         std::printf("FAIL: HDV WP bit clear with write-back off\n");

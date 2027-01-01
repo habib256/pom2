@@ -348,7 +348,7 @@ void testDiskCopy()
     CHECK(pom2::exchange::convert("Whole.dc42", whole, images, note, error));
     whole[79] ^= 1;    // and a sum that is neither is still damage
     CHECK(!pom2::exchange::convert("Whole.dc42", whole, images, note, error));
-    // $22 says nothing the volume does not: a plain .po, as before.
+    // $22 says nothing the volume does not: a plain .po.
     Bytes mac = file;
     mac[81] = 0x22;
     CHECK(pom2::diskcopy42::formatByte(mac) == 0x22 && pom2::diskcopy42::diskFormat(mac) == 1);
@@ -573,7 +573,7 @@ std::vector<uint32_t> formattedRevolution(int sectors, int damaged, int alsoDama
 }
 
 // Several captures of one track: the longest is kept unless a sector in it does
-// not check and another reads better (Accolade's Comics, 2026-12-12).
+// not check and another reads better (Accolade's Comics).
 void testA2rBestCapture()
 {
     auto convertTrack = [](const std::vector<std::vector<uint32_t>>& revs, std::string& note,
@@ -666,7 +666,7 @@ void testA2rBestCapture()
         CHECK(convertTrack({hurt, clean, clean}, note, got));
         CHECK(isRotation(got, clean));
         CHECK(note.find("1 from a capture that reads cleaner") != std::string::npos);
-        // Clean already: the longest, as before.
+        // Clean already: the longest.
         CHECK(convertTrack({clean, hurt}, note, got));
         CHECK(isRotation(got, clean) && note.find("cleaner") == std::string::npos);
         // A sector bad in every capture is the disk's own (a protection).

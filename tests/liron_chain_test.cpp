@@ -1,15 +1,14 @@
-// A //e's Liron card with a full chain, enumerated by ProDOS — 2026-09-11.
+// A //e's Liron card with a full chain, enumerated by ProDOS.
 //
-// The //c reached eight SmartPort units on 2026-09-08 (`iic_smartport_six_
-// units`): its bank-1 firmware INITs the chain on the rear port and ProDOS
-// 8 2.4+ remaps units 3+ onto slots with no disk device. A Liron runs the
-// same firmware, byte for byte, from its own EPROM, over the same responder
-// (`SmartPortBusDevice`) — but the card had two fixed 3.5" bays. It takes
-// 2 to 14 units now (`LironCard::setUnitCount`), fourteen out of the box,
-// and a unit holds a 3.5" 800K image OR a ProDOS hard disk. This boots
-// ProDOS through the card's REAL firmware — off a 3.5" and off a hard disk
-// in unit 0 — and reads DEVLST off the global page: every unit on the chain
-// must be a ProDOS device, and none past the count.
+// The Liron's EPROM holds the //c's bank-1 SmartPort firmware, byte for byte,
+// over the same responder (`SmartPortBusDevice`; the //c side is
+// `iic_smartport_six_units`): it INITs the chain, and ProDOS 8 2.4+ remaps
+// units 3+ onto slots with no disk device. The card takes 2 to 14 units
+// (`LironCard::setUnitCount`), fourteen out of the box, each a 3.5" 800K
+// image OR a ProDOS hard disk. This boots ProDOS through the card's REAL
+// firmware — off a 3.5" and off a hard disk in unit 0 — and reads DEVLST off
+// the global page: every unit on the chain must be a ProDOS device, and none
+// past the count.
 //
 // Fourteen is ProDOS 8's own ceiling, measured: the firmware's INIT scan
 // numbers sixteen units without complaint, and ProDOS 8 2.4 fills its
@@ -212,13 +211,12 @@ int count(const std::vector<std::string>& kinds, std::string_view kind)
     return n;
 }
 
-// An EMPTY bay is no drive (2026-12-02): a fourteen-bay Liron with one disk,
-// in bay 5, presents ONE unit — chain number 1 is bay 5, the firmware's
-// INIT count (the screen hole $07F8+slot, which its STATUS unit 0 reports
-// and every unit number is checked against, [C] Liron ROM $CE39 / $CCD1) is
-// 1, ProDOS lists one card device, and the machine boots from it. Before,
-// the chain was all fourteen bays: thirteen offline UniDisks the guest
-// numbered, and a boot that found unit 1 (bay 0) empty.
+// An EMPTY bay is no drive: a fourteen-bay Liron with one disk, in bay 5,
+// presents ONE unit — chain number 1 is bay 5, the firmware's INIT count (the
+// screen hole $07F8+slot, which its STATUS unit 0 reports and every unit
+// number is checked against, [C] Liron ROM $CE39 / $CCD1) is 1, ProDOS lists
+// one card device, and the machine boots from it. Empty bays on the chain
+// would be offline UniDisks the guest numbers, and unit 1 an empty bay 0.
 void oneDiskInBayFive(const std::string& rom, const std::string& image)
 {
     Memory mem;
@@ -268,8 +266,8 @@ void oneDiskInBayFive(const std::string& rom, const std::string& image)
 }
 
 // The Liron's IWM drive-disable delay (rev B, Applefritter #111007) is
-// real time. Under a 4x accelerator it was counted in accelerated cycles and
-// dropped the drive after ~0.3 s (bug hunt 2026-10-27).
+// real time: counted in accelerated cycles, it would drop the drive after
+// ~0.3 s under a 4x accelerator.
 bool lironDelayIsCrystalTime()
 {
     pom2::LironCard card(5);
@@ -436,15 +434,12 @@ int main()
         if (!card.ejectBay(3) || claims(volumes[0]) != 0) fail("eject unit 3 (two-phase)");
     }
 
-    // R1 — ONE write-protect rule for both bays of a card: physically
-    // protected OR no write-back opt-in. The BUS is the question the guest
-    // actually asks, and the two bay kinds used to answer it differently:
-    // with write-back off a 3.5" refused the write, while a hard disk
-    // ACCEPTED it, marked the blocks dirty, and dropped them at eject — a
-    // SAVE the guest was told had succeeded, gone with no error anywhere.
-    // Asserted through `busUnitWriteProtected` and not `bayInfo()`, because
-    // that struct reports the MEDIUM's own flag (LironCard.cpp:466) and would
-    // stay green while this bug lived.
+    // R1 — ONE write-protect rule for both kinds of bay: physically protected
+    // OR no write-back opt-in. A bay that accepts a write with write-back off
+    // drops the dirty blocks at eject: a SAVE the guest was told had
+    // succeeded, gone with no error anywhere. Asserted through
+    // `busUnitWriteProtected`, the question the guest asks, and not
+    // `bayInfo()`, which reports the MEDIUM's own flag and would stay green.
     {
         pom2::LironCard card(5);
         std::string err;

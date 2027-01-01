@@ -15,10 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // CharRomDump — what an Apple II character-generator dump looks like, and
-// how to turn one into the form the renderer wants. Split out of Memory
-// because it is a fact about FILES, not about the memory map, and because
-// it is worth testing on its own: two dumps of the same size can need
-// opposite treatment.
+// how to turn one into the form the renderer wants. A fact about FILES, not
+// about the memory map: two dumps of the same size can need opposite
+// treatment.
 //
 // POM2's internal form is AppleWin's "csbits" convention:
 //   * one byte per glyph row, 7 visible pixels
@@ -60,7 +59,7 @@ struct CharRomFacts {
     /// Whether the generator actually carries lowercase glyphs. A 4 KB
     /// IIe-class part always does; a 2 KB one usually does NOT — except
     /// the Videx chip, which is why this is a fact about the dump rather
-    /// than about its size. Reported for the loader's log and the Paint host; the renderer no longer folds a-z (Apple2Display.cpp lookupCsbitsGlyph).
+    /// than about its size. Reported for the loader's log and the Paint host; the renderer does not fold a-z (Apple2Display.cpp lookupCsbitsGlyph).
     ///
     /// The test comes from the Videx manual's own description of the part
     /// it replaces: [B] Videx LOWER CASE CHIP manual p. 4-1 (text layer),

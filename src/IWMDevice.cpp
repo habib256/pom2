@@ -15,10 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Port of [D] MAME `src/devices/machine/iwm.cpp` @ mame0289 (`iwm_device`).
-// Line refs throughout point back at the MAME source so future
-// updates can be diff-checked against MAME `src/devices/machine/iwm.cpp`
-// at the revision each citation names; a bare "MAME line" is mame0289
-// too (DEV § IWM; docs/audits/parite-iwm-2026-11-01.md).
+// Each citation names its revision; a bare "MAME line" is mame0289
+// (docs/dev/storage-iwm.md § IWM (`IWMDevice`); docs/archive/parite-iwm-2026-11-01.md).
 //
 // Adaptations from MAME:
 //   * `attotime` / `machine().time()` → POM2's CPU cycle counter
@@ -26,9 +24,8 @@
 //   * `emu_timer` → POM2 has no timer subsystem, so the emulated
 //     drive-disable delay ([D] MAME `iwm.cpp:83-97 @ mame0289 update_timer_tick`)
 //     runs inline from `sync()` when the recorded `delayDeadline_`
-//     is reached. EmulationController pulses `tick()` every video
-//     frame so the deadline still fires when no $C0Ex traffic
-//     arrives between operations.
+//     is reached; `tick()` runs every video frame, so it fires with
+//     no $C0Ex traffic too.
 //   * `floppy_image_device::get_next_transition(attotime)` →
 //     `DiskImage::getNextTransition(qt, fromLssCycle)` for 5.25",
 //     `Sony35Drive::nextTransition` for 3.5".
@@ -38,10 +35,7 @@
 //     by `fireDevsel()` at MAME-faithful times: reset(0), MODE_DELAY
 //     entry (1 or 2 before the timer), MODE_DELAY drain (0), and on
 //     steady-state SEL transitions while active.
-//   * `m_floppy->mon_w(motorOff)` → `notifyMonW(motorOff)`. For 5.25"
-//     this is a no-op (DiskIICard owns motor + spin-down + audio for
-//     the Disk II path). For 3.5" it fires `Sony35Drive::monW` so
-//     the Sony stack's motorOn_ tracks the IWM as the master.
+//   * `m_floppy->mon_w(motorOff)` → `notifyMonW(motorOff)`: 3.5" only.
 //
 // Intentionally divergent (POM2-only):
 //   * `read()` doesn't gate `control()` on `machine().side_effects_
@@ -84,20 +78,14 @@ namespace {
 constexpr uint64_t kRevolutionTicks =
     (POM2_CPU_CLOCK_HZ / 5ull) * POM2_IWM_TICKS_PER_CPU_CYCLE;
 
-// Ceiling on how much emulated time one `sync()` call may walk. The bit-cell
-// walker closes the `lastSync_ → nextSync` gap one window at a time (14-32
-// ticks), so the cost is linear in the gap: four revolutions is ~0.4 million
-// iterations, a few milliseconds, and already far more than any legitimate
-// caller asks for (`tick()` runs every video frame = 119 210 ticks NTSC, 141 960 PAL). Beyond
-// that the gap is not disk time at all — it is a drive that sat MODE_IDLE for
-// minutes (where `sync()` returns early and `lastSync_` stops tracking) and
-// was then re-enabled, or a snapshot blob whose `lastSync_` and `now_` come
-// from different machines. Left unbounded, `now_ = 0xFFFFFFFF00` against
-// `lastSync_ = 0` is ~5·10¹¹ iterations *under `stateMutex`*: the machine and
-// the window freeze with no way out, and a .pom2snap can put the emulator
-// there (fuzz F1, reachable via the //c+ IWM section, the Liron card blob and
-// the //c external port). MAME has the same walker shape and the same latent
-// property; it is bounded here because POM2 can reach it from a file.
+// Ceiling on how much emulated time one `sync()` call may walk, one window
+// (14-32 ticks) at a time, under `stateMutex`. Four revolutions is ~0.4 million
+// iterations, a few milliseconds; a video frame is 119 210 ticks NTSC, 141 960
+// PAL. A larger gap is not disk time: a drive re-enabled after minutes in
+// MODE_IDLE (`lastSync_` stops tracking there), or a crafted snapshot, whose
+// ~5·10¹¹ iterations (`now_` = 0xFFFFFFFF00, `lastSync_` = 0) would freeze the
+// machine and the window (fuzz F1: the //c+ IWM section, the Liron blob, the
+// //c external port). MAME's walker is unbounded.
 constexpr uint64_t kMaxSyncCatchUpTicks = 4ull * kRevolutionTicks;
 
 }
@@ -144,12 +132,10 @@ void IWMDevice::reset()
     q3ClockActive_    = false;
     syncUpdate_       = 0;
     asyncUpdate_      = 0;
-    // [D] MAME `iwm.cpp:78-79 @ mame0289` fires `m_devsel_cb(0)` once during reset
-    // so the host hub can drop any latched device-select state. POM2
-    // mirrors via `fireDevsel(0)` (idempotent if already 0).
+    // [D] MAME `iwm.cpp:78-79 @ mame0289`: `m_devsel_cb(0)` once during reset.
     fireDevsel(0);
-    // The phase lines were just dropped too — tell the host hub, or a
-    // Sony drive keeps acting on the pre-reset CA0-CA2/LSTRB levels.
+    // The phase lines dropped too: without this a Sony drive keeps acting
+    // on the pre-reset CA0-CA2/LSTRB levels.
     if (phasesCb_) phasesCb_(phases_);
 }
 
@@ -169,21 +155,17 @@ void IWMDevice::notifyMonW(bool motorOff)
         // (Sony35Drive::monW, [B] ERS 699-0452-A § 3.2.2).
         sony_->monW(motorOff);
     }
-    // 5.25" DiskImage path: DiskIICard's motor + spin-down + audio
-    // wiring is the source of truth (Theme 6 audit). The IWM here is
-    // a shadow on //c+ (read path authoritative when iwmAuthoritative
-    // is set), so we intentionally don't propagate mon_w to the disk
-    // image — DiskIICard fires its own FloppySoundSink::motor on the
-    // same $C0E8/$C0E9 access that drove this controlAccess() call.
+    // 5.25": nothing, on purpose. The IWM is a shadow there (read path
+    // authoritative when iwmAuthoritative is set); DiskIICard owns motor,
+    // spin-down and audio, and fires its own FloppySoundSink::motor on the
+    // same $C0E8/$C0E9 access.
 }
 
 void IWMDevice::setFloppy(DiskImage* disk, int qt)
 {
-    // [D] MAME `iwm.cpp:99-115 @ mame0289 set_floppy`. When the active floppy changes
-    // while the motor is enabled, MAME drops mon_w on the OLD drive
-    // then raises mon_w on the NEW drive — i.e. the new drive sees the
-    // motor come on as part of the rebind. POM2 mirrors this for the
-    // 3.5" Sony path (DiskIICard owns 5.25" motor sound).
+    // [D] MAME `iwm.cpp:99-115 @ mame0289 set_floppy`: with the motor enabled,
+    // mon_w drops on the OLD drive, then rises on the NEW one. POM2 mirrors
+    // this for the 3.5" only (DiskIICard owns the 5.25" motor).
     if (disk_ == disk && qt_ == qt && !sony_) return;
     if (restoring_) { disk_ = disk; qt_ = qt; sony_ = nullptr; return; }
     sync(now_);
@@ -195,8 +177,6 @@ void IWMDevice::setFloppy(DiskImage* disk, int qt)
     disk_ = disk;
     qt_   = qt;
     sony_ = nullptr;                   // routing back to 5.25" path
-    // No mon_w(false) here — the 5.25" Disk II path uses DiskIICard's
-    // motor wiring exclusively.
 }
 
 void IWMDevice::releaseSony35()
@@ -231,17 +211,14 @@ void IWMDevice::setSony35(Sony35Drive* drive)
     sony_ = drive;
     disk_ = nullptr;
     if (sony_) {
-        // The SEED for a drive that has no angle yet: its cell 0 is under
-        // the head at "now". A drive whose disk is already turning keeps
-        // its own anchor (Sony35Drive::revolutionAnchor) — the disk does
-        // not stop turning because the hub pointed the IWM elsewhere. The
-        // //c Plus firmware deselects the drive after every block, and
-        // re-anchoring here started every READ with cell 0 under the head:
-        // 173.7 s for 1600 blocks whatever the interleave, where a turning
-        // disk took 97.6 s at 4:1 and 248.0 s at 2:1 (2026-12-02; 298.1 s
-        // and 259.7 s since the /ENBL preset: DEV § SmartPort 3.5" stack,
-        // "Timing"). [D] MAME anchors on `mon_w` spin-up only
-        // (floppy.cpp:809-839 @ mame0289).
+        // Only the SEED for a drive that has no angle yet: its cell 0 is
+        // under the head at `now_`. A turning disk
+        // keeps its own anchor (Sony35Drive::revolutionAnchor): the //c Plus
+        // firmware deselects the drive after every block, and re-anchoring
+        // here would start every READ with cell 0 under the head: 173.7 s for
+        // 1600 blocks whatever the interleave (timings per rotation model:
+        // docs/dev/storage-sony35-gcr.md § Timing, measured). [D] MAME anchors
+        // on `mon_w` spin-up only (floppy.cpp:809-839 @ mame0289).
         revStart35_ = now_;
         sony_->invalidateCache();
         if (motorOn) notifyMonW(false); // raise mon_w on new drive
@@ -254,9 +231,8 @@ void IWMDevice::setSony35(Sony35Drive* drive)
 
 uint8_t IWMDevice::read(uint8_t offset)
 {
-    // [D] MAME `iwm.cpp:122-135 @ mame0289 read`. The `!machine().side_effects_disabled()`
-    // guard there protects debugger peeks; POM2 doesn't expose a
-    // side-effect-disabled read yet, so we always run `control()`.
+    // [D] MAME `iwm.cpp:122-135 @ mame0289 read`, without its
+    // side_effects_disabled() guard (see the file head).
     controlAccess(offset & 0xF, 0x00, /*isRead=*/true);
     // An ODD read drives nothing on the real chip ([B] IWM spec rev 19 pp. 5,
     // 7: A0 is /READ — see drivesBus). This returns the register all the same,
@@ -271,20 +247,14 @@ uint8_t IWMDevice::read(uint8_t offset)
     switch (control_ & 0xC0) {
         case 0x00: return active_ ? data_ : 0xFF;
         case 0x40: {
-            // (status & 0x7F) | wpt. [D] MAME `iwm.cpp:129 @ mame0289` reads
-            // `m_floppy->wpt_r()`. For 3.5" Sony drives this is the
-            // SENSE line on the currently-selected register (see
-            // Sony35Drive::senseR comment block) — the //c+ firmware
-            // probes /WPT, /TRACK0, /INSERTED, etc. via this same bit.
-            // MAME `iwm.cpp:129 @ mame0289`:
+            // [D] MAME `iwm.cpp:129 @ mame0289`:
             //   (m_status & 0x7f) | ((!m_floppy || m_floppy->wpt_r()) ? 0x80 : 0)
-            // — with NO selected floppy the SENSE line reads HIGH. POM2's
-            // disk_ is permanently attached by DiskIICard, so it must be
-            // gated on a drive actually being enabled (devsel != 0):
-            // the //c+ firmware's boot drive-scan polls status with
-            // devsel=0 and waited forever on the 5.25" image's
-            // write-protect bit (writable disk → 0 → $F0FF BPL loop,
-            // no banner, no boot).
+            // For a 3.5" Sony the bit is the SENSE line of the selected
+            // register (Sony35Drive::senseR: /WPT, /TRACK0, /INSERTED...).
+            // With NO selected floppy it reads HIGH. DiskIICard keeps disk_
+            // attached for good, so disk_ is gated on devsel != 0: the //c+
+            // boot drive-scan polls status with devsel=0 and would wait
+            // forever on a writable disk's 0 ($F0FF BPL loop, no boot).
             bool wpt;
             const char* src;
             // `now_` goes with it: [D] MAME's mac wpt_r reads `machine().time()`
@@ -330,29 +300,15 @@ void IWMDevice::flushWrite(uint64_t when)
         bool lastOnEdge = (fluxWriteCount_ > 0 &&
                            fluxWrite_[fluxWriteCount_ - 1] == when);
         if (lastOnEdge) --fluxWriteCount_;
-        // The flux transition values in MAME live in `attotime`; POM2
-        // already speaks raw cycle counts at the DiskImage boundary, so
-        // we pass them through as-is.
-        // 5.25" (disk_): NO flux write-back from this device — ever.
-        // MAME's IWM is the only controller on its bus, but POM2 wires
-        // the slot-6 DiskIICard in parallel on //c+ (Memory::memWrite
-        // feeds $C0Ex to ioWriteIWM AND slots.deviceSelectWrite), and
-        // DiskIICard's LSS is the 5.25" write authority everywhere else
-        // in POM2. Both state machines pushing flux into the same
-        // DiskImage double-wrote every 5.25" sector on the //c+ (the
-        // dual-controller hazard from the 2026-07 bug hunt). The IWM's
-        // write handshake state (whd_, MODE_WRITE) still runs so the
-        // firmware's probes behave; only the flux landing is suppressed.
-        // The 3.5" Sony path below IS this device's to write — no other
-        // controller sees those accesses.
+        // 5.25" (disk_): NO flux write-back from this device — ever. On the
+        // //c+ Memory::memWrite feeds $C0Ex to ioWriteIWM AND to the slot-6
+        // DiskIICard, whose LSS is the 5.25" write authority: flux from both
+        // would write every sector twice. The write handshake (whd_,
+        // MODE_WRITE) still runs, for the firmware's probes.
         if (sony_) {
-            // 3.5" Sony write-back. Sony35Drive's writeFlux splices
-            // the new transitions into its cached cell stream, then
-            // runs MAME's `extract_sectors_from_track_mac_gcr6`
-            // decoder over the result and pushes any complete
-            // sector's 512-byte payload back into the attached
-            // Disk35Image. Write protection is enforced inside
-            // writeFlux (early-return on `isWriteProtected()`).
+            // 3.5": no other controller sees these accesses. writeFlux
+            // decodes complete sectors back into the Disk35Image, and
+            // enforces write protection itself.
             std::vector<int64_t> fluxes;
             fluxes.reserve(fluxWriteCount_);
             for (uint32_t i = 0; i < fluxWriteCount_; ++i) {
@@ -364,8 +320,8 @@ void IWMDevice::flushWrite(uint64_t when)
             // one bit every SW_WINDOW_MIDDLE → SW_WINDOW_END → MIDDLE round
             // trip, i.e. `2 × half_window_size()` ticks ([D] MAME iwm.cpp:508-533
             // against :335-347 @ mame0289 — 14, 16, 28 or 32). Without it the drive
-            // quantised each stamp onto the medium's 14.62-tick cell grid and
-            // dropped every ~84th bit on the floor.
+            // would quantise each stamp onto the medium's 14.62-tick cell grid
+            // and drop every ~84th bit.
             sony_->writeFlux(static_cast<int64_t>(fluxWriteStart_),
                              static_cast<int64_t>(when),
                              fluxes.empty() ? nullptr : fluxes.data(),
@@ -386,27 +342,12 @@ void IWMDevice::flushWrite(uint64_t when)
 
 void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
 {
-    // [D] MAME `iwm.cpp:173-294 @ mame0289 control`. Long function — split into:
-    //   1. Phase 0-3 vs control-bit update (low 8 vs 8-15 offsets)
-    //   2. Active state transition (motor-enable bit 4 of m_control)
-    //   3. Read/write transition (Q7 bit 7 of m_control)
-    //   4. Async-update scheduling for read-side timing
-    //   5. mode_w / data_w dispatch on Q7H+Q6H+odd offset writes
-    //
-    // The phases (low 4 offsets) drive the head stepper on a real
-    // Disk II. POM2's DiskIICard already owns the head — we keep the
-    // raw bit tracking here so the IWM's `m_phases` mirrors MAME, but
-    // don't re-invoke the stepper here (DiskIICard does it).
-
+    // [D] MAME `iwm.cpp:173-294 @ mame0289 control`.
     sync(now_);
     if (offset < 8) {
-        // Phases (offset 0..7 → phase bits 0..3, even=clear odd=set).
-        // POM2's DiskIICard handles the 5.25" head-stepper effect of
-        // these; in addition, we forward the 4-bit pattern to the
-        // host-installed `phasesCb_` so a Sony 3.5" drive (the //c+
-        // SmartPort target) can interpret them as a CA0/CA1/CA2/LSTRB
-        // command bus. [D] MAME `iwm.cpp:177-182 @ mame0289` updates `m_phases` then
-        // calls `update_phases()` which in turn fires `phases_cb`.
+        // Phases (offset 0..7 → phase bits 0..3, even=clear odd=set), sent to
+        // the 3.5" drive as its CA0/CA1/CA2/LSTRB bus. The 5.25" head stepper
+        // is DiskIICard's. [D] MAME `iwm.cpp:177-182 @ mame0289`.
         const uint8_t bit = static_cast<uint8_t>(1u << ((offset >> 1) & 3));
         const uint8_t prev = phases_;
         if (offset & 1) phases_ |=  bit;
@@ -448,20 +389,14 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
         if (active_ != MODE_ACTIVE) {
             active_      = MODE_ACTIVE;
             status_     |= 0x20;
-            // [D] MAME `iwm.cpp:194-195 @ mame0289`: `m_floppy->mon_w(false)`. For 5.25"
-            // DiskIICard fires the motor sample on its own $C0E9 path
-            // and stays source of truth. For the 3.5" the enable edge
-            // starts nothing: the motor follows the MotorOn / MotorOff
-            // strobes. The disable edge presets the drive's latches
-            // (`Sony35Drive::monW`).
+            // [D] MAME `iwm.cpp:194-195 @ mame0289`: `m_floppy->mon_w(false)`.
             notifyMonW(false);
         }
     } else if (active_ == MODE_ACTIVE) {
         flushWrite();
         const int delay = iwmDisableCycles(mode_);
         if (!delay) {
-            // Timer mode: drop immediately to idle (MAME line
-            // 226-234). `m_floppy->mon_w(true)` is fired here.
+            // Timer mode: drop immediately to idle (MAME line 226-234).
             writeClockStop();
             active_   = MODE_IDLE;
             rw_       = MODE_IDLE;
@@ -474,12 +409,9 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
             // [D] MAME `iwm.cpp:235-239 @ mame0289` schedules an emu_timer for
             // `cycles_to_time(8388608)` and fires `m_devsel_cb`
             // with the current drive number BEFORE the timer
-            // fires (so the host hub can pre-emptively recalc the
-            // active device while the motor coasts to a stop).
-            // POM2 records a deadline; `sync()` checks it on
-            // entry and runs the drain when reached. The drive-
-            // disable fire of `m_floppy->mon_w(true)` happens
-            // when the timer expires (see sync()), NOT here.
+            // fires (so the host hub can recalc the active device
+            // while the motor coasts). mon_w(true) comes when the
+            // deadline expires (see sync()), NOT here.
             fireDevsel(static_cast<uint8_t>(
                 (control_ & 0x20) ? 2 : 1));
             active_         = MODE_DELAY;
@@ -521,14 +453,10 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
                 // [D] MAME `iwm.cpp:218-220 @ mame0289`:
                 //   m_floppy->set_write_splice(
                 //       cycles_to_time(m_flux_write_start));
-                // The splice position pins the bit cell where a WOZ
-                // re-master should start writing — Applesauce uses it
-                // to keep round-trip parity. POM2's DiskImage exposes
-                // a stub `setWriteSplice` (see DiskImage.h: WOZ1's
-                // splice point, TRK +6650). Call site is here so the day the
-                // stub gets a body, the splice arrives at the right
-                // moment automatically. No-op on Sony35Drive — 3.5"
-                // images don't carry a splice position.
+                // The splice pins the bit cell where a WOZ re-master should
+                // start writing (Applesauce, round-trip parity). POM2's
+                // `setWriteSplice` is a stub (DiskImage.h: WOZ1's splice
+                // point, TRK +6650). 3.5" images carry no splice position.
                 if (disk_) {
                     // DiskImage speaks LSS cycles (2 per CPU cycle);
                     // fluxWriteStart_ is in IWM ticks (7 per CPU cycle).
@@ -540,10 +468,8 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
         }
     }
 
-    // Steady-state devsel update (MAME line 243-247). Captures motor-
-    // active drive-select transitions that aren't covered by the
-    // MODE_DELAY-entry fire above (e.g. SEL bit flip while still
-    // spinning).
+    // Steady-state devsel update (MAME line 243-247), e.g. a SEL bit flip
+    // while still spinning.
     const uint8_t newDevsel = (active_ != MODE_IDLE)
         ? ((control_ & 0x20) ? 2 : 1)
         : 0;
@@ -564,10 +490,9 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
     // one FCLK period)". So only a READ that selects the data register
     // (L7 = L6 = 0, enabled) arms it. [D] MAME iwm.cpp:284-285 @ mame0289
     // arms it on ANY access with Q7 low — a status read, a phase line or a
-    // write cleared a byte nobody had read. An odd read selects the register
-    // but drives nothing (drivesBus): nobody read it either. `14` is in IWM
-    // ticks, the FSM's unit (left raw in the CPU-cycle era it fired 7x late,
-    // then "fixed" to 2). [A] UncleBernie, Applefritter node 33721 #43 and
+    // write then clears a byte nobody has read. An odd read selects the
+    // register but drives nothing (drivesBus): nobody read it either. `14` is
+    // in IWM ticks, the FSM's unit. [A] UncleBernie, Applefritter node 33721 #43 and
     // #45 (rev B bench): D7 sometimes held for 15 FCLK. [F] The trigger
     // for the extra tick. Sweep RDDATA against /DEV on a rev B. POM2
     // always schedules the nominal 14.
@@ -631,27 +556,17 @@ void IWMDevice::dataW(uint8_t data)
     }
 }
 
-// [D] MAME's IWM window sizes are in IWM-clock ticks (the //c / //c+ runs
-// the IWM off A2BUS_7M ≈ 7.16 MHz — `apple2e.cpp:5320` @ mame0289),
-// and since 2026-09-01 so is POM2's state machine
-// (`POM2_IWM_TICKS_PER_CPU_CYCLE`, CpuClock.h). The constants below are
-// therefore MAME's own, unscaled: dividing them by ≈ 7 used to collapse
-// 14/16 to 2 and 7/8 to 1, which made two of the four window settings
-// indistinguishable and left no edge placeable inside a 14.62-tick Sony
-// cell. `window_size` row 0x18 is 16, not 18 (iwm.cpp:349-361 @ mame0289),
-// and row 0x10 is the spec's 32, not MAME's 36 (see windowSize).
+// The windows below are in IWM ticks, unscaled ([D] A2BUS_7M ≈ 7.16 MHz on
+// the //c / //c+: MAME `apple2e.cpp:5320` @ mame0289). Never divide them down
+// to CPU cycles: 14/16 would collapse to 2 and 7/8 to 1, and no edge could be
+// placed inside a 14.62-tick Sony cell.
 
 uint64_t IWMDevice::halfWindowSize() const
 {
     // [B] Apple IWM spec rev 19 p. 4 (page image): the first read window
     // starts at 7 or 8 clocks. A slow clock spans two FCLK. This gives
     // the four FCLK cases below. The Q3 branch is separate.
-    // [D] MAME `iwm.cpp:335-347 @ mame0289 half_window_size`, VERBATIM — the state machine
-    // is clocked in IWM ticks now (7 per CPU cycle, CpuClock.h), which is
-    // the unit these numbers were always in. They used to be divided by 7
-    // and rounded, which collapsed 14/16 to 2 and 7/8 to 1: two of the four
-    // window settings became indistinguishable, and none of them could place
-    // an edge inside a 14.2-tick Sony cell.
+    // [D] MAME `iwm.cpp:335-347 @ mame0289 half_window_size`, VERBATIM.
     if (q3ClockActive_) {
         return (mode_ & 0x08) ? 2 : 4;
     }
@@ -686,12 +601,10 @@ uint64_t IWMDevice::windowSize() const
         // do. POM2 serves the UniDisk's bus bytes at the protocol level, so
         // only its idle noise (noiseTransition) sees this window.
         case 0x10: return 32;
-        // MAME `iwm.cpp:358 @ mame0289` reads 16 here. POM2 carried 18 — a transcription
-        // slip, not a scaling choice: every other row is copied verbatim.
-        // The //c, //c+ and Liron firmware never select mode bits 4+3
-        // together ([C] the UniDisk 3.5's own ROM does, $1F at $E58A, on the
-        // drive's IWM), so nothing in the corpus moved; it is fixed so the table can be diffed against
-        // upstream without a false positive.
+        // MAME `iwm.cpp:358 @ mame0289`: 16. The //c, //c+ and Liron
+        // firmware never select mode bits 4+3 together, so the corpus cannot
+        // show an error here ([C] the UniDisk 3.5's own ROM does, $1F at
+        // $E58A, on the drive's IWM).
         case 0x18: return 16;
     }
     return 28;
@@ -720,9 +633,9 @@ void IWMDevice::writeClockStart()
     fluxWriteCount_ = 0;
     // [D] MAME `iwm.cpp:342-343 @ c690a9ed43`: `m_floppy->write_start(cycles_to_time(
     // m_last_sync))`. That is where the destination cylinder/side is latched and where the
-    // "no medium / motor off" refusal lives (floppy.cpp:1261-1279 @ 7870bf4b4a); POM2 was
-    // calling neither, so a step between the last flux and the flush wrote
-    // the previous track's bits onto the new one.
+    // "no medium / motor off" refusal lives (floppy.cpp:1261-1279 @ 7870bf4b4a). Without it a
+    // step between the last flux and the flush writes the previous track's
+    // bits onto the new one.
     if (sony_) sony_->writeStart();
 }
 
@@ -738,12 +651,10 @@ void IWMDevice::writeClockStop()
 
 int64_t IWMDevice::nextTransition(int64_t from) const
 {
-    // `from` and the return value are IWM ticks. Dispatch by form factor,
-    // and convert at each backend's own boundary:
-    //  * 3.5" Sony: `Sony35Drive` speaks the same tick timeline (that is
-    //    what makes a 2 µs cell 14.2 units wide instead of 2). Only the
-    //    revolution anchor has to be scaled, since it is latched from the
-    //    host's CPU-cycle clock.
+    // `from` and the return value are IWM ticks, converted at each backend's
+    // own boundary:
+    //  * 3.5" Sony: `Sony35Drive` speaks ticks too; only the revolution
+    //    anchor, latched from the CPU-cycle clock, is scaled.
     //  * 5.25" Disk II: `DiskImage`'s flux events live in LSS-cycle space
     //    (= 2× CPU cycles) — see DiskIICard `lssCycle = cpuCycleTotal * 2`.
     //    So an LSS cycle is 3.5 ticks. The halving is exact in the
@@ -785,9 +696,8 @@ int64_t IWMDevice::noiseTransition(int64_t from) const
     // of the pulses here. Settled by: RDDATA captured on a real Sony drive
     // with no disk in it.
     const uint64_t w = windowSize() ? windowSize() : 1;
-    // Deterministic LCG keyed on the window index: reproducible for tests,
-    // yet straddles window boundaries so the SR accumulates a mix of 1s and
-    // 0s (rsh_ reaches 0x80 within a few windows -> byte ready).
+    // Deterministic LCG keyed on the window index: reproducible, and it
+    // straddles windows so rsh_ mixes 1s and 0s and reaches 0x80 in a few.
     uint64_t s = static_cast<uint64_t>(from) / w;
     s = s * 6364136223846793005ULL + 1442695040888963407ULL;
     const int64_t span = static_cast<int64_t>(w + 1 + ((s >> 33) % (2 * w + 1)));
@@ -796,28 +706,13 @@ int64_t IWMDevice::noiseTransition(int64_t from) const
 
 void IWMDevice::sync(uint64_t nowCycles)
 {
-    // [D] MAME `iwm.cpp:387-543 @ mame0289 sync`. Verbatim port of the read/write
-    // state-machine walker. The read side rebuilds the SR data byte
-    // by sliding a window over flux transitions from the disk image;
-    // the write side drains the CPU's loaded data byte into the IWM
-    // shift register, scheduling flux events into `fluxWrite_`.
+    // [D] MAME `iwm.cpp:387-543 @ mame0289 sync`, the read/write state-machine
+    // walker; the divergences are noted where they occur.
 
-    // Drive-disable delay drain ([D] MAME `iwm.cpp:83-97 @ mame0289 update_timer_tick`).
-    // The MAME implementation runs this from an emu_timer at the
-    // scheduled deadline; POM2 has no timer system so we check the
-    // deadline at every sync() entry instead. Idempotent: zeroing
-    // `delayDeadline_` after the transition stops it from re-firing.
-    //
-    // Side effects (in MAME order, line 86-95):
-    //   * flush_write — drain any pending flux events
-    //   * m_active = MODE_IDLE; m_rw = MODE_IDLE; m_rw_state = S_IDLE
-    //   * m_floppy->mon_w(true)  — motor off, real on the 3.5" Sony
-    //                              path; 5.25" Disk II spin-down is
-    //                              owned by DiskIICard (see notifyMonW)
-    //   * m_devsel_cb(0); m_devsel = 0
-    //   * m_status &= ~0x20; m_whd &= ~0x40
-    // The deadline is stock time like every stamp here: tick() converts the
-    // CPU's cycles to the crystal's before they reach sync().
+    // Drive-disable delay drain ([D] MAME `iwm.cpp:83-97 @ mame0289
+    // update_timer_tick`, same order, lines 86-95). The deadline is stock
+    // time like every stamp here: tick() converts the CPU's cycles to the
+    // crystal's before they reach sync().
     if (active_ == MODE_DELAY &&
         delayDeadline_ != 0 &&
         nowCycles >= delayDeadline_) {
@@ -836,12 +731,10 @@ void IWMDevice::sync(uint64_t nowCycles)
     // (CpuClock.h). Everything crossing back out — the delay deadline
     // above, `now_`, the snapshot — stays in CPU cycles.
     const uint64_t nextSync = nowCycles * POM2_IWM_TICKS_PER_CPU_CYCLE;
-    // Bound the catch-up (see kMaxSyncCatchUpTicks). Snapping `lastSync_`
-    // forward discards the bit cells in between — which is exactly what a
-    // drive nobody was reading did with them anyway — and costs a bounded
-    // walk instead of an unbounded one. `nextStateChange_` goes with it: left at
-    // 0 under a state other than S_IDLE, the window it closes put `lastSync_`
-    // back at the start of time and the whole timeline was walked after all.
+    // Bound the catch-up (see kMaxSyncCatchUpTicks): the cells skipped are
+    // ones nobody was reading. `nextStateChange_` must move too: left at 0
+    // under a state other than S_IDLE, the window it closes puts `lastSync_`
+    // back at the start of time and the whole timeline is walked after all.
     if (nextSync > lastSync_ && nextSync - lastSync_ > kMaxSyncCatchUpTicks) {
         static bool warnedCatchUp = false;
         if (!warnedCatchUp) {
@@ -871,21 +764,12 @@ void IWMDevice::sync(uint64_t nowCycles)
                     // [D] MAME iwm.cpp:402 @ mame0289 (and master) asks for
                     // the first transition after `m_last_sync+1` — an
                     // attotime, so it skips only a flux in the open tick after
-                    // the last sync. POM2's backends return whole ticks,
-                    // floored, so the same +1 here — which POM2 used to add —
-                    // silently DROPPED any flux
-                    // landing exactly one tick past the last sync point, and
-                    // that is not a rare alignment: `lastSync_` is parked on
-                    // the caller's poll boundary every time a sync() call runs
-                    // out of time mid-window, so it lands one tick short of a
-                    // transition regularly. `nextFluxChange` is a local reset
-                    // on every entry, so the recompute happens on every
-                    // call and the same transition is skipped for good — a 1
-                    // bit read as a 0, roughly once every 35 bytes. Invisible
-                    // while the clock was whole CPU cycles (the resolution hid
-                    // it in bigger errors); the dominant fault once the tick
-                    // clock made everything else line up. A deliberate
-                    // divergence from MAME, pinned by sony35_iwm_read_path.
+                    // the last sync. Deliberate divergence: POM2's backends
+                    // return whole ticks, floored, so the same +1 here would
+                    // DROP a flux landing exactly one tick past the last sync
+                    // point, a 1 read as a 0 about once every 35 bytes
+                    // (`lastSync_` parks on the caller's poll boundary, often
+                    // one tick short). Pinned by sony35_iwm_read_path.
                     nextFluxChange = nextTransition(static_cast<int64_t>(lastSync_) - 1);
                     if (nextFluxChange < static_cast<int64_t>(lastSync_)) {
                         nextFluxChange = static_cast<int64_t>(lastSync_ + 1);
@@ -1020,19 +904,12 @@ void IWMDevice::sync(uint64_t nowCycles)
                         break;
                     case SW_WINDOW_LOAD:
                         if (whd_ & 0x80) {
-                            // Underrun — CPU didn't load next byte in
-                            // time. Only warn if the CPU had actually
-                            // started a write sequence (≥1 dataW since
-                            // entering MODE_WRITE); the spurious case
-                            // where firmware probes Q7=1 with no
-                            // intent to write would otherwise fire
-                            // this every boot/media-change because
-                            // whd_'s cold value (0xBF) has bit 7 set.
-                            // The 5.25" path is written by DiskIICard, and
-                            // SmartPort probes also exercise this shadow FSM
-                            // without a Sony selected. Neither is an IWM
-                            // disk-write failure. Keep real 3.5" diagnostics
-                            // bounded even if guest software retries forever.
+                            // Underrun. Warn only after a dataW in this
+                            // MODE_WRITE (see writeDataLoaded_: firmware probes
+                            // Q7=1 with no intent to write) and with a Sony
+                            // selected (the 5.25" path and SmartPort probes run
+                            // this FSM as a shadow), and once, as a guest may
+                            // retry forever.
                             static std::atomic_flag warned = ATOMIC_FLAG_INIT;
                             // 341-0438-A drains the shifter before lowering Q7.
                             // Sony35Drive's GCR field after D5 AA AD has one
@@ -1113,11 +990,10 @@ void IWMDevice::sync(uint64_t nowCycles)
 // ─────────────────────────────────────────────────────────────────────────
 
 namespace {
-// 'IWM1' held the state-machine timestamps in CPU cycles. They are IWM ticks
-// since 2026-09-01 (seven per CPU cycle, CpuClock.h), which is a different
-// number for the same instant — restoring a v1 blob verbatim would park the
-// walker seven times too early and freeze the device until emulated time
-// caught up. The loader accepts both and scales.
+// 'IWM1' held the state-machine timestamps in CPU cycles, 'IWM2' in IWM ticks
+// (seven per CPU cycle, CpuClock.h). The loader accepts both and scales: v1
+// stamps taken verbatim would park the walker seven times too early and freeze
+// the device until emulated time caught up.
 constexpr uint8_t kIwmBlobMagic[4]   = { 'I', 'W', 'M', '2' };
 constexpr uint8_t kIwmBlobMagicV1[4] = { 'I', 'W', 'M', '1' };
 }  // namespace
@@ -1134,7 +1010,6 @@ void IWMDevice::appendSnapshotState(std::vector<uint8_t>& out) const
 
     out.insert(out.end(), kIwmBlobMagic, kIwmBlobMagic + 4);
 
-    // emuCycles timestamps — the whole point of this blob.
     putU64(now_);
     putU64(revStart35_);
     putU64(lastSync_);
@@ -1169,17 +1044,15 @@ void IWMDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     putU8(wsh_);
     putU8(devsel_);
 
-    // Appended after the v1 layout (old blobs simply end here — the
-    // loader treats them as optional): the CA0-CA2/LSTRB phase lines and
-    // the write-underrun-warn latch. Rewinding mid-3.5"-command-strobe
-    // kept the *live* phases, so the next LSTRB decoded the wrong Sony
-    // register.
+    // v1.1 tail, optional to the loader: the CA0-CA2/LSTRB phase lines and
+    // the write-underrun-warn latch. Without the phases, the LSTRB after a
+    // rewind mid-3.5"-command-strobe decodes the wrong Sony register.
     putU8(phases_);
     putU8(writeDataLoaded_ ? 1 : 0);
     // v1.2 tail: the CPU count `now_` was last converted from (tick()). A
     // restore without it re-anchors on the next tick and drops the span
     // since the last one; under an accelerator `now_` is not the CPU's count
-    // and that span cannot be re-derived (bug hunt 2026-12-10).
+    // and that span cannot be re-derived.
     putU64(lastCpu_);
     putU64(lostCycles_);
     putU8(cpuAnchored_ ? 1 : 0);   // a state saved before the first tick is NOT anchored
@@ -1217,8 +1090,7 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
     };
 
     // Decode into locals first: a truncated blob must not leave the device
-    // half-restored (that would be worse than not restoring at all — the
-    // timestamps would be a mix of two different points in time).
+    // half-restored, its timestamps a mix of two points in time.
     const uint64_t nowV      = getU64();
     const uint64_t revV      = getU64();
     const uint64_t lastV     = getU64();
@@ -1293,23 +1165,15 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
     const uint64_t k = v1 ? POM2_IWM_TICKS_PER_CPU_CYCLE : 1;
 
     // ── Plausibility gate on the timeline ────────────────────────────────
-    // `lastSync_` and `now_` are absolute stamps on the SAME clock, and
-    // `sync()` walks the distance between them one bit-cell window at a
-    // time. Whenever the device is not MODE_IDLE that distance is at most
-    // one video frame, because `tick()` runs every frame and every rw_ arm
-    // (MODE_IDLE included) parks `lastSync_` on `nextSync`. A blob that says
-    // otherwise did not come from this machine: either the two halves were
-    // captured on different timelines or the file was crafted. Accepting one
-    // hands `sync()` a gap of ~10¹¹ windows to close, on the CPU worker,
-    // under `stateMutex` — the fuzz hang (F1). One revolution of slack is
-    // ~12 frames, far more than any real capture needs.
+    // `lastSync_` and `now_` are absolute stamps on the SAME clock, at most
+    // one video frame apart whenever the device is not MODE_IDLE (`tick()`
+    // runs every frame, and every rw_ arm parks `lastSync_` on `nextSync`). A
+    // wider gap is a crafted blob or one mixing two timelines, and `sync()`
+    // would walk it under `stateMutex` (kMaxSyncCatchUpTicks). One revolution of
+    // slack is ~12 frames. Rejected, not clamped: false ⇒ device untouched.
     //
-    // Rejecting, not clamping: a half-plausible timeline restored into a
-    // live FSM is a worse state than no restore at all, and the contract
-    // this function already documents is "false ⇒ device untouched".
-    // The three mode words index switch statements and are compared against
-    // named constants; a value outside the enum leaves the FSM in a state no
-    // arm handles and no access can leave.
+    // The three mode words: a value outside the enum leaves the FSM in a
+    // state no arm handles and no access can leave.
     if (activeV != MODE_IDLE && activeV != MODE_ACTIVE && activeV != MODE_DELAY)
         return false;
     if (rwV != MODE_IDLE && rwV != MODE_READ && rwV != MODE_WRITE)
@@ -1324,12 +1188,9 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
         lastV > UINT64_MAX / POM2_IWM_TICKS_PER_CPU_CYCLE ||
         nextV > UINT64_MAX / POM2_IWM_TICKS_PER_CPU_CYCLE)
         return false;
-    // `revStart35_` escaped the gate entirely: it is stored raw and then
-    // scaled as `int64_t(revStart35_) * POM2_IWM_TICKS_PER_CPU_CYCLE` on the
-    // 3.5" read AND write paths (nextTransition / flushWrite), so a crafted
-    // blob reached signed overflow — undefined behaviour, from a file. It is
-    // an absolute CPU-cycle stamp on the same clock as `now_`, and the
-    // revolution anchor can only sit within one revolution behind it.
+    // `revStart35_` is stored raw in CPU cycles, then scaled as int64_t on the
+    // 3.5" read AND write paths (nextTransition / flushWrite): unchecked, a
+    // crafted blob reaches signed overflow. It is never ahead of `now_`.
     if (revV > static_cast<uint64_t>(INT64_MAX) / POM2_IWM_TICKS_PER_CPU_CYCLE)
         return false;
     if (revV > nowV) return false;
@@ -1404,25 +1265,19 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
         nextStateChange_ += halfWindowSize() - 7;
     }
 
-    // Re-synchronise the host side. The hub / Sony drives / MIG mirrors
-    // were NOT part of this blob and still hold their live state; firing
-    // the callbacks unconditionally (fireDevsel's transition check would
-    // stay silent when the restored value happens to equal the live one)
-    // pushes the restored phases / SEL / drive-select down the wire.
+    // Re-synchronise the host side: the hub, Sony drives and MIG mirrors are
+    // not in this blob and still hold their live state. Fired directly, as
+    // fireDevsel stays silent when the restored value equals the live one.
     const bool wasRestoring = restoring_;
     restoring_ = true;
     if (phasesCb_) phasesCb_(phases_);
     if (devselCb_) devselCb_(devsel_);
     restoring_ = wasRestoring;
-    // ...and then put the revolution anchor back, because those callbacks
-    // reach a controller that answers by pointing the IWM at a drive
-    // (`LironCard::onDevsel` -> `retargetIwm`, `SmartPortHub::retarget`), and
-    // `setSony35` treats that as a LIVE wiring event: it re-anchors
-    // `revStart35_` to `now_`. Right when a drive is really being attached;
-    // wrong here, because this is the one field of the blob that says where
-    // the 3.5" surface was under the head. Losing it put the track back at
-    // cell 0, so a rewind mid-read resumed at the wrong angular position and
-    // the firmware decoded a torn sector.
+    // Then put the revolution anchor back: those callbacks reach a controller
+    // that points the IWM at a drive (`LironCard::onDevsel` -> `retargetIwm`,
+    // `SmartPortHub::retarget`), and a live `setSony35` re-anchors it to
+    // `now_`. Lost, a rewind mid-read resumes at the wrong angle and the
+    // firmware decodes a torn sector.
     revStart35_ = revV;
     return true;
 }

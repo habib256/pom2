@@ -16,10 +16,8 @@
 
 // POM2 — W5100 virtual-DNS resolver.
 //
-// The lookup is injectable, so these cases run with no network and no
-// waiting. All three were previously unreachable: the bounded wait could only
-// be exercised against a genuinely slow resolver, and the in-flight cap only
-// by a guest looping OPEN over hostnames faster than DNS could answer.
+// The lookup is injectable, so these cases run with no network, no genuinely
+// slow resolver, and no guest looping OPEN faster than DNS can answer.
 
 #include "W5100NameResolver.h"
 #include "TestTimeScale.h"
@@ -96,10 +94,10 @@ void testFailureIsCachedToo()
 
 // ── ...but not for the whole session ─────────────────────────────────────
 //
-// A name that failed while the host network was still coming up stayed
-// unresolvable until a cold boot. Once the failure is older than its
-// lifetime, the next OPEN asks again. A success lives longer (kPositiveTtl,
-// see testSuccessExpires).
+// A name that failed while the host network was still coming up must not stay
+// unresolvable until a cold boot: once the failure is older than its lifetime,
+// the next OPEN asks again. A success lives longer (kPositiveTtl, see
+// testSuccessExpires).
 void testFailureExpires()
 {
     std::atomic<int> calls{ 0 };
@@ -129,8 +127,8 @@ void testFailureExpires()
 
 // ── A success expires too, after the TTL the virtual DNS announces ───────
 //
-// Until 2026-12-02 a positive answer was kept for the whole session while the proxy
-// told the guest to re-ask after 60 s, so a moved host stayed unreachable.
+// The proxy tells the guest to re-ask after 60 s: an answer kept longer here
+// leaves a moved host unreachable.
 void testSuccessExpires()
 {
     std::atomic<int> calls{ 0 };
@@ -159,9 +157,9 @@ void testSuccessExpires()
 
 // ── A stale address is served while its refresh runs ─────────────────────
 //
-// The expired entry used to be erased before the refresh was asked: a host
-// slower than the bounded wait, or the rate meter saying no, turned a name
-// the guest had reached a minute ago into DIPR 0.0.0.0.
+// The expired entry must outlive the request for its refresh: otherwise a
+// host slower than the bounded wait, or the rate meter saying no, turns a
+// name the guest reached a minute ago into DIPR 0.0.0.0.
 void testStaleAddressServedDuringSlowRefresh()
 {
     std::atomic<int> calls{ 0 };
@@ -213,8 +211,8 @@ void testStaleAddressServedDuringSlowRefresh()
 // ── A refresh that fails keeps the address, for a bounded time ───────────
 //
 // The host's resolver answers "no" for a network that is down as for a name
-// that is gone. A failed refresh used to replace the address with that "no"
-// for 30 s: a laptop waking lost every host the guest was talking to.
+// that is gone. A failed refresh that replaced the address with that "no"
+// would cost a waking laptop every host the guest was talking to, for 30 s.
 void testFailedRefreshKeepsTheAddress()
 {
     std::atomic<int> calls{ 0 };
@@ -285,8 +283,8 @@ void testStaleAddressServedWhenRateLimited()
 
 // ── A late answer keeps the time it was given, not the time it was read ──
 //
-// The mailbox entry was stamped when poll() folded it, so an answer that
-// waited there came out fresh and was trusted for a whole lifetime.
+// Stamped when poll() folds it, an answer that waited in the mailbox would
+// come out fresh and be trusted for a whole lifetime.
 //
 // Nothing here rests on the scheduler. The lookup answers only once released,
 // so resolve() returns Pending however late its thread runs. Stamped when
@@ -334,8 +332,8 @@ void testLateAnswerKeepsItsAge()
 // ── clearCache() also cuts off lookups still running ─────────────────────
 //
 // A NIC reset or a power cycle clears the cache; a lookup abandoned before it
-// used to post its answer after it, and that answer came back into the clean
-// cache (a failure pinned the name for another 30 s).
+// posts its answer after it, and that answer must not enter the clean cache
+// (a failure would pin the name for another 30 s).
 void testClearCacheDropsLookupsInFlight()
 {
     std::atomic<bool> release{ false }, firstAnswered{ false };
@@ -464,10 +462,10 @@ void testInFlightLookupsAreCapped()
 //
 // The in-flight cap bounds resolver THREADS, not queries: an instant lookup
 // frees its slot instantly, so a guest looping OPEN over
-// `<payload>.attacker.example` had an unmetered channel out through the host's
-// own resolver — a DNS exfiltration path with POM2 doing the transmitting.
-// This is the meter on that, and it deliberately sits AFTER the cache lookup:
-// a guest reconnecting to one host in a loop is ordinary and costs nothing.
+// `<payload>.attacker.example` would have a DNS exfiltration channel through
+// the host's own resolver. This is the meter on that, and it deliberately
+// sits AFTER the cache lookup: a guest reconnecting to one host in a loop is
+// ordinary and costs nothing.
 void testNewLookupsAreRateLimited()
 {
     std::atomic<int> calls{ 0 };
@@ -511,9 +509,9 @@ void testNewLookupsAreRateLimited()
 
 // ── A lookup that throws stays on its thread ─────────────────────────────
 //
-// With std::async the exception came back through future.get() — on the CPU
-// thread, under stateMutex, out of resolve(). It is a failed lookup, and the
-// worker gives its in-flight slot back (2026-11-11).
+// It must never surface on the CPU thread, under stateMutex, out of resolve()
+// (as std::async's future.get() would have it). It is a failed lookup, and
+// the worker gives its in-flight slot back.
 void testThrowingLookupIsAFailure()
 {
     W5100NameResolver resolver([](const std::string&) -> uint32_t {

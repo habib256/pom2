@@ -15,23 +15,19 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Regression pins for the disk / floppy MANAGEMENT layer — the state that
-// lives around the LSS data path rather than inside it. Five defects, each
-// with its own case below:
+// lives around the LSS data path rather than inside it:
 //
-//   1. `serving13_` / `useBitLss` were latched on insert and never cleared
-//      on eject, so removing a 13-sector disk left the card serving the
-//      341-0009 13-sector boot PROM at $Cn00 to whatever came next.
-//   2. A host-read-only image mounted as fully writable: the guest wrote
-//      happily and `saveDirty()` then REPLACED the read-only file anyway
-//      (writeFileAtomic renames a sibling temp; POSIX rename only needs
-//      write permission on the directory).
-//   3. Write-back was flushed on eject and on swap but NOT on teardown,
-//      so quitting POM2 dropped every sector written since the last eject.
-//   4. `writeFileAtomic` didn't carry the original file's permissions
-//      across the rename — a write-back rewrote the image's mode to the
-//      process umask default.
-//   5. `onReset()` cleared `motorOn` without telling the mechanical-sound
-//      sink, so a Ctrl-Reset mid-read left the motor hum looping forever.
+//   1. Eject clears `serving13_` / `useBitLss`: a 13-sector disk must not
+//      leave the 341-0009 13-sector boot PROM at $Cn00 for what comes next.
+//   2. A host-read-only image mounts write-protected. saveDirty() could
+//      REPLACE it anyway: writeFileAtomic renames a sibling temp, and POSIX
+//      rename only needs write permission on the directory.
+//   3. Write-back is flushed on teardown, not only on eject and swap.
+//   4. `writeFileAtomic` carries the original file's permissions across the
+//      rename (not the process umask default).
+//   5. `onReset()` tells the mechanical-sound sink the motor stopped, or the
+//      motor hum loops forever after a Ctrl-Reset mid-read.
+//   6. A refused replacement keeps the mounted disk.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"
@@ -120,8 +116,7 @@ void testEjectClears13SectorLatch()
     assert(card.insertDisk(1, img16));
     card.ejectDisk(0);
 
-    // THE BUG: serving13_ stayed set, so the 16-sector disk still booted
-    // against the 13-sector PROM.
+    // A latched serving13_ would boot the 16-sector disk against the 13-sector PROM.
     for (int i = 0; i < 256; ++i) {
         assert(card.slotRomRead(static_cast<uint8_t>(i)) == prom16[i] &&
                "13-sector boot PROM still latched after eject");
@@ -187,8 +182,7 @@ void testFlushOnTeardown()
         static_cast<std::size_t>(DiskImage::kTracks) *
         DiskImage::kNibblesPerTrack, 0xFF));
 
-    // The assertion: a dirty image is written out by the DESTRUCTOR, with
-    // no eject and no explicit save anywhere in sight.
+    // A dirty image is written out by the DESTRUCTOR: no eject, no explicit save.
     std::vector<uint8_t> before;
     {
         std::ifstream f(img, std::ios::binary);
@@ -212,7 +206,6 @@ void testFlushOnTeardown()
         card.deviceSelectRead(0xE);            // Q7 low → read mode
         assert(card.hasUnsavedChanges(0) &&
                "test setup failed: no write reached the media");
-        // No eject, no explicit save — just let the card die.
     }
 
     std::vector<uint8_t> after;

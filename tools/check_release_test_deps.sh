@@ -7,11 +7,9 @@
 # hand-kept `apt-get install` lists. When they drift, a test gated on a
 # package present on one and not the other runs there and is MISSING on the
 # other, and the inventory ratchet (tools/ctest_registered.txt) fails the
-# release AFTER the 180-minute build, with the Release already half made.
-# This is exactly what adbe2999 set up: it added `cc65`
-# (calibration_payload_current) to ci.yml only, so the next rehearsal would
-# have failed `check_ctest_inventory.sh .` in `quality`. The same drift hit
-# ghostscript and the fr_FR locale on 2026-11-02.
+# release AFTER the 180-minute build, with the Release already half made
+# (`cc65`, for calibration_payload_current, is one such package; so are
+# ghostscript and the fr_FR locale).
 #
 # The invariant: release quality installs a SUPERSET of the CI Linux leg's
 # test dependencies, minus an explicit allowlist. autofs is on the list: it

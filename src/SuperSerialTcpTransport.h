@@ -33,18 +33,14 @@ namespace pom2 {
 
 class SuperSerialTransport;
 
-/// What the Hayes modem may not dial. The GUEST places the call, so the call
-/// is the guest's (CLAUDE.md, "The guest is inside the loopback perimeter"):
-/// an address that reaches this host's loopback (an IPv4 address in 127/8 or
-/// 0/8: the resolver asks for IPv4 only, and any other family on one of
-/// these ports is refused as not provably off this host) on one of POM2's
-/// own listener ports
-/// (OwnListenerPorts.h — the AI control server's, the SSC telnet
-/// listeners', FujiNet's; the AI server's live port is added at dial time)
-/// is refused with NO CARRIER and one log line, unless the user opted in
-/// with `uthernet_allow_loopback` — the one opt-in the Uthernet II and
-/// FujiNet fences already share. Any other destination the host typed is
-/// dialled as before, loopback included (a BBS on this machine).
+/// What the Hayes modem may not dial: the GUEST places the call (CLAUDE.md,
+/// "The guest is inside the loopback perimeter"). Refused with NO CARRIER and
+/// one log line: this host's loopback (IPv4 127/8 or 0/8; the resolver asks
+/// for IPv4 only, any other family counts as not provably off this host)
+/// on one of POM2's own listener ports (OwnListenerPorts.h: AI control server,
+/// SSC telnet, FujiNet; the AI server's live port is added at dial time).
+/// `uthernet_allow_loopback`, shared with the Uthernet II and FujiNet fences,
+/// lifts it. Anything else is dialled, loopback included (a local BBS).
 struct HayesDialFence {
     std::vector<uint16_t> ownPorts;   ///< empty: the three default ports
     bool allowLoopback = false;

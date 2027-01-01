@@ -20,10 +20,10 @@
 // keeps it driven for about one second, and DOS 3.3's RWTS RELIES on it —
 // its "is the disk spinning?" check reads $C08C repeatedly BEFORE
 // re-asserting $C0E9, and skips the one-second motor-on wait only if the
-// latch moves. The bit-LSS path has modelled this since the MAME port
-// (MODE_DELAY); the legacy nibble gate (plain .dsk with no P6 PROM — every
-// headless test) stopped the drive instantly, so every RWTS call paid the
-// full wait and a DOS 3.3 boot took ~115 s of machine time. What this pins:
+// latch moves. A gate that stops the drive instantly makes every RWTS call
+// pay the full wait (a DOS 3.3 boot then takes ~115 s of machine time). The
+// bit-LSS path coasts through MAME's MODE_DELAY; the legacy nibble gate
+// (plain .dsk with no P6 PROM) must too. What this pins:
 //
 //   1. While the motor is on, $C08C delivers a moving GCR stream.
 //   2. After $C0E8 the drive still reports motor on and the latch keeps
@@ -192,7 +192,7 @@ int main()
 
     // 5. Under a 4x accelerator the coast is still ~1 s of REAL time — the
     //    556 on the controller does not see the CPU's clock. Counted in
-    //    accelerated cycles it ended after ~0.25 s (bug hunt 2026-10-27).
+    //    accelerated cycles it would end after ~0.25 s.
     {
         raw->setStandardClock(1022727.0);
         raw->setCpuClock(4.0 * 1022727.0);
@@ -207,8 +207,7 @@ int main()
     }
 
     // 6. The disk itself turns in real time too: over the same span of CPU
-    //    cycles a 4x machine sees a quarter of the stream. The LSS used to
-    //    run on CPU cycles, so an accelerated read saw the disk spin 4x fast.
+    //    cycles a 4x machine sees a quarter of the stream.
     {
         auto nibblesOver = [&](double cpuHz) {
             raw->setCpuClock(cpuHz);
@@ -246,8 +245,8 @@ int main()
         assert((apart == 22 ? same == 0 : same < 2000) && "the data register stood still");
     }
 
-    // 7. The delay per controller, and the IWM's timer-off mode (bug hunt
-    //    2026-10-31). A Disk II's 556 coasts R5 47k x C2 22uF x ln 3 =
+    // 7. The delay per controller, and the IWM's timer-off mode. A Disk II's
+    //    556 coasts R5 47k x C2 22uF x ln 3 =
     //    1.136 s = 1'161'820 cycles; an IWM with mode bit 2 set stops at once
     //    (MAME iwm.cpp: `if(m_mode & 0x04)` -> MODE_IDLE, no timer).
     {
@@ -285,8 +284,8 @@ int main()
         }
         {   // That mode is a COPY of the IWM's register, and a hard reset
             // zeroes the chip's (EmulationController::hardReset ->
-            // IWMDevice::reset, then SlotBus::iwmReset). The copy survived
-            // it: the next program's 5.25" motor did not coast. Slot
+            // IWMDevice::reset, then SlotBus::iwmReset). A copy that survives
+            // it keeps the next program's 5.25" motor from coasting. Slot
             // RESET alone does not imply IWMRES* on the //c+.
             auto c = fresh(true);
             c->deviceSelectRead(0xD);
@@ -307,9 +306,8 @@ int main()
             // dispatch, `if(m_active) data_w(data); else mode_w(data);`,
             // tag mame0289). A 5.25" write opens with an $FF sync byte sent
             // through $C0nF with Q6 already high; latching it as a mode
-            // armed bit 2 and killed the coast for the rest of the session,
-            // because nothing ever clears iwmMode
-            // (docs/audits/parite-iwm-2026-11-01.md, constat 1).
+            // would arm bit 2 and kill the coast for the rest of the session
+            // (docs/archive/parite-iwm-2026-11-01.md, constat 1).
             // Both decode paths own a copy of the hook, so both are pinned:
             // the legacy 32-cycle gate and the bit-level LSS.
             for (const bool bitLss : { false, true }) {
@@ -376,10 +374,9 @@ int main()
 
     // 7b. The platter resumes where it stopped. [D] MAME `bc9aec5a`
     //     (2026-10-03, "Resume the disk at its stopped angular position when
-    //     the motor restarts"); until then upstream — and POM2 — re-anchored
-    //     the revolution on the motor-on instant, so every spin-up read the
-    //     disk at angular ZERO: a platter teleporting to index. Observable as
-    //     a deterministic first sector after any motor restart.
+    //     the motor restarts"); earlier MAME anchors the revolution on the
+    //     motor-on instant, so every spin-up reads from angular ZERO:
+    //     observable as a deterministic first sector after any restart.
     //     `docs/audits/parite-floppy-2026-11-01.md`, constat 1.
     {
         // Bit-level LSS: that is the path where motor-on runs `lssStart()`
@@ -413,8 +410,8 @@ int main()
 
         c->deviceSelectRead(0x9); c->advanceCycles(100);      // restart, 100 cycles = 200 LSS
         const int resumed = c->getFluxPosition(0);
-        // Old model: ~200 (index + 100 cycles). New: the stopped angle + 200.
-        // The stop is captured within one cycle of `stoppedAt`, hence ±4.
+        // The stopped angle + 200, not ~200 (index + 100 cycles). The stop is
+        // captured within one cycle of `stoppedAt`, hence ±4.
         const int expected = stoppedAt + 200;
         assert(std::abs(resumed - expected) <= 4 &&
                "the platter resumes at the angle where it stopped, not at index");
@@ -425,8 +422,7 @@ int main()
     //     it is, and selecting it again resumes there ([D] MAME floppy.cpp:
     //     871-876 @ b2a182f0b7 — mon_w(true) saves the angle on every on→off,
     //     and wozfdc.cpp:269-290 calls it on the old drive of a $C0nA/$C0nB
-    //     swap). selectDrive skipped the save: drive 1 came back at index
-    //     (bug hunt 2026-11-07).
+    //     swap). If selectDrive skips the save, drive 1 comes back at index.
     {
         auto c = std::make_unique<DiskIICard>();
         assert(c->loadBootRom(pom2test::diskIIRomPath("disk2.rom")));
@@ -448,8 +444,8 @@ int main()
     // 8. A CPU SLOWER than the bus (a FASTChip at 0.2 MHz: ratio 5 bus ticks
     //    per CPU cycle). The motor stop splits a batch at the deadline, so
     //    one 300 k-cycle batch and 300 k one-cycle steps across the stop
-    //    leave the disk in the same place. The split assumed ratio <= 1 and
-    //    put the deadline 5x late (bug hunt 2026-10-31).
+    //    leave the disk in the same place. A split that assumes ratio <= 1
+    //    puts the deadline 5x late.
     {
         auto run = [&](bool oneBatch) {
             auto c = std::make_unique<DiskIICard>();
@@ -479,12 +475,12 @@ int main()
     // ── The coast across a READ-GATE switch ─────────────────────────────
     // With no roms/diskii_p6.rom the card runs the legacy gate and switches
     // to the bit-level LSS only while a WOZ is mounted. Both gates share ONE
-    // motor-off countdown, and two switches lost it (bug hunt 2026-09-16):
-    //   A. ejecting the only WOZ mid-coast zeroed the countdown with the motor
-    //      flagged on — the drive never stopped;
-    //   B. inserting a WOZ mid-coast promoted a coasting motor to "running":
-    //      the countdown then cleared the flag under a live LSS and the next
-    //      $C0E9 did nothing.
+    // motor-off countdown, which must survive both switches:
+    //   A. ejecting the only WOZ mid-coast: a countdown zeroed with the motor
+    //      flagged on never stops the drive;
+    //   B. inserting a WOZ mid-coast: a coasting motor promoted to "running"
+    //      has its flag cleared under a live LSS, and the next $C0E9 does
+    //      nothing.
     {
         const std::string woz = pom2::findResource("disks_5.4/demo/fastloader/fastloader.woz");
         if (woz.empty()) {
@@ -559,11 +555,10 @@ int main()
     // ── A step the opposing magnet cancels at once never happened ───────
     // The //c's SmartPort firmware addresses the bus with PH1 then, four CPU
     // cycles later, PH3 — opposing magnets. With the internal drive still
-    // coasting, POM2 (like MAME) moved that head the instant PH1 came on, and
-    // ProDOS's next seek landed a track short (bug hunt 2026-09-16). A real
-    // stepper needs milliseconds to travel and the opposing magnet holds the
-    // rotor where it was, so the step is undone; a step that has STOOD for
-    // longer stays, exactly as before.
+    // coasting, moving that head the instant PH1 comes on (as MAME does)
+    // lands ProDOS's next seek a track short. A real stepper needs
+    // milliseconds to travel and the opposing magnet holds the rotor where it
+    // was, so the step is undone; a step that has STOOD for longer stays.
     {
         const std::string p6 = pom2::findResource("roms/diskii_p6.rom");
         if (p6.empty()) {
@@ -605,8 +600,8 @@ int main()
     // ── Every even address reads the disk, with no P6 PROM as with one ───
     // [B] Sather, Understanding the Apple II, Table 9.1 note 2: "Access to even
     // addresses causes the data register contents to be transferred to the
-    // data bus". Some loaders read through $C0E0 (AppleWin GH#672, GH#673);
-    // without roms/diskii_p6.rom a .dsk answered 0 everywhere but at $C0EC.
+    // data bus". Some loaders read through $C0E0 (AppleWin GH#672, GH#673):
+    // the legacy gate must not answer 0 everywhere but at $C0EC.
     for (const uint8_t reg : { 0x0, 0x2, 0x4, 0x6, 0xA, 0xC, 0xE }) {
         DiskIICard c;
         c.setIwmHost(false);
@@ -629,7 +624,7 @@ int main()
 
     // ── Two adjacent magnets released together leave the head between them ─
     // Sather, Understanding the Apple IIe p. 9-13: a quarter track is two
-    // phases on, then off "in rapid sequence". The head used to follow the
+    // phases on, then off "in rapid sequence". The head must not follow the
     // magnet released last (AppleWin GH#1110, A2osX's 3/4-track disks).
     {
         auto released = [](int first, int second, long gap) {
@@ -649,7 +644,7 @@ int main()
             assert(released(1, 2, gap) == 3 && "PH1 then PH2 off: the head left its quarter track");
             assert(released(2, 1, gap) == 3 && "PH2 then PH1 off: the head left its quarter track");
         }
-        // One magnet left on for milliseconds is a half step, as before.
+        // One magnet left on for milliseconds is a half step.
         assert(released(1, 2, 20000) == 4);
         assert(released(2, 1, 20000) == 2);
     }

@@ -18,14 +18,12 @@
 // worker to let the others in.
 //
 // The worker takes the lock for each slice of at most 4096 cycles and drops
-// it between two slices, which was meant to give the UI its turn. A plain
-// std::mutex promises no such thing: the thread that has just unlocked may
-// lock again before the one it woke has run, and in practice it does. As long
-// as the worker slept at the end of its tick nobody noticed. Under MAX, on a
-// host that cannot burn the 1 000 000 cycles within a tick, it never sleeps:
-// the UI then waited up to 0.6 s for EACH of its locks and the window could
-// hardly be closed (2026-12-28; measured on a Mockingboard demo, same with
-// the sound off).
+// it between two slices. A plain std::mutex does not give the UI its turn
+// there: the thread that has just unlocked may lock again before the one it
+// woke has run, and in practice it does. Under MAX, on a host that cannot
+// burn the 1 000 000 cycles within a tick, the worker never sleeps and the UI
+// waits up to 0.6 s for EACH lock (measured 2026-12-28 on a Mockingboard
+// demo, same with the sound off).
 //
 // So a thread that finds the lock taken says it waits, and the worker, which
 // holds nothing at that point, lets one waiter through before its next slice.

@@ -40,27 +40,16 @@ constexpr uint8_t kBootOff   = 0x20;
 constexpr uint8_t kDriverOff = 0x50;
 constexpr uint8_t kReadOff   = 0x6F;
 constexpr uint8_t kWriteOff  = 0xA2;
-/// End of the write routine. $CnE0-$CnE2 held the boot-failure halt loop
-/// until 2026-10-16; boot failure now continues the autostart scan instead
-/// (see `bootErr` in buildRom), and the three bytes are NOP padding.
+/// End of the write routine; $CnE0-$CnE2 are NOP padding.
 constexpr uint8_t kHaltOff   = 0xE0;
 
-/// The ProDOS media pre-flight and STATUS routines live in the $C800 bank,
-/// not in the slot page.
-///
-/// The slot page has been over budget since the write routine grew: boot (36)
-/// + dispatch (31) + read (51) + write (62) + halt (3) + STATUS (25) is 208
-/// bytes for the 195 that $Cn20-$CnE2 actually holds, which is how the write
-/// routine came to overrun STATUS at $CnC0 in silence. And the gaps that look
-/// free are not: with roms/liron.rom loaded, $Cn13-$Cn1F and $CnE3-$CnFF are
-/// deliberately left as the REAL dump's identity bytes, so a routine placed
-/// there works on the synthetic base and executes real Liron firmware on the
-/// authentic one.
-///
-/// The $C800 bank has 1.5 KB free and is already where the SmartPort handler
-/// lives ($CE00), reached exactly this way. Executing the dispatch in the slot
-/// page is itself what points $C800 at this slot (SlotBus::slotRomRead sets
-/// the active expansion slot), so these are directly callable from there.
+/// The ProDOS media pre-flight and STATUS routines live in the $C800 bank:
+/// $Cn20-$CnE2 (195 bytes) has no room for them, and the gaps that look free are not —
+/// with roms/liron.rom loaded, $Cn13-$Cn1F and $CnE3-$CnFF are the REAL
+/// dump's identity bytes, so a routine placed there works on the synthetic
+/// base and executes real Liron firmware on the authentic one.
+/// Executing the dispatch in the slot page is itself what points $C800 at
+/// this slot (SlotBus::slotRomRead sets the active expansion slot).
 constexpr size_t   kPreflightC800 = 0x500;      // → $CD00
 constexpr size_t   kStatusC800    = 0x510;      // → $CD10
 constexpr uint16_t kPreflightAddr = 0xC800 + kPreflightC800;
@@ -178,11 +167,9 @@ void SmartPortCard::onReset()
 {
     activeUnit_ = 0;
     activeAbsent_ = false;
-    // The chain keeps its numbers across the Apple's RESET line. Until
-    // 2026-11-29 this renumbered it, and a resident ProDOS (Ctrl-Reset, no
-    // reboot) then reached ANOTHER drive under the unit number it had
-    // mapped: units in bays 1 and 3, a drive added in bay 2, Ctrl-Reset, and
-    // the writes for bay 3's volume landed on bay 2's disk. The same rule as
+    // The chain keeps its numbers across the Apple's RESET line: renumbered
+    // here, a resident ProDOS (Ctrl-Reset, no reboot) would write to ANOTHER
+    // drive under the unit number it had mapped. The same rule as
     // SmartPortBusDevice::abortTransaction: chain numbers change only with a
     // bus reset followed by a fresh INIT scan.
     // [C] Liron ROM $C9E5 — the bus reset is a phase pattern the FIRMWARE
@@ -231,12 +218,9 @@ void SmartPortCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back('S'); out.push_back('P'); out.push_back(kSnapVersion);
     // Byte 3: the active unit (< kMaxUnits, so bits 6-7 are free) plus the
     // "no drive at this chain position" selection (bit 7) and its error
-    // latch (bit 6). Without them a capture taken while the guest had
-    // selected an absent position came back selecting BAY 0: status $C0
-    // instead of $C1, and the next $C0n1-$C0n3 reached drive 1's volume —
-    // a streamed write the original timeline threw away committed onto it
-    // (bug hunt 2026-11-17). Older blobs have both bits clear, which is
-    // what they always restored to, so no version bump.
+    // latch (bit 6). Without them an absent position comes back as BAY 0, and
+    // a streamed write the original timeline threw away commits onto drive
+    // 1's volume. Blobs older than the two bits have them clear.
     static_assert(kMaxUnits <= 0x40, "byte 3 keeps bits 6-7 for the absent flags");
     out.push_back(static_cast<uint8_t>(activeUnit_ |
                                        (activeAbsent_ ? 0x80 : 0) |
@@ -253,10 +237,9 @@ void SmartPortCard::appendSnapshotState(std::vector<uint8_t>& out) const
         out.insert(out.end(), writeBuf_[u].begin(), writeBuf_[u].end());
     }
     // v1.1 tail: the SmartPort-protocol call engine ($Cn0D → $CE00
-    // handler). Omitting it left a rewind mid-STATUS/READ resuming with
-    // the LIVE result stream and collect buffer — the restored firmware
-    // pulled the wrong payload bytes out of reg 0x9. Old blobs simply end
-    // before this tail (loader treats it as optional).
+    // handler), so a rewind mid-STATUS/READ pulls its own payload out of
+    // reg 0x9. Old blobs end before this tail (the loader treats it as
+    // optional).
     out.insert(out.end(), spCollect_.begin(), spCollect_.end());
     out.push_back(static_cast<uint8_t>(spCollectN_));
     out.push_back(spPushPages_);
@@ -270,30 +253,23 @@ void SmartPortCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.insert(out.end(), spResult_.begin(), spResult_.begin() + rn);
     // v5: the CHAIN — which bay each unit number names. It is frozen at
     // power-on / INIT and the guest's device table is built on it, so it is
-    // machine state. Left out, a restore renumbered the chain from the bays
-    // AS THEY ARE NOW: with a drive added or removed since the capture, the
-    // rolled-back ProDOS wrote "unit 2" into another disk (bug hunt
-    // 2026-12-03 — the defect onReset closed for Ctrl-Reset on 2026-11-29).
+    // machine state: renumbered from the bays AS THEY ARE NOW, a rolled-back
+    // ProDOS would write "unit 2" into another disk.
     // Before the identities, which stay the blob's last bytes (SessionIIc).
     // A chain not numbered yet is written as $FF (kChainNotNumbered), and
     // a restore leaves it to the guest's next access, which numbers it from
-    // the bays as they are THEN — as the machine would have. That flag is
-    // guest history only: no host question numbers the chain (chainLength),
-    // so two machines in the same state write the same bytes. (The first
-    // v5 wrote a not-yet-numbered chain as the next access WOULD number it,
-    // and the restore froze it: a drive added after such a frame and before
-    // the guest's first access was never numbered. Those blobs still load,
-    // as numbered.)
+    // the bays as they are THEN. That flag is guest history only: no host
+    // question numbers the chain (chainLength), so two machines in the same
+    // state write the same bytes. (The first v5 blobs carry such a chain as
+    // numbered; they load that way.)
     out.push_back(chainStale_ ? kChainNotNumbered : static_cast<uint8_t>(chainLen_));
     for (size_t i = 0; i < kMaxUnits; ++i)
         out.push_back(!chainStale_ && static_cast<int>(i) < chainLen_
                           ? static_cast<uint8_t>(chain_[i]) : 0xFF);
     // v2 tail: per-unit MEDIA IDENTITY. `writeBuf_`/`writeBufPrimed_` above
-    // is a primed 512-byte block waiting for its $C0n3 flush — restoring it
-    // onto a bay that now holds a DIFFERENT image (the user swapped disks
-    // after the ring frame was recorded) committed the old volume's block
-    // into the new one. DiskIICard has carried this guard since its v3; the
-    // SmartPort card is the other place a whole block can be written.
+    // is a primed 512-byte block waiting for its $C0n3 flush: restored onto a
+    // bay that now holds a DIFFERENT image, it would commit the old volume's
+    // block into the new one. DiskIICard carries the same guard.
     for (size_t u = 0; u < kMaxUnits; ++u) {
         const uint64_t h = spMediaIdentity(unit(u));
         for (int k = 0; k < 8; ++k)
@@ -345,8 +321,7 @@ void SmartPortCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // this card no longer has, is numbered at the guest's next access.
     chainStale_ = true;
     // A recorded EMPTY numbering is a numbering too (a card numbered with no
-    // drive, then given one: the guest still counts zero) — restored stale,
-    // the card renumbered itself and no longer matched its own session.
+    // drive, then given one: the guest still counts zero).
     if (chainOff && data[chainOff] <= kMaxUnits) {
         const int n = data[chainOff];
         bool ok = true;
@@ -400,8 +375,8 @@ void SmartPortCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // Media didn't move; the read cache just re-fills from the same block.
     readCacheValid_.fill(false);
 
-    // v1.1 tail (optional — absent in pre-fix blobs, which then keep a
-    // RESET call engine rather than the live one leaking through).
+    // v1.1 tail (optional: a blob without it gets a RESET call engine, not
+    // the live one).
     size_t pos = static_cast<size_t>(p - data);
     spCollect_.fill(0);
     spCollectN_  = 0;
@@ -445,19 +420,16 @@ void SmartPortCard::noteAccess(SmartPortUnit* unit)
     if (unit) unit->bumpActivity();
 
     if (!sound_) return;
-    // The UniDisk spin and steps are a 3.5" mechanism's: an HDV unit on this
-    // card sounded like a floppy drive, while the same HDV on the hdv, CFFA
-    // or Liron card is silent (bug hunt 2026-10-16).
+    // The UniDisk spin and steps are a 3.5" mechanism's: an HDV unit is
+    // silent, as on the hdv, CFFA and Liron cards.
     if (!dynamic_cast<SmartPort35Unit*>(unit)) return;
     if (!audibleMotorOn_) {
         sound_->motor(true, true);
         audibleMotorOn_ = true;
     }
-    // One step event per accessed block. The sound device classifies
-    // gap in emulated CPU cycles, so back-to-back ProDOS block reads
-    // (~tens of ms apart at native speed) land in the seek-rate band
-    // and the user hears a continuous seek; isolated accesses sound
-    // like a single click.
+    // One step event per accessed block. The sound device classifies the gap
+    // in emulated CPU cycles: back-to-back ProDOS block reads (~tens of ms
+    // apart at native speed) sound like a seek, an isolated one like a click.
     sound_->step(activeAbsent_ ? 0 : static_cast<int>(selectedBlock_[activeUnit_]),
                  cpuCycleTotal_);
     lastAccessCycle_ = cpuCycleTotal_;
@@ -544,13 +516,10 @@ void SmartPortCard::setUnitCount(int n)
     if (n & 1) ++n;                      // ProDOS drives come in pairs
     // The 1991 Apple II 3.5 Disk Controller Card takes two drives: [B] its
     // Owner's Guide (Apple, 1991) p. 2, "You can daisy-chain up to two disk
-    // drives to a card". Clamped HERE, so every NEW configuration (the
-    // factory, the settings restore, the panel) gets two. A restored SESSION
-    // keeps the count it was saved with, as the Liron's does: the guest in
-    // it numbered that chain. That is why SessionMachine sets the count
-    // BEFORE the mode, and SessionIIc likewise — the mode set second does not
-    // touch the count. A medium in a bay past the count keeps its settings
-    // keys; setUnit says so in the log and the SmartPort panel lists it.
+    // drives to a card". Clamped HERE, so every NEW configuration gets two; a
+    // restored SESSION keeps the count its guest numbered the chain with,
+    // which is why SessionMachine and SessionIIc set the count BEFORE the mode
+    // (the mode does not touch the count).
     if (superDriveMode_ && n > 2) n = 2;
     // A selected bay can become invisible while a byte stream is in flight.
     // Discard its partial transfer, but keep the selection so subsequent data
@@ -651,7 +620,8 @@ bool SmartPortCard::exposesIicOnboardRom() const
     // //c-class memory map masks all slot ROM behind the forced INTCXROM;
     // Memory punches a hole for this card's $Cn00 firmware ONLY while a unit
     // holds media, so the //c autostart never JMPs into an empty SmartPort.
-    // See SlotPeripheral::exposesIicOnboardRom + project_iic_smartport_boot.
+    // See SlotPeripheral::exposesIicOnboardRom and
+    // docs/dev/storage-smartport-iic.md § //c-class on-board SmartPort (3.5" and HDV boot).
     for (const auto& u : units_)
         if (u && u->isLoaded()) return true;
     return false;
@@ -664,10 +634,9 @@ uint8_t SmartPortCard::deviceSelectRead(uint8_t low4)
         case 0x4: return statusByte();
         // The ProDOS stubs' no-medium answer, side-effect free: $00 with a
         // medium, $2F for a drive with no disk ([C] Liron ROM $CD93: LDA $45 /
-        // AND #$10 / BNE / LDA #$2F), $28 for no device (bug hunt
-        // 2026-12-09). In the card, not in the $C800 bank: a routine placed
-        // at $CDA0 overwrote the real Liron firmware's own ProDOS path and
-        // the //c stopped booting (2026-12-10).
+        // AND #$10 / BNE / LDA #$2F), $28 for no device. In the card, not in
+        // the $C800 bank: a routine at $CDA0 overwrites the real Liron
+        // firmware's own ProDOS path and the //c stops booting.
         case 0x7: {
             if (!(statusByte() & 0x80)) return 0x00;
             const bool drive = !activeAbsent_ && activeUnit_ < static_cast<size_t>(unitCount_)
@@ -690,20 +659,13 @@ uint8_t SmartPortCard::deviceSelectRead(uint8_t low4)
         case 0xE: return spExecute();         // EXECUTE → error code
         case 0xF:                             // post-stream error re-poll
             // Only a stream THIS call armed may be reported here. `ioError_`
-            // is the legacy $C0n3 latch, shared with the ProDOS driver path,
-            // and the only things that clear it are the $C0n0/$C0n1/$C0n2
-            // register writes — which a SmartPort call never makes. So a
-            // ProDOS-path transfer that legitimately failed (a volume scanner
-            // reading past the end of the volume, ProDOS ONLINE on an empty
-            // bay) left the latch set, and the $CE00 handler — which ends with
-            // `LDA $C0nF` on EVERY successful path, not just after a write
-            // stream — turned the next SmartPort READ/STATUS into carry-set +
-            // $27 with the payload already delivered in the caller's buffer.
-            // `spPushPages_` is non-zero only in the WRITE BLOCK branch, the
-            // only branch that arms a stream, and that branch sets
-            // `activeUnit_` and clears `ioError_` for its own unit first — so
-            // gating on it makes this register report exactly this call's
-            // outcome and nothing else.
+            // is shared with the ProDOS driver path and cleared only by
+            // $C0n0-$C0n2 writes, which a SmartPort call never makes, while
+            // the $CE00 handler ends with `LDA $C0nF` on EVERY successful
+            // path: an earlier ProDOS failure would turn a good READ into
+            // $27. `spPushPages_` is non-zero only in the WRITE branch, which
+            // clears `ioError_` for its own unit first.
+            // See docs/dev/storage-smartport-card.md § SmartPort card (//e Liron class).
             return (spPushPages_ != 0 && activeUnit_ < kMaxUnits &&
                     ioError_[activeUnit_])
                  ? uint8_t{0x27} : uint8_t{0x00};
@@ -723,11 +685,11 @@ uint16_t SmartPortCard::spBufferPointer() const
 uint8_t SmartPortCard::blockCountByte(int which) const
 {
     // The ProDOS STATUS driver call (cmd $00) must return the device's total
-    // block count in X (low) / Y (high). The ROM status routine reads it from
-    // these two registers. A driver that left X/Y unset returned garbage,
-    // which crashed a ProDOS volume scanner (e.g. BITSY) that enumerated this
-    // device after booting from another slot — the //c "Disk II + on-board
-    // SmartPort" garble (see project_iic_smartport_boot).
+    // block count in X (low) / Y (high); the ROM status routine reads it from
+    // these two registers. Garbage there crashes a ProDOS volume scanner
+    // (e.g. BITSY) that enumerates this device after a boot from another slot
+    // (the //c's "Disk II + on-board SmartPort").
+    // See docs/dev/storage-smartport-iic.md § //c-class on-board SmartPort (3.5" and HDV boot).
     const SmartPortUnit* u =
         (activeUnit_ < static_cast<size_t>(unitCount_))
         ? units_[activeUnit_].get() : nullptr;
@@ -747,17 +709,11 @@ void SmartPortCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     switch (low4) {
         case 0x0: {                             // drive / unit select
-            // Not a modulo any more: the chain maps the position (below), and
-            // only bays within the count the card ANSWERS FOR are on it, never
-            // kMaxUnits: bays past `unitCount_` hold media but are documented
-            // "invisible to the guest", and the SmartPort call engine's own
-            // `unitFor` already refuses them with $28. Folding on kMaxUnits
-            // (8 since 2026-09-08, 2 before) let `LDA #3 / STA $C0n0` read and
-            // COMMIT 512-byte blocks on a bay outside the count — outside
-            // `bayCount()` too, so the Slot Manager could not even show it.
             // `v` is the chain position the ProDOS decode ($CD80) computed;
             // the bay is the chain's (see chainLength). A position past the
-            // chain is no drive: the register path answers "no device".
+            // chain is no drive: the register path answers "no device". Never
+            // fold it modulo kMaxUnits: bays past `unitCount_` hold media the
+            // guest must not reach.
             const int bay = numberedBay(static_cast<int>(v) + 1);
             activeAbsent_ = bay < 0;
             absentError_  = false;
@@ -879,19 +835,16 @@ uint8_t SmartPortCard::readDataByte()
     SmartPortUnit* unit = units_[u].get();
     if (!unit || !guestLoaded(u)) {
         // No unit / no media: latch the error so the ROM routine returns
-        // carry-set instead of CLC "success" with a $FF buffer. Without
-        // this, ProDOS ONLINE on an empty bay 2 got a garbage volume and
-        // PR#5 with no media booted 512 bytes of $FF into $0800 and
-        // jumped into it. (Carry set, then $2F for a drive with no disk, $28 for no drive: [C]
-        // roms/liron.rom $CD99, $CDB4-$CDBE.)
+        // carry-set instead of CLC "success" with a $FF buffer (ProDOS ONLINE
+        // would see a garbage volume, PR#5 would boot 512 bytes of $FF).
+        // Carry set, then $2F for a drive with no disk, $28 for no drive: [C]
+        // roms/liron.rom $CD99, $CDB4-$CDBE.
         if (u < kMaxUnits) ioError_[u] = true;
         return 0xFF;
     }
 
-    // Lazy per-unit read cache. The driver issues 512 byte-reads per
-    // ProDOS block; we hit the underlying SmartPortUnit::readBlock once
-    // when streamOffset_ wraps to 0 (or the cached block doesn't match)
-    // and return cached bytes for the remaining 511.
+    // Lazy per-unit read cache: one SmartPortUnit::readBlock per 512
+    // byte-reads.
     if (streamOffset_[u] == 0 ||
         !readCacheValid_[u] ||
         readCacheBlock_[u] != selectedBlock_[u])
@@ -960,10 +913,10 @@ void SmartPortCard::writeDataByte(uint8_t v)
     writeBuf_[u][streamOffset_[u]] = v;
     streamOffset_[u] = (streamOffset_[u] + 1) % kBlockBytes;
     if (streamOffset_[u] == 0) {
-        // The medium changed while the block streamed in (bug hunt
-        // 2026-11-01): `writeBuf_` holds the OLD disk's block with the
-        // guest's bytes on top, and none of it belongs on this one. The same
-        // guard the snapshot loader applies to a restored prime (v2 tail).
+        // The medium changed while the block streamed in: `writeBuf_` holds
+        // the OLD disk's block with the guest's bytes on top, and none of it
+        // belongs on this one. The same guard the snapshot loader applies to a
+        // restored prime (v2 tail).
         if (writeBufMedia_[u] != unitMediaId(unit)) {
             noteIoError(u);
         } else if (!unit->writeBlock(selectedBlock_[u], writeBuf_[u].data())) {
@@ -1002,19 +955,15 @@ void SmartPortCard::buildRom()
     //   $Cn50-$Cn6E  ProDOS driver dispatch
     //   $Cn6F-$CnA1  read block
     //   $CnA2-$CnDF  write block
-    //   $CnE0-$CnE2  spare (the old boot-failure halt loop)
+    //   $CnE0-$CnE2  spare
     //   $CnE3-$CnFA  LEFT ALONE — real dump ID bytes
     //   $CnFB        SmartPort ID type byte: $00
     //   $CnFC-$CnFD  size in blocks: $0000 = ask STATUS (as the dump)
     //   $CnFE-$CnFF  capability + driver-entry bytes
     //
     // Every region declares where it starts and ends, and every address in
-    // the code is a LABEL. That combination is what this card cost to learn:
-    // the write-block routine once ran from $Cn9C to $CnD5, straight THROUGH
-    // the STATUS routine that `JMP $CnC0` pointed at, so ProDOS STATUS
-    // executed the middle of the write loop and answered $27 on a healthy
-    // bay for weeks. Both halves of that are now unrepresentable — regions
-    // may not overlap, and no displacement is typed.
+    // the code is a LABEL: regions may not overlap and no displacement is
+    // typed, so one routine cannot silently overrun another.
     pom2::SlotRomAsm a(rom_, slot_, "SmartPortCard");
 
     a.region("entry", 0x00, 0x03).jmp("boot");
@@ -1026,9 +975,10 @@ void SmartPortCard::buildRom()
     // scan corrupts. $00 = SmartPort, which triggers a SmartPort enumeration
     // this block-only stub can't service. $01 = plain ProDOS block device
     // (non-removable, like ProDOSHardDiskCard) → the //c boots it via the
-    // standard JMP $Cn00 path with no Disk II / SmartPort confusion, and //e
-    // boot (bootFromSlot, ProDOS via $CnFF) is unaffected. See
-    // project_iic_smartport_boot. In a real slot it is $00, as on the Liron
+    // standard JMP $Cn00 path with no Disk II / SmartPort confusion; the //e
+    // boots either way (bootFromSlot, ProDOS via $CnFF).
+    // See docs/dev/storage-smartport-iic.md § //c-class on-board SmartPort (3.5" and HDV boot).
+    // In a real slot it is $00, as on the Liron
     // (setSmartPortClass): the SmartPort handler below answers a caller.
     a.region("signature", 0x03, 0x0A)
      .poke(0x03, 0x00)
@@ -1041,20 +991,14 @@ void SmartPortCard::buildRom()
     // rather than via the ProDOS $CnFF indirection — hardcodes `JSR $Cn0A`
     // (e.g. French Touch DIX `boot_unidisk.a`: `modread JSR $C50A`, with the
     // ProDOS-style ZP param block at $42-$47). POM2 synthesises its dispatch
-    // at $Cn50 instead, so a bare `JSR $Cn0A` used to land on an unimplemented
-    // $00 = BRK → the caller (with LC RAM read enabled) stormed the BRK vector
-    // out of cold Language-Card RAM. Redirect $Cn0A → the existing $Cn50
-    // dispatch; the $42-$47 calling convention is identical, so block reads/
-    // writes/status all work unchanged. ($CnFF is $50 only on the //c stub
-    // class; a slotted card has $0A — see the "tail" region below.)
+    // at $Cn50, with the same calling convention, so $Cn0A jumps there.
+    // ($CnFF is $50 only on the //c stub class; a slotted card has $0A — see
+    // the "tail" region below.) Pinned by `smartport_unidisk_entry`.
     a.region("driverEntry", 0x0A, 0x0D).jmp("driver");
 
     // SmartPort-convention entry = ProDOS entry + 3 = $Cn0D (real Liron:
     // $CnFF=$0A, SmartPort dispatch $Cn0D). Routes to the full SmartPort
-    // call handler in the $C800 bank (see buildC800) — STATUS/DIB, READ,
-    // WRITE, FORMAT, CONTROL, INIT with real error codes. Callers that
-    // hardcode entry+3 used to fall through NOP padding INTO the boot
-    // routine at $Cn20 (booting block 0 over $0800).
+    // call handler in the $C800 bank (see buildC800).
     //
     // `BIT $CFFF` first, as the Liron reads it ([C] $Cn1B `LDA $CFFF`). Not
     // decoration: on a //e with SLOTC3ROM off (the default), ANY read in
@@ -1062,12 +1006,9 @@ void SmartPortCard::buildRom()
     // $C800-$CFFF answers from the INTERNAL ROM instead of the slot's
     // expansion bank ([D] MAME `c300_int_r`, apple2e.cpp:3010-3018 @ mame0289). The
     // 80-column firmware touches $C3xx constantly, so a bare `JMP $CE00`
-    // would regularly fetch motherboard bytes and run them as if they were
-    // the SmartPort handler. Reading $CFFF clears INTC8ROM and releases the
-    // expansion owner; fetching the JMP that follows, at $Cn10, re-claims
-    // the window for THIS slot (SlotBus::slotRomRead latches the owner on
-    // any access to the slot's page), so the target is live by the time the
-    // JMP takes it.
+    // would run motherboard bytes. Reading $CFFF clears INTC8ROM and releases
+    // the expansion owner; fetching the JMP that follows, at $Cn10, re-claims
+    // the window for THIS slot (SlotBus::slotRomRead).
     a.region("smartPortEntry", 0x0D, 0x13)
      .emit({ 0x2C, 0xFF, 0xCF,                  // BIT $CFFF
              0x4C, 0x00, 0xCE });               // JMP $CE00
@@ -1090,17 +1031,16 @@ void SmartPortCard::buildRom()
      .emit({ 0xA2, kUnitDrv1,       // X = unit
              0xA9, 0x00,
              0x4C, 0x01, 0x08 })    // JMP $0801
-     // Boot failure (empty unit 1, unreadable block 0). Not a halt any more:
-     // a //e with an EMPTY SmartPort card in slot 7 used to park here and
-     // never reach the Disk II in slot 6. $CD30 does what the real Liron
-     // firmware does ([C] roms/liron.rom $E90-$ED3): when the //e autostart
-     // scan brought us here it JMPs $FABA, and the scan tries the next slot
-     // down; it never returns in that case. Otherwise it puts CSW/KSW back
-     // and returns, and the Monitor calls happen HERE, in the $Cn page: on
-     // a //c the card's $C800 window closes at the first foreign $C0xx
-     // access (Memory::memRead, iicCardWindow_), so returning into $C800
-     // from COUT would run the //c's internal ROM. No BIT $CFFF first: the
-     // driver's pre-flight at $CD00 just ran, so the window is ours.
+     // Boot failure (empty unit 1, unreadable block 0). Never a halt: an
+     // EMPTY card in slot 7 must not hide the Disk II in slot 6. $CD30 does
+     // as the real Liron ([C] roms/liron.rom $E90-$ED3): under the //e
+     // autostart scan it JMPs $FABA (next slot down) and never returns.
+     // Otherwise it puts CSW/KSW back and returns, and the Monitor calls
+     // happen HERE, in the $Cn page: on a //c the card's $C800 window closes
+     // at the first foreign $C0xx access (Memory::memRead, iicCardWindow_),
+     // so returning into $C800 from COUT would run the //c's internal ROM.
+     // No BIT $CFFF first: the driver's pre-flight at $CD00 just ran, so the
+     // window is ours. See docs/dev/storage-hdv-card.md § HDV / SmartPort synthetic firmware: boot failure.
      .label("bootErr")
      .emit({ 0x20, static_cast<uint8_t>(kBootScanAddr & 0xFF),
                    static_cast<uint8_t>(kBootScanAddr >> 8),  // JSR $CD30
@@ -1113,17 +1053,15 @@ void SmartPortCard::buildRom()
     // $46/$47 = block. `BIT $CFFF` first, as the real Liron does on ITS
     // entry, and not for show: ProDOS calls the driver AFTER the 80-column
     // firmware has latched the internal window (any $C3xx access latches
-    // INTC8ROM). Without the release, the JSRs into $CD00/$CD10 ran the
-    // INTERNAL bank — which is how ProDOS 2.4.3's //c scan went astray and
-    // left the device table empty (RESTART SYSTEM-$0A, 2026-08-30). Fetching
-    // the JMP that follows re-claims $C800 for this slot.
+    // INTC8ROM). Without the release, the JSRs into $CD00/$CD10 run the
+    // INTERNAL bank (on a //c, ProDOS 2.4.3 finds no device: RESTART SYSTEM-$0A).
+    // Fetching the JMP that follows re-claims $C800 for this slot.
     //
     // The dispatch itself lives at $CF20, bracketed by PHP / SEI / CLD and
     // PLP as the Liron brackets its own ($CBFF php / sei, $CBE6 cld): no IRQ
     // between the unit latch and the last byte of the 512 streamed through
-    // $C0n3 (a handler that used $44/$45 or touched this card moved the live
-    // transfer), and the caller's I and D come back as they were. The slot
-    // page had no room for the bracket (bug hunt 2026-12-09, round 5).
+    // $C0n3 (a handler that uses $44/$45 or touches this card would move the
+    // live transfer), and the caller's I and D come back as they were.
     a.region("driver", kDriverOff, kReadOff)
      .emit({ 0x2C, 0xFF, 0xCF,      // BIT $CFFF         ; releases INTC8ROM
              0x4C, static_cast<uint8_t>(kProdosAddr & 0xFF),
@@ -1167,10 +1105,9 @@ void SmartPortCard::buildRom()
              0x60 });               // RTS
 
     // ── Write block ($CnA2) ────────────────────────────────────────────
-    // Media pre-check first ($2F no disk, $28 no device: not "write protected",
-    // which is what it used to answer), then WP ($2B); after streaming 512
-    // bytes, tests $C0n4 bit 0 so an out-of-range / rejected writeBlock
-    // returns carry-set ($27) instead of the old unconditional CLC.
+    // Media pre-check first ($2F no disk, $28 no device: not "write
+    // protected"), then WP ($2B); after streaming 512 bytes, tests $C0n4 bit 0
+    // so an out-of-range / rejected writeBlock returns carry-set ($27).
     a.region("write", kWriteOff, kHaltOff)
      .emit({ 0x20, static_cast<uint8_t>(kPreflightAddr & 0xFF),
                    static_cast<uint8_t>(kPreflightAddr >> 8) }) // JSR $CD00
@@ -1212,18 +1149,13 @@ void SmartPortCard::buildRom()
              0x60 });               // RTS
 
     // $CnFE capability byte (ProDOS 8 TN #21): bit3 format, bit2 WRITE,
-    // bit1 read, bit0 status, bits5-4 volume count. Was $13 — read+status
-    // only — which advertised a READ-ONLY device to capability-inspecting
-    // utilities despite the write path being fully implemented; then $17,
-    // with FORMAT refused. FORMAT is answered now ($CD60), so bit 3 is set,
-    // like the real Liron's $BF.
+    // bit1 read, bit0 status, bits5-4 volume count. FORMAT is answered
+    // ($CD60), so bit 3 is set, like the real Liron's $BF.
     // $CnFC-$CnFD: the device's size in blocks, $0000 = "ask STATUS" (ProDOS
     // 8 TRM, protocol converter / block-device signature), which is what the
-    // real Liron page holds (roms/liron.rom: 00 00 BF 0A). Left as NOP fill,
-    // this page claimed $EAEA = 60 138 blocks for every bay: A2osX reads the
-    // size there for a $Cn07 != 0 device and listed s5d1/s5d2 at 60 138,
-    // empty bay included (2026-10-23). The bays' size varies with the disk
-    // in them, so STATUS it is.
+    // real Liron page holds (roms/liron.rom: 00 00 BF 0A). A bay's size
+    // varies with its disk, so STATUS it is. Never leave NOP fill here: A2osX
+    // reads the size there for a $Cn07 != 0 device ($EAEA = 60 138 blocks).
     //
     // $CnFB, read for a $Cn07 = $00 card only: the SmartPort ID type byte.
     // [B] Apple IIGS Firmware Reference, ch. 7: bit 7 extended calls, bit 1
@@ -1237,13 +1169,11 @@ void SmartPortCard::buildRom()
      .byteOf(smartPortClass_ ? "driverEntry" : "driver");
     // The SmartPort call goes to $CnFF + 3 ([B] Apple IIGS Firmware Reference,
     // ch. 7), so in that class $CnFF is $0A, as on the dump, and the call lands
-    // on the handler's entry at $Cn0D. At $50 it landed inside the driver:
-    // ProDOS 2.4.3 makes one STATUS call per unit and broke there.
+    // on the handler's entry at $Cn0D. At $50 it would land inside the driver:
+    // ProDOS 2.4.3 makes one STATUS call per unit.
 
     // A page that does not assemble is a build error in hand-written code,
-    // not a runtime condition: the ROM would ship with a routine truncated,
-    // a neighbour eaten or a branch pointing nowhere — exactly the failure
-    // this layout was rewritten to undo. Surface it loudly and let
+    // not a runtime condition: surface it loudly and let
     // `smartport_rom_layout` fail on it.
     romLayoutError_ = !a.finish();
     if (romLayoutError_)
@@ -1263,10 +1193,8 @@ void SmartPortCard::buildRom()
         std::memcpy(rom_.data(),
                     lironRom_.data() + static_cast<size_t>(slot_) * 256, 256);
         rom_[0x00] = 0x4C; rom_[0x01] = kBootOff; rom_[0x02] = kSlotRomHi;
-        // $Cn0A (ProDOS driver) + $Cn0D-$Cn12 (BIT $CFFF / JMP $CE00). The
-        // overlay used to run to $1F and so covered the dump's own bytes
-        // there with NOP padding, contradicting the "kept real" line above;
-        // it now stops where the dispatch stub actually ends.
+        // $Cn0A (ProDOS driver) + $Cn0D-$Cn12 (BIT $CFFF / JMP $CE00), and no
+        // further: $Cn13-$Cn1F are the dump's own bytes.
         for (int i = 0x0A; i <= 0x12; ++i) rom_[i] = synth[i];
         for (int i = kBootOff; i <= 0xE2; ++i) rom_[i] = synth[i];
     }
@@ -1291,14 +1219,11 @@ void SmartPortCard::buildC800()
         std::memcpy(c800_.data(), lironRom_.data() + 2048, 2048);
 
     // ── ProDOS media pre-flight ($CD00) and STATUS ($CD10) ─────────────
-    // Both are reached from the slot page's ProDOS driver, which is what
-    // points the $C800 window at this slot in the first place. They live here
-    // rather than in the slot page because the slot page has no room for them
-    // and the gaps that look free are the real Liron dump's identity bytes.
+    // Why they are here and not in the slot page: see kPreflightC800.
     //
-    // $C0n4 is the side-effect-free status byte, and it puts no-media at bit 7
-    // and write-protect at bit 6 precisely so ONE BIT answers both: BIT sets N
-    // from bit 7 and V from bit 6 without touching A.
+    // $C0n4 is the side-effect-free status byte; no-media at bit 7 and
+    // write-protect at bit 6 let ONE BIT instruction answer both (N and V)
+    // without touching A.
     // $C0n7 (read) gives the no-medium answer itself: 0, $2F or $28. Each
     // stub stays within the bytes the old one took: the bank is the real
     // Liron's around them.
@@ -1308,10 +1233,8 @@ void SmartPortCard::buildC800()
 
         // Pre-flight: carry set + A = $2F (a drive with no disk) or $28 (no
         // device connected) when the bay holds no medium ($C0n7), carry
-        // clear otherwise. Shared by READ and WRITE so both
-        // give the same answer — READ used to fall through to the transfer and
-        // report $27 "I/O error", WRITE tested write-protect first and reported
-        // $2B "write protected". An empty bay is neither.
+        // clear otherwise. Shared by READ and WRITE: an empty bay is neither
+        // $27 "I/O error" nor $2B "write protected".
         const uint8_t noMedia = static_cast<uint8_t>(0x80 + slot_ * 16 + 0x07);
         const uint8_t pf[] = {
             0xAD, noMedia, 0xC0,   // LDA $C0n7   ; 0, or $2F / $28 with no medium
@@ -1387,9 +1310,7 @@ void SmartPortCard::buildC800()
     // formatter calls it through the driver) that "need only lay down address
     // marks if required" ([B] ProDOS 8 Technical Reference Manual ch. 6): an
     // image needs none. $2F / $28 empty bay, $2B protected, else success, as the
-    // SmartPort FORMAT call gives. $CnFE has advertised format since the
-    // real Liron page went in ($BF), and the driver used to answer $27.
-    // Anything else is a bad command: $27.
+    // SmartPort FORMAT call gives. Anything else is a bad command: $27.
     {
         const uint8_t statReg = static_cast<uint8_t>(0x80 + slot_ * 16 + 0x04);
         const uint8_t noMedia = static_cast<uint8_t>(0x80 + slot_ * 16 + 0x07);
@@ -1467,9 +1388,8 @@ void SmartPortCard::buildC800()
     // $43 is DSSS0000, and the slot bits matter: ProDOS 8 mirrors SmartPort
     // units 3 and 4 of a slot-5 card into slot 2 and calls THIS driver with
     // $43 = $20/$A0. The Liron's own decode ($CC1E in roms/liron.rom) is
-    // bay = D + 2 x (S2 of $43 != S2 of its own slot). Taking bit 7 alone
-    // made S2,D1 read unit 1 again, so one image was listed twice (S5,D1 and
-    // S2,D1) by A2FileCmd on a fresh browser profile (2026-10-25).
+    // bay = D + 2 x (S2 of $43 != S2 of its own slot). Bit 7 alone would make
+    // S2,D1 read unit 1 again and list one image twice.
     {
         const uint8_t unitReg = static_cast<uint8_t>(0x80 + slot_ * 16 + 0x00);
         const uint8_t us[] = {
@@ -1559,33 +1479,16 @@ uint8_t SmartPortCard::spExecute()
     // $28 for EVERY command, OPEN and CLOSE included, with no bus traffic).
     if (unitNo != 0 && bayOf(unitNo) < 0) return fail(0x28);
     // A number inside the count whose drive has left the chain since (its
-    // bay emptied: Slot Config's "empty" type, `setBayType(bay, "")`).
-    // [C] roms/liron.rom, run by smartport_liron_parity (the "unit that left
-    // the chain" cases): nobody acknowledges the command packet, $CA8A sends
-    // it 3000 times ($0BB8 at $CA8A-$CABB, about 5.2 M cycles), $CA7D then
-    // re-runs the INIT scan ($CDED: bus reset, new count in $07F8+n) and
-    // sends the packet 3000 times more. $CDED leaves $5A — the packet's
-    // destination — at the NEW COUNT, so the retry goes to the last drive
-    // still on the chain: that drive serves the call, a READ returns ITS
-    // block and a WRITE writes ITS disk, with A = $00 and the carry clear.
-    // With no drive left the retry fails too and the call returns $06
-    // BUSERR ($CD5C), the count now 0. [C] The //c ROM's bank 1 (32 KB rev
-    // 0) has the same routines, relocated: count check $CE3F, retry $CB00,
-    // scan $CF90, $06 at $CECC.
-    // POM2 takes the firmware's answer where it is an error code — no drive
-    // left: $06, and the chain counts 0 from here on, as the scan left it —
-    // and NOT its redirection, which would hand a caller another disk's
-    // blocks or write its block on another disk. With drives left the
-    // answer is $28: [B] Apple IIGS Firmware Reference (1987) Table 7-6
-    // p. 156 (page image read), "$28 NODRIVE The device is not connected.
-    // This error can occur if the device is not connected but its
-    // controller is." — and what the firmware answers that number on the
-    // next call once its scan has dropped it below the count. The chain
-    // keeps its numbers (the firmware's scan renumbers the drives behind
-    // the one that left), for the reason onReset gives. Not modelled: the
-    // ~5-8 s the firmware spends retrying. Only a CABLE chain (compactsChain;
-    // SuperDrive mode too, its firmware [F]) gives $06: the CFFA3000's empty
-    // fixed slot is $28, its count kept — [F], settled by its AVR firmware.
+    // bay emptied: `setBayType(bay, "")`). No drive left: $06 BUSERR, and the
+    // chain counts 0 from here on ([C] roms/liron.rom $CA7D → $CDED → $CD5C,
+    // run by smartport_liron_parity). Drives left: $28 NODRIVE ([B] Apple IIGS
+    // Firmware Reference (1987) Table 7-6 p. 156) and the numbers are kept —
+    // a deliberate divergence: the firmware redirects the call to the last
+    // drive on the chain, which would write the block on another disk.
+    // Only a CABLE chain (compactsChain; SuperDrive mode too, its firmware
+    // [F]) gives $06: the CFFA3000's empty fixed slot is $28, its count kept
+    // — [F], settled by its AVR firmware.
+    // Detail: docs/dev/storage-smartport-card.md § SmartPortCard: a unit that left the chain
     if (unitNo != 0 && !units_[static_cast<size_t>(bayOf(unitNo))]) {
         bool driveLeft = !compactsChain();
         for (int b = 0; b < unitCount_ && static_cast<size_t>(b) < kMaxUnits; ++b)
@@ -1877,10 +1780,9 @@ bool SmartPortCard::ejectBay(int bay)
 
 bool SmartPortCard::flushBay(int bay, std::string& errOut)
 {
-    // Inline fallback for callers that do not ask `prepareFlushBay`.
-    // Hunt #21: the coordinator's four two-phase sites already ask, and
-    // a 3.5" unit now answers; this path remains for `flushAll` (worker
-    // stopped) and for any HDV bay whose `prepareEjectBay` already ran.
+    // Inline fallback for callers that do not ask `prepareFlushBay`:
+    // `flushAll` (worker stopped) and any HDV bay whose `prepareEjectBay`
+    // already ran.
     errOut.clear();
     SmartPortUnit* u = unit(static_cast<size_t>(bay));
     if (!u || !u->hasUnsavedChanges()) return true;
@@ -1898,8 +1800,7 @@ bool SmartPortCard::prepareFlushBay(int bay, PendingBayFlush& out,
     SmartPortUnit* u = unit(static_cast<size_t>(bay));
     if (!u) return false;
     // HDV bays are block-backed: empty error → the caller uses
-    // prepareEjectBay. A 3.5" unit is the Liron case hunt #20 closed
-    // on that card and this one never answered.
+    // prepareEjectBay. Only a 3.5" unit answers here.
     auto* u35 = dynamic_cast<SmartPort35Unit*>(u);
     if (!u35) return false;
     Disk35Image::PendingWriteBack pending = u35->image().takeWriteBack();
@@ -1925,9 +1826,8 @@ void SmartPortCard::restoreFlushBayDirty(int bay, uint64_t lineage)
 }
 
 // The 3.5" bay answers `prepareFlushBay`, so a commit made from it can divert
-// as well; without this the unit went on naming the copy it had abandoned
-// (status, /disk/sync) and held none until the guest wrote again. The Liron
-// has the same override.
+// as well: the unit must name the copy it writes to now (status, /disk/sync).
+// The Liron has the same override.
 void SmartPortCard::noteFlushBayDiversion(int bay, uint64_t lineage,
                                           const std::string& path)
 {

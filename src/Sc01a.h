@@ -168,8 +168,8 @@ public:
         remaining = ticks;
         pending = waiting;
         // A record with a phone waiting and no countdown left: advance() never
-        // commits it and write() never re-arms, so the driver waiting on CB1
-        // hung until a reset. 72 master-clock periods (four chip samples), as
+        // commits it and write() never re-arms, so a driver waiting on CB1
+        // would hang until a reset. 72 master-clock periods (four chip samples), as
         // a fresh strobe gets: [D] MAME votrax.cpp:130-136 @ b6b3f419a7. Not the
         // data sheet's 72 ([B] p. 4 Table 3, page image; 64 in another 1980
         // printing): how long STB stays low BEFORE its rising edge. 72 is one scan of
@@ -218,10 +218,10 @@ public:
     // `leadClocks`: what the ring may hold beyond this buffer, in chip clocks at
     // the current pacing (the PSG cursor's own lead: the CPU worker makes k
     // frames in one burst). What the host could not play in time beyond that
-    // is dropped (HostPacing.h): after MAX, the disk turbo or a late callback
-    // the ring kept its whole length as a lag for good, the voice a quarter
-    // second behind its own music. A fixed 40 ms dropped real samples from
-    // x3 up (bug hunt 2026-12-20, both halves).
+    // is dropped (HostPacing.h); otherwise, after MAX, the disk turbo or a late
+    // callback, the ring keeps its whole length as a lag, the voice a quarter
+    // second behind its music. Not a fixed 40 ms: that drops real samples from
+    // x3 up.
     void mix(float* out, int frames, double clocksPerSample, double leadClocks) {
         const double keep = (frames * clocksPerSample + leadClocks) / 18.0;
         if (leadClocks > 0.0 && double(count) > keep) count = unsigned(keep);
@@ -429,10 +429,10 @@ inline void Sc01a::chip_update()
 			// recordings of an SC-01-A (votraxsc01-speech, closure-study.md)
 			// fit within 1-15 ms.  [B] US 4,433,210 gives the
 			// closure and the fricative amplitude one shared delay and
-			// the vocal amplitude a delay of its own; latching on
-			// m_rom_cld, the field that gates the voice amplitude, kept
-			// a stop's closure on well into the next phone, after its
-			// noise had decayed, so P, T and K lost their release burst.
+			// the vocal amplitude a delay of its own; latched on
+			// m_rom_cld, the field that gates the voice amplitude, a
+			// stop's closure lasts well into the next phone, after its
+			// noise has decayed, and P, T and K lose their release burst.
 			if(m_ticks == m_rom_vd)
 				m_cur_closure = m_rom_closure;
 		}
@@ -475,8 +475,8 @@ inline void Sc01a::chip_update()
 			// line recording wider than 6 kHz.
 			// fc routes the noise, so it moves with the noise amplitude:
 			// fast and on the same delay.  On the slow formant update a
-			// stop's fc was still drifting toward its own value when the
-			// stop released, so its noise took the wrong path.
+			// stop's fc still drifts toward its own value when the stop
+			// releases, and its noise takes the wrong path.
 			interpolate(m_cur_fc, m_rom_fc);
 		}
 		if(m_ticks >= m_rom_cld) {
@@ -613,8 +613,8 @@ inline double Sc01a::analog_calc()
 	// or without a line near 170 Hz.  Amplitude is linear.  Base
 	// intensity checked against line-in SC-01-A recordings: with the
 	// second insertion below corrected, half the previous level.
-	// The shaper has its real gain since 2026-12-30: 0.5 keeps a held S at the
-	// level 5e3 gave it through MAME's flat one. [F] The level itself.
+	// 0.5, with the shaper at its real gain, keeps a held S at the level 5e3
+	// gave it through MAME's flat one. [F] The level itself.
 	double n = 0.5 * ((m_pitch & 0x40 ? m_cur_noise : false) ? 1 : -1);
 	n = n * m_filt_fa / 15.0;
 	shift_hist(n, m_noise_1);
@@ -642,9 +642,9 @@ inline double Sc01a::analog_calc()
 
 	// 11. Second noise insertion, complementary to the f2 injection
 	// (step 7): fc=15 phones (P, SH, CH) send their noise through f2
-	// only, fc=0 phones (S, Z, T) through here.  The previous
-	// (5 + (15^fc))/20 put a quarter of every phone's noise here, which
-	// made a P's release as loud and bright as a T's.
+	// only, fc=0 phones (S, Z, T) through here.  Not (5 + (15^fc))/20: that
+	// puts a quarter of every phone's noise here, and a P's release comes
+	// out as loud and bright as a T's.
 	vn += n * (15^m_filt_fc)/15.0;
 	shift_hist(vn, m_vn_3);
 
@@ -686,68 +686,17 @@ inline double Sc01a::analog_calc()
 
   It happens to be what most of the filters in the sc01a look like.
 
-  You need to determine the transfer function H(s) of the circuit, which is
-  defined as the ratio Vo/Vi.  To do that, you use some properties:
-
-  - The intensity through an element is equal to the voltage
-    difference through the element divided by the impedance
-
-  - The impedance of a resistance is equal to its resistance
-
-  - The impedance of a capacitor is 1/(s*C) where C is its capacitance
-
-  - The impedance of elements in series is the sum of their impedances
-
-  - The impedance of elements in parallel is the inverse of the sum of
-    their inverses
-
-  - The sum of all intensities flowing into a node is 0 (there's no
-    charge accumulation in a wire)
-
-  - An operational amplifier in looped mode is an interesting beast:
-    the intensity at its two inputs is always 0, and the voltage is
-    forced identical between the inputs.  In our case, since the '+'
-    inputs are all tied to ground, that means that the '-' inputs are at
-    voltage 0, intensity 0.
-
-  From here we can build some equations.  Noting:
-  X1 = 1/(1/R1 + s*C1)
-  X2 = 1/(1/R2 + s*C2)
-  X3 = 1/(s*C3)
-
-  Then computing the intensity flow at each '-' input we have:
-  Vi/X1 + V2/R4 + V1/X2 = 0
-  V2/R0 + Vo/R0 = 0
-  V1/Rx + Vo/X3 = 0
-
-  Wrangling the equations, one eventually gets:
+  Its transfer function (the derivation, step by step: docs/dev/audio-mockingboard.md
+  § Sc01a: derivation of the analog filters):
   |                            1 + s * C1*R1
   | Vo/Vi = H(s) = (R4/R1) * -------------------------------------------
   |                            1 + s * C3*Rx*R4/R2 + s^2 * C2*C3*Rx*R4
 
-  To check the mathematics between the 's' stuff, check "Laplace
-  transform".  In short, it's a nice way of manipulating derivatives
-  and integrals without having to manipulate derivatives and
-  integrals.
-
-  With that transfer function, we first can compute what happens to
-  every frequency in the input signal.  You just compute H(2i*pi*f)
-  where f is the frequency, which will give you a complex number
-  representing the amplitude and phase effect.  To get the usual dB
-  curves, compute 20*log10(abs(v))).
-
-  Now, once you have an analog transfer function, you can build a
-  digital filter from it using what is called the bilinear transform.
-
-  In our case, we have an analog filter with the transfer function:
+  The digital filter comes from the pre-warped bilinear transform of
   |                 1 + k[0]*s
   |        H(s) = -------------------------
   |                 1 + k[1]*s + k[2]*s^2
-
-  We can always reintroduce the global multiplier later, and it's 1 in
-  most of our cases anyway.
-
-  The we pose:
+  with
   |                    z-1
   |        s(z) = zc * ---
   |                    z+1
@@ -756,93 +705,26 @@ inline double Sc01a::analog_calc()
   with fs = sampling frequency
   and fr = most interesting frequency
 
-  Then we rewrite H in function of negative integer powers of z.
-
   Noting m0 = zc*k[0], m1 = zc*k[1], m2=zc*zc*k[2],
-
-  a little equation wrangling then gives:
 
   |                 (1+m0)    + (3+m0)   *z^-1 + (3-m0)   *z^-2 +    (1-m0)*z^-3
   |        H(z) = ----------------------------------------------------------------
   |                 (1+m1+m2) + (3+m1-m2)*z^-1 + (3-m1-m2)*z^-2 + (1-m1+m2)*z^-3
 
-  That beast in the digital transfer function, of which you can
-  extract response curves by posing z = exp(2*i*pi*f/fs).
-
-  Note that the bilinear transform is an approximation, and H(z(f)) =
-  H(s(f)) only at frequency fr.  And the shape of the filter will be
-  better respected around fr.  If you look at the curves of the
-  filters we're interested in, the frequency:
+  H(z(f)) = H(s(f)) only at frequency fr, and the shape is best respected
+  around it, so fr is the (approximate) filter peak:
   fr = sqrt(abs(k[0]*k[1]-k[2]))/(2*pi*k[2])
 
-  which is a (good) approximation of the filter peak position is a
-  good choice.
+  Powers of z are time in samples: apply_filter() runs H(z) as a recurrence,
+  a[] (numerator) over x (inputs), b[] (denominator) over y (outputs).
+  For an amplifying filter (r4/r1 not 1), amplify the input and historize
+  it first, then apply the non-amplifying filter: that keeps the output
+  from bouncing when the coefficient changes.
 
-  Note that terminology wise, the "standard" bilinear transform is
-  with fr = fs/2, and using a different fr is called "pre-warping".
-
-  So now we have a digital transfer function of the generic form:
-
-  |                 a[0] + a[1]*z^-1 + a[2]*z^-2 + a[3]*z^-3
-  |        H(z) = --------------------------------------------
-  |                 b[0] + b[1]*z^-1 + b[2]*z^-2 + b[3]*z^-3
-
-  The magic then is that the powers of z represent time in samples.
-  Noting x the input stream and y the output stream, you have:
-  H(z) = y(z)/x(z)
-
-  or in other words:
-  y*b[0]*z^0 + y*b[1]*z^-1 + y*b[2]*z^-2 + y*b[3]*z^-3 = x*a[0]*z^0 + x*a[1]*z^-1 + x*a[2]*z^-2 + x*a[3]*z^-3
-
-  i.e.
-
-  y*z^0 = (x*a[0]*z^0 + x*a[1]*z^-1 + x*a[2]*z^-2 + x*a[3]*z^-3 - y*b[1]*z^-1 - y*b[2]*z^-2 - y*b[3]*z^-3) / b[0]
-
-  and powers of z being time in samples,
-
-  y[0] = (x[0]*a[0] + x[-1]*a[1] + x[-2]*a[2] + x[-3]*a[3] - y[-1]*b[1] - y[-2]*b[2] - y[-3]*b[3]) / b[0]
-
-  So you have a filter you can apply.  Note that this is why you want
-  negative powers of z.  Positive powers would mean looking into the
-  future (which is possible in some cases, in particular with x, and
-  has some very interesting properties, but is not very useful in
-  analog circuit simulation).
-
-  Note that if you have multiple inputs, all this stuff is linear.
-  Or, in other words, you just have to split it in multiple circuits
-  with only one input connected each time and sum the results.  It
-  will be correct.
-
-  Also, since we're in practice in a dynamic system, for an amplifying
-  filter (i.e. where things like r4/r1 is not 1), it's better to
-  proceed in two steps:
-
-  - amplify the input by the current value of the coefficient, and
-    historize it
-  - apply the now non-amplifying filter to the historized amplified
-    input
-
-  That way reduces the probability of the output bouncing all over the
-  place.
-
-  Except, we're not done yet.  Doing resistors precisely in an IC is
-  very hard and/or expensive (you may have heard of "laser cut
-  resistors" in DACs of the time).  Doing capacitors is easier, and
-  their value is proportional to their surface.  So there are no
-  resistors on the sc01 die (which is a lie, there are three, but not
-  in the filter path.  They are used to scale the voltage in the pitch
-  wave and to generate +5V from the +9V), but a magic thing called a
-  switched capacitor.  Lookup patent 4,433,210 for details.  Using
-  high frequency switching a capacitor can be turned into a resistor
-  of value 1/(C*f) where f is the switching frequency (20Khz,
-  main/36).  And the circuit is such that the absolute value of the
-  capacitors is irrelevant, only their ratio is useful, which factors
-  out the intrinsic capacity-per-surface-area of the IC which may be
-  hard to keep stable from one die to another.  As a result all the
-  capacitor values we use are actually surfaces in square micrometers.
-
-  For the curious, it looks like the actual capacitance was around 25
-  femtofarad per square micrometer.
+  The die has no resistor in the filter path, only switched capacitors
+  (patent 4,433,210): a capacitor switched at f (20Khz, main/36) acts as a
+  resistor of value 1/(C*f).  Only the ratios matter, so all the capacitor
+  values used here are surfaces in square micrometers.
 
 */
 

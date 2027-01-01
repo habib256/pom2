@@ -54,10 +54,8 @@ namespace fs = std::filesystem;
 namespace {
 
 // Find roms/floppy_samples/. The source tree first: the samples are TRACKED
-// (MAME's, BSD), so their absence is a broken checkout, not a skip — the
-// cwd-relative probes below used to turn a run from the wrong directory into
-// "14 of 15 cases skipped" under a green exit (bug hunt 2026-11-01 round 2,
-// test quality #1).
+// (MAME's, BSD), so their absence is a broken checkout, not a skip, and a run
+// from the wrong directory must not skip cases under a green exit.
 std::string findSampleDir()
 {
 #ifdef POM2_TEST_SOURCE_DIR
@@ -113,7 +111,7 @@ float pullEnergy(FloppySoundDevice& d, int frames = 512)
 
 // ── The extras: a door and a head stop for the 5.25" drive ──────────────
 // Three events the MAME set has no recording for. Without the extras they
-// are silent, exactly as before; with them each has its own voice.
+// are silent; with them each has its own voice.
 void testDoorAndHeadStopExtras(const std::string& dir)
 {
     const fs::path extras = pom2test::tempDir() / "pom2_floppy_extras_test";
@@ -290,9 +288,9 @@ void testStepAndSeek(const std::string& dir)
     std::puts("OK rapid_steps_enter_seek");
 }
 
-// Bug hunt #10: the spin-up one-shot was retired INSIDE its own arm, so on
-// the buffer where it ended nothing played — 5.3 ms of silence in the middle
-// of a running motor, a tick at every spin-up.
+// #10: on the buffer where the spin-up one-shot ends the loop must already
+// play. Retiring the one-shot inside its own arm leaves 5.3 ms of silence in
+// a running motor, a tick at every spin-up.
 void testMotorHandoverHasNoHole(const std::string& dir)
 {
     FloppySoundDevice fs;
@@ -362,9 +360,9 @@ void testMutedDriveRunsOut(const std::string& dir)
     std::puts("OK muted_drive_runs_out");
 }
 
-// Bug hunt #10: a backwards cycle stamp — a rewind or a snapshot restore —
-// was read as a 0-cycle burst, so the first isolated head move after every
-// rewind became a 100 ms SEEK_2MS buzz instead of a click.
+// #10: a backwards cycle stamp — a rewind or a snapshot restore — is not a
+// 0-cycle burst: the first isolated head move after it must be a click, not
+// a 100 ms SEEK_2MS buzz.
 void testStepAfterTimeJumpIsAClick(const std::string& dir)
 {
     FloppySoundDevice fs;
@@ -410,26 +408,15 @@ void testMuteSilencesOutput(const std::string& dir)
     std::puts("OK mute_silences");
 }
 
-// Regression: at 60× turbo the boot PROM's full phase sweep (~80 step
-// events at ~10 emulated ms cadence) lands inside ONE audio buffer.
-// Pre-fix, two things went wrong in sequence:
-//
-//   1. The original code computed inter-step rate from
-//      `audioFrameCounter_` (wall-clock). All same-buffer events shared
-//      the same `now`, so `pitch = nominalMs / 0` → INF → mixLoop spun
-//      forever on `pos += INF` (INF - len == INF in IEEE 754).
-//   2. A first band-aid forced `lastStepFrame_ = now + framesPerMs` to
-//      coerce a 1 ms synthetic gap on the next event. Wrong sign:
-//      `(now - lastStepFrame_)` underflowed as uint64 → ~1e17 ms gap,
-//      classified as out-of-seek → single STEP_1_1 click per event
-//      with stepPos_=0 reset each time → user heard step_1_1's attack
-//      repeated buffer-after-buffer ("haché" / buzzy).
-//
-// Real fix: measure step cadence in emulated CPU cycles (MAME-parity
-// with floppy_sound_device::step using `machine().time()`), passed
-// explicitly by DiskIICard. Same-buffer events still have monotonic
-// cycle stamps, so SEEK classification is honest regardless of how
-// many wall-clock buffers the audio thread sees.
+// At 60× turbo the boot PROM's full phase sweep (~80 step events at ~10
+// emulated ms cadence) lands inside ONE audio buffer. Step cadence is
+// therefore measured in emulated CPU cycles passed by DiskIICard (as MAME's
+// floppy_sound_device::step uses `machine().time()`), never in
+// `audioFrameCounter_`: same-buffer events share that `now`, and a 0 gap
+// gives `pitch = nominalMs / 0` → INF, on which mixLoop spins forever
+// (INF - len == INF in IEEE 754). Nor may the last-step stamp be pushed ahead
+// of `now` to fake a gap: the uint64 difference underflows, every step leaves
+// the seek range and restarts STEP_1_1 at frame 0, a buzz.
 void testRapidStepsNoHang(const std::string& dir)
 {
     FloppySoundDevice fs;
@@ -442,10 +429,8 @@ void testRapidStepsNoHang(const std::string& dir)
     fs.fillAudioBuffer(drain.data(), 256);
 
     // Fire 140 step events spaced ~10 emulated ms apart but queued with
-    // NO fillAudioBuffer in between (the turbo case: CPU advances its
-    // emulated time fast in wall-clock). Pre-fix this would hang or
-    // degenerate to a buzz. After the fix the events classify based on
-    // their cycle stamps → SEEK_12MS at near-native pitch.
+    // NO fillAudioBuffer in between (the turbo case). They classify by their
+    // cycle stamps → SEEK_12MS at near-native pitch.
     uint64_t cyc = cyclesForMs(100);
     for (int i = 0; i < 140; ++i) {
         fs.step(i, cyc);
@@ -457,16 +442,14 @@ void testRapidStepsNoHang(const std::string& dir)
     std::vector<float> buf(2048, 0.0f);
     fs.fillAudioBuffer(buf.data(), 2048);
     assert(bufferEnergy(buf) > 0.01f);
-    // audioInSeek_ must be true — pre-fix it ended up false (single-
-    // click fall-through).
+    // Not the single-click fall-through.
     assert(fs.audioInSeek());
     std::puts("OK rapid_steps_no_hang");
 }
 
-// Regression: at 60× turbo with same-cycle step events (worst case —
-// CPU queued multiple steps within a single emulated cycle, e.g. a
-// peripheral firing back-to-back). Gap is genuinely 0, must floor to
-// 1 ms to keep pitch finite. mixLoop must not spin on INF.
+// Several steps within a single emulated cycle (a peripheral firing
+// back-to-back): the gap is genuinely 0 and must floor to 1 ms to keep the
+// pitch finite, or mixLoop spins on INF.
 void testSameCycleStepsClampGracefully(const std::string& dir)
 {
     FloppySoundDevice fs;
@@ -477,9 +460,7 @@ void testSameCycleStepsClampGracefully(const std::string& dir)
     std::vector<float> drain(256, 0.0f);
     fs.fillAudioBuffer(drain.data(), 256);
 
-    // 50 steps at the *same* emulated cycle — the pathological case the
-    // original code hit with audio-frame deltas. Gap floors to 1 ms,
-    // classifies as SEEK_2MS at pitch 2.0.
+    // Gap floors to 1 ms, classifies as SEEK_2MS at pitch 2.0.
     const uint64_t cyc = cyclesForMs(100);
     for (int i = 0; i < 50; ++i) fs.step(i, cyc);
 
@@ -490,13 +471,11 @@ void testSameCycleStepsClampGracefully(const std::string& dir)
     std::puts("OK same_cycle_steps_clamp");
 }
 
-// Regression: at turbo speed, motor(false) follows motor(true) within
-// milliseconds wall-clock. Pre-fix, the audio thread silenced the spin
-// loop immediately and the user heard "start click → end click →
-// silence" instead of the motor whirr. The hold-off in fillAudioBuffer
-// should now keep the loop audible for ~800 ms wall-clock after the
-// controller's motor(false), regardless of how fast the emulated CPU
-// fired them.
+// At turbo speed, motor(false) follows motor(true) within milliseconds
+// wall-clock. The hold-off in fillAudioBuffer keeps the loop audible for
+// ~800 ms wall-clock after the controller's motor(false), however fast the
+// emulated CPU fired them: a motor whirr, not "start click → end click →
+// silence".
 void testRapidMotorTogglePreservesLoop(const std::string& dir)
 {
     FloppySoundDevice fs;
@@ -553,11 +532,10 @@ void testReset(const std::string& dir)
 }
 
 // `drainCommands` swaps the producer queue into an audio-thread-owned
-// member (`cmdScratch_`) and clear()s it instead of destroying a local
-// vector — no malloc/free per realtime callback. The swap+clear protocol
-// has to be exactly right: forget the clear and every command is replayed
-// on every later callback; swap the wrong way and commands are lost. Pin
-// both directions through the observable motor state.
+// member (`cmdScratch_`) and clear()s it: no malloc/free per realtime
+// callback. Forget the clear and every command is replayed on every later
+// callback; swap the wrong way and commands are lost. Both directions are
+// pinned through the observable motor state.
 void testDrainConsumesEachCommandOnce(const std::string& dir)
 {
     FloppySoundDevice fs;
@@ -585,16 +563,13 @@ void testDrainConsumesEachCommandOnce(const std::string& dir)
     std::puts("OK drain consumes each command exactly once");
 }
 
-// Bug hunt #4: the CPU->audio command queue is bounded.
-//
-// `drainCommands` is the ONLY consumer and it runs on the miniaudio
-// callback. On a host with no audio device (headless, CI, a browser before
-// the first user gesture, an output that failed to open) that callback never
-// fires — while `MainWindow` loads the sample banks unconditionally, so
-// `samplesLoaded_` is true and every motor/step/click keeps pushing. The
-// queue grew for the life of the session. It is now capped at
-// `kMaxCommands` (4096), dropping the OLDEST: a listener needs the head of
-// the mechanism now, not a minute-old spin-up.
+// #4: the CPU->audio command queue is capped at `kMaxCommands` (4096),
+// dropping the OLDEST: a listener needs the mechanism now, not a minute-old
+// spin-up. `drainCommands` is the ONLY consumer and runs on the miniaudio
+// callback, which never fires on a host with no audio device (headless, CI, a
+// browser before the first user gesture, an output that failed to open),
+// while `MainWindow` loads the sample banks unconditionally, so every
+// motor/step/click keeps pushing.
 void testCommandQueueIsBounded(const std::string& dir)
 {
     FloppySoundDevice fs;
@@ -619,17 +594,11 @@ void testCommandQueueIsBounded(const std::string& dir)
 }
 
 // The step-cadence classifier divides an emuCycles delta by the LIVE CPU
-// clock, not the compile-time NTSC constant. Feed the same cycle delta under
-// an NTSC and a PAL clock and the derived gap must differ by the clock ratio
-// — measured through the seek-class boundary, which is the only thing the
-// gap is used for: 50.5 ms of NTSC cycles is out of seek range (> 50 ms), the
-// same cycle count re-measured against the slower PAL clock is 50.85 ms —
-// still out of range — so we straddle the boundary instead: a delta that is
-// 49.9 ms NTSC (in range, SEEK_20MS) is 50.25 ms PAL (out of range, click).
+// clock, not the compile-time NTSC constant. Seen through the seek-class
+// boundary (50 ms), the only thing the gap is used for: one cycle delta that
+// is 49.9 ms NTSC (in range, SEEK_20MS) is 50.25 ms PAL (out of range, click).
 void testStepCadenceUsesLiveCpuClock(const std::string& dir)
 {
-    // Cycle delta that sits just inside the 50 ms seek ceiling at the NTSC
-    // clock and just outside it at the PAL clock (1.0156 MHz).
     const uint64_t delta =
         static_cast<uint64_t>(49.9 * POM2_CPU_CLOCK_HZ / 1000.0);
 
@@ -680,7 +649,7 @@ void testHostPacingSpeedsTheDriveUp(const std::string& dir)
 
     // Steps 40 ms apart in the machine's time: a seek at x1 (under the 50 ms
     // ceiling), and still one at x0.5, where the paced clock makes them 80 ms
-    // apart on the wall clock — a single click each until 2026-11-30.
+    // apart on the wall clock: not a single click each.
     const auto seeking = [&](double k) {
         FloppySoundDevice d;
         assert(d.loadSamples(dir));

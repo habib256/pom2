@@ -60,11 +60,6 @@ std::optional<pom2::CliPlan> parse(const std::vector<std::string>& args,
     return pom2::parseCli(static_cast<int>(argv.size()), argv.data(), help);
 }
 
-// `--fujinet-slot` is what separates "the user chose slot N" from "POM2
-// prefers 7". Without the distinction, a bare `--fujinet` was refused on a
-// stock configuration, because slot 7's own first-run default is the Le Chat
-// Mauve — so the documented headline invocation never worked, and the fallback
-// docs/fujinet_plan.md specifies had nothing to key off.
 // `--blank-disk [<drive>:]<path>` — an UNFORMATTED diskette, which is not
 // the same as an empty image (every loader nibblizes a file of zeros into a
 // perfectly formatted disk). The drive prefix borrows the `--load addr:file`
@@ -173,6 +168,10 @@ void testMountFlag()
     assert(none.has_value() && none->mounts.empty());
 }
 
+// `--fujinet-slot` separates "the user chose slot N" from "POM2 prefers 7".
+// Slot 7's own first-run default is the Le Chat Mauve, so without the
+// distinction a bare `--fujinet` is refused on a stock configuration, and the
+// fallback docs/archive/fujinet_plan.md specifies has nothing to key off.
 void testFujiNetSlotExplicitness()
 {
     bool help = false;
@@ -190,8 +189,7 @@ void testFujiNetSlotExplicitness()
     assert(chosen->fujiNetSlotExplicit);     // an occupied 3 must stay an error
     assert(chosen->fujiNetPort == 1990);
 
-    // CLI-5 (bug hunt 2026-11-01 round 3): alone it was validated, recorded
-    // and ignored — the one accepted-but-inert input. It is refused now.
+    // CLI-5: alone it would be accepted but inert, so it is refused.
     assert(!parse({"POM2", "--fujinet-slot", "3"}, help).has_value());
     assert(parse({"POM2", "--fujinet-serial=/dev/ttyACM0", "--fujinet-slot", "4"},
                  help).has_value());
@@ -205,15 +203,15 @@ void testFujiNetSlotExplicitness()
     // Out-of-range slots are still rejected outright.
     assert(!parse({"POM2", "--fujinet", "--fujinet-slot", "8"}, help).has_value());
     // The same rule as every other numeric flag: trailing garbage is a
-    // typo, not a slot. `atoi` used to read "3junk" as a perfectly good 3.
+    // typo, not a slot (`atoi` reads "3junk" as 3).
     assert(!parse({"POM2", "--fujinet", "--fujinet-slot", "3junk"}, help).has_value());
     assert(!parse({"POM2", "--fujinet", "--fujinet-slot", ""}, help).has_value());
     assert(!parse({"POM2", "--fujinet", "--fujinet-slot", "0"}, help).has_value());
 }
 
-// Bug hunt #10: `--ai-control=` and `--fujinet=` parsed their port with
-// atoi, so `8080junk` armed 8080 and `4294967376` wrapped to a perfectly
-// valid 80 — the control server bound to a port the user never typed.
+// `--ai-control=` and `--fujinet=` must not parse their port with atoi:
+// `8080junk` would arm 8080 and `4294967376` wrap to a valid 80, binding the
+// control server to a port the user never typed.
 void testPortValueRejectsGarbageAndOverflow()
 {
     bool help = false;
@@ -319,7 +317,7 @@ void testAddrParsingRejectsGarbage()
     assert(!parse({"POM2", "--load", "ZZ:dummy.bin"}, help).has_value());
 }
 
-// The cross-development line (2026-11-29): `--load PATH` with the address in
+// The cross-development line: `--load PATH` with the address in
 // the file name's #06AAAA tag, a Windows drive path that is not an address,
 // and the debugger's three flags. The tag itself is read when the action
 // runs (cli_runner pins that half).
@@ -386,8 +384,7 @@ void testLoadWithoutAddressAndDebuggerFlags()
     assert(!parse({"POM2", "--session-load", "s.pom2session", "--fujinet"}, help));
     assert(!parse({"POM2", "--session-load", "s.pom2session", "--ezcolor=4"}, help));
     assert(parse({"POM2", "--slot", "4=empty", "--session-load", "s.pom2session"}, help));
-    // The session rebuilds its own machine: a profile after it was accepted,
-    // then lost (bug hunt 2026-12-17).
+    // The session rebuilds its own machine: a profile after it would be lost.
     assert(!parse({"POM2", "--session-load", "s.pom2session", "--preset", "iic"}, help));
     assert(!parse({"POM2", "--session-load", "s.pom2session", "-p", "iic"}, help));
     assert(!parse({"POM2", "--session-load", "s.pom2session", "--ii-plus"}, help));
@@ -407,9 +404,9 @@ void testLoadWithoutAddressAndDebuggerFlags()
     assert(!parse({"POM2", "--session-load", "s.pom2session", "--session-keep-debugger",
                    "--session-replace-debugger"}, help) && "one or the other");
 
-    // --stop (2026-11-30): the sequence ENDS stopped, wherever it is written
-    // — one action, read by the runner before the loop (cli_runner pins
-    // that half). Grouik's line, with Windows paths, and the flag twice.
+    // --stop: the sequence ENDS stopped, wherever it is written — one
+    // action, read by the runner before the loop (cli_runner pins that
+    // half). Here with Windows paths, and the flag twice.
     auto stop = parse({"POM2", "--session-load", "C:\\demos\\part4.pom2session",
                        "--session-reopen-disks", "--load", "C:\\build\\PART5#066000",
                        "--stop", "--stop"}, help);
@@ -508,35 +505,33 @@ std::string make2mg(const fs::path& dir, const std::string& name,
 // The 2IMG envelope is classified by PARSING its header, not by guessing
 // from the file size: the format allows an arbitrary data offset plus a
 // comment/creator trailer, so size arithmetic mis-buckets ordinary
-// CiderPress output. Pins the three payload sizes that pick a slot class,
-// each with a trailer that used to push the file into no bucket at all.
+// CiderPress output. Pins the payload sizes that pick a slot class, each
+// with a trailer that size rules alone put in no bucket at all.
 void test2mgHeaderClassification()
 {
     fs::path dir = pom2test::tempDir() / "pom2_cli_kiosk_2mg";
     fs::create_directories(dir);
 
-    // 800K payload + a comment block → still a 3.5" disk. Before the header
-    // parse, `sz = 64 + 819200 + 900` fell past the `< 819200 + 4096` window
-    // only for large comments, and any comment ≥ 4 KB was refused outright.
+    // 800K payload + a comment block ≥ 4 KB → still a 3.5" disk.
     assert(classifyDiskForSlot(make2mg(dir, "c35.2mg", 819200, 5000))
            == DiskSlotClass::Sony35);
     assert(classifyDiskForSlot(make2mg(dir, "c400.2mg", 409600, 5000))
            == DiskSlotClass::Sony35);
     assert(classifyDiskForSlot(make2mg(dir, "c1440.2mg", 1474560, 5000))
            == DiskSlotClass::Sony35);
-    // Hard-disk payload + comment: `sz % 512` and `(sz - 64) % 512` both
-    // non-zero → the old rules returned Unknown and the drop was refused.
+    // Hard-disk payload + comment: `sz % 512` and `(sz - 64) % 512` are both
+    // non-zero, so only the header can classify it.
     assert(classifyDiskForSlot(make2mg(dir, "chd.2mg", 4u * 1024 * 1024, 100))
            == DiskSlotClass::Hdv);
     // A 52-byte header, which every loader takes: neither `sz % 512` nor
-    // `(sz - 64) % 512` is zero, so a hard disk was refused (2026-12-23).
+    // `(sz - 64) % 512` is zero.
     assert(classifyDiskForSlot(make2mg(dir, "short.2mg", 4u * 1024 * 1024, 0, 0, 52))
            == DiskSlotClass::Hdv);
     // 5.25" ProDOS payload.
     assert(classifyDiskForSlot(make2mg(dir, "c525.2mg", 143360, 100))
            == DiskSlotClass::Floppy525);
     // A ProDOS volume between 143 KB and 800 KB belongs on the HDV card —
-    // the 5.25" loader rejects it by size, so routing it there dead-ended.
+    // the 5.25" loader rejects it by size.
     assert(classifyDiskForSlot(make2mg(dir, "mid.2mg", 400 * 512))
            == DiskSlotClass::Hdv);
     // A payload window running past EOF is a malformed envelope: fall back
@@ -589,8 +584,8 @@ void testClassifier()
     assert(classifyDiskForSlot(makeFile(dir, "a.do",  143360)) == DiskSlotClass::Floppy525);
     assert(classifyDiskForSlot(makeFile(dir, "a.nib", 232960)) == DiskSlotClass::Floppy525);
     // The 6384-per-track nibble dump has an extension of its own. The loader
-    // always knew the format by its size; the pickers and this classifier
-    // only knew `.nib`, so a `.nb2` could not be chosen at all.
+    // knows the format by size; the pickers and this classifier go by
+    // extension, so they must list `.nb2` or it cannot be chosen at all.
     assert(classifyDiskForSlot(makeFile(dir, "a.nb2", 223440)) == DiskSlotClass::Floppy525);
     assert(classifyDiskForSlot(makeFile(dir, "A.NB2", 223440)) == DiskSlotClass::Floppy525);
     assert(classifyDiskForSlot(makeFile(dir, "a.woz", 200000)) == DiskSlotClass::Floppy525);
@@ -603,8 +598,7 @@ void testClassifier()
     assert(classifyDiskForSlot(makeFile(dir, "p1440.po", 1474560)) == DiskSlotClass::Sony35);
     assert(classifyDiskForSlot(makeFile(dir, "m35.2mg", 819200)) == DiskSlotClass::Sony35);
     // HDV: 512-aligned. A `.hdv` is a hard disk at ANY size — including
-    // EXACTLY 800K (1600 blocks). Regression: the old `> 819200` bound dropped
-    // exactly-800K .hdv images (AppleWorks_AW.hdv) into Unknown.
+    // EXACTLY 800K (1600 blocks), as AppleWorks_AW.hdv is.
     assert(classifyDiskForSlot(makeFile(dir, "aw.hdv", 819200)) == DiskSlotClass::Hdv);
     assert(classifyDiskForSlot(makeFile(dir, "small.hdv", 143360)) == DiskSlotClass::Hdv);
     assert(classifyDiskForSlot(makeFile(dir, "h.hdv", 1024 * 1024)) == DiskSlotClass::Hdv);
@@ -612,16 +606,14 @@ void testClassifier()
     // A `.2mg` stays ambiguous: exactly 800K is a 3.5" disk (asserted above),
     // not an HDV — only LARGER .2mg reach the HDV bucket.
     // An 800K `.dsk` / `.image` is a Sony 3.5" payload, NOT a 5.25" one:
-    // Disk35Image takes a bare 819200-byte image under either name. Routing
-    // them to the 5.25" loader made a droppable disk fail with a message
-    // that listed only 5.25" sizes.
+    // Disk35Image takes a bare 819200-byte image under either name.
     assert(classifyDiskForSlot(makeFile(dir, "big.dsk",   819200)) == DiskSlotClass::Sony35);
     assert(classifyDiskForSlot(makeFile(dir, "single.dsk", 409600)) == DiskSlotClass::Sony35);
     assert(classifyDiskForSlot(makeFile(dir, "s.image",   819200)) == DiskSlotClass::Sony35);
     assert(classifyDiskForSlot(makeFile(dir, "small.dsk", 143360)) == DiskSlotClass::Floppy525);
     // A raw block image past the 3.5" sizes is a hard disk under .po and
-    // .image too (`pom2_disk new X.po --prodos --blocks N`): it was refused as "not a
-    // disk image" until 2026-12-23. Never above ProDOS's 65536 blocks.
+    // .image too (`pom2_disk new X.po --prodos --blocks N`). Never above
+    // ProDOS's 65536 blocks.
     assert(classifyDiskForSlot(makeFile(dir, "vol.po", 2 * 1024 * 1024)) == DiskSlotClass::Hdv);
     assert(classifyDiskForSlot(makeFile(dir, "vol.image", 2 * 1024 * 1024)) == DiskSlotClass::Hdv);
     assert(classifyDiskForSlot(makeFile(dir, "max.po", 65536 * 512)) == DiskSlotClass::Hdv);
@@ -653,7 +645,7 @@ void testSpeedClampedToAiServerCeiling()
 {
     bool help = false;
     // --speed is the worker's per-frame cycle budget; values past the AI
-    // server's 2M ceiling (AiControlServer kMaxCpf) produced multi-second
+    // server's 2M ceiling (AiControlServer kMaxCpf) produce multi-second
     // uninterruptible frames. They are CLAMPED (with a warning), not
     // rejected, so scripted launches keep working.
     auto p = parse({"POM2", "--speed", "2000000000"}, help);
@@ -668,12 +660,11 @@ void testSpeedClampedToAiServerCeiling()
 }
 
 // ── "--flag VALUE" for a flag whose value only attaches with "=" ────────
-// Hunt #4 item #17. `--ai-control`, `--fujinet`, `--fujinet-serial` and
+// `--ai-control`, `--fujinet`, `--fujinet-serial` and
 // `--rgb-card-invert-bit7` take their value after an `=`. Written with a
-// space, the value fell straight through to the positional-disk branch:
-// `POM2 --ai-control 6503` armed the server on the DEFAULT port and then
-// reported "unrecognised disk image: 6503" — two wrong outcomes from one
-// plausible command line, neither of them an error.
+// space it must be an error: falling through to the positional-disk branch,
+// `POM2 --ai-control 6503` would arm the server on the DEFAULT port and then
+// report "unrecognised disk image: 6503".
 void testSpaceSeparatedValueRejected()
 {
     bool help = false;
@@ -706,9 +697,7 @@ void testSpaceSeparatedValueRejected()
            last->fujiNet == pom2::CliPlan::FujiNetTransport::Tcp);
 }
 
-// `POM2 --version` used to be rejected as an unknown flag while
-// `pom2_headless --version` worked — the one thing a user reaching for it
-// (attaching a version to a bug report) cannot work around. It takes the
+// `POM2 --version` works as `pom2_headless --version` does, through the
 // --help exit path: nullopt, with helpRequested set so the caller exits 0.
 void testVersionFlag()
 {
@@ -723,12 +712,12 @@ void testVersionFlag()
 }  // namespace
 
 // ── The usage text and the parser name the same flags ────────────────────
-// TODO G5-5: `--prodos-folder` once parsed and was absent from printUsage(),
-// the text CLAUDE.md calls the source of truth. Both CLIs are checked —
-// pom2_headless has its own parser and its own usage(), and it is the one CI
-// runs. Scraped from the sources: every `-x` / `--xx` token in the usage
-// function, against every quoted `"-x` / `"--xx` literal after it, comments
-// stripped. Falsifiable: add a flag to either side only and this fails.
+// TODO G5-5: no flag may parse and be absent from printUsage(), the text
+// CLAUDE.md calls the source of truth. Checked: POM2, pom2_headless (own
+// parser and usage(), and the one CI runs) and pom2_bench. Scraped from the
+// sources: every `-x` / `--xx` token in the usage function, against every
+// quoted `"-x` / `"--xx` literal after it, comments stripped. Falsifiable:
+// add a flag to either side only and this fails.
 std::string slurpSource(const char* rel)
 {
     std::ifstream f(std::string(POM2_TEST_SOURCE_DIR) + "/" + rel);
@@ -906,8 +895,7 @@ int main()
     std::printf("parseCli: every remaining flag lands in the plan: OK\n");
     checkUsageParserSymmetry("src/CliDispatcher.cpp", "void printUsage()");
     checkUsageParserSymmetry("src/pom2_headless.cpp", "void usage(");
-    // pom2_bench too (CLI-2): --dump-text parsed, used by PERFORMANCE.md,
-    // absent from its usage text.
+    // pom2_bench too (CLI-2): PERFORMANCE.md uses its --dump-text.
     checkUsageParserSymmetry("src/pom2_bench.cpp", "void usage(");
     std::printf("usage text and parser agree (POM2 and pom2_headless): OK\n");
     testPositionalDisk();
@@ -965,8 +953,8 @@ int main()
         assert(!parse({"POM2", "--ezcolor", "4"}, help) && "written with a space");
     }
     {
-        // --slot N= with no key is refused; `empty` empties (bug hunt
-        // 2026-11-17: `--slot 3=$CARD` with CARD unset unplugged slot 3).
+        // --slot N= with no key is refused (`--slot 3=$CARD` with CARD unset
+        // must not unplug slot 3); `empty` empties.
         bool help = false;
         using Card = std::pair<int, std::string>;
         assert(!parse({"POM2", "--slot", "3="}, help));
@@ -976,8 +964,8 @@ int main()
     std::printf("parseCli --ezcolor[=N]: OK\n");
     {
         // --printer-port after a --session-load is an ordered action on the
-        // RESTORED card; before it, it stays a pre-boot spec (bug hunt
-        // 2026-12-09: the load rebuilt the card and the spec was lost).
+        // RESTORED card (the load rebuilds the card, which would lose a
+        // pre-boot spec); before it, it stays a pre-boot spec.
         bool help = false;
         auto before = parse({"POM2", "--printer-port", "2:tap=on"}, help);
         assert(before && before->printerPortSpecs.size() == 1 && before->deferredActions.empty());

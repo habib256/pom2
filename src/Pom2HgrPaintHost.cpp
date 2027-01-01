@@ -59,11 +59,11 @@
 #  pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
-// UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.
+// UTF-8 file names on Windows too (Utf8Path.h): stb_image and stb_image_write
+// both convert them to UTF-16.
 #define STBI_WINDOWS_UTF8
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
-// UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.
 #define STBIW_WINDOWS_UTF8
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
@@ -95,10 +95,9 @@ bool publishBytes(const std::string& path, const uint8_t* data, size_t size,
                   std::string& err)
 {
     namespace fs = std::filesystem;
-    // Unique per process AND per call. A fixed "<target>.pom2tmp" is the name
-    // EVERY POM2 picks, and prepareTempPath lets a plain file there through on
-    // purpose — so two instances saving one picture truncated each other's
-    // temp and the later rename published the splice. See tempSiblingPath().
+    // Unique per process AND per call: prepareTempPath lets a plain file there
+    // through on purpose, so with a fixed name two instances saving one picture
+    // would publish a splice. See tempSiblingPath().
     const fs::path target(pom2::fsPath(path)), tmp = pom2::tempSiblingPath(target);
     std::error_code permEc;
     const auto perms = fs::status(target, permEc).permissions();
@@ -155,7 +154,7 @@ Pom2HgrPaintHost::Pom2HgrPaintHost(EmulationController* emu)
       // An empty batch (an editor action that changed nothing: a bracket
       // with no poke, an undo of nothing) is NOT a change by hand: it must
       // neither end an input recording nor add a replay barrier, so it
-      // returns before the lock (bug hunt 2026-12-02, r5 textedit 7).
+      // returns before the lock.
       writer_([this](const PaintCardBatcher::Writes& w) {
           if (!emu_ || !anyRamWrite(w)) return;
           auto st = emu_->lockState();
@@ -212,17 +211,10 @@ uint64_t Pom2HgrPaintHost::machineRestarts() const
 
 bool Pom2HgrPaintHost::supportsDhgr() const
 {
-    // Read under the state lock like every other machine-state query here.
-    // `isIIE()` is a profile-switch-time flag rather than live emulation
-    // state, so the old unlocked read never misbehaved in practice — but it
-    // was still a read racing `applyProfile`'s write, and the editors call
-    // this from their per-frame paths (HgrPaintEditor_Layout.cpp: renderPageButtons, render), which
-    // is exactly where an unsynchronised read is least visible. The cost is
-    // one uncontended acquire: the worker only holds the lock for a
-    // 4096-cycle slice at a time.
-    //
-    // Safe from the editors: MainWindow closes its own lock scope before
-    // calling `render()` (MainWindow::render, MainWindow.cpp), so this never re-enters.
+    // Under the state lock: an unlocked `isIIE()` races `applyProfile`'s
+    // write. Cheap enough for the editors' per-frame calls — the worker holds
+    // the lock for a 4096-cycle slice at a time — and it never re-enters:
+    // MainWindow::render closes its own lock scope before the editors' render().
     if (!emu_) return false;
     auto st = emu_->lockState();
     return st.memory().isIIE();
@@ -304,8 +296,8 @@ const uint32_t* Pom2HgrPaintHost::canvasBlockColours() const
 {
     // The three LUT pipelines paint a solid block straight from the display's
     // composite palette (Apple2Display::compositePalette): on a PAL //e, the
-    // encoder's. The RGB, AppleWin and OE ones never matched kGrPalette and
-    // are left as they were.
+    // encoder's. The RGB, AppleWin and OE ones do not match kGrPalette either
+    // way: no override for them.
     return (canvasPalEnc_ && canvasPipe_ >= 0 && canvasPipe_ <= 2)
                ? pom2::palenc::palette().data() : nullptr;
 }
@@ -377,7 +369,7 @@ void Pom2HgrPaintHost::renderScratch(ScratchMode m, const uint8_t* main8k,
     // machine's), so it takes the LIVE machine's answer, by the display's
     // own rule (Apple2Display::palEncoderFor → palenc::fittedTo), read under
     // the lock: the canvases and the Page Inspector show the screen's
-    // colours on a PAL //e (bug hunt r5 palenc 1).
+    // colours on a PAL //e.
     if (emu_) {
         auto st = emu_->lockState();
         canvasPalEnc_ = Apple2Display::palEncoderFor(st.memory());
@@ -551,7 +543,7 @@ bool Pom2HgrPaintHost::adoptCharSet(int set)
         auto st = emu_->lockState();
         scratch_->adoptCharRom(st.memory());
         // A dual-bank generator (an 8 KB international or French Touch part)
-        // shows the bank AN2 selects: the live machine's (r5 textart 5).
+        // shows the bank AN2 selects: the live machine's.
         scratch_->memWrite(st.memory().getDisplayState().an2 ? 0xC05D : 0xC05C, 0);
         return true;
     }

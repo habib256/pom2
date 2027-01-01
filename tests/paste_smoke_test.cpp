@@ -49,9 +49,8 @@ bool keyReady(Memory& mem) { return (mem.memRead(0xC000) & 0x80) != 0; }
 
 // A $C010 release-poll must not eat the queue — the //e's own "wait for the
 // key to come back up" idiom (BIT $C010 / LDA $C010 : BMI -). Promoting the
-// next paste byte on the strobe CLEAR re-armed AKD inside the same access,
-// so the poll spun and consumed one queued byte per iteration: a ten-character
-// paste delivered one and dropped nine.
+// next paste byte on the strobe CLEAR would re-arm AKD inside the same access:
+// the poll spins and consumes one queued byte per iteration.
 static void testReleasePollDoesNotEatTheQueue()
 {
     Memory mem;
@@ -70,10 +69,10 @@ static void testReleasePollDoesNotEatTheQueue()
 }
 
 // Line at a time: after a pasted Return, the next line waits until the
-// text screen has stayed unchanged for 0.1 s (2 s at most) — a program that
-// empties the keyboard into its own buffer (SoftCard II CP/M: 256 bytes)
-// lost the end of a long paste. A tiny echo loop: every key lands on the
-// text page, so the screen settles 0.1 s after the last one.
+// text screen has stayed unchanged for 0.1 s (2 s at most) — otherwise a
+// program that empties the keyboard into its own buffer (SoftCard II CP/M:
+// 256 bytes) loses the end of a long paste. A tiny echo loop: every key lands
+// on the text page, so the screen settles 0.1 s after the last one.
 static void testLineAtATime()
 {
     Memory mem;
@@ -101,10 +100,10 @@ static void testLineAtATime()
     std::printf("paste_smoke: line at a time, 0.1 s settle, 2 s cap OK\n");
 }
 
-// The settle and the cap are TIME, not CPU cycles (bug hunt 2026-10-31): a 4x
-// accelerator runs four times the cycles in the same 0.1 s, and the hold used
-// to let the next line go after 25 ms — the outrun it exists to stop. Memory's
-// video clock is the crystal's (setVideoClockRatio = 1 / the accelerator).
+// The settle and the cap are TIME, not CPU cycles: a 4x accelerator runs four
+// times the cycles in the same 0.1 s, and a hold counted in cycles would let
+// the next line go after 25 ms — the outrun it exists to stop. Memory's video
+// clock is the crystal's (setVideoClockRatio = 1 / the accelerator).
 static void testLineAtATimeAccelerated()
 {
     Memory mem;
@@ -346,8 +345,7 @@ int main()
     testLineAtATime();
     testLineAtATimeAccelerated();
     // "Truncated" is asked of the paste, not read off the counts: a CR LF
-    // clipboard queues fewer characters than bytes and was reported cut
-    // (bug hunt 2026-12-09).
+    // clipboard queues fewer characters than bytes without being cut.
     {
         Memory mem;
         assert(mem.pasteText(std::string("10 PRINT\r\n20 END\r\n")) == 16);
@@ -356,7 +354,7 @@ int main()
         full.pasteText(std::string(Memory::kPasteMaxChars + 10, 'Y'));
         assert(full.lastPasteFull() && "a paste past the cap is");
         // A paste that fits exactly, with only a dropped byte left over (the
-        // LF of its last CR LF): no truncation either (bug hunt 2026-12-17).
+        // LF of its last CR LF): no truncation either.
         Memory exact;
         std::string fits(Memory::kPasteMaxChars - 1, 'Z');
         fits += "\r\n";
@@ -488,11 +486,9 @@ int main()
     }
 
     // ── UTF-8 bytes are masked BEFORE the control filter ─────────────────
-    // Order regression (hunt #4 item #8): the filter used to run on the raw
-    // byte, so anything in $80-$9F sailed past it and was only THEN masked
-    // into a control code. "Ã" ($C3 $83) delivered $03 = Ctrl-C, and "’"
-    // ($E2 $80 $99) delivered a NUL and a Ctrl-Y — every accented French
-    // paste typed control characters at the guest.
+    // Filtering the raw byte lets $80-$9F through, to be THEN masked into a
+    // control code: "Ã" ($C3 $83) would deliver $03 = Ctrl-C, and "’"
+    // ($E2 $80 $99) a NUL and a Ctrl-Y.
     {
         Memory mem;
         mem.setIIEMode(true);                  // no case folding, easier to read
@@ -513,9 +509,8 @@ int main()
             assert(c >= 0x20 || c == 0x0D || c == 0x09);
         assert(out == "AAZ");                  // U+00C3 Ã → A
     }
-    // ── UTF-8 is decoded, not masked byte by byte (bug hunt 2026-09-29) ──
-    // Each byte of a multi-byte character used to be masked on its own, so
-    // the lead byte typed a stray letter: "Café" → "CafC)".
+    // ── UTF-8 is decoded, not masked byte by byte ────────────────────────
+    // Masked byte by byte, the lead byte types a stray letter: "Café" → "CafC)".
     {
         Memory mem;
         mem.setIIEMode(true);
@@ -532,12 +527,12 @@ int main()
         while (keyReady(mem)) out.push_back(static_cast<char>(consumeKey(mem)));
         assert(out == "CAFE");
     }
-    // ── Apple high-ASCII survives the UTF-8 decode (bug hunt 2026-10-06) ──
+    // ── Apple high-ASCII survives the UTF-8 decode ───────────────────────
     // "10 PRINT 1<CR>" as a DOS 3.3 text file stores it: bit 7 set on every
-    // byte. 'T'+' ' is $D4 $A0, a well-formed 2-byte UTF-8 sequence (U+0520),
-    // and the per-byte rule decoded it and dropped both characters:
-    // "10 PRIN1". The decision is per buffer now — a lone $8D or a leading
-    // digit is not UTF-8, so the whole paste keeps its 7-bit mask.
+    // byte. 'T'+' ' is $D4 $A0, a well-formed 2-byte UTF-8 sequence (U+0520)
+    // that a per-character rule would decode and drop ("10 PRIN1"). The
+    // decision is per buffer — a lone $8D or a leading digit is not UTF-8, so
+    // the whole paste keeps its 7-bit mask.
     {
         Memory mem;
         mem.setIIEMode(true);
@@ -565,7 +560,7 @@ int main()
     }
 
     // ── A live key on a ][ / ][+ is folded like a paste ──────────────────
-    // (bug hunt 2026-09-29): its keyboard cannot emit $61-$7A.
+    // Its keyboard cannot emit $61-$7A.
     {
         Memory mem;
         mem.queueKey('p');
@@ -634,7 +629,6 @@ int main()
         // The key already in the latch SURVIVES the reset key: [B] Sather
         // Fig. 7.7 — B10's CLR comes from the $C01X decode and the power-up
         // 555, and the RESET switch reaches neither (Memory.cpp, warm reset).
-        // This used to assert the opposite, pinning Keyboard::reset().
         assert(keyReady(mem) && "a latched key is not cleared by RESET on a ][/][+");
         assert(consumeKey(mem) == 'H');
     }

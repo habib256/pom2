@@ -18,13 +18,11 @@
 // `slot_N_card`, honours the profile's built-in slots (which override the
 // settings and grey out their row in Slot Config), and hands each card the
 // runtime seam it cannot build for itself — a SuperSerial transport, the
-// W5100's host socket factory and name resolver, a FujiNet link. That
-// injection is the layer guard's doing: a DEVICES card reaching into RUNTIME
-// to construct its own transport is exactly what the manifests forbid.
+// W5100's host socket factory and name resolver, a FujiNet link: the layer
+// manifests forbid a DEVICES card to construct its own RUNTIME transport.
 //
-// It takes a `const pom2::StateAccess&` rather than taking the lock itself,
-// because it is called from both locked and unlocked callers and `stateMutex`
-// is NON-RECURSIVE. The handle is the caller's proof of ownership.
+// It takes the caller's `StateAccess` and never locks: `stateMutex` is
+// NON-RECURSIVE. See MainWindow.h (plugSlotsFromSettings).
 
 #include "MainWindow.h"
 #include "AlsCpmCard.h"
@@ -73,15 +71,11 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
 {
     namespace fs = std::filesystem;
 
-    // The fresh-install default map (grappler / mockingboard / — / mouseaw /
-    // smartport35 / diskii / chatmauve, slot 3 deliberately empty because the
-    // //e's 80 columns are internal $C300 ROM + the AUX connector, not a slot
-    // card) now lives in SlotConfigurationCoordinator, next to the settings
-    // lookup that falls back to it. CLAUDE.md documents the map itself.
-
-    // The effective plan: settings defaults, the legacy `clock_card_enable`
-    // opt-out, profile-forced built-in slots, the //c-class no-physical-slots
-    // rule and the single-instance policy, resolved in one place.
+    // The effective plan: settings, the fresh-install map (kDefaultCards,
+    // SlotConfigurationCoordinator.cpp; slot 3 empty because the //e's 80
+    // columns are internal $C300 ROM + the AUX connector), the legacy
+    // `clock_card_enable` opt-out, profile-forced built-in slots, the
+    // //c-class no-physical-slots rule and the single-instance policy.
     //
     // What it is NOT is a record of what ended up plugged. The plan holds what
     // the user asked for; a missing ROM or a session-only auto-provisioned
@@ -93,8 +87,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
 
     // Every card is rebuilt below, and a drive that was spinning goes with
     // its card without ever sending the motor-off its spin loop waits for:
-    // the hum looped on after a profile switch or a Slot Config apply (bug
-    // hunt 2026-10-16). Both mechanical-sound sources spin down (FloppySoundDevice::reset).
+    // both mechanical-sound sources spin down here, or the hum loops on.
     controller->floppySound525().reset();
     controller->floppySound35().reset();
 
@@ -212,15 +205,11 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // constructor's first pass through here simply arms it.
         registerAudioSource(printerSound.get());
 
-        // Re-apply a `--fujinet` card requested on the command line.
-        //
-        // It is deliberately not in the settings file (a one-shot CLI card must
-        // not leak into the user's saved slot config), so the re-seed at the top
-        // of this function has just erased it. Doing it here means applyProfile's
-        // step 7 reproduces the card, which matters twice: `--preset` no longer
-        // destroys it moments after the CLI logged success, and because step 7
-        // runs BEFORE step 11's cold boot, the autostart scan still finds a
-        // FujiNet on its first pass.
+        // Re-apply a `--fujinet` card requested on the command line: it is
+        // deliberately not in the settings file (a one-shot CLI card must not
+        // leak into the saved slot config), so the re-seed above has just
+        // erased it. Here, in applyProfile's step 7, it survives `--preset`
+        // and is there BEFORE step 11's cold boot, for the autostart scan.
         if (cliFujiNetSlot_ > 0 &&
             !pom2::profileConfig(activeProfile).noPhysicalSlots) {
             int s = cliFujiNetSlot_;

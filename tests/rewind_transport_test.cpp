@@ -245,13 +245,10 @@ int main()
     assert(waitForFrames(ctrl, afterResume + 3, 2000) && "capture did not resume");
 
     // (6) A BARE resume — setMode(Running), no rewindEndAndResume. Four UI
-    //     paths do exactly this. Two things used to break: the scrub stayed
-    //     flagged live (so the panel's next drag seeked a running machine and
-    //     the slider visibly did nothing), and the abandoned future stayed in
-    //     the ring, so the frames captured from the rewound point carried
-    //     stamps EARLIER than the tail — `indexForCycle` walks the deque
-    //     expecting the opposite, so seeks landed far from the cycle asked
-    //     for and the span readout lied.
+    //     paths do exactly this. It must end the scrub (else the panel's next
+    //     drag seeks a running machine) and drop the abandoned future (else
+    //     new frames are stamped EARLIER than the tail, and `indexForCycle`,
+    //     which expects increasing stamps, lands far from the cycle asked for).
     assert(waitForFrames(ctrl, 24, 4000) && "ring did not refill");
     assert(ctrl.rewindBeginScrub());
     assert(ctrl.rewindScrubbing() && "begin-scrub did not flag the scrub");
@@ -303,10 +300,9 @@ int main()
     }
 
     // (7) The profile-switch shape: scrub, stop(), clear the ring, start().
-    //     stop() is setMode(Stopped), which leaves a scrub standing, and
-    //     start() stored Running directly — so the machine ran on with
-    //     rewindScrubbing() true, and the floppy autosave poll (which returns
-    //     early during a scrub) never ran again.
+    //     stop() is setMode(Stopped), which leaves a scrub standing; start()
+    //     must end it, or the floppy autosave poll (which returns early
+    //     during a scrub) never runs again.
     assert(waitForFrames(ctrl, 8, 4000) && "ring did not refill");
     assert(ctrl.rewindBeginScrub());
     assert(ctrl.rewindScrubbing());
@@ -386,9 +382,9 @@ int main()
 
     // ── Resuming a scrub with Play cuts the ring at the frame left ─────────
     // `setMode(Running)` (toolbar Play, Machine > Run) is a resume too. The
-    // ring used to be cut only at the NEXT capture's cycle, so every old-
-    // timeline frame stamped below it survived, and a seek onto one restored
-    // the timeline the user had left. Now the frame left on is the cut.
+    // frame left on is the cut, not the NEXT capture's cycle: old-timeline
+    // frames stamped below that one would survive, and a seek onto one would
+    // restore the timeline the user had left.
     {
         EmulationController m;
         {
@@ -407,8 +403,8 @@ int main()
         constexpr size_t kLeftOn = 5;
         assert(m.rewindSeek(kLeftOn) == kLeftOn);
         // A bigger budget (an accelerator, --speed) makes the next capture
-        // land past frames 6-8's old stamps: the old cut kept them, the new
-        // one keeps none.
+        // land past frames 6-8's old stamps: a cut at that capture's cycle
+        // would keep them, the cut at the frame left on keeps none.
         m.setCyclesPerFrame(m.getCyclesPerFrame() * 4);
         m.setMode(EmulationController::Mode::Running);
         m.tickFrame();
@@ -460,8 +456,7 @@ int main()
         }
     }
 
-    // ── (8) A media write clears the ring (bug hunt #2, items S3/S4/S5) ───
-    //
+    // ── (8) A media write clears the ring ─────────────────────────────────
     // The ring never captures the MEDIA of a block device (up to 32 MiB), a
     // 3.5" image (800 KB) or a writable WOZ. Rolling RAM back over a ProDOS
     // SAVE while the volume stayed written cross-links blocks on the next
@@ -501,13 +496,11 @@ int main()
     }
 
     // ── (9) begin-scrub on an EMPTY ring must not park the machine ────────
-    // (bug hunt #4, item #5.) `rewindBeginScrub` used to stop the worker and
-    // wait for it to park BEFORE testing whether the ring had anything to
-    // scrub. On the empty ring it then returned false with the machine
-    // stopped — and the caller (Rewind_ImGui::beginScrubIfNeeded) only sets
-    // `scrubbing_` on a true return, so `releaseHold` had nothing to resume.
-    // The ring fills only while Running, so nothing could ever un-stick it:
-    // a permanent freeze from ticking Record and holding F6 within one frame.
+    // `rewindBeginScrub` must test the ring BEFORE it parks the worker. The
+    // caller (Rewind_ImGui::beginScrubIfNeeded) sets `scrubbing_` only on a
+    // true return, so a false one with the machine stopped leaves `releaseHold`
+    // nothing to resume, and the ring fills only while Running: a permanent
+    // freeze from ticking Record and holding F6 within one frame.
     {
         EmulationController e;
         e.rewind().setEnabled(true);
@@ -527,7 +520,7 @@ int main()
         assert(e.getMode() == EmulationController::Mode::Stopped);
     }
 
-    // ── (10) begin-scrub consults the media-write epoch (item #31f) ───────
+    // ── (10) begin-scrub consults the media-write epoch ───────────────────
     // A printed page or a block flush that lands while the machine is STOPPED
     // never reaches `capture`'s epoch check, because nothing is capturing.
     // Entering a scrub is the moment that matters, so the check runs here too.
@@ -557,12 +550,12 @@ int main()
     }
 
     // ── (11) A media write DURING a scrub is caught at the seek ───────────
-    // (bug hunt #8.) `rewindBeginScrub` checks the epoch on the way in and
-    // `capture` on the way out, but while the worker is parked nothing
-    // captures. A UI-thread eject or flush of a dirty HDV / 3.5" / WOZ, a
-    // printed page, or the deferred 3.5" write-back thread can all bump the
-    // epoch between two drags of the timeline slider; the next seek then
-    // rolled RAM back behind a file that keeps the write.
+    // `rewindBeginScrub` checks the epoch on the way in and `capture` on the
+    // way out, but while the worker is parked nothing captures. A UI-thread
+    // eject or flush of a dirty HDV / 3.5" / WOZ, a printed page, or the
+    // deferred 3.5" write-back thread can all bump the epoch between two drags
+    // of the slider, so each seek checks it too: RAM must not roll back behind
+    // a file that keeps the write.
     {
         EmulationController e;
         {
@@ -593,13 +586,12 @@ int main()
     }
 
     // ── (12) A scrub left by Play or Step: no replay starts on its frame ──
-    // (bug hunt 2026-12-22.) A seek restores the frame's state but not its
-    // keyboard or pointer, so the machine resumes with the LIVE input. The
-    // panel's rewindEndAndResume puts a replay barrier on the frame for that
-    // reason; a scrub left by the toolbar Play or a Step (setMode, the queued
-    // cut) did not, and Step Back replayed from the frame with the input it
-    // had recorded. Both paths must refuse the frame, then reopen once the
-    // machine has run on.
+    // A seek restores the frame's state but not its keyboard or pointer, so
+    // the machine resumes with the LIVE input, and a Step Back replaying from
+    // the frame would use the input it had recorded. Both ways out of a scrub
+    // — the panel's rewindEndAndResume, and toolbar Play or a Step (setMode,
+    // the queued cut) — put a replay barrier on the frame; the way back
+    // reopens once the machine has run on.
     for (const bool panel : {false, true}) {
         EmulationController e;
         {
@@ -645,10 +637,9 @@ int main()
     }
 
     // ── (13) A frame comes back at the accelerator speed it was made at ───
-    // (bug hunt 2026-12-23.) The multiplier is the controller's, in no blob:
-    // a frame from before a speed change was restored under the speed of
-    // now, and the next slice rescaled the cards' clocks and the beam over
-    // what had just been put back. Every verb that restores a frame.
+    // The multiplier is the controller's, in no blob. A frame restored under
+    // the speed of now would have the next slice rescale the cards' clocks and
+    // the beam over what was just put back. Every verb that restores a frame.
     for (const int verb : {0, 1, 2}) {
         EmulationController e;
         const auto capture = [&e] {

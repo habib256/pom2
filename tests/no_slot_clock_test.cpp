@@ -262,13 +262,10 @@ void testStickyMismatch()
 // AppleWin's ClockWrite, when the clock register is already enabled, is
 //     else if (m_ClockRegister.NextBit()) m_bClockRegisterEnabled = false;
 // and NextBit advances the SAME ring position ClockRead's ReadBit reads
-// from — so a stray A2=0 access mid-readout consumes a bit, it does not
-// merely count one. POM2 bumped its bit counter without shifting the
-// register, which desynced the two: the next A2=1 read returned the bit the
-// stray access had already burned, everything after came out one position
-// late, and the 64th bit was lost when the counter ran out. Interleave one
-// A2=0 access after every 8 bits and check the remaining bits are the
-// clock's, still in order.
+// from — so a stray A2=0 access mid-readout consumes a bit. Counting it
+// without shifting the register would deliver the rest one position late
+// and lose the 64th bit. Interleave one A2=0 access after every 8 bits and
+// check the remaining bits are the clock's, still in order.
 void testInterleavedWriteDuringReadout()
 {
     pom2::NoSlotClock nsc(&fixedTime);
@@ -321,13 +318,10 @@ void testInterleavedWriteDuringReadout()
 
 // ─── Test 6: the snapshot cursors survive a round trip mid-readout ────
 //
-// `bitsMatched_` rests at exactly 64 for the WHOLE clock-readout phase — it
-// is not zeroed when the key completes, it is what `phase()` and the matcher
-// key off. The loader clamped it with `& 63`, which is the one legal value
-// the mask cannot represent: 64 came back as 0, so a rewind taken while a
-// ProDOS driver was shifting the date out restored a chip that had forgotten
-// the key was ever matched. Clamping with `min` bounds the crafted values the
-// mask was there to stop and keeps the legal one.
+// `bitsMatched_` rests at exactly 64 for the WHOLE clock-readout phase: it
+// is what `phase()` and the matcher key off. The loader must clamp it with
+// `min`, never `& 63`: the mask turns 64 into 0, and a rewind taken while a
+// ProDOS driver shifts the date out would restore a chip that forgot the key.
 void testSnapshotMidReadoutRoundTrip()
 {
     pom2::NoSlotClock a(&fixedTime);
@@ -392,9 +386,8 @@ void testSnapshotHostileAndTolerant()
         for (int i = 0; i < 200; ++i) (void)c.interceptRead(0xF800 + (i & 7), 0xEA);
     }
 
-    // A bumped version must not be rejected outright: the cards read
-    // tolerantly and this section used to demand strict equality, which
-    // makes the next bump orphan every .pom2snap the shipped build wrote.
+    // An older version must load: strict equality would make the next bump
+    // orphan every .pom2snap the shipped build wrote.
     {
         std::vector<uint8_t> older = blob;
         older[4] = 1; older[5] = 0;    // version 1, the current floor
@@ -429,8 +422,8 @@ void testSnapshotHostileAndTolerant()
 
 // Setting the clock (DS1216 data sheet): after the key, 64 A2=0 accesses
 // write A0 into the register; the next readout returns what was written.
-// AppleWin drops those bits, and POM2 did too — a SET-TIME utility's clock
-// came straight back as host time.
+// AppleWin drops those bits: a SET-TIME utility's clock would come straight
+// back as host time.
 std::tm fixedHostTime()
 {
     std::tm t{};
@@ -477,9 +470,8 @@ void testSetTime()
 //
 // The mode is STORED: a clock set in 12-hour form reads back in 12-hour
 // form ([D] MAME ds1215.cpp:152-166 @ mame0289 keeps REG3_12 the same way).
-// POM2 first masked the register with 0x3F (3 PM, 0xA3, came back as 23:00),
-// then decoded the mode but always read back in 24-hour form (0xA3 → 0x15),
-// which this test used to pin.
+// Traps: masking with 0x3F turns 3 PM (0xA3) into 23:00; converting it to
+// 24-hour form (0xA3 → 0x15) loses the mode.
 uint64_t setAndReadBack(pom2::NoSlotClock& nsc, uint8_t hoursReg, uint8_t dayReg)
 {
     auto bcd = [](int v) { return static_cast<uint64_t>(((v / 10) << 4) | (v % 10)); };
@@ -621,11 +613,11 @@ void testWrittenDayOfWeekKept()
 }
 
 #ifndef _WIN32
-// ── A set clock through the repeated autumn hour (bug hunt 2026-11-17) ───
-// The guest's offset was applied with tm_isdst forced to -1, so mktime read
-// both 02:30s of 2026-10-25 (CEST, then CET, an hour apart) as the same
-// instant: a clock set one day ahead read 02:30 twice, then jumped. The
-// chip counts elapsed time ([B] DS1216E). A POSIX TZ string: no tzdata.
+// ── A set clock through the repeated autumn hour ─────────────────────────
+// The chip counts elapsed time ([B] DS1216E). With tm_isdst forced to -1,
+// mktime reads both 02:30s of 2026-10-25 (CEST, then CET, an hour apart) as
+// one instant: a clock set one day ahead would read 02:30 twice, then jump.
+// A POSIX TZ string: no tzdata.
 std::time_t g_dstNow = 0;
 std::tm dstHostTime()
 {
@@ -664,7 +656,7 @@ void testRepeatedAutumnHour()
 }
 
 // The chip's counters are in no zone: a time set inside the hour the host skips
-// in spring reads back as it was set (bug hunt 2026-12-30: 02:30 read 03:30).
+// in spring reads back as it was set (02:30, not 03:30).
 void testSetInTheSkippedHour()
 {
     const char* oldTz = std::getenv("TZ");
@@ -697,7 +689,7 @@ void testSetInTheSkippedHour()
 }
 
 // An input recording's clock gives local fields as UTC: starting or stopping one
-// must not move a set clock by the host's zone (bug hunt 2026-12-30: 10:00 read 14:00).
+// must not move a set clock by the host's zone (here +4 h: 10:00 would read 14:00).
 void testSetAcrossARecording()
 {
     const char* oldTz = std::getenv("TZ");

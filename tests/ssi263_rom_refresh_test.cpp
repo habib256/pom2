@@ -4,20 +4,15 @@
 //
 // ssi263_rom_refresh — the SSI 263 parameter ROM arriving AFTER start-up.
 //
-// Until 2026-11-29 `roms/ssi263a.bin` was looked for once per process
-// (`static ssiRomTried` in AudioCoordinator::restore) and `ssi263_voice=auto`
-// resolved only then: a dump imported from ROM Status, or dropped on the
-// window, stayed unusable — the Mixer greyed "Chip model" with "Needs
-// roms/ssi263a.bin" while the file was there — until a restart. The fix is
-// `Ssi263::refreshVoice`, which every import / rescan path now calls.
+// A `roms/ssi263a.bin` imported from ROM Status, or dropped on the window,
+// must be usable without a restart (one look per process is not enough): every import / rescan path calls `Ssi263::refreshVoice`,
+// which installs the table, re-resolves `ssi263_voice=auto` and so un-greys
+// the Mixer's "Chip model".
 //
 // The real dump is not in the repository, so this test makes a 2 KiB image
 // (a made-up vowel row + zeros) and hands its own SHA-256 to the gate. Its
 // own executable: the parameter table is process-wide and is installed once,
 // so it cannot share a process with ssi263_native's "no ROM" half.
-//
-// Fails before the fix: `Ssi263::refreshVoice` did not exist (the build
-// breaks), and with restore's one-shot path a second look never happened.
 
 #include "TestTempPath.h"
 #include "Sha256.h"

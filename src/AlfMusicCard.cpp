@@ -62,13 +62,12 @@ void AlfMusicCard::queue(int chip, uint8_t data, uint64_t stamp)
     e.stamp = stamp;
     e.chip  = static_cast<uint8_t>(chip);
     e.data  = data;
-    // A full ring drops its OLDEST byte, and the audio side replays bytes:
-    // a lost latch byte sends the next data bytes to the wrong register, and
-    // a volume set once stays wrong until a power cycle. So an overflow (no
-    // audio callback for ~16 000 writes: an output device gone for a while)
+    // A full ring drops its OLDEST byte, and the audio side replays bytes: a
+    // lost latch byte sends the next data bytes to the wrong register, a lost
+    // volume stays wrong until a power cycle. So an overflow (no audio
+    // callback for ~16 000 writes: an output device gone for a while)
     // re-primes the audio side from the registers, which already hold this
-    // write — what the Mockingboard, the Phasor and the SSI263 do on theirs
-    // (bug hunt 2026-12-03).
+    // write — as the Mockingboard, the Phasor and the SSI263 do.
     if (!out_.push(e)) out_.prime(regs_, false);
 }
 
@@ -222,10 +221,10 @@ bool AlfMusicCard::Output::fillAudioBufferStereo(float* left, float* right, int 
         }
         if (gen_ != seenGen_) { pending_.clear(); seenGen_ = gen_; }
         // Make room by PLAYING the oldest bytes into the chips (state kept,
-        // timing lost), as the AY cards do: the ring drops its oldest entry
-        // when full, and a dropped latch byte sent the data bytes after it
-        // to the wrong register on this side only (speed menu at x4 and
-        // above, a write every ~15 cycles; bug hunt 2026-12-19).
+        // timing lost), as the AY cards do: dropping a latch byte would send
+        // the data bytes after it to the wrong register on this side only.
+        // Reached with the speed menu at x4 and above and a write every ~15
+        // cycles.
         if (const std::size_t room = pending_.capacity() - pending_.size(); queue_.size() > room) {
             for (std::size_t drop = queue_.size() - room; drop && !pending_.empty(); --drop) {
                 chips_[pending_.front().chip].write(pending_.front().data);

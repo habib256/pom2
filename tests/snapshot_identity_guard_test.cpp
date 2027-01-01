@@ -14,23 +14,21 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// The three snapshot defects from hunt #4 that a `machineId` match cannot
-// catch, because pom2::snapshotMachineId() hashes the PROFILE KEY alone:
+// Three snapshot hazards (bug hunt #4) that a `machineId` match cannot catch,
+// because pom2::snapshotMachineId() hashes the PROFILE KEY alone:
 //
-//   #13  a snapshot captured with N RamWorks banks, restored into a machine
-//        configured for M != N. Memory::loadSnapshotState's best-effort
-//        branch lifted only the saved CURRENT bank and returned true, so up
-//        to 8 MB of guest aux RAM vanished and the load reported success.
+//   #13  N RamWorks banks restored into a machine configured for M != N: a
+//        best-effort load would lose up to 8 MB of guest aux RAM and report
+//        success.
 //   #14  a 65C02 snapshot restored onto an NMOS core (or the reverse). The
 //        cpuMode byte is deliberately NOT applied — it is configuration, not
-//        state — so the machine resumed at a PC pointing into 65C02-only
-//        opcodes, several of which are KIL on NMOS. Silent freeze.
-//   #29  SnapshotIO's memory writer starts at offset 0 without clearing its
-//        sink, so reusing one buffer for a shorter snapshot left the previous
-//        blob's tail behind and the reader rejected it as corrupt.
+//        state — so the machine would resume into 65C02-only opcodes, several
+//        of which are KIL on NMOS: a silent freeze.
+//   #29  one buffer reused for a shorter snapshot: the memory writer must
+//        replace its sink, or the previous blob's tail reads as corruption.
 //
-// All three are pinned as REFUSALS with a named error (or, for #29, as a
-// clean round-trip), not as best-effort restores.
+// #13 and #14 are pinned as REFUSALS with a named error, #29 as a clean
+// round-trip.
 
 #include "M6502.h"
 #include "MachineSnapshot.h"
@@ -177,8 +175,7 @@ int main()
         cpu.setCpuMode(M6502::CpuMode::CMOS);
 
         // A long blob first (8 RamWorks banks), then a short one into the
-        // SAME buffer. Before the fix the second write left the first one's
-        // tail behind and the reader saw a corrupt file.
+        // SAME buffer.
         std::vector<uint8_t> scratch;
         {
             Memory fatMem;

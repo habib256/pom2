@@ -4,11 +4,11 @@
 
 // STORAGE-012: a write to a quarter-track the WOZ does not carry.
 //
-// Applesauce leaves a half-used disk's empty tracks out of TMAP ($FF). The
-// WOZ branch of DiskImage::writeFlux used to `return` on such a track: no
-// dirty flag, no error, and INIT / FORMAT failed its verify, so the disk
-// could never be reformatted. Real media takes the write, and MAME creates
-// the track on save. writeFlux now adds a TRKS slot (allocateWozTrack).
+// Applesauce leaves a half-used disk's empty tracks out of TMAP ($FF). Real
+// media takes the write, and MAME creates the track on save, so writeFlux adds
+// a TRKS slot (allocateWozTrack). Dropping the write instead is silent (no
+// dirty flag, no error) and makes INIT / FORMAT fail its verify: the disk
+// could never be reformatted.
 //
 // Pinned here, for WOZ2 and WOZ1: the write lands, survives saveDirty and a
 // reload (TMAP points at the new slot, the old track is untouched), a chunk
@@ -177,8 +177,8 @@ void checkWriteProtected()
 
 }  // namespace
 
-// A blank disk: a map with no entry. It was refused ("no usable whole
-// tracks"), so nothing could ever format it (AppleWin GH#1086).
+// A blank disk: a map with no entry. It must mount, or nothing could ever
+// format it (AppleWin GH#1086).
 void checkBlank()
 {
     std::vector<uint8_t> woz = header("WOZ2");
@@ -200,8 +200,7 @@ void checkBlank()
     DiskImage again;
     expect(again.loadFile(path) && again.trackPeriod(17 * 4) == DiskImage::kTurnLssCycles &&
            again.trackPeriod(0) == 0, "blank: and reloads with that track only");
-    // The first write off a whole track: POM2 saved that disk and then refused
-    // to mount it (2026-12-14).
+    // The first write off a whole track: the saved disk must mount again.
     {
         const std::string quarter = writeTemp(woz, "quarter");
         DiskImage img;
@@ -223,10 +222,10 @@ void checkBlank()
     expect(!damaged.loadFile(writeTemp(bad, "nowhere")), "a map to empty records is still refused");
 }
 
-// A quarter-track mapped to an all-zero TRK record mounts as absent. A write
-// to ANOTHER absent quarter-track took that record as free, and after the
-// save both map entries named it: the blank track came back holding the new
-// track's data (bug hunt 2026-12-19).
+// A quarter-track mapped to an all-zero TRK record mounts as absent, but the
+// record is not free. If a write to ANOTHER absent quarter-track took it, both
+// map entries would name it after the save, and the blank track would come
+// back holding the new track's data.
 void checkEmptyRecordStaysWithItsOwner()
 {
     std::vector<uint8_t> f(1536 + 13 * 512, 0);
@@ -258,9 +257,9 @@ void checkEmptyRecordStaysWithItsOwner()
 }
 
 // INFO+46/+48 are FLUX fields only from INFO version 3 ([B] WOZ 2.1
-// reference, INFO). On a v2 INFO, junk there was read as a FLUX map — here one
-// that names all 160 records, so no record was free and the write to an
-// unmapped track was dropped — and was moved by a grow as a block number.
+// reference, INFO). On a v2 INFO, junk there must not be read as a FLUX map —
+// here one that names all 160 records, which would leave none free and drop
+// the write to an unmapped track — nor moved by a grow as a block number.
 void checkReservedFluxFieldOnV2(uint8_t fluxBlock)
 {
     auto woz = buildWoz2(false);

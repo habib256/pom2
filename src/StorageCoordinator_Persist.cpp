@@ -14,13 +14,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// StorageCoordinator_Persist.cpp — the PURE half of the storage coordinator
-// (TODO G5-4): which media the slot bus holds, captured as a snapshot, and
-// the settings keys that snapshot is written to. Nothing here reaches
-// EmulationController, so `storage_rebuild_persist` links this file and the
-// cards it inspects instead of the whole emulator. Callers hold the state
-// lock (or own a bus nobody else reaches); the commands that take the lock
-// themselves stay in StorageCoordinator.cpp.
+// The PURE half of the storage coordinator (TODO G5-4): which media the slot
+// bus holds, captured as a snapshot, and the settings keys that snapshot is
+// written to. Nothing here may reach EmulationController:
+// `storage_rebuild_persist` links this file and the cards it inspects instead
+// of the whole emulator. Callers hold the state lock (or own a bus nobody else
+// reaches); the commands that take the lock stay in StorageCoordinator.cpp.
 
 #include "MediaWritePolicy.h"
 #include "StorageCoordinator.h"
@@ -43,10 +42,7 @@
 
 namespace pom2 {
 
-// The ONE definition of a Disk II path settings key: disk_path_slot<N> for
-// drive 1, disk_path_slot<N>_drive2 for drive 2. Exported for the tests that
-// write it; every hand-rolled copy of the "_drive2" rule so far has been a
-// bug.
+// See StorageCoordinator.h (diskIIPathSettingKey): the ONE definition of the key.
 std::string diskIIPathSettingKey(int slot, std::size_t drive)
 {
     std::string key = "disk_path_slot" + std::to_string(slot);
@@ -211,26 +207,15 @@ void StorageCoordinator::persistRebuildSettings(
                          pom2::persistedWriteBack(disk.writeBackEnabled));
     }
 
-    // Same shape as the Disk II and CFFA branches above, and for the same
-    // reason: this function exists to RESYNC the live state into the keys
-    // before a rebuild reads them back, because the keys are not trusted —
-    // that distrust is why it was written (Apply once dropped whatever was
-    // mounted in Disk II drive 2). The HDV branch only ever resynced the path
-    // when an image happened to be loaded, and never resynced the write-back
-    // opt-in at all, so an ejected image left a stale path behind and the
-    // opt-in survived only because every mutation path persists it
-    // separately. Masked, not correct: write what the card ACTUALLY holds,
-    // including "nothing".
+    // This function RESYNCS the live state into the keys before a rebuild
+    // reads them back: write what the card ACTUALLY holds, including
+    // "nothing" and the write-back flag.
     //
-    // Still excluded, as before: the session-local auto-provisioned slot and a
-    // synthesised "[host folder] " volume, neither of which may reach hdv_path
-    // or it returns as a real mount. And note this deliberately does NOT clear
-    // the key when there is no HDV card at all — persistSessionSettings does
-    // (a one-shot auto-plug must not survive a quit), but a rebuild that
-    // merely has no card yet must not wipe a path one is about to be given.
-    // A host folder leaves the key ALONE (as appendMediaBaySettingUpdates
-    // does): writing "" for it wiped the configured image at the next quit or
-    // Apply after `--prodos-folder` borrowed the drive.
+    // Excluded: the session-local auto-provisioned slot and a synthesised
+    // "[host folder] " volume, which would return as a real mount. Both, and
+    // a machine with no HDV card, leave the key ALONE: writing "" would wipe
+    // the configured image (after `--prodos-folder` borrowed the drive, or
+    // when a rebuild has no card yet).
     if (snapshot.primaryHdv && snapshot.primaryHdv->slot != autoHdvSlot_ &&
         snapshot.primaryHdv->path.rfind("[host folder] ", 0) != 0) {
         settings.setString("hdv_path",
@@ -280,13 +265,11 @@ void StorageCoordinator::persistSessionSettings(
     }
 
     // The HDV keys were written by persistRebuildSettings above, under the
-    // one contract every writer now shares (TODO G5-8): an auto-provisioned
-    // card or NO card is SKIPPED, never cleared. This used to clear both
-    // `hdv_path` keys in that case — on the shipped default map and both //c
-    // profiles, which carry no HDV card, that wiped the configured path on
-    // every quit, and after a one-shot `POM2 image.hdv` it replaced the
-    // user's configured disk with nothing. The one-shot image cannot survive
-    // a quit without it: no writer ever records the auto-provisioned slot.
+    // one contract every writer shares (TODO G5-8): an auto-provisioned card
+    // or NO card is SKIPPED, never cleared. The shipped default map and both
+    // //c profiles carry no HDV card: clearing would wipe the configured path
+    // at every quit. A one-shot `POM2 image.hdv` still does not survive a
+    // quit: no writer ever records the auto-provisioned slot.
 }
 
 bool StorageCoordinator::persistDiskIIDrive(

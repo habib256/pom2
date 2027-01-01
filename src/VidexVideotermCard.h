@@ -77,14 +77,13 @@
 // VidexUltratermCard.h). VRAM bit 7 picks the
 // alternate set. The cursor inverts the whole cell. VRAM wraps at 2 KB.
 //
-// Which picture the monitor shows is NOT something MAME models — MAME gives
-// the card its own screen. On the real machine a "soft video switch" put the
-// card's output on the monitor when the Apple was in TEXT mode with AN0 set:
-// the firmware's init ends `STA $C059` (vterm24.dis LC82A), its re-entry does
-// it again (LCA89), the return-to-40 escape does `STA $C058` (LC987), and the
-// II+ RESET handler reads $C058 (Autostart $FA6F), so Ctrl-Reset gives the
-// Apple picture back. izapple2 implements the same rule
-// ([D] izapple2 cardVidexVideotern.go:131-139 @ 9d8aafa5). `ownsScreen()` below is that rule.
+// Which picture the monitor shows (`ownsScreen()`) is not in MAME, which gives
+// the card its own screen. On the real machine a "soft video switch" shows the
+// card when the Apple is in TEXT mode with AN0 set: the firmware's init ends
+// `STA $C059` (vterm24.dis LC82A), its re-entry does it again (LCA89), the
+// return-to-40 escape does `STA $C058` (LC987), and the II+ RESET handler reads
+// $C058 (Autostart $FA6F), so Ctrl-Reset gives the Apple picture back.
+// [D] izapple2 cardVidexVideotern.go:131-139 @ 9d8aafa5 — same rule.
 // [B] Videx Videoterm Installation and Operation Manual § 6 "Soft Video
 //     Switch Theory of Operation" p. 6-6 (OCR; same text in Videx's "The Soft
 //     Video Switch" leaflet, page image): the switch follows AN0 when "the
@@ -168,8 +167,8 @@ public:
     uint8_t deviceSelectRead (uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
     uint8_t slotRomRead      (uint8_t low8) override;
-    // Side-effect-free view for the debugger (bug hunt 2026-11-18: without
-    // it the stepper read $00 here and F8 over a call into this ROM ran away).
+    // Side-effect-free view for the debugger: without it the stepper reads
+    // $00 here, and F8 over a call into this ROM runs away.
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override { out = rom_[slotRomPage() + low8]; return true; }
     bool peekExpansionRom(uint16_t offset, uint8_t& out) const override
     {

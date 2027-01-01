@@ -24,14 +24,13 @@
 // Runs in IIe mode: the $C011 (RDBNK2) / $C012 (RDLCRAM) status registers
 // used here to observe the state machine exist only on the IIe MMU. On a
 // real II/II+ the whole $C010-$C01F page is the keyboard-strobe-clear
-// mirror (MAME `apple2.cpp:548` maps $C010 with `.mirror(0xf)`) — POM2
-// previously answered $C011/$C012 with IIe-style LC status on II+ too,
-// which this test used to pin. The $C08x state machine itself is identical
-// on both machine classes (same MAME `lc_update` port).
+// mirror (MAME `apple2.cpp:548` maps $C010 with `.mirror(0xf)`). The $C08x
+// state machine itself is identical on both machine classes (same MAME
+// `lc_update` port).
 //
 // RESET. This header holds the source for the state a reset leaves; the
 // code comments point here (Memory.cpp resetSoftSwitches, MemoryCpuView.cpp,
-// DEV.md § Memory).
+// docs/dev/memory-bus.md § Memory: bus, ROM loading, IIe paging, //c profile, power-on RAM).
 // [B] Sather, *Understanding the Apple IIe* (1985), page images read
 // (archive.org Understanding_the_Apple_IIe, leaves 128-129):
 //   p. 5-23, item 4: "When a system reset occurs, all MMU soft switches are
@@ -113,10 +112,8 @@ int main()
     assert(mem.memRead(0xD000) == 0x44);
 
     // ── II+ machine class: same $C08x state machine, observed through
-    // ROM/RAM visibility only — $C011/$C012 are the keyboard-strobe
-    // mirror on II/II+, so the IIe status registers used above don't
-    // exist there. Keeps the II+ LC path pinned end-to-end (the IIe-mode
-    // switch above would otherwise leave it covered by zero tests).
+    // ROM/RAM visibility only (no $C011/$C012 status there, see the header).
+    // Everything above runs in IIe mode; this pins the II+ LC path.
     {
         Memory m2;   // default = II/II+ mode
         const uint8_t romBytes2[] = { 0xD0, 0xE0 };

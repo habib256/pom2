@@ -17,16 +17,11 @@
 // TextPageModel.h — the Apple II text page as data, for the Text editor
 // (textpaint/TextEditor) and the picture -> text converter (TextArt):
 //
-//   * where a character cell lives in the 1 KB page, in 40 and 80 columns,
-//     and which bytes of the page are SCREEN HOLES (never written);
-//   * which screen code shows an ASCII character in a given attribute
-//     (normal / inverse / flashing / MouseText), and back;
-//   * which screen codes a character generator can show as a STABLE shape,
-//     the list the converter matches against;
-//   * the Text tool's rules: the accented letters a NATIONAL character set
-//     draws and the codes they are typed at, the cursor (which stops past
-//     the page's last cell: nothing scrolls), where a first key with no
-//     cursor goes, and the page on the screen against the page edited.
+//   * cell <-> page offset in 40 and 80 columns, and the SCREEN HOLES;
+//   * ASCII <-> screen code per attribute, and the codes with a STABLE shape
+//     the converter matches against;
+//   * the Text tool's rules: national accented letters, the cursor, and the
+//     page on the screen against the page edited.
 //
 // Pure and header-only: no ImGui, no host, no ROM file. Pinned by
 // text_art (tests/text_art_test.cpp).
@@ -480,11 +475,10 @@ struct CodeFilter {
     bool inverse   = true;    ///< the dark-on-lit glyphs
     bool upperOnly = false;   ///< no lower case even where the set has it
     bool mouseText = false;   ///< MouseText (alternate set only)
-    // No "flashing" choice, on purpose (bug hunt r5 textart 1): a flashing
-    // code's first phase IS its inverse twin on a //e (normal on a ][+), so
-    // it never adds a shape — with the inverse glyphs on it could only tie
-    // and lose, and with them off it put a blinking cell where an inverse
-    // one was asked NOT to be. The matcher never picks a flashing code.
+    // No "flashing" choice, on purpose: a flashing code's first phase IS its
+    // inverse twin on a //e (normal on a ][+), so it never adds a shape:
+    // with the inverse glyphs on it could only tie and lose, with them off it
+    // would put a blinking cell where an inverse one was asked NOT to be. The matcher never picks one.
 };
 
 /// The screen codes that show a distinct glyph on `cs` with ALTCHARSET
@@ -509,9 +503,8 @@ inline std::vector<uint8_t> allowedCodes(const CharSet& cs, bool altChar, const 
     return out;
 }
 
-/// The hole rule checked against the row table: the 960 visible cells map
-/// to 960 distinct offsets, none a hole, and every other byte of the page
-/// is a hole — 960 + 64 = 1024.
+/// The hole rule checked against the row table: 960 distinct visible cells,
+/// none a hole, and every other byte is one — 960 + 64 = 1024.
 inline bool everyByteIsACellOrAHole()
 {
     std::array<int, kPageBytes> seen{};
@@ -528,9 +521,8 @@ inline bool everyByteIsACellOrAHole()
 // ── The Text tool's cursor ──────────────────────────────────────────────────
 //
 // A cell, or PAST the page's last cell: the page does not scroll, so once
-// the last cell is written the next key has nowhere to go — it writes
-// nothing and the editor says the page is full (it used to overwrite the
-// last cell again, silently).
+// the last cell is written the next key writes nothing and the editor says
+// the page is full.
 
 struct TypingCursor {
     int  x = 0, y = 0;
@@ -548,11 +540,10 @@ inline TypingCursor cursorAfterType(TypingCursor c, int cols)
     return c;
 }
 
-/// Successive keys make ONE undo step, a typing run — but a run starts only
-/// with a key that wrote something. A key that changed nothing (a space typed
-/// over a space) pushed no step; had it started the run, the next key would
-/// merge into whatever step was last — a Pencil stroke, a Clear page — and
-/// one Undo would take both (review, 2026-12-05).
+/// Successive keys make ONE undo step, a typing run, but only a key that wrote
+/// something starts it: one that changed nothing (a space over a space) pushes
+/// no step, and the next key would merge into whatever step was last (a Pencil
+/// stroke, a Clear page), one Undo taking both.
 inline bool typingRunAfterKey(bool runBefore, bool wrote) { return runBefore || wrote; }
 
 /// Return: the next row at `homeX` (the column clicked). False on the last
@@ -634,8 +625,7 @@ struct ScreenText {
 
 /// The page and width to open on: the screen's, when it shows text (or the
 /// mixed rows); otherwise — graphics, or a card's picture — the ones given
-/// (the saved pick) are kept. 80
-/// columns only with an aux bank (`has80`).
+/// (the saved pick) are kept. 80 columns only with an aux bank (`has80`).
 inline void pageToOpenOn(const ScreenText& s, bool has80, bool& page2, bool& col80)
 {
     if (s.cardPicture || (!s.text && !s.mixed)) return;

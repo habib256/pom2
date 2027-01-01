@@ -5,13 +5,13 @@
 // CARDS-012: DOS 3.3 + PR#2 on the Super Serial Card's hand-assembled page.
 //
 // Without Apple's EPROM the SSC serves a page POM2 assembles, whose $Cn00
-// entry must tell an output call from an input one. The 2026-10-06 bug hunt
-// feared that under DOS 3.3 — `PR#2` stores $C200 in DOS's own hook — the
-// call would arrive with CSW still naming DOS and the page would take the
-// input path and spin. It does not: DOS puts the true hook back in CSW
-// around the call, and this test passes on the old page too. The page now
-// decides the way the real firmware does (341-0065-A, $C245-$C25C): bind
-// CSW if it names $Cn00, input if KSW names the card, output otherwise.
+// entry must tell an output call from an input one. `PR#2` stores $C200 in
+// DOS's own hook, but DOS puts the true hook back in CSW around the call, so
+// the call does not arrive with CSW still naming DOS. The page decides the
+// way the real firmware does (341-0065-A, $C245-$C25C): bind CSW if it names
+// $Cn00, input if KSW names the card, output otherwise.
+// This test does not tell the two rules apart: a page that calls everything
+// but "CSW = $Cn00" input passes it too.
 //
 // Boots the DOS 3.3 master, `PR#2`, `CATALOG`, `PR#0`, and checks the
 // catalog went out on the 6551 (its last entry, README) and the machine

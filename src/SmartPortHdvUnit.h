@@ -58,13 +58,12 @@ public:
     bool     isLoaded()         const override { return backing_.isLoaded(); }
     /// The unit contract (`SmartPortUnit.h`): physically write-protected OR
     /// no write-back opt-in — what `SmartPort35Unit` answers through
-    /// `Disk35Image`, and what `DiskImage` answers for the Disk II. This
-    /// unit used to report the medium flag alone, so two bays of ONE card
-    /// gave opposite answers to the same toggle (TODO.md R1 / G5-1): the
-    /// 3.5" refused a write with write-back off, the HDV took it into RAM
-    /// and dropped it at eject. The HDV-class *cards* (ProDOSHardDiskCard,
-    /// CffaCard) keep their documented in-session-writable policy; inside
-    /// a SmartPort card the rule is the card's.
+    /// `Disk35Image`, and what `DiskImage` answers for the Disk II. The
+    /// medium flag alone would make two bays of ONE card disagree (R1 /
+    /// G5-1): with write-back off the 3.5" refuses a write, while the HDV
+    /// would take it into RAM and drop it at eject. The HDV-class *cards*
+    /// (ProDOSHardDiskCard, CffaCard) keep their in-session-writable policy;
+    /// inside a SmartPort card the rule is the card's.
     bool     isWriteProtected() const override
     { return backing_.isWriteProtected() || !backing_.isWriteBackEnabled(); }
     uint32_t blockCount() const override {
@@ -79,10 +78,10 @@ public:
     { return backing_.adoptImage(std::move(p)); }
     bool     detachImage(Block512Backing::PendingWriteBack& out) override
     {
-        // `isMediumLocked()`, as in every sibling card: isWriteProtected()
-        // includes the notch, so flipping it on a dirty image made the
-        // capture decline and eject's saveDirty() commit INLINE under
-        // stateMutex instead (bug hunt 2026-09-29).
+        // `isMediumLocked()`, as in every sibling card, never
+        // isWriteProtected(): that one includes the notch, and a notch flipped
+        // on a dirty image would make the capture decline and eject's
+        // saveDirty() commit INLINE under stateMutex.
         if (!(backing_.isLoaded() && backing_.hasUnsavedChanges() &&
               backing_.isWriteBackEnabled() && !backing_.isMediumLocked()))
             return true;                 // nothing to write: out stays invalid

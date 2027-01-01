@@ -29,7 +29,7 @@
 
 #include <GLFW/glfw3.h>
 // Pom2GL.h, not a bare <GL/gl.h>: that header does not exist on macOS and is
-// frozen at GL 1.1 on Windows, so this harness only ever built on Linux.
+// frozen at GL 1.1 on Windows.
 #include "Pom2GL.h"
 
 #include <algorithm>

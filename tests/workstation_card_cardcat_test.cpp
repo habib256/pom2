@@ -141,7 +141,7 @@ int main()
     std::printf("  ok: CardCat identifies slot 4 as the Workstation Card\n");
 
     // Negative control: with the slot empty the name must be absent, so the
-    // string above came off POM2's bus and not out of CardCat's text.
+    // string above came off POM2's bus and not out of CardCat's own text.
     const std::string without = bootAndReadScreen(cardRom, false, /*dump=*/false);
     assert(!without.empty());
     assert(without.find("Card Cat") != std::string::npos);

@@ -52,10 +52,8 @@ public:
         std::string saveDir      = "printouts";
 
         /// Interface-card DIP block, when the plugged card has one (the
-        /// Grappler+'s S1 printer-type switches). The panel is the natural
-        /// home for it: what the card *says* it is talking to decides
-        /// which dialect of escape codes reaches this printer, and a
-        /// mismatch is exactly what makes a printout come out as noise.
+        /// Grappler+'s S1 printer-type switches): it decides which dialect of
+        /// escape codes reaches this printer, and a mismatch prints noise.
         /// Empty options list = no DIP UI for this card.
         struct DipOption { const char* label; int value; };
         std::vector<DipOption>    cardDipOptions;
@@ -87,8 +85,7 @@ public:
         /// Fetch a stored page as RGBA, for the re-preview. Returns false if
         /// the file has gone since the list was built — or, with `w` set to
         /// -1, if it is not decoded YET: ask again next frame. The host
-        /// decodes after the printer's lock is released (bug hunt
-        /// 2026-12-09: the PNG decode ran under it).
+        /// decodes after the printer's lock is released, never under it.
         std::function<bool(const std::string& file, std::vector<uint8_t>& rgba,
                            int& w, int& h)> loadHistoryPage;
         std::function<void(const std::string& file)> onDeleteHistoryPage;
@@ -106,12 +103,11 @@ public:
     /// Release the page textures while the renderer is still available.
     void shutdown();
 
-    /// The file work a Save button asked for in `render`, run by the host
-    /// AFTER it releases the printer's lock: the native dialog, the PNG /
-    /// PDF encoding and the durable write ran inside that lock, and the CPU
-    /// thread waits on it at its next strobe with the machine's lock held —
-    /// the whole machine froze while the dialog was open (bug hunt
-    /// 2026-12-09). The sheets were copied when the button was pressed.
+    /// The file work a Save button asked for in `render` (native dialog, PNG /
+    /// PDF encoding, durable write). The host runs it AFTER it releases the
+    /// printer's lock: the CPU thread waits on that lock at its next strobe
+    /// with the machine's lock held, so an open dialog would freeze the whole
+    /// machine. The sheets were copied when the button was pressed.
     using ChooseSavePath = std::function<bool(const char* title, const char* extension, std::string& path)>;
     void runPendingSave(const ChooseSavePath& choose);
 

@@ -202,8 +202,7 @@ uint16_t parityBit(uint8_t data, int width, uint8_t wr4)
 Scc8530Device::Scc8530Device()
 {
     // [D] MAME `z80scc_channel::z80scc_channel` (z80scc.cpp:995 @ mame0289) zeroes every
-    // register; the Channel member initialisers already did that. What is
-    // left is the power-on reset the machine performs on top.
+    // register, as the Channel initialisers do; then the power-on reset.
     reset();
 }
 
@@ -233,12 +232,11 @@ void Scc8530Device::channelReset(int index)
     // "Reset RS232 emulation": receive/transmit shift registers.
     c.txHalfBits = 0;
     c.txAcc = 0;
-    // A baud-rate change waiting for the character that this reset drops: left
-    // armed, it wrote a rate of 0 at the end of a later character, and the
-    // one after that never left.
+    // A baud-rate change waiting for the character this reset drops: left
+    // armed, it writes a rate of 0 at the end of a later character, and the
+    // one after that never leaves.
     c.delayedTxBrgChange = 0;
 
-    // empty fifos
     c.rxFifoWp = c.rxFifoRp = 0;
     c.txFifoWp = c.txFifoRp = 0;
     for (bool& e : c.rxEof) e = false;
@@ -251,8 +249,8 @@ void Scc8530Device::channelReset(int index)
     c.wr1 &= 0x24;
     // [B] Zilog SCC/ESCC User Manual UM010902-0609 p. 35 (page image; the
     // 1992 manual's Table 2-7 p. 2-15 agrees): WR3 keeps D7-D1 and clears Rx
-    // Enable; WR4 only forces D2; WR5 keeps D6, D5 and D0 (MAME's masks, which
-    // POM2 had copied, are the inverses).
+    // Enable; WR4 only forces D2; WR5 keeps D6, D5 and D0 (MAME's masks are
+    // the inverses).
     c.wr3 &= 0xfe;
     c.wr4 |= 0x04;
     c.wr5 &= 0x61;
@@ -294,8 +292,8 @@ void Scc8530Device::reset()
     channelReset(CHAN_B);
 
     // Hardware reset: WR9 = 110000xx — clears D5-D2 (IACK, SH/SL, MIE, DLC)
-    // and keeps NV/VIS (D1/D0). MAME's `&= 0x3c` keeps exactly the wrong half:
-    // a WR9 $C9 (reset + MIE + VIS) lost VIS, and MIE survived a /RESET.
+    // and keeps NV/VIS (D1/D0). MAME's `&= 0x3c` keeps the wrong half: a WR9
+    // $C9 (reset + MIE + VIS) loses VIS, and MIE survives a /RESET.
     wr9_ &= 0x03;
     wr9_ |= 0xc0;
     ch_[CHAN_A].wr10 = 0x00;
@@ -307,8 +305,7 @@ void Scc8530Device::reset()
     //     channel or hardware reset"; 1986 Fig. 3-8 p. 3-9; AMD Am8530H/Am85C30
     //     (1992) Table 7-3 p. 7-7 and Fig. 2-4 p. 2-13 (..100000).
     // [B] Set: one table, Zilog 1992 Table 2-7 p. 2-15 and its reprint
-    //     UM010902-0609 p. 35 (XX110000), against that manual's own text. POM2
-    //     followed it from 2026-12-22 to 2026-12-30.
+    //     UM010902-0609 p. 35 (XX110000), against that manual's own text.
     // [D] MAME: clear since `45b6864291`, set before.
     // [F] Settled by: a real Z8530's receiver straight after /RESET.
     ch_[CHAN_A].wr14 &= 0xf0;
@@ -329,8 +326,8 @@ void Scc8530Device::reset()
 /// [D] MAME `z80scc_device::z80daisy_irq_state` (z80scc.cpp:560-591 @ b84b1638).
 // [B] Zilog SCC/ESCC User Manual UM010902-0609 p. 36: Rx A > Tx A >
 // Ext/Status A > Rx B > Tx B > Ext/Status B. intState_ is indexed by the
-// *_PRIO values (Ext 0, Tx 1, Rx 2; +3 for channel B), so walking it in index
-// order served Ext/Status before Rx — MAME master's INT_PRIORITY is this order.
+// *_PRIO values (Ext 0, Tx 1, Rx 2; +3 for channel B): never walk it in index
+// order, Ext/Status would come before Rx. MAME master's INT_PRIORITY is this order.
 static constexpr int kSccPriority[6] = { 2, 1, 0, 5, 4, 3 };
 
 int Scc8530Device::daisyIrqState() const
@@ -409,12 +406,11 @@ void Scc8530Device::triggerInterrupt(int index, int type)
 {
     uint8_t vector = ch_[CHAN_A].rr2;
 
-    // The Master Interrupt Enable (MIE) bit, WR9 D3, gates the REQUEST, not
-    // the IP bit: [B] Zilog 1992 p. 2-22 (page image), "enable one of the
-    // interrupt modes and then reset the MIE bit in WR9. The processor may
-    // then poll the IP bits in RR3A". The pinned port returned here, so RR3
-    // read zero in polled mode for ever. MIE is applied in daisyIrqState()
-    // and intAck() instead. [D] MAME z80scc.cpp:750-754 @ b84b1638.
+    // No early return on a clear MIE (WR9 D3): it gates the REQUEST, in
+    // daisyIrqState() and intAck(), not the IP bit, which polled mode reads.
+    // [B] Zilog 1992 p. 2-22 (page image), "enable one of the interrupt modes
+    // and then reset the MIE bit in WR9. The processor may then poll the IP
+    // bits in RR3A". [D] MAME z80scc.cpp:750-754 @ b84b1638.
 
     int source = type;
     int prioLevel = extIntPriority(type);
@@ -744,7 +740,7 @@ void Scc8530Device::doWr0(int index, uint8_t data)
                 RR1_CRC_FRAMING_ERROR | RR1_RX_OVERRUN_ERROR | RR1_PARITY_ERROR));
             c.rr1 |= 0x06;      // [B] 1992 p. 5-23: 011 on a channel or hardware reset; [E] here too
             // Only the HELD character is released (it was already read).
-            // Stepping whenever the FIFO was non-empty threw away a good,
+            // Stepping on a merely non-empty FIFO would throw away a good,
             // unread character in every mode that does not hold.
             if (held) {
                 c.rxEof[c.rxFifoRp] = false;
@@ -753,7 +749,7 @@ void Scc8530Device::doWr0(int index, uint8_t data)
             }
         }
         // Error Reset is what clears the Special Receive Condition's IP: the
-        // locked byte's read never stepped the FIFO, so /INT stayed asserted
+        // locked byte's read never steps the FIFO, so /INT would stay asserted
         // after an SDLC frame with nothing left to read. Cleared when the
         // FIFO is empty; re-raised for what is still waiting.
         {
@@ -846,9 +842,9 @@ void Scc8530Device::doWr1(int index, uint8_t data)
 
     // A source only has its IP set while its IE is set: [B] Zilog 00-2057-03
     // p. 4-2 (page image), "If the corresponding IE bit is not set, the IP for
-    // that source of interrupt will never be set". Turning an enable OFF therefore withdraws a
-    // pending request (the pinned port left it, /INT and all); the latched
-    // external/status and receive conditions come back with the enable.
+    // that source of interrupt will never be set". Turning an enable OFF therefore
+    // withdraws a pending request; the latched external/status and receive
+    // conditions come back with the enable.
     // [D] MAME z80scc.cpp:1913-1932 @ b84b1638.
     const auto resetIp = [this, index](int prio) {
         intState_[prio + (index == CHAN_A ? 0 : 3)] &= static_cast<uint8_t>(~kDaisyInt);
@@ -902,7 +898,7 @@ void Scc8530Device::doWr3(int index, uint8_t data)
 
 /// [D] MAME `z80scc_channel::do_sccreg_wr4` (z80scc.cpp:1945 @ mame0289), without
 /// its safe_transmit_register_reset(): the character in the shifter is sent
-/// out (doWr5). Dropping it also stranded the byte waiting behind it.
+/// out (doWr5). Dropping it would also strand the byte waiting behind it.
 void Scc8530Device::doWr4(int index, uint8_t data)
 {
     Channel& c = ch_[index];
@@ -1018,7 +1014,8 @@ uint8_t Scc8530Device::dataRead(int channel)
 {
     const int index = channel & 1;
     Channel& c = ch_[index];
-    // Empty: "the last character in the buffer", [B] Zilog 1992 p. 8-3 (image; DEV § SCC).
+    // Empty: "the last character in the buffer", [B] Zilog 1992 p. 8-3 (image).
+    // See docs/dev/chip-scc8530.md § Zilog Z8530 SCC (`Scc8530Device`)
     uint8_t data = c.rxData[(c.rxFifoRp ? c.rxFifoRp : Channel::kRxFifoSz) - 1];
     if (c.rxFifoWp != c.rxFifoRp) {
         data = c.rxData[c.rxFifoRp];
@@ -1073,10 +1070,9 @@ uint8_t Scc8530Device::dataRead(int channel)
             }
         }
         checkDmaRequest(index);
-        // SDLC (datasheet, not MAME): the reader just made room, so hand the
-        // receiver the next byte of the frame still arriving. A no-op outside
-        // SDLC, and a no-op while the special-condition lock above kept the
-        // slot.
+        // SDLC (datasheet, not MAME): the reader made room for the next byte of
+        // the frame still arriving. A no-op outside SDLC, or while the
+        // special-condition lock above keeps the slot.
         pumpRxPending(index);
     }
     // else: MAME logs "Attempt to read out character from empty FIFO"
@@ -1365,8 +1361,9 @@ int Scc8530Device::txWordLength(int index) const
 
 /// The TRANSMIT frame in half-bit periods (1.5 stop bits is legal), sized
 /// from WR5 per the manual — NOT from WR3 as MAME's `update_serial`
-/// (z80scc.cpp:2853 @ mame0289) does for both directions (AMONT FAUX, DEV §
-/// Z8530). Sync modes (WR4 D3-D2 = 00): no start, no stop bit, parity kept —
+/// (z80scc.cpp:2853 @ mame0289) does for both directions (AMONT FAUX).
+/// See docs/dev/chip-scc8530.md § Zilog Z8530 SCC (`Scc8530Device`)
+/// Sync modes (WR4 D3-D2 = 00): no start, no stop bit, parity kept —
 /// [B] Zilog 00-2057-03 § 2.3.2 p. 2-5 (OCR): "Start and stop bits are not
 /// required in synchronous modes"; [D] MAME (update_serial @ mame0289) sends a
 /// start bit in every mode. Pinned scc8530_smoke.
@@ -1438,8 +1435,8 @@ void Scc8530Device::updateSerial(int index)
         break;
     case WR11_TRACLK_SRC_BR:
         // A stopped shifter (rate 0: the BRG was off) has no character end to
-        // wait for; deferring there held its byte for good. [D] MAME fixed the
-        // same stall in `9238ecee96` (2026-11-17).
+        // wait for; deferring there would hold its byte for good. [D] MAME
+        // fixed the same stall in `9238ecee96` (2026-11-17).
         if (c.txHalfBits == 0 || c.traRate == 0) {
             c.traRate = c.brgRate;
         } else {

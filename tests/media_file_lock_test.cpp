@@ -1,11 +1,11 @@
 // POM2 — GPL-3.0-or-later
 //
 // media_file_lock — a mounted image's claim, seen from ANOTHER process
-// (MediaFileLock.h). Two POM2 windows on one user data folder kept two
-// tables of the files their drives hold, so opening an archive in one moved
-// an older cache copy that sat in a drive of the other (open item of
-// 2026-12-02). Each hold now carries an operating-system lock that the other
-// process tests from `mediaFileIsMounted`.
+// (MediaFileLock.h). Two POM2 windows on one user data folder each have their
+// own table of the files their drives hold; without more, opening an archive
+// in one would move an older cache copy that sits in a drive of the other.
+// Each hold carries an operating-system lock that the other process tests
+// from `mediaFileIsMounted`.
 //
 // A second process holds the file the way a drive does
 // (`MountedMediaFileHold`): fork() on POSIX, the test binary relaunched with
@@ -220,7 +220,7 @@ void testInProcess(const fs::path& dir)
                 static_cast<double>(us) / n);
 }
 
-/// Neither end of a claim under `stateMutex` (2026-12-02): phase 1 takes
+/// Neither end of a claim under `stateMutex`: phase 1 takes
 /// it, phase 2 only moves it in (`adopt`), and a claim dropped under the
 /// lock waits in the thread's `DeferMediaFileReleases` until the lock is
 /// let go. Nothing is lost: the deferral's end releases every one.
@@ -413,13 +413,10 @@ void testCleanerAndRefresh(const fs::path& dir)
 
 /// One process, two commit paths on one image file: a hard disk's
 /// (Block512Backing.cpp: the commit lock, then `mediaFileIsOurs`, which takes
-/// the commit-order mutex) and a floppy's (`commitMediaInOrder`). The two
-/// took the same two locks in opposite orders: the floppy's held the
-/// commit-order mutex while it waited for the file lock the hard disk's
-/// held, and the hard disk's waited for that mutex — until the floppy gave
-/// up after `MediaCommitLock::kWait` (10 s), logged that "another POM2" was
-/// saving, and wrote without the lock (bug hunt 2026-12-16, pass 2). Both
-/// now take the file lock first.
+/// the commit-order mutex) and a floppy's (`commitMediaInOrder`). Both take
+/// the file lock FIRST, then the mutex. In opposite orders they deadlock until
+/// the floppy gives up after `MediaCommitLock::kWait` (10 s), logs that
+/// "another POM2" is saving, and writes without the lock.
 void testCommitLockOrder(const fs::path& dir)
 {
     const std::string image = pom2::utf8(dir / "shared.po");
@@ -440,8 +437,8 @@ void testCommitLockOrder(const fs::path& dir)
             nullptr, [](const std::string&, bool, std::string&) { return true; });
         floppyDone = true;
     });
-    // Let the floppy's commit reach its wait (the race this pins; the checks
-    // below hold whichever side gets there first once fixed).
+    // Let the floppy's commit reach its wait (the race this pins; with the
+    // right lock order the checks below hold whichever side gets there first).
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
     // The hard disk's commit, at its second step: the external-change check.
@@ -460,8 +457,8 @@ void testCommitLockOrder(const fs::path& dir)
 }
 
 /// The lock folder removed (a cleaner takes an empty one) between two saves of
-/// one process: the next save makes it again and holds its lock. It used to go
-/// ahead without one, and without a word.
+/// one process: the next save makes it again and holds its lock, rather than
+/// going ahead silently without one.
 void testCommitLockAfterFolderRemoved(const fs::path& dir)
 {
     const std::string key = pom2::mediaPathKey(pom2::utf8(dir / "saved.po"));

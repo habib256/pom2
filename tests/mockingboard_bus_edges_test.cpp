@@ -1,16 +1,15 @@
-// Bug hunt #18 — four Mockingboard edges, each one a defect this file pins.
+// Mockingboard edges this file pins:
 //
-//   1. A DDR write moves PINS. The VIA reported a port change only when the
-//      DDR-masked OUTPUT LATCH changed, so a bit whose latch is 0 going from
-//      pulled-up 1 to driven 0 raised nothing — and on this card that pin can
-//      be PB2, the AY's /RESET.
-//   2. The diagnostic peek returned the RAW counter where a guest read returns
-//      `counter - 1`, so the number a raster-timing investigation would trust
-//      was one too high on all four counter bytes.
-//   3. `$C0(8+n)X` answered a hard $FF instead of the floating bus (MAME's
-//      ayboard base: `read_c0nx` → `return get_open_bus();`).
-//   4. A rewind re-seeded the AY generators, so every envelope re-attacked at
-//      the top of its ramp on every seek.
+//   1. A DDR write moves PINS. A bit whose latch is 0 going from pulled-up 1
+//      to driven 0 is a port change even though the DDR-masked OUTPUT LATCH
+//      does not move — and on this card that pin can be PB2, the AY's /RESET.
+//   2. The diagnostic peek returns `counter - 1`, as a guest read does, not
+//      the RAW counter: on all four counter bytes a raster-timing
+//      investigation would otherwise trust a number one too high.
+//   3. `$C0(8+n)X` reads the floating bus, not a hard $FF (MAME's ayboard
+//      base: `read_c0nx` → `return get_open_bus();`).
+//   4. A rewind does not re-seed the AY generators (see the test below).
+//   5. A held WRITE does not re-strobe the AY.
 
 #include "AudioSource.h"
 #include "Mockingboard.h"
@@ -120,10 +119,10 @@ void testDeviceSelectIsOpenBus()
 // ── 4. A rewind does not re-attack the envelopes ─────────────────────────
 //
 // The generators live on the audio thread and are not in the blob (they are
-// derived state — the registers are what is restored). A restore therefore
-// used to re-seed them, which puts `envStep` back at 15: the top of the ramp.
-// A decayed envelope jumped back to full volume on every seek, and a scrub
-// does that once per frame.
+// derived state — the registers are what is restored). A restore must not
+// re-seed them: that puts `envStep` back at 15, the top of the ramp, so a
+// decayed envelope jumps to full volume on every seek — once per frame in a
+// scrub.
 void testRewindKeepsTheEnvelopeWhereItWas()
 {
     constexpr uint32_t kSr = 44100;
@@ -171,15 +170,13 @@ void testRewindKeepsTheEnvelopeWhereItWas()
     std::printf("  ok: a rewind leaves the envelope where it was\n");
 }
 
-// MAME 6522via.cpp:847-853 dispatches every ORB store; the AY receives
-// two R13 writes even with BDIR held high and unchanged data. Test both
-// PSGs through the real card path, including the queued audio retrigger.
 // A same-value ORB store moves no pin, so the AY cannot see it: a held WRITE
 // must NOT re-strobe R13 ([B] R6522 pin logic; [A] AppleWin GH#320, a real
-// Mockingboard). POM2 followed MAME's every-store dispatch from 2026-10-03
-// to 2026-11-01 and this test pinned it the wrong way round. `quiet` is the
-// reference (no further store at all); `pulsed` is the positive control —
-// the INACTIVE→WRITE edge still restarts the envelope, audibly.
+// Mockingboard). MAME differs: 6522via.cpp:847-853 dispatches every ORB store,
+// so its AY receives two R13 writes. Do not align on it.
+// Both PSGs, through the real card path and the queued audio retrigger.
+// `quiet` is the reference (no further store at all); `pulsed` is the positive
+// control — the INACTIVE→WRITE edge still restarts the envelope, audibly.
 void testHeldWriteDoesNotRetrigger()
 {
     MockingboardCard held(4), pulsed(4), quiet(4);

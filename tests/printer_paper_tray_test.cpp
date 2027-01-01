@@ -16,28 +16,21 @@
 
 // printer_paper_tray_test — who is allowed to put a sheet in the tray.
 //
-// Two rules, both of them about the boundary between the DATA STREAM and the
-// FRONT PANEL, and both broken in opposite directions before this test:
+// Two rules about the boundary between the DATA STREAM and the FRONT PANEL:
 //
-//  1. `clearAll()` ("Clear all" in the ImageWriter panel, which reports
-//     "Paper tray emptied") must actually empty it. It cleared `pages_`
-//     first and THEN power-cycled — and `resetPrinter()` deliberately ejects
-//     whatever is still on the platen rather than discarding it, so the sheet
-//     landed straight back in the tray that had just been emptied. Worse, the
-//     eject advanced `sheetsEjected()`, which is the odometer
-//     `MainWindow::archiveNewPrinterPages()` keys off: the sheet the user
-//     asked POM2 to forget was copied into the DURABLE print history on the
-//     next frame.
+//  1. `clearAll()` ("Clear all" in the ImageWriter panel) must leave the tray
+//     empty. The trap: `resetPrinter()` deliberately EJECTS what is on the
+//     platen, so a power cycle after clearing `pages_` refills the tray and
+//     advances `sheetsEjected()` — the odometer
+//     `MainWindow::archiveNewPrinterPages()` keys off, which would copy the
+//     forgotten sheet into the DURABLE print history.
 //
 //  2. A form feed IN THE BYTE STREAM is paper motion the guest asked for and
-//     always ejects; `formFeed()` is the PANEL BUTTON and carries the panel's
-//     "not a blank sheet" rule. The C. Itoh head has always done the first
-//     (imagewriter_smoke's `ESC R 999 <FF>` case pins all 999 sheets coming
-//     out of a page that never had ink on it), but the ESC/P and Diablo
-//     parsers routed their `$0C` through `formFeed()` — so the same byte meant
-//     two different things depending on which head was fitted, and an FX-80
-//     job's page count silently disagreed with its PDF export and its print
-//     history.
+//     always ejects, on every head; `formFeed()` is the PANEL BUTTON and
+//     carries the panel's "not a blank sheet" rule. A parser that routes its
+//     `$0C` through `formFeed()` makes the page count disagree with the PDF
+//     export and the print history. (C. Itoh: also pinned by
+//     imagewriter_smoke's `ESC R 999 <FF>` case, 999 sheets with no ink.)
 
 #include "ImageWriter.h"
 
@@ -86,8 +79,7 @@ void testClearAllEmptiesTheTray()
     const size_t ejectedBefore = iw.sheetsEjected();
     iw.clearAll();
 
-    // The tray is EMPTY. It used to hold one sheet: the platen's, ejected by
-    // the power cycle into the stack that had just been cleared.
+    // The tray is EMPTY: the platen's sheet was not ejected into it.
     assert(iw.completedPageCount() == 0);
     assert(iw.droppedPageCount()   == 0);
     assert(iw.bytesReceived()      == 0);
@@ -128,8 +120,7 @@ void testDataStreamFormFeedEjectsOnEveryHead()
         feed(iw, "A\f\fB\f");
 
         // Three sheets, one of them blank — the same answer on all three
-        // grammars. The ESC/P and Diablo heads used to give TWO, because
-        // their `$0C` went through the front panel's blank-sheet rule.
+        // grammars. TWO means a `$0C` went through the panel's blank-sheet rule.
         if (iw.completedPageCount() != 3 || blankSheets(iw) != 1) {
             std::printf("  FAIL %s: %zu sheet(s), %zu blank (expected 3 / 1)\n",
                         h.name, iw.completedPageCount(), blankSheets(iw));

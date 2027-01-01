@@ -1,7 +1,7 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The line endings of a host text file edited in the F4 editor. The editor
-// works on LF alone; a save used to write that LF whatever the file had.
+// works on LF alone; a save must give the file its own endings back.
 #pragma once
 #include <algorithm>
 #include <cstddef>

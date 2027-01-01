@@ -22,47 +22,25 @@
 // ColourBurst.h.
 //
 // [B] Sather, Understanding the Apple IIe (1985), Fig. 8.6 p. 8-18 ("PAL
-//     Motherboard Video Circuits", an Apple drawing) and pp. 8-17..8-19:
-//     "The dot patterns on the PICTURE' (SEROUT') line are shifted at 14 MHz
-//     to an LS164 ... and sampled as 4-dot patterns ... Every time COLOR
-//     REFERENCE rises, a new 4-dot pattern is latched in an LS175 quad D
-//     flip-flop ... The 4-bit color word is converted through summing
-//     resistors to DC voltage levels representing weighted R-Y ... and B-Y
-//     ... applied to the R-Y and B-Y reference inputs of a TCA650", used
-//     backwards, as a modulator; "The modulation balance controls are
-//     adjusted so there is no chrominance signal ... when the 4-bit color
-//     word is 1111"; the LUMINANCE is the delayed dot pattern, inverted,
+//     Motherboard Video Circuits", an Apple drawing) and pp. 8-17..8-19: an
+//     LS164 shifts the dots at 14 MHz; each COLOR REFERENCE rise latches a
+//     4-dot word in an LS175; summing resistors turn it into the reference
+//     levels of a TCA650 used backwards, as a modulator, balanced for no
+//     chroma on word 1111. LUMINANCE is the delayed dot pattern, inverted,
 //     through "a gated trap which removes 3.56 MHz variations ... during
-//     GRAPHICS time".
-//     Read off the figure: LS164 (UC14) Q3, Q4, Q5, Q6 -> LS175 (UA15) D3,
-//     D0, D1, D2 (newest to oldest), clocked by CLRREF, /CLR = GR+2. Net
-//     "R-Y" (TCA650 pin 6, through R54 10k): Q0 via R47 2.2k, Q2' via R51
-//     2.2k. Net "B-Y" (pin 7, through R53 10k): Q0' via R48 2.2k, Q1 via
-//     R49 1k, Q2 via R50 2.2k, Q3' via R52 1k (Q1', Q3 unused). Burst: Q9's
-//     emitter (+ step, R57 56k) on pin 7, its collector (- step, R60 56k)
-//     on pin 6 — "B-Y raises and R-Y lowers".
-// [B] Second source, Apple's own drawing: schematic 050-0054-A (A2E EURO,
-//     June 1982, engineering release), sheet 4 (page image): the same wiring
-//     and values for R47-R61, R68 and R69, the "V BAL" pot on the pin-7 net
-//     and "U BAL" on the pin-6 net. The clear net is printed "GR" there.
-// [B] Third drawing, a slot-7 card by another maker (Biwave "PAL Encoder
-//     Card", traced by P. Schaefer, 2000; applefritter node 32771, page
-//     image): the same LS164 / LS175 / TCA650 chain and resistor matrix, its
-//     taps one dot newer on a ][ slot, where the video comes one 14M later.
-// [B] Philips, Integrated Circuits Part 2, Bipolar ICs for video equipment
-//     (1980), TCA650: pin 13 is the "(R-Y) chrominance output" and the "PAL
-//     switch ... reverses the phase of the (R-Y) component"; pin 15 the
-//     (B-Y) one; pin 9 feeds the (B-Y) demodulator, whose reference is pin
-//     7; pin 11 the (R-Y) demodulator, reference pin 6. Fig. 8.6 crosses
-//     them: pin 13 -> the 90-degree network -> pin 9, pin 15 -> pin 11. So
-//     the net Apple's drawing calls "B-Y" (pin 7) modulates the
-//     phase-ALTERNATED carrier — it is V — and the "R-Y" net (pin 6) the
-//     constant one — it is U. Sather's text has pin 15 alternating; three
-//     things side with the data sheet: Apple's own balance pots (the one on
-//     the pin-7 net is "V BAL", the pin-6 one "U BAL"), the burst (V raised,
-//     U lowered is the standard PAL burst at 135 degrees), and the
-//     photographs below — Sather's reading puts the hues in the wrong
-//     order around the circle.
+//     GRAPHICS time". (Latch outputs Q1' and Q3 are unused.)
+// [B] Second source: Apple schematic 050-0054-A (A2E EURO, June 1982,
+//     engineering release), sheet 4 (page image); it prints the clear net
+//     "GR" where the figure has GR+2. Third: Biwave "PAL Encoder Card",
+//     traced by P. Schaefer, 2000 (applefritter node 32771, page image).
+// TRAP: the net Apple calls "B-Y" (TCA650 pin 7) is V, the "R-Y" net (pin 6)
+//     is U. [B] Philips, Integrated Circuits Part 2, Bipolar ICs for video
+//     equipment (1980), TCA650: pin 13, the PAL-switched output, feeds pin 9,
+//     whose reference is pin 7. Sather's text has pin 15 alternating instead;
+//     Apple's "V BAL" / "U BAL" pots, the 135-degree burst and the
+//     photographs below side with the data sheet.
+// Wiring, resistor table and the whole argument:
+// docs/dev/display-pal-encoder.md § PAL //e colour encoder.
 //
 // Consequence, and the reason PAL colours are not NTSC's: with a = d0 - d2
 // and b = d1 - d3 (d = the lit dots on D0..D3),
@@ -75,7 +53,7 @@
 //     test picture, private): hue within 10 degrees of the model on all
 //     four HGR colours, green/violet 0.51 of orange/blue's chroma (model
 //     0.58), the half-dot-less path giving green for orange and violet for
-//     blue. DEV.md § PAL colour encoder has the table.
+//     blue. docs/dev/display-pal-encoder.md § PAL //e colour encoder has the table.
 
 #ifndef POM2_PAL_COLOUR_ENCODER_H
 #define POM2_PAL_COLOUR_ENCODER_H
@@ -177,28 +155,19 @@ inline bool fittedTo(bool palStandard, bool iieMotherboard)
 /// [B] TCA650 typical demodulator outputs: (B-Y) 1.47 V p-p from 0.22 V
 ///     p-p at pin 9, (R-Y) 1.1 V p-p from 0.28 V at pin 11 — conversion
 ///     gains 6.68 and 3.93. Here the (B-Y) half carries V: V/U = 1.70.
-/// [F] for this board. Those gains are into two separate loads, and the
-///     board ties pins 10 and 12: the unknown ratio of the two (2.4-4.2 kOhm
-///     each, [B]) allows 1.0 to 3.0. The carriers: pin 13 over pin 15 is
-///     2.8 / 3.1 at mid-range ([B]; Sather: "equal amplitude"); the
-///     90-degree network gives 0.73 into 1 kOhm, 1.07 into 1.5 (computed;
-///     pin 9 is "> 1 kOhm"). Not fitted: the
-///     photographs' hue residuals are smallest near it (rms 9 degrees at
-///     1.70; 1.5 and 1.9 give 9.6 and 9.4).
-///     2.0 was tried on 2026-12-04, because the rms over all twelve bars
-///     photographed (the inverted pictures included) is least there, 9.4
-///     against 10.4. Not kept: on the pictures a program normally shows it
-///     is worse — normal lock orange / blue / green / violet at 115 / 295 /
-///     219 / 39 against the photographs' 125 / 300 / 225 / 28 (rms 8.4, 7.0
-///     at 1.70), the AN3 blue bar 16 degrees off (11 at 1.70) — and the
-///     bezel-reflection reading of 2026-12-04 (130 / 296 / 228 / 21) pulls
-///     the same way. The gain was all on the inverted violets, the weakest
-///     bars.
-/// [F] The linear modulator itself: [B] the sheet's circuit diagram has no
-///     emitter resistors on the pair pins 6 and 7 drive and says of its SECAM
-///     inputs "Limiting starts at" 0.18 V p-p; the colour words swing the
-///     pins by +/-60-130 mV (computed), so it should limit. The photographs'
-///     chroma ratio says it does not (DEV § PAL colour encoder).
+/// [F] for this board: those gains are into two separate loads, and it ties
+///     pins 10 and 12; the unknown ratio of the two (2.4-4.2 kOhm each, [B])
+///     allows 1.0 to 3.0. The carriers, pin 13 over pin 15, are 2.8 / 3.1 at
+///     mid-range ([B]; Sather: "equal amplitude"); the 90-degree network
+///     gives 0.73 into 1 kOhm, 1.07 into 1.5 (computed; pin 9 is "> 1 kOhm").
+///     Not fitted, but the photographs' hue residuals are smallest near it
+///     (rms 9 degrees at 1.70; 9.6 at 1.5, 9.4 at 1.9). Do not retry 2.0: it
+///     is best over all twelve bars only through the inverted violets, the
+///     weakest, and worse on normal pictures (rms 8.4 against 7.0 at 1.70;
+///     the AN3 blue bar 16 degrees off, 11 at 1.70).
+/// [F] The linear modulator itself: by the [B] data sheet it should limit,
+///     by the photographs' chroma ratio it does not.
+/// Numbers for both: docs/dev/display-pal-encoder.md § PAL //e colour encoder.
 inline constexpr float kVOverU = 1.70f;
 /// Swing of an LS175 output into these loads. Scales saturation only.
 /// [B] TI SN54LS174/175, SN74LS174/175 data sheet SDLS068A (rev. Oct 2001)
@@ -216,22 +185,15 @@ inline constexpr float kTtlSwingVolts = 3.0f;
 ///     JVC TM-1010PN showing the same five bars: the tube looked brighter
 ///     and less saturated than POM2, with its colour control at maximum as
 ///     well, and a brighter laptop widened the gap.
-/// [A, weak] The same monitor, photograph of 2026-12-04 (five bars on full
-///     bursts): the bars' reflection in the bezel above the picture is an
-///     unclipped copy of the top lines. Each bar taken against the white
-///     bar's reflection, channel by channel, and fitted with this encoder's
-///     own four colours through a tube gamma, one saturation factor and one
-///     neutral veil (the bezel's stray light): the least error is at 0.72 -
-///     0.80 (gamma 2.2 - 2.5, with or without the neighbours' light spilling
-///     over), the factors within 1.5 times that error run from 0.4 to 1.1.
-///     So the photograph points the same way as the eye and does not exclude
-///     1.0 on its own.
-/// [F] 0.75 (1.0 until 2026-12-05) is a PICK inside that 0.72-0.80
-///     least-error band, chosen with the eye's report; it is not itself
-///     measured.
-/// [F] The interval is that wide: a camera's tone curve, a reflection, an
-///     old tube. The CRT panel's Saturation slider is the monitor's knob and
-///     multiplies this.
+/// [A, weak] The same monitor, photograph of 2026-12-04: the bars' unclipped
+///     reflection in the bezel, fitted with this encoder's colours, has its
+///     least error at 0.72-0.80 (gamma 2.2-2.5); factors within 1.5 times
+///     that error run from 0.4 to 1.1, so it does not exclude 1.0 on its own
+///     (method: docs/dev/display-pal-encoder.md § PAL //e colour encoder).
+/// [F] 0.75 is a PICK inside that band, chosen with the eye's report, not
+///     itself measured. The 0.4-1.1 is that wide because of a camera's tone
+///     curve, a reflection, an old tube. The CRT panel's Saturation slider is
+///     the monitor's knob and multiplies this.
 ///     Settled by: one photograph of both screens with neither clipped
 ///     (exposure locked on the tube's white), or a vectorscope reading of
 ///     the //e's output against a PAL colour-bar generator on that monitor.

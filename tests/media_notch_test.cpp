@@ -1,4 +1,4 @@
-// The notch is on the disk (MediaNotch.h) — 2026-09-08.
+// The notch is on the disk (MediaNotch.h).
 //
 // A 5.25" is write-protected by a sticker over its sleeve's notch and a
 // 3.5" by its tab: the protection belongs to the DISK and follows it into
@@ -67,8 +67,8 @@ void testHelperAndLoader()
         assert(img.loadFile(dsk.string()));
         assert(img.isFileWriteProtected() && "the loader must see the notch");
         assert(img.isHostWriteProtected());
-        // ...and the write current is inhibited, not just reported: the
-        // first cut kept the write gates on the header flag alone.
+        // ...and the write current is inhibited, not just reported: the write
+        // gates must read the notch, not the header flag alone.
         img.setWriteBackEnabled(true);
         img.writeNibbleAt(0, 0, 0xD5);
         assert(!img.hasUnsavedChanges() && "a notched disk took a write");
@@ -196,8 +196,7 @@ void testLegacyCardKeyBecomesTheNotch()
 
     // ONCE: the user unprotects the disk, then a profile switch or Slot
     // Apply restores again from a store that still says `false` (nothing is
-    // written until quit). That re-notched the disk silently (bug hunt
-    // 2026-10-16).
+    // written until quit). That must not re-notch the disk.
     {
         SlotBus again;
         again.plug(6, std::make_unique<DiskIICard>(6));
@@ -215,10 +214,10 @@ void testLegacyCardKeyBecomesTheNotch()
 
 void testNotchOnDirtyFloppyStillFlushes()
 {
-    // The Block512Backing half is pinned by block512_notch_flush. The same
-    // gate lived on DiskImage::saveDirty (isFileWriteProtected, which
-    // includes the notch) and Disk35Image::takeWriteBack (isWriteProtected).
-    // Guest SAVE → user ticks Write-protected → eject dropped the only copy.
+    // Guest SAVE → user ticks Write-protected → eject must still write the only
+    // copy: DiskImage::saveDirty may not gate on isFileWriteProtected (which
+    // includes the notch), nor Disk35Image::takeWriteBack on isWriteProtected.
+    // The Block512Backing half is pinned by block512_notch_flush.
     std::string err;
 
     {
@@ -266,9 +265,8 @@ void testNotchOnDirtyFloppyStillFlushes()
 }
 
 // A legacy `*_writeback = false` on a bay that is EMPTY, or whose file has
-// moved, is migrated too. The generic-bay restore skipped the migration on
-// those paths, so the Liron bay stayed write-back-off for good and every disk
-// mounted there later came up write-protected (bug hunt 2026-09-29).
+// moved, is migrated too: left alone, the Liron bay stays write-back-off for
+// good and every disk mounted there later comes up write-protected.
 void testLegacyKeyOnEmptyBayIsMigrated()
 {
     pom2::Settings s;
@@ -308,10 +306,10 @@ void testLegacyKeyOnEmptyBayIsMigrated()
 
 // A drive whose image another program rewrote saves the guest's disk to a
 // copy beside it (MediaAutosave.h), and a rebuild or the next launch remounts
-// that copy. The drive's "Write-protected" tick notched the IMAGE — the other
-// program's file, which could then no longer save it — and the copy stayed
-// writable, so the disk the user protected came back writable. It notches the
-// copy now, and a notch on the image (a Disk Library row) leaves the drive.
+// that copy. The drive's "Write-protected" tick notches the COPY: on the image
+// it would stop the other program from saving its own file, and the disk the
+// user protected would come back writable. A notch on the image (a Disk Library
+// row) leaves the drive alone.
 void testDivertedDriveNotchesItsCopy()
 {
     const fs::path dsk = scratch("pom2_notch_divert.dsk", 143360);
@@ -444,9 +442,9 @@ void removeWithCopies(const fs::path& image)
 
 // The tick on a drive already saving to its copy, while the program is in
 // the middle of a sector write: the sync cannot take those writes, so they
-// are committed AFTER the copy took the notch. The commit read the read-only
-// copy as somebody else's file and saved the disk to a second copy, writable
-// — the one the drive, and then the settings, named from there on.
+// are committed AFTER the copy took the notch. The commit must not read the
+// read-only copy as somebody else's file and save the disk to a second,
+// writable copy, which the drive and the settings would name from there on.
 void testNotchWhileWritingKeepsTheCopy()
 {
     const fs::path dsk = scratch("pom2_notch_writing.dsk", 143360);
@@ -503,9 +501,9 @@ void testNotchWhileWritingKeepsTheCopy()
 
 // The tick right after a save the autosave has not taken yet, on an image
 // another program has rewritten since: the tick's own sync is the commit
-// that moves the disk to its copy. Looked up before that sync, the drive's
-// file was the image — the other program's file got the notch, the drive
-// (saving into the copy by then) stayed writable, and so did the copy.
+// that moves the disk to its copy. The drive's file must be looked up AFTER
+// that sync: before it, it is still the image — the other program's file would
+// get the notch, and the drive and its copy would stay writable.
 void testDriveNotchLooksUpTheFileAfterItsSync()
 {
     const fs::path dsk = scratch("pom2_notch_late.dsk", 143360);
@@ -611,8 +609,8 @@ void testDriveNotchRefusedWhileItsCopyIsNotMade()
 }  // namespace
 
 // A configured disk whose file is not there at launch (an external drive not
-// plugged in yet) leaves its bay empty; the quit-time writer used to record
-// that empty bay as "", so the configured disk was gone for good. The restore
+// plugged in yet) leaves its bay empty; the quit-time writer must not record
+// that empty bay as "", or the configured disk is gone for good. The restore
 // reports the key, the caller holds it, and the writers keep the path.
 void testUnresolvedPathSurvivesQuit()
 {

@@ -95,11 +95,10 @@ uint16_t SoftCardZ80::xlate(uint16_t a)
 
 uint8_t SoftCardZ80::z80MemRead(uint16_t addr)
 {
-    // MAME gates on m_bEnabled (dma_r returns $FF when WAITed); we only
-    // step the Z80 while enabled, but keep the guard for parity — the
-    // toggle can land mid-instruction and the tail accesses of that
-    // instruction still hit the bus on real hardware... where the WAIT
-    // line stops the clock first. Returning open-bus matches MAME.
+    // The Z80 is stepped only while enabled, but the toggle can land
+    // mid-instruction, and that instruction's tail accesses come here. $FF as
+    // MAME (dma_r gates on m_bEnabled); on the real card the WAIT line stops
+    // the clock first.
     if (!enabled_ || !mem_)
         return 0xFF;
     const int t = busT();
@@ -185,31 +184,25 @@ void SoftCardZ80::endHold(int untilT)
 // counter + the 6502's in-flight cycles; the counter stands at the start
 // of this Z80 instruction, so the in-flight part is where the access falls
 // inside it (Z80::busT, plus the odd half-cycle carried in), scaled like
-// dmaRun's advance. It used to be 0: every access of an instruction at its
-// first cycle — a DEC (IX+d) on a 6522 counter read 9 cycles early.
+// dmaRun's advance. At 0, a DEC (IX+d) on a 6522 counter reads 9 cycles early.
 void SoftCardZ80::stampAt(int t)
 {
     if (cpu_) cpu_->setInFlightCycles(static_cast<int>(t * 0.5 * busRatio_));
 }
 
-// Run the Z80 for (up to) a 6502-cycle budget slice. 2 Z80 T-states =
-// 1 Apple bus cycle (2× the bus clock), converted to CPU cycles at the
-// accelerator's ratio; the count feeds Memory::advanceCycles per
-// instruction so cycle-stamped consumers (video event log, Disk II LSS,
-// speaker queue) see the same emuCycles stream the 6502 would have
-// produced. Returns the 6502 cycles actually consumed: it may overshoot by
-// the instruction in progress (the opcode after a DD/FD prefix included),
-// the contract of M6502::run. Exits early when the Z80 writes the toggle
-// window and hands the bus back.
+// Run the Z80 for (up to) a 6502-cycle budget slice (clock ratio: header).
+// Returns the 6502 cycles actually consumed: it may overshoot by the
+// instruction in progress (the opcode after a DD/FD prefix included), the
+// contract of M6502::run. Exits early when the Z80 writes the toggle window
+// and hands the bus back.
 int SoftCardZ80::dmaRun(int cycles6502)
 {
     beginSlice();
     int spent = 0;
     // A slice never ends between a DD/FD prefix and its opcode: the prefix is
     // a step() of its own (Z80.h, State::pendingPrefix), and a debugger Step
-    // stopped there, with the Z80 half-way through an instruction (bug hunt
-    // 2026-12-04) — except after 16 prefixes in a row, which only a prefix
-    // sea produces (runInstruction).
+    // must not stop half-way through an instruction — except after 16
+    // prefixes in a row, which only a prefix sea produces (runInstruction).
     while (spent < cycles6502 && enabled_) spent += runInstruction();
     return spent;
 }
@@ -238,15 +231,13 @@ void SoftCardZ80::beginSlice()
     // The 6502 is parked mid-instruction (the STA that granted the bus), and
     // its in-flight cycle count is what getCycleCountNow() /
     // getCurrentInstructionCycles() add to every bus timestamp. Left at that
-    // STA's 4, every Z80 access to a VIA, the Disk II or the floating bus
-    // was stamped up to 7 cycles off the Z80's own position. [D] MAME's
+    // STA's 4, every Z80 access to a VIA, the Disk II or the floating bus is
+    // stamped up to 7 cycles off the Z80's own position. [D] MAME's
     // dma_r/dma_w run on the Z80 timeline (a2softcard.cpp:109-176 @ mame0289).
     if (cpu_) cpu_->clearInFlightCycles();
     // Bus cycles → the CPU-cycle timebase every stamp uses. Identity with no
-    // accelerator; under a 4x Zip the Z80 used to run 4x fast, CP/M's timing
-    // loops with it. Both ways: below 1 under a FASTChip set slower than the
-    // Apple (0.2-0.9 MHz), where the clamp at 1 this had until 2026-12-04
-    // slowed the bus-clocked Z80 down with the 6502 ([B] SoftCardZ80.h: the
+    // accelerator, 4 under a 4x Zip, and below 1 under a FASTChip set slower
+    // than the Apple (0.2-0.9 MHz): do not clamp at 1 ([B] SoftCardZ80.h: the
     // Z80 is phase-locked to the Apple's clocks). cpuHz_ is the MACHINE
     // clock (setMachineCpuClock comes after the paced one), so host pacing
     // never reaches this ratio.
@@ -259,8 +250,8 @@ int SoftCardZ80::runInstruction()
 {
     int spent = 0;
     // At most kMaxPrefixRun prefixes run in one call: a sea of $DD/$FD (a
-    // runaway fill, hostile code) never reaches an opcode, and the loop held
-    // stateMutex for good (bug hunt 2026-12-09). A prefix left pending across
+    // runaway fill, hostile code) never reaches an opcode, and the loop would
+    // hold stateMutex for good. A prefix left pending across
     // the call is legal state: the Z80 resumes it, and the session saves it.
     constexpr int kMaxPrefixRun = 16;
     int prefixes = 0;
@@ -277,10 +268,9 @@ int SoftCardZ80::runInstruction()
         // The cards' per-step sync reads "now" as cycleCounter + the CPU's
         // in-flight cycles MINUS the cycles it is handed (Mockingboard,
         // Phasor, Echo+, Porte Parole) — the 6502's own step leaves them
-        // equal. With the in-flight count at 0 here, that put every card one
-        // Z80 instruction in the past while CP/M held the bus (bug hunt
-        // 2026-12-03). Present the advance as the 6502 does, then clear: the
-        // counter now covers it.
+        // equal. With the in-flight count at 0 here, every card would sit one
+        // Z80 instruction in the past. Present the advance as the 6502 does,
+        // then clear: the counter now covers it.
         if (c > 0) {
             if (cpu_) cpu_->setInFlightCycles(c);
             if (mem_)

@@ -20,27 +20,18 @@
 // PostScript rendering for the LaserWriter head — by DELEGATION, not by
 // interpretation.
 //
-// PostScript is not a command set the way ESC/P and the C. Itoh grammar are.
-// It is a Turing-complete stack language with a full graphics model: paths and
-// Bezier flattening, even-odd and non-zero winding fills, clipping, halftones,
-// and Type 1 fonts that arrive encrypted and hinted. Writing an interpreter
-// for it would be larger than the whole rest of POM2's printer subsystem and
-// would never be faithful — the failure mode of an almost-right PostScript
-// interpreter is a page that is subtly wrong, which is worse than no page.
-//
-// So POM2 does what it already does for the FujiNet firmware: it runs somebody
-// else's program. `ChildProcess` supervises a Ghostscript invocation exactly
-// as it supervises the FujiNet helper, and the result comes back as a raster.
+// PostScript is a Turing-complete language with a full graphics model and
+// encrypted, hinted Type 1 fonts: an almost-right interpreter would give a
+// subtly wrong page, which is worse than no page. So `ChildProcess` runs
+// Ghostscript, as it runs the FujiNet helper, and a raster comes back.
 //
 // LICENSING. Ghostscript is AGPL and POM2 is GPLv3. Running a SEPARATE PROCESS
-// is not linking, so this is an optional runtime dependency rather than a
-// derived work: POM2 ships nothing of Ghostscript, detects it at runtime, and
-// degrades to "the job is spooled here, no interpreter found" when it is
-// absent. Do not turn this into a library binding without revisiting that.
+// is not linking: it is an optional runtime dependency, not a derived work.
+// POM2 ships nothing of it, detects it at runtime, and without it keeps the
+// job spooled. Do not turn this into a library binding without revisiting that.
 //
-// PGM, not PNG, is the interchange. `-sDEVICE=pgmraw` gives a five-token ASCII
-// header and then raw bytes, which is thirty lines to parse; asking for PNG
-// would mean carrying a PNG *decoder* to read back what POM2 only ever writes.
+// The interchange is PGM (`-sDEVICE=pgmraw`), not PNG: POM2 only writes PNG
+// and would need a decoder to read one back.
 
 #include <algorithm>
 #include <atomic>
@@ -72,11 +63,9 @@ struct PsRenderResult {
     int                  w = 0;
     int                  h = 0;
     std::vector<uint8_t> gray;
-    /// Pages past the first, in order. A PostScript job may emit any number
-    /// of `showpage`s, and Ghostscript writes every one of them into the same
-    /// `pgmraw` file when the output name carries no `%d` — so they arrive as
-    /// consecutive `P5` blocks and `parsePgm` unpacks all of them. Reading
-    /// only the first truncated multi-page jobs in silence.
+    /// Pages past the first. Ghostscript writes every `showpage` into the
+    /// same `pgmraw` file when the output name carries no `%d`, so they arrive
+    /// as consecutive `P5` blocks: read them all, or a job is cut in silence.
     std::vector<PsRenderPage> more;
     /// `more.size()`, kept as a plain count for status text.
     int                  extraPages = 0;
@@ -107,13 +96,10 @@ bool looksLikePostScript(const uint8_t* data, std::size_t n);
 
 /// A host path made safe to hand to Ghostscript's `-sOutputFile=`.
 ///
-/// `%` is a FORMAT introducer there, not a character: `-sOutputFile=out%d.pgm`
-/// is how a multi-page job is split into numbered files. A scratch directory
-/// holding a literal `%` — Windows `%USERPROFILE%`-style folder names, a URL-
-/// decoded download path — therefore made gs write somewhere else entirely
-/// (or refuse), and the render came back as "the interpreter produced no
-/// page". Doubling every `%` is the documented escape, and gs collapses
-/// `%%` back to one `%` when it builds the name.
+/// `%` is a FORMAT introducer there (`out%d.pgm` numbers the pages), so a
+/// scratch directory holding a literal `%` would make gs write elsewhere or
+/// refuse. Doubling every `%` is the documented escape; gs collapses `%%`
+/// back to one.
 std::string escapeGsOutputFile(const std::string& path);
 
 /// Standard PostScript job separator. Drivers send it to mark end-of-job, and
@@ -123,10 +109,8 @@ constexpr uint8_t kPsEndOfJob = 0x04;   // Ctrl-D
 /// Run `req` through the interpreter at `interpreterPath` and fill `out`.
 ///
 /// SYNCHRONOUS and BLOCKING: it spawns a process and waits for it. Never call
-/// it from the UI thread, and never with `stateMutex` held — a page of
-/// PostScript is tens to hundreds of milliseconds of somebody else's CPU.
-/// `PostScriptSpooler` below is the asynchronous wrapper that exists so
-/// callers do not have to remember that.
+/// it from the UI thread, and never with `stateMutex` held — a page takes tens
+/// to hundreds of milliseconds. `PostScriptSpooler` is the asynchronous wrapper.
 ///
 /// `scratchDir` receives the temporary .ps and .pgm; both are removed before
 /// returning, on success and on failure alike.
@@ -143,12 +127,9 @@ constexpr int kPsRenderTimeoutMs = 20000;
 /// How much interpreter time the spooler may spend — the bound a per-job
 /// timeout cannot give.
 ///
-/// The guest writes the program, and `{} loop` is seven bytes. Each such job
-/// is stopped at the timeout, but the NEXT one starts at once: 16 queued
-/// jobs were ~340 s of a pegged core from ~250 guest bytes, and a guest that
-/// keeps sending them kept a core busy for as long as it ran (bug hunt
-/// 2026-11-18). A cap on the queue only bounds a burst; what has to be
-/// bounded is the time, so that is what is counted.
+/// The guest writes the program, and `{} loop` is seven bytes: 16 queued jobs,
+/// each stopped at the timeout, are ~340 s of a pegged core from ~250 guest
+/// bytes. A cap on the queue only bounds a burst, so the time is counted.
 ///
 /// A token bucket of interpreter wall time: `kCapacityMs` to spend at once,
 /// earned back at one part in `kRefillDivisor` of real time. EVERY render is
@@ -212,21 +193,15 @@ private:
     int64_t carryMs_     = 0;
 };
 
-/// Parse a binary PGM (`P5`) — or a concatenation of them, which is what a
-/// multi-page job comes back as: the first block fills `out`'s own fields and
-/// every further block is appended to `out.more`. Exposed for its own sake
-/// because it is the one piece of `renderPostScript` that can be tested
-/// without an interpreter installed — which is most CI machines.
+/// Parse a binary PGM (`P5`), or several concatenated (a multi-page job): the
+/// first block fills `out`'s own fields, the others go to `out.more`. Exposed
+/// so it can be tested without an interpreter, which most CI machines lack.
 bool parsePgm(const uint8_t* data, std::size_t n, PsRenderResult& out);
 
 /// Asynchronous front end for `renderPostScript`.
 ///
-/// The guest's bytes arrive on the UI thread (the printer pump runs there),
-/// and rendering a page is somebody else's process for tens to hundreds of
-/// milliseconds. Doing that inline would freeze the window exactly the way
-/// mounting an image under `stateMutex` used to freeze the machine — so the
-/// render happens on a guarded worker and the UI collects the page later.
-///
+/// The guest's bytes arrive on the UI thread (the printer pump runs there);
+/// the render happens on a guarded worker and the UI collects the page later.
 /// Nothing here ever takes `stateMutex`; it is host-side only.
 class PostScriptSpooler
 {
@@ -244,15 +219,13 @@ public:
 
     /// Feed bytes from the guest. A Ctrl-D (`kPsEndOfJob`) ends the job and
     /// starts a render; bytes arriving while one runs are held for the next.
-    /// A Ctrl-D arriving DURING a render closes that next job and queues it —
-    /// dropping the separator instead (which is what this used to do) welded
-    /// two jobs into one stream that no interpreter could make sense of.
+    /// A Ctrl-D arriving DURING a render closes that next job and queues it:
+    /// dropping the separator would weld two jobs into one unreadable stream.
     void feed(const uint8_t* data, std::size_t n);
 
-    /// Render what has been fed so far without waiting for a Ctrl-D. For the
-    /// driver that just stops sending — over a serial line there is no
-    /// end-of-file to notice, so somebody has to decide, and that somebody is
-    /// the UI (an idle timer, or the panel's own button).
+    /// Render what has been fed so far without waiting for a Ctrl-D, for the
+    /// driver that just stops sending: a serial line has no end-of-file, so
+    /// the UI decides (an idle timer, or the panel's own button).
     void flushNow();
 
     /// UI thread: collect a finished page, if there is one. Returns false and
@@ -322,9 +295,7 @@ private:
     /// tens of KB; a megabyte is already a driver gone wrong.
     static constexpr std::size_t kMaxJobBytes = 4u << 20;
     /// …and neither must a queue of them. Past this the OLDEST waiting job is
-    /// dropped: a guest that outruns the interpreter this far is not going to
-    /// be caught up with, and the newest job is the one the user is waiting
-    /// for. Dropping is logged.
+    /// dropped, and logged: the newest is the one the user is waiting for.
     static constexpr std::size_t kMaxQueuedJobs = 16;
 };
 

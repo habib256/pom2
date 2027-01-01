@@ -69,11 +69,9 @@ struct PaintClip {
     // True when the samples are BLOCK replicas: GR / DLGR copy one index per
     // canvas pixel but a block is 7 px wide and 4 rows tall, so any geometry
     // op has to work on the block grid (rotateClipCW's `blockMode`). DHGR
-    // clips carry one sample per drawable pixel and must NOT. All three
-    // modes are `sixteen`, so the flag cannot be derived from that, and the
-    // clip outlives the mode that made it: taking `blockMode` from the
-    // CURRENT mode ran the wrong branch on a clip copied in the other one
-    // (bug hunt #17).
+    // clips carry one sample per drawable pixel and must NOT. Never derive it
+    // from `sixteen` (true for all three) nor from the CURRENT mode: the
+    // clip outlives the mode that made it.
     bool blockMode = false;
     // A sprite carries a dot mask (non-black px) and one shared palette.
     // Moving by one dot changes artifact colours, never the mask geometry.
@@ -160,27 +158,22 @@ int setBytePalette(uint8_t* page, int byteCol, int y, int msb);
 
 // Four-connected HGR memory fill. Adjacent lit dots are white. Matching
 // isolated colour dots include their alternating gaps. Composite fringes
-// never change membership. The renderer argument is not read (kept so the
-// hosts' calls compile; an empty one gives the same fill).
+// never change membership. `render` is not read (see RenderPageFn).
 // Returns the number of dots in the region, zero for invalid input.
 // `pattern` (optional) is the editor's MacPaint 8x8 fill pattern, sampled in
 // PAGE coordinates: a pixel whose pattern bit is clear stays black instead of
-// taking `c`, exactly like the pattern-gated brush (applyPlotPat). Default-
-// constructed = solid, so existing callers are unchanged (bug hunt #11: the
-// HGR fill was the one tool that ignored the pattern the panel offered).
+// taking `c`, like the pattern-gated brush (applyPlotPat). Empty = solid.
 int fillRegion(uint8_t* page, int x, int y, HgrColor c, const RenderPageFn& render,
                const std::function<bool(int, int)>& pattern = {});
 
 // ── Two-colour patterns (the brush, the shapes and Fill) ────────────────
 // A pattern bit that is SET paints the primary colour, a CLEAR one the
 // secondary colour, or nothing at all when the secondary is "none" (the
-// page shows through). The secondary defaults to black, which is what a
-// clear bit always painted before 2026-12-16, so the default output is
-// unchanged byte for byte.
+// page shows through). The secondary defaults to black.
 //
-// WHY a white 25 % came out orange: a pattern is read per DOT for black
-// and white, and the 25 % pattern's set bits ($88/$22, bit x = dot x & 7)
-// all fall on ODD dots. A lone lit dot is not white on an HGR screen: it is
+// WHY a white 25 % shows orange: a pattern is read per DOT for black and
+// white, and the 25 % pattern's set bits ($88/$22, bit x = dot x & 7) all
+// fall on ODD dots. A lone lit dot is not white on an HGR screen: it is
 // the colour of its column — odd = green or orange, even = violet or blue,
 // by the byte's bit 7 — and a white run needs two neighbouring dots lit.
 // [B] Baudville, Blazing Paddles manual for the Apple II (1984), "Apple
@@ -193,9 +186,9 @@ int fillRegion(uint8_t* page, int x, int y, HgrColor c, const RenderPageFn& rend
 // violet) twin of the same 25 %.
 //
 // The CELL a pattern bit covers follows the two colours:
-//   Dot  — black and white only: one bit per dot (as before).
+//   Dot  — black and white only: one bit per dot.
 //   Pair — a hue is involved: a hue lights one dot of an even/odd pair, so
-//          one bit per pair (as before for a hue over black).
+//          one bit per pair.
 //   Byte — two hues of DIFFERENT groups (violet/green = bit 7 clear,
 //          blue/orange = bit 7 set): a byte has one bit 7 for its seven
 //          dots, so a pair-level mix would force one hue into the other
@@ -248,8 +241,9 @@ struct HgrMix {
 // The rule was read off the program running in POM2, black-box only: six
 // boxes per pair, all 72 colour choices (8 primaries alone + 64 ordered
 // MIX pairs) dumped from $2000 — no code, no table of the program read.
-// POM2 GENERATES each line from its own colour; DEV.md "Four-ink shades"
-// states the rule in words and what it does not reproduce. Notation:
+// POM2 GENERATES each line from its own colour. The rule in words and what it
+// does not reproduce: "Four-ink shades" in
+// docs/dev/paint-editor.md § Paint editor: architecture, machine access, window. Notation:
 // a colour pixel is the dot pair (2X, 2X+1); green/orange light the odd dot,
 // violet/blue the even one; the texture repeats every eight dots and four
 // lines, anchored to the screen; h = (y >> 1) & 1.
@@ -351,8 +345,8 @@ struct PenMix {
 void rememberPenMix(std::vector<PenMix>& list, const PenMix& p, size_t cap);
 
 /// One settings string: "s,p,q,pat,shift,none,greys" entries joined by ';',
-/// with ",shade" added only to an entry that has one (so a list without
-/// shades is written exactly as before 2026-12-16).
+/// with ",shade" added only to an entry that has one (a list without shades
+/// keeps the older seven-field form).
 std::string formatPenMixes(const std::vector<PenMix>& list);
 /// Its reverse. A malformed entry is skipped; values are clamped (HGR colours
 /// 0..5, indexes 0..15, `patternCount` patterns, shift 0..1, shade
@@ -364,8 +358,8 @@ std::vector<PenMix> parsePenMixes(const std::string& text, int patternCount, siz
 // clip is a lo-res (GR / DLGR) one stored at CANVAS-PIXEL resolution: one
 // sample is a block 7 canvas px wide and 4 rows tall, so the rotation has to
 // happen on the block grid and be re-expanded at the block pitch — swapping w
-// and h in sample space turned every 7x4 block into a 4x7 one and paste's
-// /7,/4 re-quantisation dropped a whole source column (bug hunt #11). HGR /
+// and h in sample space would make 4x7 blocks, and paste's /7,/4
+// re-quantisation would then drop a whole source column. HGR /
 // DHGR clips carry one sample per drawable pixel and take the plain transpose:
 // (x, y) -> (h-1-y, x), dims swapped.
 void rotateClipCW(int& w, int& h, bool sixteen, bool blockMode,
@@ -545,19 +539,17 @@ inline DisplaySwitches pickSwitches(int mode, bool page2, bool col80, const Disp
     return s;
 }
 
-/// What the program last set, kept while the hold overrides it — so that
-/// letting go puts the PROGRAM's display back, not the editor's page and not
-/// the screen as it was when the hold was armed (the program may have
-/// changed mode meanwhile). The record starts at the hold's first write
-/// (`beforeWrite`: the switches then are all the program's) and follows the
-/// program: a switch that is no longer what the hold's last write left
-/// there was written by the program since, and its value is the program's
-/// (`fold`). The one write it cannot see is a program setting a switch to
-/// the value the hold already put there — the latch does not move, and
-/// nothing outside Memory sees the access; that switch then goes back to
-/// the program's earlier value on release. A restart (a reset, a profile
-/// switch, a session or snapshot load, a time jump) ends the record without
-/// a write: the machine's state is then the restart's. After a //e reset
+/// What the program last set, kept while the hold overrides it, so that
+/// letting go puts the PROGRAM's display back — not the screen at arm time
+/// (the program may have changed mode since). The record starts at the
+/// hold's first write (`beforeWrite`: until then every switch is the
+/// program's); a switch that no longer holds what the
+/// hold's last write left was written by the program since (`fold`). Blind
+/// spot: a program write of the very value the hold put there does not move
+/// the latch, and nothing outside Memory sees the access; that switch goes
+/// back to the program's earlier value on release. A restart (a reset, a profile switch, a session or
+/// snapshot load, a time jump) ends the record without a write: the
+/// machine's state is then the restart's. After a //e reset
 /// that is the text screen anyway: the RESET line clears every switch but
 /// TEXT and MIXED ([B] Sather, Understanding the Apple IIe, p. 7-3, note 1
 /// to Fig. 7.1), and the ROM's RESET handler sets LORES, page 1 and TEXT
@@ -615,9 +607,8 @@ struct HeldDisplay {
 /// `anchorFromOrigin` = anchor - the page origin on screen (ImGui's cursor
 /// screen position, which already has the scroll taken off); the origin is
 /// at window + padding - scroll, so the new scroll is the old one plus the
-/// growth of the distance. Without `+ scroll` (the Paint editor's formula
-/// until 2026-12-02) every zoom of an already scrolled canvas jumped by
-/// that scroll (bug hunt r5 paint 1).
+/// growth of the distance. Without `+ scroll`, zooming an already scrolled
+/// canvas jumps by that scroll.
 inline float zoomAnchorScroll(float scroll, float anchorFromOrigin, float oldScale, float newScale)
 {
     return anchorFromOrigin / oldScale * newScale - anchorFromOrigin + scroll;
@@ -625,9 +616,8 @@ inline float zoomAnchorScroll(float scroll, float anchorFromOrigin, float oldSca
 
 /// The editors' opt-in "Keep this page on screen" — the ONE way an editor
 /// changes what the machine displays: picking a page in an editor edits it
-/// and leaves the screen to the program (Grouik's report of 2026-12-22: a
-/// pick used to write the switches, and the mode stayed on the screen of a
-/// program that sets its mode once). OFF by default and never saved: it
+/// and leaves the screen to the program (a program that sets its mode once
+/// would otherwise stay in the picked one). OFF by default and never saved: it
 /// changes how the running machine behaves (the program's own page flips are
 /// overridden, and the program reads the held switches back), so the user
 /// arms it deliberately each time. Armed, it puts the page on screen and

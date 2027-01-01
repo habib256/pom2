@@ -17,11 +17,10 @@
 // FujiNet_ImGui — panel for the FujiNet relay card: which transport to use,
 // whether a peer is attached, what devices it offers, and the call counters.
 //
-// Same shape as the other card panels: pure data-in / actions-out. MainWindow
-// owns the FujiNetCard and applies the requested changes under the state
-// mutex, so this file never touches the link itself — which matters here more
-// than usual, because reconfiguring the transport stops and restarts a worker
-// thread.
+// Pure data-in / actions-out, as the other card panels. MainWindow owns the
+// FujiNetCard and applies the requested changes under the state mutex; this
+// file never touches the link, whose reconfiguration stops and restarts a
+// worker thread.
 
 #ifndef POM2_FUJINET_IMGUI_H
 #define POM2_FUJINET_IMGUI_H
@@ -61,9 +60,9 @@ public:
         int         serialBaud = 115200;
         int         timeoutMs  = 250;
 
-        /// Candidates from SerialPort::enumerate(), refreshed on demand
-        /// rather than every frame — scanning /dev on every frame would be
-        /// silly, and the list only changes when hardware is plugged in.
+        /// Candidates from SerialPort::enumerate(), refreshed on demand,
+        /// not every frame: it scans /dev, and the list only changes when
+        /// hardware is plugged in.
         std::vector<std::pair<std::string, std::string>> serialDevices;
 
         std::vector<DeviceRow> devices;
@@ -113,10 +112,9 @@ public:
         std::string helperPathTo;
         bool        requestHelperStart = false;
         bool        requestHelperStop  = false;
-        /// Stop the FujiNet program and start it again. Its own button
-        /// because the peer can die without POM2 being at fault — the
-        /// firmware aborts on device calls POM2 has no business withholding —
-        /// and the fix is always the same two clicks. See DEV.md § FujiNet.
+        /// Stop the FujiNet program and start it again: its firmware aborts
+        /// on device calls POM2 has no business withholding.
+        /// See docs/dev/card-fujinet.md § FujiNet card: the guest side.
         bool        requestHelperRestart = false;
     };
 

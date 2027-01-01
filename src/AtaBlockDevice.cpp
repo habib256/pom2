@@ -47,7 +47,7 @@ void AtaBlockDevice::resetTaskFile(bool soft)
     //     device shall set the Sector Count register to 01h, the Sector
     //     Number register to 01h, the Cylinder Low register to 00h, the
     //     Cylinder High register to 00h, and the Device/Head register to
-    //     00h". POM2 had SC 0, SN 0, D/H $A0 until 2026-11-29.
+    //     00h".
     sectorCount_ = 0x01;
     lba0_        = 0x01;            // Sector Number
     lba1_ = lba2_ = 0x00;           // Cylinder Low / High
@@ -74,8 +74,7 @@ uint32_t AtaBlockDevice::currentLba() const
     // [B] ATA-2 §§6.2.7, 7.2. Device/Head bit 6 selects
     // LBA28 direct; clear = standard CHS through the latched geometry.
     // The CFFA firmware always runs LBA, but legacy callers (and the
-    // post-reset devHead_ = $00) are CHS — decoding their
-    // cyl/head/sector registers as a raw LBA28 read the wrong block.
+    // post-reset devHead_ = $00) are CHS.
     if (devHead_ & 0x40) {
         return (static_cast<uint32_t>(devHead_ & 0x0F) << 24) |
                (static_cast<uint32_t>(lba2_) << 16) |
@@ -150,11 +149,10 @@ void AtaBlockDevice::fillIdentify()
     wordBuf_[53] = translationRejected_ ? 0 : 1; // current CHS valid
     // Words 54-56 = the CURRENT (post-INITIALIZE DEVICE PARAMETERS) logical
     // geometry, and word 53 bit 0 above is the flag that says they mean
-    // something ([B] ATA-1 791D rev 4c § 9.9 word 53; ATA-2 rev 4c § 7.15.21). They were left at zero while the flag
-    // claimed them valid (bug hunt 4 #25) — a host that trusts the flag then
-    // computes a zero-cylinder, zero-head drive. Report the geometry the
-    // taskfile is actually decoding through, which after a $91 is the latched
-    // pair and before it the power-on default.
+    // something ([B] ATA-1 791D rev 4c § 9.9 word 53; ATA-2 rev 4c § 7.15.21):
+    // left unfilled, a host that trusts the flag computes a zero-cylinder,
+    // zero-head drive. This is the geometry the taskfile decodes through —
+    // after a $91 the latched pair, before it the power-on default.
     const uint32_t curSpt   = (numSectors_ != 0) ? numSectors_ : 63u;
     const uint32_t curHeads = (numHeads_   != 0) ? numHeads_   : 16u;
     uint32_t curCyls = total / (curSpt * curHeads);
@@ -172,7 +170,7 @@ void AtaBlockDevice::fillIdentify()
     // would see 1008 blocks of an 800K image's 1600, or 65520 of 65535.
     // One less when the last 32 MB partition would be exactly full: STATUS
     // returns that partition's size on 16 bits (same manual p. 63, page image),
-    // so a 65536-block image was announced to ProDOS as 0 blocks. No real card
+    // so a 65536-block image would reach ProDOS as 0 blocks. No real card
     // has that size; blocks 0-65535 still read and write.
     const uint32_t announced = (total != 0 && (total & 0xFFFF) == 0) ? total - 1 : total;
     wordBuf_[57] = static_cast<uint16_t>(announced & 0xFFFF);
@@ -186,15 +184,13 @@ void AtaBlockDevice::fillIdentify()
 
 void AtaBlockDevice::nextSector()
 {
-    // The register file is the driver's view of the head. It used to stand
-    // still through a multi-sector transfer: after a 3-sector READ from LBA 5
-    // the registers still said 5 and the count still said 3. They end on the
-    // LAST sector, 7 and 0: [B] SanDisk CF OEM manual rev 12.0 §§ 5.1.11,
+    // The registers end on the LAST sector: after a 3-sector READ from LBA 5
+    // they say 7, count 0. [B] SanDisk CF OEM manual rev 12.0 §§ 5.1.11,
     // 5.1.13, 5.1.14 (text layer; the READs and READ VERIFY: "the ... number
     // of the last sector read" / "verified"); [D] MAME atastorage.cpp
     // finished_read / finished_write @ mame0289 ("unless this is the last
-    // sector"), the only source here for a WRITE. POM2 left 8 until
-    // 2026-12-23. No POM2-supported driver reads them back today.
+    // sector"), the only source here for a WRITE. No POM2-supported driver
+    // reads them back today.
     // [B] ATA-2 rev 4c §6.2.10: a zero initial count requests 256 sectors.
     if (--sectorCount_ == 0) return;                  // 0 wraps: 256 → 255 … → 0
     if (devHead_ & 0x40) {                            // LBA28
@@ -246,16 +242,16 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
     // alone, a write to the Command register while Device 1 is selected is
     // ignored. [D] MAME `ata_hle_device_base::command_w`, the same
     // (machine/atahle.cpp:800-801 @ mame0289). The CFFA firmware probes
-    // the slave by setting register 6 bit 4 and issuing IDENTIFY. Answering
-    // it advertised a second drive that was the same medium.
+    // the slave by setting register 6 bit 4 and issuing IDENTIFY; answering
+    // it would advertise a second drive on the same medium.
+    //
     // EXECUTE DEVICE DIAGNOSTIC runs whichever device is selected, and ends
     // with the post-reset taskfile and a diagnostic CODE in the Error
     // register. [B] ATA-2 X3T10/948D rev 4c § 7.13 and Table 11 (text layer):
     // "the device selection bit in the Device/Head register is ignored";
     // Sector Count 01h, Sector Number 01h, cylinder 0, Device/Head 00h; 01h =
     // "Device 0 passed, Device 1 passed or not present", while 00h means
-    // "Device 0 failed". It completed as a no-op, so a driver read 00h —
-    // a failed drive (bug hunt 2026-12-22).
+    // "Device 0 failed".
     if (cmd == kCmdDiagnostic) {
         phase_       = Phase::Idle;
         sectorsLeft_ = 0;
@@ -366,11 +362,10 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
         case kCmdRead:
         case kCmdReadMulti: {
             // A READ whose range leaves the medium is ID NOT FOUND, not a
-            // zero-filled sector with a clean status (bug hunt 4 #11). [B]
+            // zero-filled sector with a clean status: a driver reading past a
+            // truncated image must see an error, not a valid empty block. [B]
             // ATA-1 rev 4c § 7.2.9 / ATA-2 rev 4c § 6.2.8: IDNF = "the
-            // requested sector's ID field could not be found". WRITE already refused; READ handed the caller 512 zeros
-            // and CLC, so a driver reading past a truncated image saw a valid
-            // (empty) block instead of an error.
+            // requested sector's ID field could not be found".
             const uint32_t requestedLba = currentLba();
             const uint32_t requestedCount =
                 (sectorCount_ == 0) ? 256u : sectorCount_;
@@ -389,10 +384,9 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
         case kCmdWriteMulti: {
             // ATA-1: a WRITE to a write-protected device must abort — ERR set
             // in Status, ABRT in the Error register, no DRQ — rather than
-            // accept the data and silently drop it in flushBufferToSector
-            // (which returns "success" to ProDOS). The HDV synthetic card
-            // surfaces WP via its own status path; the ATA/CFFA path does it
-            // here so a WP 2IMG can't be "written" without an error.
+            // accept the data and drop it in flushBufferToSector with ProDOS
+            // told "success". (The HDV synthetic card surfaces WP via its own
+            // status path.)
             const uint32_t requestedLba = currentLba();
             const uint32_t requestedCount =
                 (sectorCount_ == 0) ? 256u : sectorCount_;
@@ -403,9 +397,8 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             if (backing_.isWriteProtected() || outside) {
                 // Two different faults, two different Error-register codes
                 // ([B] ATA-1 rev 4c § 7.2.9): a write-protected medium ABORTS the command,
-                // an address off the end is ID NOT FOUND. They used to share
-                // ABRT, so a driver could not tell "locked disk" from "block
-                // past the end" — and READ reported neither.
+                // an address off the end is ID NOT FOUND — so a driver can
+                // tell "locked disk" from "block past the end".
                 // ERR alone: DF is ATA-1's Drive Write Fault ([B] § 7.2.13), a write that
                 // was attempted and failed — not a command refused before any
                 // data moved. MAME's security_error / IDNF paths set ERR only
@@ -489,9 +482,8 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
         default:
             // NOP and every command not listed above (sources at kCmdNop):
             // ERR + ABRT, no data, the other registers unchanged ([B] ATA-2
-            // rev 4c § 7.20 NORMAL OUTPUTS). Until 2026-12-22 every unknown
-            // opcode completed as a clean no-op, so a driver that sent
-            // FLUSH CACHE or a WRITE DMA was told it had worked.
+            // rev 4c § 7.20 NORMAL OUTPUTS): a driver that sends FLUSH CACHE
+            // or a WRITE DMA must not be told it worked.
             error_  = kErrABRT;
             status_ = kStDRDY | kStDSC | kStERR;
             phase_  = Phase::Idle;
@@ -624,9 +616,8 @@ void AtaBlockDevice::cs1_w(uint8_t reg, uint16_t val)
 
 void AtaBlockDevice::appendSnapshotState(std::vector<uint8_t>& out) const
 {
-    // A rewind mid-PIO used to desync the 512-byte stream: the guest's
-    // firmware resumed pulling data words from wherever the LIVE pioIdx_
-    // happened to sit, not where the restored machine's firmware was.
+    // pioIdx_ and the buffer are in it: a rewind mid-PIO must resume the
+    // 512-byte stream where the restored firmware was, not at the live index.
     out.push_back(error_);
     out.push_back(features_);
     out.push_back(sectorCount_);
@@ -637,7 +628,7 @@ void AtaBlockDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(status_);
     out.push_back(control_);
     // Bit 7 = an IDENTIFY in flight (the taskfile does not step at its end):
-    // the layout is fixed, the bit is free (bug hunt 2026-12-09).
+    // the layout is fixed, the bit is free.
     out.push_back(static_cast<uint8_t>(static_cast<uint8_t>(phase_) |
                   (byteMode_ ? 0x40 : 0) | (multiple_ ? 0x20 : 0) |
                   (keepOnSoftReset_ ? 0x10 : 0) | (translationRejected_ ? 0x08 : 0) |
@@ -679,7 +670,7 @@ size_t AtaBlockDevice::loadSnapshotState(const uint8_t* data, size_t len)
     phase_ = (phase == 1) ? Phase::PioIn : (phase == 2) ? Phase::PioOut
                                                         : Phase::Idle;
     // Bit 7 marks an IDENTIFY (no step at its end); an older blob has it
-    // clear and reads as a READ/WRITE, as it always did.
+    // clear and reads as a READ/WRITE.
     advanceRegs_ = (phase_ != Phase::Idle) && !(ph & 0x80);
     if (translationRejected_ && (advanceRegs_ || phase_ == Phase::PioOut)) {
         phase_ = Phase::Idle;

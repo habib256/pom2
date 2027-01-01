@@ -39,9 +39,9 @@ std::vector<std::filesystem::path> saveFetchedPages(const Memory::FetchedPages& 
     std::error_code ec;
     std::filesystem::create_directories(directory, ec);
     // One free base name for the whole set, and create-only commits: the
-    // name carries only the second, and a second save in it replaced the
-    // first's files — or mixed the two sets (bug hunt 2026-12-09; the
-    // screenshot export got the same rule on 2026-12-06).
+    // name carries only the second, and a second save in it would replace
+    // the first's files or mix the two sets. The screenshot export has the
+    // same rule.
     const auto name = [](const std::string& b, const char* what, uint16_t address) {
         return pom2::fsPath(b + "-" + what + hostFileTag(0x06, address));
     };

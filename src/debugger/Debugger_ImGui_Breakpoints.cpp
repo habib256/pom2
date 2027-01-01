@@ -20,10 +20,9 @@
 //
 // One list, three kinds, named as AppleWin names them: BP stops when the PC
 // reaches an address, BPMR when an address is read, BPMW when it is written.
-// POM2 called the last two "watches" until that day; a watch is now what the
-// word says — a value looked at, in the Watch window — and never stops
-// anything. A breakpoint is CREATED bare (a right click, the add
-// row) and its conditions are added afterwards, on its row.
+// The code calls the last two "watchpoints"; a WATCH is a value looked at, in
+// the Watch window, and never stops anything. A breakpoint is CREATED bare (a
+// right click, the add row); its conditions are added afterwards, on its row.
 
 #include "Debugger_ImGui.h"
 #include "DebuggerCommands.h"
@@ -237,8 +236,7 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
                       label.c_str());
         if (ImGui::Selectable(text)) showInListing(at.addr, at.bank);
         ImGui::TableNextColumn();
-        // The byte there NOW, as the CPU sees it — French Touch: "the WATCH
-        // window does not show the value even when it stops the code".
+        // The byte there NOW, as the CPU sees it (a French Touch request).
         if (!memory) ImGui::TextUnformatted("");
         else if (at.bank.kind == DebugBank::Any || physicalCell({at.addr, snap.banks[at.addr]}) == at)
             ImGui::Text("$%02X", snap.memory[at.addr]);

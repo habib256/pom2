@@ -158,10 +158,10 @@ void ApplicardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         || std::memcmp(data, kMagic, 4) != 0)
         return;
     // Not in the blob: the Z80's sub-instruction debt to the 6502. A file
-    // starts it at zero, never with the live debt (bug hunt 2026-11-07: the
-    // live debt survived the restore); a session puts its own back after
-    // this, and a rewind frame the one it recorded (loadReplayPacing), so a
-    // replay runs the Z80 exactly as the run it repeats.
+    // starts it at zero, never with the live debt; a session puts its own
+    // back after this, and a rewind frame the one it recorded
+    // (loadReplayPacing), so a replay runs the Z80 exactly as the run it
+    // repeats.
     tOwed_ = 0.0;
     const uint8_t* p = data + 4;
     const uint8_t flags = *p++;

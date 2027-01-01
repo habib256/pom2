@@ -75,7 +75,7 @@ const AbsEntry* abstractionEntryForCardKey(std::string_view key);
 /// `occupied` what the live SlotBus holds per slot. Both are needed: a
 /// ROM-gated card refused for a missing dump (CFFA, Slinky, Videoterm,
 /// Workstation, Grappler 1981, PIC) leaves its slot empty while the plan
-/// still names it, and the plan alone reported it Active. Slots 1-7.
+/// still names it, so the plan alone would report it Active. Slots 1-7.
 bool slotPlanKeyLive(const std::array<std::string, 8>& plan,
                      const std::array<bool, 8>& occupied,
                      std::string_view key);

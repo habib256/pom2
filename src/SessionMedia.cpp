@@ -938,17 +938,14 @@ private:
 // component is looked up in the directory the walk stands in (fstatat,
 // without following), a symlink is read (readlinkat) and its text spliced
 // in, a directory is opened with O_NOFOLLOW, ".." is taken from the
-// directory itself. None of these mounts anything, and before each lookup
-// the directory's own file system is asked whether a lookup there is one
-// the automounter answers by dialling the host it names (macOS: the autofs
-// map fstatfs names; Linux: the map /proc/self/mountinfo names for the
-// directory's device, LinuxMounts). Two
-// consequences end the game of spellings: a spelling the kernel reads as
-// the automounter's however it is written (a U+017F long s for the s of
-// "/System" on a case-insensitive volume) is stopped by where it lands; and a
-// spelling the kernel reads differently from a lookup made from a
-// descriptor is refused, because a component before the last that the walk
-// cannot look up is Unresolved, never skipped. [A] Measured on macOS 15:
+// directory itself. None of these mounts anything, and before each lookup the
+// directory's own file system is asked whether the automounter would answer by
+// dialling the host named (autofsMountsByName, LinuxMounts). So odd spellings
+// do not matter: one the kernel reads as the automounter's (a U+017F long s
+// for the s of "/System" on a case-insensitive volume) is stopped by where it
+// lands; one the kernel reads differently from a lookup made from a descriptor
+// is refused, because a component before the last that the walk cannot look up
+// is Unresolved, never skipped. [A] Measured on macOS 15:
 // "/.nofollow", "/.resolve" and "/.vol" are empty directories to a lookup
 // from the root's descriptor (".nofollow" then "System": ENOENT), while
 // namei reads the same text as one path string as a prefix ("/.nofollow/
@@ -1462,14 +1459,12 @@ int reopenSessionDisks(EmulationController& ctrl,
             continue;                        // an explicit mount wins
         const std::string name = sessionDriveName(entry.slot, entry.drive);
         const std::string keeps = name + " kept the session's copy: ";
-        // From the text alone, before any file call: a path on another
-        // machine (a share, an automount) is never touched — probing it is
-        // already a network connection, credentials included on Windows —
-        // and a path saved on another system (C:\… on a Mac, /home/… on
-        // Windows) is not tried. Skipped when the caller screened the
-        // RECORDED text itself and handed over its fence's canonical form:
-        // that form may legitimately read as a share (a working directory
-        // or a user profile on one) and must not be refused for it.
+        // Before any file call: a path on another machine is never touched
+        // (SessionMedia.h, HostPathShape::Network), one saved on another
+        // system (C:\… on a Mac, /home/… on Windows) is not tried. Skipped when
+        // the caller screened the RECORDED text itself and handed over its
+        // fence's canonical form, which may legitimately read as a share (a
+        // working directory or a user profile on one).
         if (!screened) {
             const std::string why = unfollowedHostPathReason(entry.path);
             if (!why.empty()) {
@@ -1490,7 +1485,7 @@ int reopenSessionDisks(EmulationController& ctrl,
         }
         // Named every time, before the machine runs on it: the file is now
         // an ordinary writable mount, and the path came from the session —
-        // data anyone can hand over (bug hunt 2026-12-22, round 3).
+        // data anyone can hand over.
         const std::string note = name + " reopened " + entry.path +
                                  " (the guest's writes go to that file)";
         pom2::log().info("Session", note);

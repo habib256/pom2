@@ -49,8 +49,7 @@ const char* modeShort(LeChatMauveCard::RenderMode m)
     return "?";
 }
 
-// ABGR → ImU32 (ImU32 is also AABBGGRR on little-endian, so this is a
-// pass-through; kept as a function for documentation).
+// Pass-through: ImU32 is also AABBGGRR on little-endian.
 ImU32 toImU32(uint32_t abgr) { return abgr; }
 
 const char* dhgrLabel(LeChatMauveCard::DhgrMode m)
@@ -151,9 +150,8 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
             "(COL140 fallback) — Extasie/Arlequin need the Feline");
     }
 
-    // Soft-switch line indicators (data + clock). Useful when debugging
-    // an Arlequin-style setup sequence — you can step the CPU and watch
-    // the two lines toggle.
+    // Soft-switch line indicators (data + clock): step the CPU through an
+    // Arlequin-style setup sequence and watch the two lines toggle.
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -180,11 +178,7 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
     ImGui::Separator();
 
     // ─── HGR palette swatches ────────────────────────────────────────────
-    // Visual reminder of which 6 colors the Chat Mauve emits in standard
-    // HGR mode, split into the two MSB-selected banks. Helps debugging:
-    // if a program looks "wrong" in Chat Mauve mode, the operator can
-    // spot at a glance whether they're seeing bank 0 (violet/green) or
-    // bank 1 (blue/orange).
+    // The 6 HGR colours by MSB-selected bank: 0 = violet/green, 1 = blue/orange.
     ImGui::TextDisabled("HGR palette (6 colors, MSB-banked):");
     {
         using V = LeChatMauveCard::Variant;
@@ -234,9 +228,9 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
     using Mode = LeChatMauveCard::RenderMode;
     const Mode modes[] = { Mode::BW560, Mode::Mixed, Mode::Chunky160, Mode::COL140 };
     for (Mode m : modes) {
-        // PushID(mode): the label carries the "* " selection marker, so each
-        // radio's ImGui ID changed as the selection moved between them — the
-        // widget the user was pressing became a different widget mid-click.
+        // PushID(mode): the label carries the "* " selection marker, so a radio's
+        // ImGui ID would change as the selection moves, turning the widget being
+        // pressed into a different one mid-click.
         ImGui::PushID(static_cast<int>(m));
         const bool active = (snap.mode == m);
         char label[32];
@@ -259,13 +253,13 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
 
     ImGui::Separator();
 
-    // Dragon Wars compatibility toggle. The game encodes its DHGR Mixed
-    // bit-7 selector with the opposite polarity to the Video-7 spec — [B]
-    // Video-7 64K RGB Interface Manual § 7.6.4 p. 40 (OCR): bit 7 = 0
-    // bit-mapped (mono), 1 colour pixels; this checkbox XORs bit 7 at decode
-    // time, restoring the intended rendering. [D] AppleWin's `-rgb-card-invert-bit7` @ 7fd7fd7c — a convenience, not
-    // the hardware: [A] on real //c adapters Dragon Wars' title shows in B&W
-    // (nicolho, AppleWin #631; fenarinarsa, #764).
+    // Dragon Wars encodes its DHGR Mixed bit-7 selector with the opposite
+    // polarity to the Video-7 spec — [B] Video-7 64K RGB Interface Manual
+    // § 7.6.4 p. 40 (OCR): bit 7 = 0 bit-mapped (mono), 1 colour pixels. This
+    // checkbox XORs bit 7 at decode time. [D] AppleWin's
+    // `-rgb-card-invert-bit7` @ 7fd7fd7c — a convenience, not the hardware:
+    // [A] on real //c adapters Dragon Wars' title shows in B&W (nicolho,
+    // AppleWin #631; fenarinarsa, #764).
     {
         bool inv = snap.invertBit7;
         if (ImGui::Checkbox("Invert bit 7 (Dragon Wars compat)", &inv)) {

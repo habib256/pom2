@@ -24,12 +24,9 @@ namespace {
 
 // No ROM ships in the repo or in a desktop package (see
 // packaging/bundle.manifest); a user can still override any dump in the
-// per-user data dir. Each profile's probe list
-// supports a few historical filenames so a user who downloaded a
-// "system_rom_pack" from anywhere reasonable still gets a match. The
-// candidate order is: machine-specific first (apple2o = original,
-// apple2p = plus, apple2e, apple2c-32K/16K), then the generic
-// `apple2.rom` fallback for legacy POM2 installs.
+// per-user data dir. Each probe list accepts a few historical filenames:
+// machine-specific first (apple2o = original, apple2p = plus, apple2e,
+// apple2c-32K/16K), then the generic `apple2.rom` of legacy POM2 installs.
 
 const ProfileConfig& cfgAppleII()
 {
@@ -68,8 +65,7 @@ const ProfileConfig& cfgAppleIIeUnenhanced()
     static const ProfileConfig cfg{
         SystemProfile::AppleIIeUnenhanced,
         "iie-u",
-        // Named to mirror its Enhanced sibling ("Apple //e Enhanced
-        // (1985)") so the menu reads as a matched pair.
+        // Mirrors "Apple //e Enhanced (1985)": a matched pair in the menu.
         "Apple //e Unenhanced (1983)",
         // Apple parts 342-0135-B ($C000-$DFFF: the internal $C100-$CFFF
         // firmware + $D000-$DFFF) + 342-0134-A ($E000-$FFFF) = 16 KB
@@ -87,9 +83,7 @@ const ProfileConfig& cfgAppleIIeUnenhanced()
         // [D] MAME apple2e.cpp:5604 @ mame0289 — ROM_START(apple2e) loads
         //     "342-0133-a.chr"; "341-0265-a.chr" (:5808) is the //c's, the
         //     same bytes as the Enhanced //e's 342-0265-A (CRC 2651014d).
-        // The second probe here was `341-0265-a.chr.rom` until 2026-11-05:
-        // the MouseText ROM this very comment rejects, reachable whenever
-        // the first file was missing and a MAME-named //c set was not.
+        // So never probe `341-0265-a.chr.rom` here: it is the MouseText ROM.
         // With neither, loadProfileCharRom rebuilds it from the Enhanced one
         // before it settles for the ][+'s.
         { "roms/apple2e_char_2k.rom", "roms/342-0133-a.chr.rom",
@@ -192,9 +186,8 @@ const ProfileConfig& cfgAppleIIc()
             // SSC's chip; [D] MAME apple2e.cpp:5270-5278 @ mame0289), exposed as
             // SSC-compatible firmware at $C100 (printer port) and $C200 (modem port):
             // [C] both pages of apple2c-32Kv0.rom and apple2c-16K.rom carry $Cn05/07/0B/0C
-            // = 38 18 01 31. Apple //c Technical Reference Manual, app. A. POM2 used to
-            // put a parallel PrinterCard at sl1 — wrong: the //c had no parallel port, the
-            // "printer" name refers to the serial port wired to the ImageWriter DIN.
+            // = 38 18 01 31. Apple //c Technical Reference Manual, app. A. The //c has no
+            // parallel port: "printer" is the serial port wired to the ImageWriter DIN.
             BuiltInSlot{"ssc",    "built-in printer port (serial)"}, // sl1
             BuiltInSlot{"ssc",    "built-in modem port (serial)"},   // sl2
             std::nullopt,                                // sl3 (AUX 80-col label)
@@ -246,9 +239,7 @@ const ProfileConfig& cfgAppleIIcPlus()
         // profile: the ROM unlocks it, sets it fast and locks it at every
         // reset, and drops it to 1 MHz when Esc is held — so the machine
         // runs at 4.09 MHz, slows for slot/speaker accesses as MAME's does,
-        // and software can switch it ($C05A/$C05B). Until 2026-10-21 this
-        // was a fixed 68180 (4×) budget, Esc did nothing, and the toolbar's
-        // "1×" meant 4 MHz on this machine only.
+        // and software can switch it ($C05A/$C05B).
         POM2_TIMING_NTSC.cyclesPerFrame,
         // builtInSlots: [_, ssc(printer), ssc(modem), _, mouse,
         //                smartport35, diskii, _]. Same dual-serial layout
@@ -301,9 +292,8 @@ const ProfileConfig& cfgAppleIIePAL()
 // difference, not an emulation artifact) and every mid-scanline raster
 // switch drifts one character cell (7 px) per line. Measured by
 // `tests/oldskool_raster_probe` (2026-09-02): NMOS = switch locked at
-// hpos 26 on every band line, CMOS = sweeping. Until this profile existed
-// the demo could not be run as authored: the only PAL //e was the
-// Enhanced one, whose 65C02 is soldered (resolveCpuMode rightly refuses
+// hpos 26 on every band line, CMOS = sweeping. The Enhanced PAL profile
+// cannot run it as authored: its 65C02 is soldered (resolveCpuMode refuses
 // an NMOS override there).
 const ProfileConfig& cfgAppleIIeUnenhancedPAL()
 {
@@ -398,10 +388,9 @@ bool isIicExpansionConnector(const ProfileConfig& cfg, int slot)
 std::string slotCardSettingKey(const ProfileConfig& cfg, int slot)
 {
     if (isIicExpansionConnector(cfg, slot)) return "iic_expansion_card";
-    // The //c's rear DB-15 RGB adapter is not the //e's slot 7: sharing the
-    // key made adding the adapter on a //c overwrite the //e's slot-7 card
-    // (and removing it erase the //e's Chat Mauve) — the same clobber the
-    // slot-3 key was split for.
+    // The //c's rear DB-15 RGB adapter is not the //e's slot 7: a shared key
+    // would let the //c's choice overwrite or erase the //e's slot-7 card
+    // (as for slot 3: SystemProfile.h, slotCardSettingKey).
     if (cfg.noPhysicalSlots && slot == 7) return "iic_rgb_adapter";
     return "slot_" + std::to_string(slot) + "_card";
 }
@@ -428,9 +417,8 @@ bool slotKeyIsUserChoice(const ProfileConfig& cfg, int slot,
     // The ONE user-controllable peripheral there is the Le Chat Mauve rear
     // DB-15 adapter — that choice persists in BOTH directions: writing
     // "chatmauve", and writing "" over a previously-saved "chatmauve"
-    // (= the user removed the adapter; without the savedKey clause the
-    // removal could never stick and the stale key resurrected the adapter
-    // on every launch). An "" over anything else stays skipped so the
+    // (= the user removed the adapter: the savedKey clause is what makes
+    // the removal stick). An "" over anything else stays skipped so the
     // force-emptied virtual slots never clobber a //e card layout.
     // The //c-class internal expansion connector has its own key
     // (`slotCardSettingKey`), so its choice persists in BOTH directions —
@@ -446,10 +434,7 @@ bool slotKeyIsUserChoice(const ProfileConfig& cfg, int slot,
 
 const std::array<SystemProfile, 9>& allProfiles()
 {
-    // Display order: NTSC machines chronologically, then the PAL block —
-    // Unenhanced //e before Enhanced //e (same pairing as the NTSC side),
-    // //c Le Chat Mauve last. NOT enum order: AppleIIeUnenhancedPAL was
-    // appended to the enum after release, but reads in its natural place.
+    // Display order, NOT enum order: see SystemProfile.h (allProfiles).
     static const std::array<SystemProfile, 9> all = {
         SystemProfile::AppleII,
         SystemProfile::AppleIIPlus,
@@ -495,8 +480,8 @@ std::optional<SystemProfile> defaultProfileForRoms(
     // `--ii-plus` asked for the ][+ precisely to stay off the //e-class path.
     if (!allowIIe) return std::nullopt;
     if (romLoads(SystemProfile::AppleIIcPAL)) return SystemProfile::AppleIIcPAL;
-    // Any other machine rather than none: a user whose one dump is an
-    // original ][, a 1983 //e or a //c Plus kept an empty screen.
+    // Any other machine rather than none: the user's one dump may be an
+    // original ][, a 1983 //e or a //c Plus.
     for (const SystemProfile p : allProfiles())
         if (romLoads(p)) return p;
     return std::nullopt;

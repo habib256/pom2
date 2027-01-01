@@ -179,9 +179,8 @@ void testCompositionCentersAndCorners()
 
 void testDeadzoneEdgeIsContinuous()
 {
-    // The old hard cutoff jumped ~12 counts the instant the stick left the
-    // dead zone; the rescaled radial deadzone must be continuous: just past
-    // the threshold reads within a couple of counts of center.
+    // The rescaled radial deadzone must be continuous: just past the threshold
+    // reads within a couple of counts of center (a hard cutoff jumps ~12).
     const JoystickInput::Binding b = bindingWith();
     uint8_t px, py;
 
@@ -210,8 +209,8 @@ void testInvalidHostParameters()
 
 void testAxisSnapSuppressesCrossDrift()
 {
-    // 5 % Y drift during a full X push must NOT creep the Y paddle (it used
-    // to read ≈134 and drift games) — the notch snaps it back to center.
+    // 5 % Y drift during a full X push must NOT creep the Y paddle (≈134
+    // without the notch, enough to drift games): it snaps back to center.
     const JoystickInput::Binding b = bindingWith();
     uint8_t px, py;
     JoystickInput::stickToPaddles(1.0f, 0.05f, b, px, py);

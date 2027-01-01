@@ -16,21 +16,16 @@
 
 // Two-phase mount — pins DiskIICard::prepareDisk / installDisk.
 //
-// The split exists so a UI caller can read and decode a disk image WITHOUT
-// holding `stateMutex`, which the CPU worker takes every 4096-cycle chunk and
-// the UI thread takes to paint every frame. `insertDisk(drive, path)` gave the
-// caller no way to do that: it flushes, reads, decodes and installs in one
-// call, so a mount froze the machine and the window together for the length of
-// the read (12.8 ms for a 32 MB image on a warm cache, most of a PAL frame).
+// The split lets a UI caller read and decode a disk image WITHOUT holding
+// `stateMutex`, which the CPU worker takes every 4096-cycle chunk and the UI
+// thread every frame. `insertDisk(drive, path)` does it all in one call, which
+// freezes machine and window for the read (12.8 ms for a 32 MB image on a warm
+// cache, most of a PAL frame).
 //
-// What needs pinning is not the speed — it is the correctness the split put at
-// risk. Phase 1 reads BEFORE phase 2 flushes, which inverts the order
-// insertDisk had, and that inversion has exactly one victim: re-inserting a
-// file the guest has unsaved writes to. Read first and the prepared image
-// holds pre-flush bytes; install it and the guest's writes are silently rolled
-// back — the medium reverts, and nothing anywhere reports an error. Case 3 is
-// that scenario, and it is the reason installDisk detects the collision and
-// re-reads under the lock instead of trusting the prepared image.
+// The risk pinned here is correctness: phase 1 reads BEFORE phase 2 flushes.
+// Re-inserting a file the guest has unsaved writes to would install pre-flush
+// bytes and silently roll the writes back. Case 3 is that scenario, and why
+// installDisk detects the collision and re-reads under the lock.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"
@@ -233,10 +228,7 @@ void testFailurePaths()
 }
 
 // ── 3. THE case: re-inserting a file the guest has written to ────────────
-// This is the regression the split could have introduced. Phase 1 reads the
-// file while the card still holds unsaved writes to that same file; phase 2
-// then flushes them. Installing the prepared image at that point would put the
-// pre-flush bytes back and roll the guest's writes away, silently.
+// See the head of this file.
 void testSameFileWithUnsavedWritesIsNotRolledBack()
 {
     const fs::path img = tmpPath("pom2_two_phase_samefile.nib");
@@ -274,12 +266,9 @@ void testSameFileWithUnsavedWritesIsNotRolledBack()
     // is NOW holding has to be the flushed file, not the stale bytes phase 1
     // captured. Both cases look identical until the guest writes again: the
     // next flush writes the WHOLE mounted medium back, so a stale image
-    // silently reverts track 0 to its pristine content.
-    //
-    // So: step to another track, write there, flush, and check that track 0
-    // still carries the first burst. This is precisely the user-visible harm
-    // — save a file, re-insert the disk, save a second file, and the first one
-    // is gone.
+    // silently reverts track 0 to its pristine content. So: step to another
+    // track, write there, flush, and check that track 0 still carries the
+    // first burst (the user's case: save, re-insert, save a second file).
     assert(!card.hasUnsavedChanges(0));
     stepOutTracks(card, 3);
     assert(card.getCurrentTrack(0) == 3 && "test setup failed: head did not step");
@@ -391,11 +380,10 @@ void testMediumChangeUnderAWrite()
 }
 
 // ── 6. a sector image saved or ejected under a write ─────────────────────
-// A .dsk holds decoded sectors only: the part-written sector does not
-// decode, and its save used to be refused (a `.recovered.woz` beside it),
-// for good if the write had ended with the eject. It now saves the track as
-// it was when the write began, keeps the live one while the write goes on,
-// and leaves the drive with the track as the write found it.
+// A .dsk holds decoded sectors only, and the part-written sector does not
+// decode. The save must not be refused (a `.recovered.woz` beside it): it
+// saves the track as it was when the write began, keeps the live one while the
+// write goes on, and leaves the drive with the track as the write found it.
 void testSectorImageUnderAWrite()
 {
     const fs::path d = tmpPath("pom2_two_phase_writing.dsk");
@@ -456,9 +444,8 @@ void keepWriting(DiskIICard& card, int nibbles)
 
 // ── 7. a head stepped during the write ───────────────────────────────────
 // Q7 stays high across the step: the write tears the track it began on and
-// goes on over the next one. Only the first track had a copy, so the save
-// of the second was refused. Each track the write reaches now keeps the copy
-// the head first found, and both torn tracks go back.
+// goes on over the next one. Each track the write reaches keeps the copy the
+// head first found, so both torn tracks go back and the save is not refused.
 void testSectorImageAfterAHeadStepUnderAWrite()
 {
     fs::path recovered;
@@ -494,10 +481,10 @@ void testSectorImageAfterAHeadStepUnderAWrite()
 
 // ── 8. a Step Back into the middle of a write ────────────────────────────
 // The program has finished its write; the debugger goes back to a frame
-// inside it (a rewind restore), and the disk is ejected there. The restore
-// used to forget the copy of the track, so the eject was refused on the
-// part-written sector. A restore inside the same write keeps it — also
-// across an abandoned Step Back that put the present back first.
+// inside it (a rewind restore), and the disk is ejected there. A restore
+// inside the same write keeps the copy of the track (without it the eject is
+// refused on the part-written sector), also across an abandoned Step Back
+// that put the present back first.
 void testSectorImageAfterAStepBackIntoAWrite()
 {
     fs::path recovered;
@@ -534,10 +521,9 @@ void testSectorImageAfterAStepBackIntoAWrite()
 
 // ── 9. the other drive selected during the write ─────────────────────────
 // Q7 stays high across a drive select: the write ends on drive 1 and goes
-// on over drive 2, which had no copy of its track, so a save of drive 2 was
-// refused on the sector it was in the middle of. Drive 2 now takes a copy as
-// at a Q7 rise. Each drive keeps its own: a Step Back into the part of the
-// write that was on drive 1 still finds drive 1's.
+// on over drive 2, which takes a copy of its track as at a Q7 rise (without
+// it a save of drive 2 is refused mid-sector). Each drive keeps its own: a
+// Step Back into the part of the write on drive 1 still finds drive 1's.
 void testSectorImageAfterADriveSelectUnderAWrite()
 {
     fs::path recovered1, recovered2;
@@ -632,8 +618,7 @@ void assertOneSectorWritten(const std::vector<uint8_t>& file, const std::vector<
 // The write completes one sector, then the program selects drive 2 with Q7
 // still high, half-way through the next. The head has left drive 1's write:
 // the sector it was in the middle of gets back what it held, the completed
-// one stays, and drive 1's image saves — it used to be refused with a
-// `.recovered.woz` beside it.
+// one stays, and drive 1's image saves, with no `.recovered.woz` beside it.
 void testDeselectCutsTheWrite()
 {
     fs::path recovered1, recovered2;
@@ -830,9 +815,9 @@ void testTornFieldThatDecodesStillGoesBack()
 // motor off with Q7 still high: the drive coasts, the spindle stops, and the
 // completed sector stays. The debugger goes back to a frame in the coast and
 // the disk is ejected there. The new data differ from the old in the first
-// byte only, so the last nibble the write CHANGED sits early in the field:
-// read as where the write stopped, it made the completed sector look
-// unfinished, and the eject put the old one back — the program's save lost.
+// byte only, so the last nibble the write CHANGED sits early in the field: it
+// must not be read as where the write stopped, or the completed sector looks
+// unfinished and the eject puts the old one back, losing the program's save.
 void testStepBackIntoCoastKeepsCompletedSector()
 {
     fs::path recovered1;

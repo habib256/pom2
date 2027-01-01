@@ -21,9 +21,7 @@
 // is kept as he draws it, and where POM2 differs, is tabled in DEV.md
 // § Memory heatmap and in MemoryHeatmap.h.
 
-// The window and map. _Machine.cpp captures the machine state. The textures are made
-// in MemoryHeatmap_ImGui_Paint.cpp, the toolbar in _Toolbar.cpp, the status
-// line / minimap / monitor bars in _Status.cpp, the rest in _Panel.cpp.
+// The window and the map. The other files' shares: see MemoryHeatmap_ImGui.h.
 
 #include "MemoryHeatmap_ImGui.h"
 
@@ -135,7 +133,7 @@ void MemoryHeatmap_ImGui::refresh(EmulationController& ctrl)
     for (const Column& c : columns_) after.push_back(c.plane);
     // Refit when the SHAPE changes — a column added or removed — not when
     // the AUX column merely follows the CPU into another RamWorks bank: a
-    // program flipping $C071/$C073 reset the zoom on every flip.
+    // program flipping $C071/$C073 would reset the zoom on every flip.
     const auto shape = [](std::vector<int> planes) {
         for (int& p : planes) if (HeatData::isAux(p)) p = HeatData::auxPlane(0);
         return planes;
@@ -678,10 +676,9 @@ void MemoryHeatmap_ImGui::drawLabels(ImDrawList* dl, float ox, float oy, float w
             }
         }
     }
-    // No value hidden: a small marker in the cell's corner; the name in the
-    // cell's top margin when there is room above the value; the whole name
-    // on a flag only for the byte under the pointer or the selection (the
-    // status line and the inspector name it too).
+    // No value is hidden: a corner marker; the name in the cell's top margin
+    // when it fits above the value; the whole name on a flag only for the
+    // byte under the pointer or the selection.
     const float fs = ImGui::GetFontSize(), tf = fs * 0.7f;
     const float margin = (sY - fs) * 0.5f;
     for (const LabelHit& hit : labelCache_) {

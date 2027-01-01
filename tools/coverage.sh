@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # POM2 — line coverage over the test suite, with a floor.
 #
-# WHY. The 2026-08-28 architecture plan asserted that three subsystems were
-# untested: TnfsClient, FujiNetNetDevice and FloppyEmuDevice. All three had
-# test suites. Holes were being found by reading, and reading got it wrong
-# three times out of three. This measures instead, and names the LINES.
+# WHY. Finding the untested code by reading does not work: three subsystems
+# once listed as untested (TnfsClient, FujiNetNetDevice, FloppyEmuDevice) all
+# had test suites. This measures instead, and names the LINES.
 #
 # Clang source-based coverage, not gcov: it counts regions, so a half-taken
 # `a && b` and an untaken `else` are visible rather than reading as covered.
@@ -17,7 +16,8 @@
 #
 # The floor may go UP freely; it may not go down. Same ratchet shape as
 # tools/check_file_sizes.sh, and for the same reason: a rule with no
-# mechanism measured -74 % on this repo (see that script's header).
+# mechanism does not hold (src/MainWindow.cpp grew 74 % AFTER its size rule
+# was written down).
 #
 # A percentage alone is not enough — see the "linked sources" guard below.
 
@@ -217,9 +217,9 @@ src/Gamma.cpp" \
         _check "every recorded path exists in the tree" "" \
             "$(cov_recorded_set "$LINKED_FILE" | while read -r f; do
                    [ -f "$f" ] || echo "$f"; done)"
-        # Hunt #21: a committed `# seeded-statically` marker made every
-        # coverage job a throwaway bootstrap (exit 0, ratchet never armed).
-        # `--self-test` runs in CI without the 4 GB tree, so this is the pin.
+        # A committed `# seeded-statically` marker makes every coverage job a
+        # throwaway bootstrap (exit 0, ratchet never armed). `--self-test`
+        # runs in CI without the 4 GB tree, so this is the pin.
         cov_seed_is_static "$LINKED_FILE" && live_seed=yes || live_seed=no
         _check "$LINKED_FILE is not a static seed (the ratchet is armed)" \
             "no" "$live_seed"
@@ -272,10 +272,8 @@ cmake --build "$BUILD_DIR" --parallel "$(getconf _NPROCESSORS_ONLN 2>/dev/null |
     echo "coverage: build failed" >&2
     echo "--- compiler ---" >&2
     "${CXX:-clang++}" --version 2>&1 | head -2 >&2
-    # The ERRORS, not the tail. A --parallel build ends with whatever finished
-    # last, which is usually a target that succeeded, so a tail is exactly the
-    # part of the log that does not say what went wrong. (This cost a CI round
-    # trip the first time the job ran.)
+    # The ERRORS, not the tail: a --parallel build ends with whatever finished
+    # last, usually a target that succeeded.
     echo "--- errors ---" >&2
     grep -nE "error:|Error [0-9]|fatal error" "$BUILD_DIR/build.log" | head -40 >&2
     # A build that ran out of room says so in a way easy to miss among 200
@@ -296,14 +294,12 @@ rm -rf "$PROF_DIR"; mkdir -p "$PROF_DIR"
 # One .profraw per PROCESS (%p), not per test: several tests fork, and a
 # shared filename would have the children stamp on each other's counters.
 #
-# pom2_core_sdk_consumer is excluded, and the reason is not "it is slow". It
-# configures a SEPARATE cmake project against the installed POM2::core and
-# links it with plain flags — against a coverage-instrumented archive, which
-# needs -fprofile-instr-generate at link time and does not get it. Teaching
-# the exported package about it would bake a build-mode flag into what
-# consumers install. It measures the install/export contract, not POM2's
-# code, so it has nothing to contribute to a coverage number anyway; the
-# normal build/ run is where it belongs.
+# pom2_core_sdk_consumer is excluded because it cannot link here: it builds a
+# SEPARATE cmake project with plain flags against the instrumented archive,
+# which needs -fprofile-instr-generate at link time. Teaching the exported
+# package about it would bake a build-mode flag into what consumers install.
+# It tests the install/export contract, not POM2's code: the normal build/
+# run is where it belongs.
 echo "coverage: running the suite"
 ( cd "$BUILD_DIR" && \
   LLVM_PROFILE_FILE="$PWD/profraw/pom2-%p.profraw" \
@@ -323,11 +319,8 @@ if [ "$CTEST_RC" -ne 0 ]; then
     # so a red run that does not name the test is a run nobody can act on.
     grep "tests passed" "$BUILD_DIR/ctest.log" >&2
     cov_casualties < "$BUILD_DIR/ctest.log" >&2
-    # …and WHY. `tail` shows the end of the log, but a test that fails at
-    # number 44 of 246 had its output scrolled past 200 tests ago — which is
-    # how a red coverage run came back naming two casualties and giving no
-    # reason for either. Re-run just the casualties, serially, and let their
-    # own output through.
+    # …and WHY: an early failure's output is far above the tail of the log.
+    # Re-run just the casualties, serially, and let their own output through.
     cov_failed_names=$(cov_casualties < "$BUILD_DIR/ctest.log" | awk '{ print $3 }' | sort -u)
     if [ -n "$cov_failed_names" ]; then
         cov_re="^($(echo "$cov_failed_names" | paste -sd'|' -))$"
@@ -362,15 +355,13 @@ echo "coverage: merging ${#RAW[@]} profiles"
 # llvm-cov wants the archive members that carry the coverage mapping, and an
 # Apple `.a` does not hand them over — the executables do.
 #
-# Every EXECUTABLE under tests/, not `test_*`: the glob used to be `test_*`,
-# which silently dropped anything ctest runs under another name. `pom2_headless`
-# is the live example — `headless_boot_capture` (tests/CMakeLists.txt:6360)
-# runs it for 300 frames, its counters land in the merged profile, and its
-# objects were never handed to llvm-cov, so `src/pom2_headless.cpp` and
-# everything only it links were invisible. It does not even live under tests/,
-# so it is named explicitly. The probe binaries are EXCLUDE_FROM_ALL and simply
-# are not built here; `nullglob` + the -f/-x tests skip directories, the two
-# `.bin` fixtures and the logs.
+# Every EXECUTABLE under tests/, not `test_*`, which would silently drop
+# anything ctest runs under another name. `pom2_headless` (run for 300 frames
+# by `headless_boot_capture`, tests/CMakeLists.txt) does not live under tests/,
+# so it is named explicitly: without its object, `src/pom2_headless.cpp` and
+# everything only it links are invisible to llvm-cov. The probe binaries are
+# EXCLUDE_FROM_ALL and are not built here; `nullglob` + the -f/-x tests skip
+# directories, the two `.bin` fixtures and the logs.
 OBJS=()
 cov_add_object() { [ -f "$1" ] && [ -x "$1" ] && OBJS+=(-object "$1"); }
 for f in "$BUILD_DIR"/tests/*; do
@@ -430,7 +421,7 @@ echo "coverage: the suite links ${MEASURED_N} first-party sources"
 if [ "$UPDATE" -eq 1 ]; then
     # The linked-sources list may grow, not shrink — like the floor: a source
     # leaving it is a decision taken with --lower, never a side effect of
-    # --update (bug hunt 2026-12-10: --update rewrote it silently).
+    # --update.
     if [ -f "$LINKED_FILE" ] && ! cov_seed_is_static "$LINKED_FILE" && [ "$LOWER" -eq 0 ]; then
         DROPPED=$(cov_dropped_sources "$LINKED_FILE" "$MEASURED_LINKED")
         if [ -n "$DROPPED" ]; then
@@ -449,9 +440,8 @@ if [ "$UPDATE" -eq 1 ]; then
     # point absorbs that and still catches a real regression: adding one
     # untested file moves the number by far more.
     MARGIN=$(awk -v v="$LINES_PCT" 'BEGIN { m = v - 0.5; if (m < 0) m = 0; printf "%.2f", m }')
-    # The floor may rise, not fall (header): --update used to write the new
-    # reading whatever the old floor was, so a run that lost coverage
-    # quietly re-based the ratchet below itself (ARCH-005). Lowering it now
+    # The floor may rise, not fall (header; ARCH-005): a run that lost
+    # coverage must not quietly re-base the ratchet below itself. Lowering it
     # takes --lower — a decision, made in the open, like a budget raise in
     # check_file_sizes.sh.
     if [ -f "$FLOOR_FILE" ] && [ "$LOWER" -eq 0 ]; then
@@ -475,15 +465,13 @@ if [ ! -f "$LINKED_FILE" ]; then
     exit 2
 fi
 if cov_seed_is_static "$LINKED_FILE"; then
-    # ONE-TIME BOOTSTRAP. The list shipped with this change was seeded by hand
-    # from CMake's own per-target source lists (every binary ctest invokes),
-    # because the person adding the guard could not run a coverage build — it
-    # configures a second ~4 GB tree. That seed is close but not authoritative:
-    # llvm-cov reports the files whose mapping is actually in the objects, so a
-    # source the seed lists but the report does not is a seeding artefact, not a
-    # regression, and failing on it would only teach people to delete the file.
-    # The first real run therefore REPLACES the seed with the truth and passes,
-    # loudly. Every run after that is a plain ratchet.
+    # ONE-TIME BOOTSTRAP, for a list seeded by hand from CMake's per-target
+    # source lists (a coverage build configures a second ~4 GB tree). Such a
+    # seed is not authoritative: llvm-cov reports the files whose mapping is
+    # actually in the objects, so a source only the seed lists is a seeding
+    # artefact, not a regression, and failing on it would only teach people to
+    # delete the file. The first real run REPLACES the seed and
+    # passes, loudly; every run after that is a plain ratchet.
     SEED_N=$(cov_recorded_set "$LINKED_FILE" | wc -l | tr -d ' ')
     cov_write_linked_file "$MEASURED_LINKED" "$LINKED_FILE"
     echo "coverage: replaced the hand-seeded linked-source list"

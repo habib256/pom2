@@ -109,12 +109,10 @@ void MainWindow::renderMenuBar()
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Download A2FileCmd on first use, then boot it (32 MiB).");
 #endif
-        // Every drive of the machine, the Drives window's own list and
-        // actions (collectDrivePictures / runDriveRackAction): it used to
-        // offer the primary Disk II's drive 1 and the primary HDV only, so a
-        // second drive, a 3.5" bay or a Liron unit was unreachable from here.
-        // Each action goes through the coordinator, which also clears or
-        // writes the persisted path key with the medium.
+        // Every drive of the machine: the Drives window's own list and
+        // actions (collectDrivePictures / runDriveRackAction). Each action
+        // goes through the coordinator, which also clears or writes the
+        // persisted path key with the medium.
         pom2::menuHeading("Drives");
         renderFileMenuDrives();
         // What you keep of the machine goes at the bottom, just above Quit:
@@ -232,11 +230,8 @@ void MainWindow::renderMenuBar()
             for (pom2::SystemProfile p : pom2::allProfiles()) {
                 const auto& cfg = pom2::profileConfig(p);
                 const bool selected = (activeProfile == p);
-                // ImGui's MenuItem 3rd-arg `selected` draws the native
-                // checkmark on the right of the row — that's enough; no
-                // need to append an extra "✓" to the label (the double
-                // mark looked wrong, 2026-05-15). string_view → string
-                // for guaranteed null-termination.
+                // `selected` already draws the checkmark: no "✓" in the label.
+                // string_view → string for guaranteed null-termination.
                 const std::string label(cfg.displayName);
                 if (ImGui::MenuItem(label.c_str(), nullptr, selected)) {
                     applyProfile(p);
@@ -257,8 +252,7 @@ void MainWindow::renderMenuBar()
 #endif
         ImGui::Separator();
         {
-            // `keyboard_alt_apple_keys` — until 2026-09-17 settable only by
-            // editing state.cfg (TODO G5-7).
+            // The `keyboard_alt_apple_keys` setting (TODO G5-7).
             bool altApple = altAppleKeysSetting();
             if (ImGui::MenuItem(ICON_FA_KEYBOARD "  Alt keys are the Apple keys", nullptr, &altApple))
                 setAltAppleKeysSetting(altApple);
@@ -301,18 +295,11 @@ void MainWindow::renderMenuBar()
     pom2::openMenuIfAsked("Devices");
     if (ImGui::BeginMenu("Devices")) {
         // Slot Configuration first: it decides what the rest contains. Then
-        // one submenu per kind of device, so the menu is seven lines and not
-        // thirty (2026-11-25; it was one flat list under SeparatorText
-        // headers since 2026-05-31). Each panel's label, tooltip, greyed-out
-        // condition and slot number live in PanelCatalog.h; this menu says
-        // only which groups it shows and in what order.
-        //
-        // Grouped by what the device IS to the user: storage, sound, input,
-        // printing/serial, network, the other cards, the Z80 / CP/M cards
-        // (slot cards and the //e's aux-slot Premium SoftCard, 2026-11-28),
-        // and last the hardware that is NOT in a slot — the CPU-socket
-        // accelerators — which used to sit in the Machine menu. Rewind is
-        // not a device: it is in Machine, under Step.
+        // one submenu per kind of device, by what it IS to the user; last the
+        // hardware that is NOT in a slot, the CPU-socket accelerators. Each
+        // panel's label, tooltip, greyed-out condition and slot number live in
+        // PanelCatalog.h; this menu says only which groups, in what order.
+        // Rewind is not a device: it is in Machine, under Step.
         panelMenuItem(pom2::PanelId::SlotConfig);
         // Drives is the panel everyone opens: second row, not inside a
         // submenu. tools/wasm_persistence_smoke.mjs clicks it at that row
@@ -337,7 +324,7 @@ void MainWindow::renderMenuBar()
         renderGraphicsCardMenu();
         group(ICON_FA_MICROCHIP "  Other cards",       pom2::PanelGroup::DevOther);
         // The Z80 cards — four slot cards and the //e's aux-slot Premium
-        // SoftCard — as one group (2026-11-28; MainWindow_CardShortcuts.cpp).
+        // SoftCard — as one group (MainWindow_CardShortcuts.cpp).
         renderZ80CardMenu();
         hardware.accelerators(activeProfile);
         ImGui::EndMenu();
@@ -346,12 +333,11 @@ void MainWindow::renderMenuBar()
     pom2::openMenuIfAsked("Display");
     if (ImGui::BeginMenu("Display")) {
         ImGui::MenuItem(ICON_FA_TV "  Monitor II frame", nullptr, &monitorArtworkEnabled);
-        // No "Graphics card" submenu HERE (removed 2026-11-29; it is now
-        // Devices > Graphics cards, MainWindow_CardShortcuts.cpp):
-        // the cards are chosen in Slot Configuration, or by name in the
-        // command palette ("video7", "feline"…).
-        // Presentation aspect (Phase 6). The Apple II pixel is not square;
-        // these pick how the 280×192 active area fills the window.
+        // No "Graphics card" submenu HERE: it is Devices > Graphics cards
+        // (MainWindow_CardShortcuts.cpp). The cards are also chosen in Slot
+        // Configuration, or by name in the command palette ("video7", "feline"…).
+        // Presentation aspect: the Apple II pixel is not square; these pick
+        // how the 280×192 active area fills the window.
         if (ImGui::BeginMenu(ICON_FA_EXPAND "  Aspect ratio")) {
             if (ImGui::MenuItem(ICON_FA_SQUARE "  Square pixels (1:1)", nullptr,
                                 aspectMode == AspectMode::Square))
@@ -395,13 +381,12 @@ void MainWindow::renderMenuBar()
         panelMenuItem(pom2::PanelId::Crt);
         // A card with its own picture (Videoterm, UltraTerm, VidHD) opens it
         // as a tab by itself (MainWindow_CardMonitor.cpp); this row reopens
-        // it once closed. It was in no menu until 2026-12-22 (palette only).
+        // it once closed.
         panelMenuItem(pom2::PanelId::CardMonitor);
 
-        // The decorative view, one small "Extras" submenu (owner,
-        // 2026-11-29): the 3D
-        // voxel view (MicroM8 "Voxel Cube": the screen as an upright 4:3
-        // slab of equal-depth cubes; left-drag orbits, middle-drag pans,
+        // The decorative view, one small "Extras" submenu (owner, 2026-11-29):
+        // the 3D voxel view (MicroM8 "Voxel Cube": the screen as an upright
+        // 4:3 slab of equal-depth cubes; left-drag orbits, middle-drag pans,
         // wheel zooms; any colour mode) with its settings.
         if (ImGui::BeginMenu(ICON_FA_WAND_MAGIC_SPARKLES "  Extras")) {
             panelMenuItem(pom2::PanelId::Voxel);
@@ -410,9 +395,8 @@ void MainWindow::renderMenuBar()
         }
 
         // ── Color pipeline ──────────────────────────────────────────────
-        // How the Apple II bit stream becomes colour. One pick; the CRT
-        // glass below is an independent, composable layer (Phase 3/4 — one
-        // shared effect stack downstream of every pipeline).
+        // How the Apple II bit stream becomes colour. One pick; the CRT glass
+        // is an independent effect stack downstream of every pipeline.
         pom2::menuHeading("Color pipeline");
         renderColorPipelineItems();
         ImGui::EndMenu();
@@ -549,12 +533,10 @@ void MainWindow::renderMenuBar()
         } else {
             ImGui::TextDisabled("Debugging: View > Advanced tools");
         }
-        // The ADTPro Server (once "Real hardware") was in the panel catalog,
-        // so the palette, but in no menu from the day it landed: the docs
-        // said Tools > Real hardware and the owner looked for it there
-        // (2026-12-08). It is ALWAYS in the menu, Advanced tools or not
-        // (owner's ruling): it serves a real Apple II on the host's serial
-        // port, not a debugging aid. The AI control server stays behind it.
+        // The ADTPro Server is ALWAYS in the menu, Advanced tools or not
+        // (owner's ruling, 2026-12-08): it serves a real Apple II on the
+        // host's serial port, not a debugging aid. The AI control server
+        // stays behind Advanced tools.
         const bool aiShown = advanced && !panels_.hidden(pom2::PanelId::AiControl);
         const bool adtShown = !panels_.hidden(pom2::PanelId::AdtProServer);
         if (aiShown || adtShown) {
@@ -567,10 +549,7 @@ void MainWindow::renderMenuBar()
 
     pom2::openMenuIfAsked("Help");
     if (ImGui::BeginMenu("Help")) {
-        // Three rows, and one of them used to be wrong: ROM Status's tooltip
-        // was attached to the Abstraction Levels item (two IsItemHovered
-        // blocks after the same MenuItem), so one row showed the other's tip
-        // and ROM Status showed none. Both now come from the catalog.
+        // Labels and tooltips of these rows come from the catalog.
         panelMenuGroup(pom2::PanelGroup::Help);
         if (ImGui::MenuItem(ICON_FA_KEYBOARD "  Keyboard shortcuts", "F1")) openShortcutHelp();
         ImGui::Separator();

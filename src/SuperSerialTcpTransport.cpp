@@ -14,10 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Moved out of SuperSerialCard, not rewritten. Two disciplines in here are
-// load-bearing and were each fixed after a real failure — the join-before-
-// reassign in start() and the shutdown()-without-close() in stop(). Both are
-// commented at their site; neither is incidental.
+// Two disciplines in here are load-bearing: the join-before-reassign in
+// start() and the shutdown()-without-close() in stop(), commented at their
+// site.
 
 #include "SuperSerialTcpTransport.h"
 
@@ -201,8 +200,8 @@ private:
     }
 
     /// What a worker leaves behind on EVERY exit, one by exception included:
-    /// `listening_` still set made start() answer "already listening" for a
-    /// thread that was gone, with the caller still connected.
+    /// with `listening_` still set, start() would answer "already listening"
+    /// for a thread that is gone, and the caller would stay connected.
     struct End {
         TcpTransport& t;
         ~End()
@@ -404,7 +403,7 @@ private:
             // FIN, then the peer's unread bytes until its own, bounded. On
             // Winsock the listener is SO_EXCLUSIVEADDRUSE and cannot be bound
             // again while a connection it accepted is still active; and
-            // unread bytes (a refused web request) turned close() into a
+            // unread bytes (a refused web request) turn close() into a
             // reset. This worker's thread, never the CPU's; stop() has shut
             // the socket down already when it is the one ending the client,
             // so the drain then returns at once.

@@ -17,8 +17,8 @@
 // CffaCard — MAME-faithful CFFA 2.0 (CompactFlash / IDE) slot card: the real
 // 4 KB dumped firmware (cffa20ee02.bin / cffa20eec02.bin) executed over an
 // emulated ATA bus chip (AtaBlockDevice), image stored as raw LBA behind it.
-// Contrast with the synthetic ProDOSHardDiskCard (AppleWin lineage). See
-// DEV.md § CffaCard and TODO.md § Cartes de stockage MAME-fidèles (P1).
+// Contrast with the synthetic ProDOSHardDiskCard (AppleWin lineage).
+// See docs/dev/storage-cffa.md § CFFA 2.0 card (real firmware over an emulated ATA device)
 //
 // Ported from MAME src/devices/bus/a2bus/a2cffa.cpp; the line ranges cited
 // in CffaCard.cpp are those at tag mame0289 ([D], checked 2026-12-22).
@@ -84,12 +84,11 @@ public:
     int  transferInFlight(int bay) const override { return bay == 0 && ata_.transferInFlight() ? 1 : 0; }
     void failInterruptedTransfer(int bay, int offset) override
     { if (bay == 0 && offset > 0) ata_.failForMediaChange(); }
-    /// Two-phase mount, phase 2. Out-of-line and NOT a bare forward to the
-    /// backing store: this is the PRIMARY mount path (pom2::mountBlockCard),
-    /// so it owes the `ata_.reset()` `loadImage` does. Without it the ATA
-    /// taskfile could stay in Phase::PioOut with the OLD lba_/sectorsLeft_,
-    /// and the tail of the guest's interrupted write flushed into the image
-    /// that had just been mounted.
+    /// Two-phase mount, phase 2, and the PRIMARY mount path
+    /// (pom2::mountBlockCard). NOT a bare forward to the backing store: it owes
+    /// the `ata_.reset()` `loadImage` does, else a taskfile left in
+    /// Phase::PioOut with the OLD lba_/sectorsLeft_ flushes the tail of the
+    /// guest's interrupted write into the image just mounted.
     bool adoptImage(pom2::Block512Backing::PreparedImage&& p) override;
     bool loadImageFromBytes(std::vector<uint8_t> bytes, const std::string& label,
                             const std::string& hostFolder = std::string{}) override;
@@ -160,9 +159,9 @@ public:
     void    expansionRomWrite(uint16_t offset, uint8_t v) override; // write_c800
 
     /// Snapshot/rewind: 'CFA1'-tagged blob wrapping the ATA chip state
-    /// (taskfile + in-flight PIO) and the card latches. Media stays
-    /// host-side; a rewind mid-transfer used to desync the 512-byte
-    /// stream against the restored firmware cursor.
+    /// (taskfile + in-flight PIO, so a rewind mid-transfer keeps the 512-byte
+    /// stream in step with the firmware cursor) and the card latches. Media
+    /// stays host-side.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
     /// The bus RESET: the drive (through JP1, factory-installed) and nothing

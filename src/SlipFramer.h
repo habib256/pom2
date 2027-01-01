@@ -110,10 +110,7 @@ public:
     /// the link down.
     Feed feed(uint8_t b)
     {
-        // The frame handed out by the last `Feed::Frame` stays readable until
-        // this call — `frame()` documents exactly that — so a delimiter that
-        // both closes one frame and opens the next cannot clear the body on
-        // the spot. It arms this instead, and the clear happens here.
+        // Deferred clear: see openedByCloser_.
         if (openedByCloser_) { body_.clear(); openedByCloser_ = false; }
 
         switch (state_) {
@@ -200,8 +197,8 @@ private:
     std::vector<uint8_t> body_;
     State                state_ = State::Idle;
     /// Set by the delimiter that closed a frame AND opened the next one: the
-    /// body it delivered has to outlive that call, so the clear is deferred
-    /// to the next feed().
+    /// body it delivered stays readable through frame(), so the clear is
+    /// deferred to the next feed().
     bool                 openedByCloser_ = false;
 };
 

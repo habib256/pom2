@@ -41,8 +41,8 @@
 //   §8  the file names (textpaint/TextPageFiles.h): a save re-tags with the
 //       page's address, an 80-column pair is NAME + NAME.AUX, and a load
 //       reads the half BESIDE the one picked — under ITS tag, not the
-//       current page's (a page-1 pair picked on page 2 used to load the
-//       page-2 pair of the same stem, or fail on a name nobody picked).
+//       current page's (else a page-1 pair picked on page 2 loads the
+//       page-2 pair of the same stem, or fails on a name nobody picked).
 //   §9  the Text tool's rules: a national character set's accented letters
 //       go to the positions its dump draws them at ([C], TextPageModel.h),
 //       an ASCII character a national set redrew is refused, a letter at a
@@ -57,8 +57,8 @@
 // The glyphs are SYNTHETIC — a stand-in generator built here with the
 // //e's layout (inverse codes the complement of their normal twin) and a
 // ][+-style first flash phase (the normal look; a //e's is the inverse
-// one — either way the flash rule is the same XOR), because a ctest may not need
-// a ROM dump.
+// one — either way the flash rule is the same XOR), because a ctest may not
+// need a ROM dump.
 
 #include "textpaint/TextArt.h"
 #include "textpaint/TextPageModel.h"

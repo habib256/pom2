@@ -701,9 +701,8 @@ AdtProServerPanel::Live AdtProServerPanel::prepare(Settings& settings, bool read
 
     // What step 2 says about the folder and the files: read again when a
     // path changed (not while it is being typed), when the server started or
-    // stopped, and when a disk arrived.
-    // And every two seconds: a disk added or removed by another program,
-    // a folder created, shows without a change here.
+    // stopped, when a disk arrived, and every two seconds (another program
+    // may have added or removed a disk, or created the folder).
     const bool changed = live.state != lastState_ || live.status.transfers != factsTransfers_ ||
                          ImGui::GetTime() - factsAt_ > 2.0;
     lastState_ = live.state;
@@ -753,10 +752,10 @@ void AdtProServerPanel::render(bool& open, Settings& settings, bool readOnly, Ad
     const ImVec2 at = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
     x0_ = at.x; y0_ = at.y; x1_ = at.x + size.x; y1_ = at.y + size.y;
 
-    // The bar stays at the top; below it the steps scroll. Wide enough, the
-    // setup (1-2) on the left and the Apple II's side (3) on the right, each
-    // scrolling alone — what is done on the Apple II stays beside what the
-    // server is set to.
+    // The bar stays at the top; below it the steps scroll. Wide enough: the
+    // setup (1-2) on the left, the Apple II's side (3) on the right, each
+    // scrolling alone, so that what is done on the Apple II stays beside what
+    // the server is set to.
     drawStatusBar(settings, readOnly, machine, port, live);
     ImGui::Spacing();
     const float avail = ImGui::GetContentRegionAvail().x;
@@ -1051,14 +1050,11 @@ void AdtProServerPanel::drawRealEthernet()
     dim("The Apple II needs an Uthernet network card on the same network as this computer, and "
         "the Ethernet version of ADTPro (step 3).");
     // NOTHING IS PRESELECTED, and Start waits for the choice (whyNotReady).
-    // The two defaults one could ship are both wrong for somebody who does
-    // not know networks: "this computer only" is the safe bind and makes the
-    // one use this section exists for — a real Apple II — fail in silence
-    // (it can never reach 127.0.0.1); "my local network" works and opens a
-    // file server with no password to the network without the user having
-    // said so. So the user says so, once, with both consequences in front of
-    // them; the choice is then remembered (`adtpro_udp_lan`). AdtUdpLink's
-    // own default stays the safe bind.
+    // Either default is wrong for somebody who does not know networks: "this
+    // computer only", the safe bind, makes a real Apple II fail in silence
+    // (it can never reach 127.0.0.1); "my local network" opens a file server
+    // with no password without the user having said so. The choice is
+    // remembered (`adtpro_udp_lan`); AdtUdpLink's own default stays the safe bind.
     const Form form{"Who may connect"};
     const char* const reach[] = {"A program on this computer only", "An Apple II on my local network"};
     form.label("Who may connect", kHelpOpen);

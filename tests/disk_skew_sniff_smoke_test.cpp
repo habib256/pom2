@@ -17,37 +17,20 @@
 // Pins the content-driven skew sniff that decides DOS 3.3 vs ProDOS sector
 // order from file content, overriding the extension when they disagree.
 //
-// Three cases:
+// Three real disks, then a synthetic one:
 //   1. cc65-Chess.po — `.po` extension but DOS-3.3-skewed payload. Must
-//      detect via vol-header sniff at the .dsk position (file offset
-//      0xB00) and downgrade to Dos33.
-//   2. ProDOS_2_4_3.po — `.po` extension with matching ProDOS skew.
-//      Must stay ProDOS without override.
-//   3. dos33_master.dsk — `.dsk` extension with DOS skew. Must stay
-//      Dos33 with no spurious override.
+//      detect via the vol-header sniff at the .dsk position (file offset
+//      0xB00) and downgrade to Dos33; misclassified, the boot hangs.
+//   2. ProDOS_2_4_3.po — `.po` extension with matching ProDOS skew. Must
+//      stay ProDOS without override.
+//   3. dos33_master.dsk — DOS skew. Must stay Dos33: a real DOS disk may
+//      have a $Fx byte at offset 0x404 in its catalog (false positive).
+//   4. The name-character validation in `looksLikeVolHeader`: an image whose
+//      alternate-skew offset has the right header byte but bogus name
+//      characters must NOT trigger an override.
 //
-// Canonical fixture paths (build/tests/ cwd):
-//   ../../disks_5.4/dsk/cc65-Chess.po
-//   ../../disks_5.4/dsk/dos33_master.dsk
-//   ../../disks_5.4/ProDOS_2_4_3.po       (kept at disks_5.4/ root historically)
-//
-// Earlier versions of this test treated a missing fixture as "not a
-// failure" — combined with a probe list that didn't cover the dsk/
-// subdirectory, that silently green-passed against cc65-Chess.po for
-// the entire skew-sniff series of commits. Missing-fixture is now a
-// hard failure for the three named real cases; the synthetic spoof
-// negative below stays unconditional.
-//
-// Also pins the name-character validation in `looksLikeVolHeader`: a
-// synthetic image whose alternate-skew offset has the right header byte
-// but bogus name characters must NOT trigger an override.
-//
-// Failure modes this test guards against:
-//   - Sniff regression that misclassifies cc65-Chess.po (hangs the boot)
-//   - Over-eager override on a real DOS disk that happens to have a $Fx
-//     byte at offset 0x404 in its catalog (random false positive)
-//   - Probe list rot when the fixture pack is reorganised into subdirs
-//     (caught now by the hard failure on missing fixtures)
+// A missing fixture is a HARD failure for the three real disks: treated as a
+// skip, a stale probe list would pass silently.
 
 #include "DiskImage.h"
 
@@ -66,10 +49,9 @@ bool runRealDiskCase(const char* fixtureName,
                      DiskImage::SectorOrder expected,
                      const char* label)
 {
-    // ctest cwd is build/tests/. The fixture pack is split: WOZ images
-    // under disks_5.4/woz/, sector images under disks_5.4/dsk/, with some legacy
-    // disks_5.4/ and disks2/ roots still in use. Probe all variants so the
-    // test locates fixtures regardless of layout changes.
+    // ctest cwd is build/tests/. WOZ images are under disks_5.4/woz/, sector
+    // images under disks_5.4/dsk/; the disks_5.4/ and disks2/ roots are for
+    // older layouts.
     static const char* prefixes[] = {
         "../../disks_5.4/",      "../../disks_5.4/dsk/",  "../../disks_5.4/woz/",
         "../../disks2/",
@@ -109,27 +91,21 @@ bool runRealDiskCase(const char* fixtureName,
     return true;
 }
 
-// Synthesise a 143360-byte file where the alternate-skew vol-header
-// offset has a byte pattern that LOOKS like a vol dir entry (prev=0,
-// next=3, storage_type=$F, name_length=4) but whose 4 name bytes are
-// $20 $20 $20 $20 — spaces, not valid ProDOS name chars. Pre-name-char
-// validation this would have spoofed an override; post-fix it must not.
+// A 143360-byte file whose alternate-skew vol-header offset LOOKS like a vol
+// dir entry (prev=0, next=3, storage_type=$F, name_length=4) but whose 4 name
+// bytes are spaces, not valid ProDOS name chars: no override.
 bool runSpoofNegativeCase()
 {
     std::vector<uint8_t> buf(143360, 0);
 
-    // ProDOS boot block at offset 0 so the file looks superficially like
-    // a ProDOS image (matches the canonical 01 38 B0 03 4C signature the
-    // older sniff used).
+    // ProDOS boot block signature (01 38 B0 03 4C) at offset 0, so the file
+    // looks superficially like a ProDOS image.
     static const uint8_t kProdosBoot[5] = {0x01, 0x38, 0xB0, 0x03, 0x4C};
     std::memcpy(buf.data(), kProdosBoot, sizeof(kProdosBoot));
 
-    // The PROPER ProDOS position (file offset 0x400) has nothing — so
-    // prodosVolHere is false.
-    //
-    // The ALTERNATE DOS-skew position (file offset 0xB00) has bytes that
-    // would have passed the old predicate (storage type $F, name length
-    // 4) but the name bytes are spaces — fails the new char check.
+    // The PROPER ProDOS position (file offset 0x400) has nothing, so
+    // prodosVolHere is false. The ALTERNATE DOS-skew position (0xB00) has a
+    // plausible header shape; only the name-char check rejects it.
     buf[0xB00] = 0x00;        // prev_block lo
     buf[0xB01] = 0x00;        // prev_block hi
     buf[0xB02] = 0x03;        // next_block lo
@@ -158,12 +134,8 @@ bool runSpoofNegativeCase()
                      img.getLastError().c_str());
         return false;
     }
-    // The file has `.po` extension and no valid ProDOS vol header at
-    // either position. With the strengthened sniff, the alt-skew offset
-    // does NOT pass the name-char check, so we keep the ProDOS default
-    // (per extension). Pre-fix behavior would have overridden to Dos33
-    // incorrectly because the alt-position byte $F4 + plausible header
-    // shape would have passed the laxer predicate.
+    // No valid ProDOS vol header at either position: the extension's ProDOS
+    // default stays.
     if (img.getSectorOrder() != DiskImage::SectorOrder::ProDOS) {
         std::fprintf(stderr,
             "spoof: sniff false-positive — got Dos33, want ProDOS "

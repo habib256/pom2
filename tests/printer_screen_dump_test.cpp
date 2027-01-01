@@ -18,23 +18,18 @@
 // ImageWriter parser.
 //
 // The assertion that matters is a ROUND TRIP: build the byte stream from a
-// known framebuffer, feed it to `ImageWriter`, and check the ink that lands on
-// paper reproduces the picture. That pins the scanner and the parser AGAINST
-// EACH OTHER, which is the whole point of synthesising a wire format instead
-// of painting the page — a dump that agreed only with itself would be a
-// screenshot with extra steps.
-//
-// Specifically kept honest here:
+// known framebuffer, feed it to `ImageWriter`, and check the ink on paper
+// reproduces the picture. That pins the scanner and the parser AGAINST EACH
+// OTHER. In particular:
 //
 //   1. BIT 0 IS THE TOP DOT. The C. Itoh family packs a band that way and
-//      Epson's ESC * packs it the other way. Get it wrong and every dump
-//      comes out mirrored vertically in 8-pixel stripes — which looks like a
-//      plausible picture, so only a round trip catches it.
+//      Epson's ESC * the other way. Wrong, every dump is mirrored vertically
+//      in 8-pixel stripes — still a plausible picture, so only a round trip
+//      catches it.
 //   2. THE BAND FEED ABUTS. 16/144 in is exactly the 8 dots of a band at
-//      72 dpi. Too small and bands overprint, too large and the page is
-//      combed with white lines.
-//   3. AUTO-INVERT PICKS BY DENSITY. The screen is light-on-dark, paper is
-//      the reverse; dumping a text screen without inverting floods the sheet.
+//      72 dpi: smaller overprints, larger combs the page with white lines.
+//   3. AUTO-INVERT PICKS BY DENSITY. The screen is light-on-dark, paper the
+//      reverse; a text screen dumped without inverting floods the sheet.
 
 #include "ImageWriter.h"
 #include "PrinterScreenDump.h"
@@ -409,9 +404,7 @@ void testEpsonRoundTrip()
     using pom2::IwModel;
 
     // Same asymmetric pattern as the C. Itoh round trip. The Epson packs bit
-    // 7 as the TOP dot — the OPPOSITE of ESC G — so a parser that reused the
-    // C. Itoh bit order would print this upside-down in 8-pixel stripes and
-    // still look like a picture. Only the round trip catches it.
+    // 7 as the TOP dot — the OPPOSITE of ESC G (see the file header, 1).
     const int w = 32, h = 16;
     std::vector<uint32_t> fb(static_cast<size_t>(w) * h, kBlack);
     for (int x = 0; x < w; ++x) fb[static_cast<size_t>(0) * w + x] = kWhite;
@@ -504,15 +497,11 @@ void testEscPSlashCItohCollision()
 // ── 10. The FX-80 head must not double-feed a CR+LF ──────────────────────
 //
 // processCommandChar keeps a "the previous byte was a CR we line-fed for"
-// latch so a guest supplying its own LF does not get a second feed — but it
-// sets that latch AFTER routing to the ESC/P parser, so for a long time the
-// Epson head never maintained it. Every CR+LF line fed the platen TWICE.
-//
-// Visible in the screen dump above all: buildScreenDumpEpson ends each band
-// with `ESC 3 24 \r \n`, so bands computed to abut at 1/9" landed 2/9" apart —
-// a white seam the height of a band between every one, and a dump twice as
-// long. testBandsAbut covers the C. Itoh head only, which is why this slipped
-// through.
+// latch so a guest supplying its own LF does not get a second feed, but it
+// sets that latch AFTER routing to the ESC/P parser: the Epson head has to
+// maintain it too. Without it buildScreenDumpEpson's bands (`ESC 3 24 \r \n`)
+// land 2/9" apart instead of abutting at 1/9". testBandsAbut covers the
+// C. Itoh head only.
 void testEpsonCrLfDoesNotDoubleFeed()
 {
     using pom2::IwModel;
@@ -530,7 +519,6 @@ void testEpsonCrLfDoesNotDoubleFeed()
     const double epson = headAfterTenLines(IwModel::EpsonFX80);
 
     // Both heads default to 1/6" spacing, so ten CR+LF lines advance 10/6".
-    // The bug put the Epson at exactly twice that.
     assert(epson < citoh * 1.5 &&
            "the ESC/P head feeds twice per CR+LF line");
     assert(std::fabs(epson - citoh) < 1e-6);
@@ -541,11 +529,11 @@ void testEpsonCrLfDoesNotDoubleFeed()
 
 // ── 11. ESC N / ESC C cannot make every line feed eject ──────────────────
 //
-// The C. Itoh `ESC H 0000` case is already guarded (a zero-length page ejected
-// on every single line feed and blew the sheet stack away in blanks). The
-// ESC/P siblings had the same hole: `ESC N n` past the form length collapsed
-// the bottom margin to zero, and `ESC C` clamped to the 69" paper maximum
-// rather than the mounted sheet, so a longer form silently clipped its ink.
+// The ESC/P siblings of the C. Itoh `ESC H 0000` guard (a zero-length page
+// ejects on every line feed and floods the sheet stack with blanks): `ESC N n`
+// past the form length must not collapse the bottom margin to zero, and
+// `ESC C` clamps to the mounted sheet, not to the 69" paper maximum, or a
+// longer form silently clips its ink.
 void testEpsonFormLengthGuards()
 {
     using pom2::IwModel;
@@ -563,7 +551,7 @@ void testEpsonFormLengthGuards()
     // A legal skip-over-perforation leaves a printable page.
     assert(ejectsAfterTenFeeds({ 0x1B, 'N', 6 }) == 0);
     // An n at or past the form length is out of spec; real firmware ignores
-    // it. Accepting it ejected one blank sheet per feed.
+    // it. Accepting it ejects one blank sheet per feed.
     assert(ejectsAfterTenFeeds({ 0x1B, 'N', 80 }) == 0);
 
     // ESC C with a form longer than the mounted sheet: clamped to the sheet,
@@ -590,15 +578,12 @@ void testEpsonFormLengthGuards()
 //
 // POM2's own screen dump is the in-tree producer of long `ESC G` runs: an
 // 80-column screen is 560 columns at 72 dpi = 7.78 in, which is wider than
-// ISO B5's 6.93 in page. Bug hunt 8 round 2 made `printBitGraph` stop the
-// carriage at the right margin (it used to walk arbitrarily far off the sheet
-// and charge mechanism time for columns `fillDots` was already discarding), so
-// this is the case where that change is observable on real output.
+// ISO B5's 6.93 in page. `printBitGraph` stops the carriage at the right margin
+// (no mechanism time for columns `fillDots` discards).
 //
-// The property it must preserve — and the one that fails the moment the excess
-// is wrapped to the next line, shifted, or dropped a column early — is that
-// the narrow page is the wide page CROPPED: same dots, same places, for every
-// column B5 has room for.
+// The property — which fails the moment the excess is wrapped to the next line,
+// shifted, or dropped a column early — is that the narrow page is the wide page
+// CROPPED: same dots, same places, for every column B5 has room for.
 void testDumpWiderThanPaperIsCropped()
 {
     const int W = 560, H = 192;
@@ -698,9 +683,8 @@ void testEscPCapabilityMasking()
     assert(escDots(IwModel::EpsonFX80, 'Y') > 0 && escDots(IwModel::EpsonFX80, 'Z') > 0);
     std::printf("  ok: the MX heads draw ESC L and swallow ESC Y / Z\n");
 
-    // ESC K is on every ESC/P head POM2 has,
-    // so it must draw on the Type II MX-80 too — otherwise "swallowed" would be
-    // indistinguishable from "this head prints nothing".
+    // ESC K is on every ESC/P head POM2 has, so it must draw on the Type II
+    // MX-80 too: the control that tells "swallowed" from "prints nothing".
     const uint8_t kSeq[] = { 0x1B, 'K', 0x04, 0x00, 0xFF, 0xFF, 0xFF, 0xFF };
     ImageWriter mxK;
     mxK.setSpeed(ImageWriter::Speed::Instant);
@@ -911,7 +895,7 @@ void testDiablo630()
     }
 
     // ESC RS 1 is a VMI of 0: [B] 90440-00A p. 3-8, "When VMI = 0, no paper
-    // movement occurs". POM2 refused it until 2026-12-22.
+    // movement occurs".
     {
         const uint8_t seq[] = { 0x1B, 0x1E, 1, 'X', 0x0D, 0x0A, 'X', 0x0D, 0x0A };
         const Shot s = headAfter(IwModel::LaserWriterDiablo, seq, sizeof(seq));
@@ -947,13 +931,11 @@ void testDiablo630()
                     s.x);
     }
 
-    // ESC P turns PROPORTIONAL SPACING on, and a proportional glyph advances
-    // by its own escapement — which is quoted in the dot unit the pitch
-    // command established, not in some absolute unit. The 630 emulation comes
-    // up at the profile's fixed 1/80" unit and ESC P left it there, so every
-    // escapement was divided by 80 instead of 144 and came out ~1.8× too
-    // wide: about 5 cpi, a daisywheel typing in slow motion. ESC Q must hand
-    // the unit back with the style.
+    // ESC P turns PROPORTIONAL SPACING on: a glyph advances by its own
+    // escapement, quoted in the dot unit the pitch command established. The
+    // 630 emulation comes up at the profile's fixed 1/80" unit, so ESC P must
+    // switch it to 1/144" (left at 1/80", glyphs come out ~1.8× too wide) and
+    // ESC Q must hand the unit back with the style.
     {
         const double kUnit = 144.0;      // the ESC p (10 cpi) proportional unit
         const double wM    = 17.0;       // kIw2StdProp escapements, in 1/144"
@@ -1017,9 +999,9 @@ void testDiablo630()
     }
 }
 
-// The pitch fits the picture on the 8" line (Tech. Ref. table 8-2), and the
-// line spacing the dump set is put back: a 720-dot Videx picture used to run
-// 2" past the line at ESC n, and the next text printed at 1/9" lines.
+// The pitch fits the picture on the 8" line (Tech. Ref. table 8-2; a 720-dot
+// Videx picture runs 2" past it at ESC n), and the line spacing the dump set
+// is put back, or the next text prints at 1/9" lines.
 void testDumpPitchAndRestore()
 {
     auto first = [](int w) {
@@ -1035,8 +1017,8 @@ void testDumpPitchAndRestore()
     assert(narrow[narrow.size() - 2] == 0x1B && narrow.back() == 'A');
 
     // ...and the pitch, when the caller names the one in effect: `ESC n`
-    // persists, and a listing printed after the dump came out at 9 cpi (72
-    // columns to the 8" line); a Videx-wide dump left the head proportional.
+    // persists, and would print the next listing at 9 cpi (72 columns to the
+    // 8" line); a Videx-wide dump would leave the head proportional.
     for (const char before : { 'E', 'N', 'q' }) {
         for (const int w : { 560, 720, 1200 }) {
             pom2::ImageWriter iw;
@@ -1056,8 +1038,8 @@ void testDumpPitchAndRestore()
 }
 
 // Every frame the display can hand over keeps the picture's proportions, and
-// its right edge, on every head (bug hunt 2026-12-12): printed one dot a pixel
-// only a 280-dot frame did.
+// its right edge, on every head: printed one dot a pixel, only a 280-dot frame
+// would.
 void testFrameShapes()
 {
     using Head = pom2::DumpHead;
@@ -1090,9 +1072,8 @@ void testFrameShapes()
 }
 
 // A dump is a HOST action: it must not leave the Auto line feed latched off
-// (its bands ended CR LF, which the printer reads as "the guest feeds its own
-// lines"), or a CR-only guest overprints every line after it (bug hunt
-// 2026-12-19).
+// (the printer reads a band ending in CR LF as "the guest feeds its own
+// lines"), or a CR-only guest overprints every line after it.
 void testDumpLeavesAutoFeedArmed()
 {
     const int w = 32, h = 24;
@@ -1113,10 +1094,10 @@ void testDumpLeavesAutoFeedArmed()
     std::printf("  ok: a dump leaves the auto line feed armed\n");
 }
 
-// The guest's state the dump must not trip over (bug hunt 2026-12-22): a
-// reverse feed (`ESC r`), whose bands' `US 1` ran BACKWARD and stacked the
-// picture upward, and a left margin, past which the carriage still stops 8"
-// from home, so a picture started at a 1" margin lost its last inch.
+// The guest's state the dump must not trip over: a reverse feed (`ESC r`),
+// under which the bands' `US 1` runs BACKWARD and stacks the picture upward,
+// and a left margin: the carriage still stops 8" from home, so a picture
+// started at a 1" margin loses its last inch.
 void testDumpUnderGuestReverseAndMargin()
 {
     const int w = 576, h = 16;                    // 8" at 72 dpi, two bands

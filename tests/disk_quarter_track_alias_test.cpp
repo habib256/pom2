@@ -7,10 +7,9 @@
 // A sector image carries whole tracks only. At quarter-track 4k+3 the head
 // is three quarters of the way to track k+1, and AppleWin's PhaseToTrack
 // (`ceil(phase) >> 1` on half-track phases) serves k+1 there; 4k+1 and 4k+2
-// stay on k. POM2 rounded every off-track position DOWN, so a write at
-// 4k+3 put fields naming k+1 into track k's buffer, which the sector save
-// then refused to decode. Pinned for reads (the bit stream at each position
-// is the expected track's) and for writes (a write at 4k+3 lands on k+1).
+// stay on k. Rounding 4k+3 DOWN would put fields naming k+1 into track k's
+// buffer, which the sector save then refuses to decode. Pinned for reads (the
+// bit stream at each position) and for writes (a write at 4k+3 lands on k+1).
 
 #include "TestTempPath.h"
 #include "DiskImage.h"

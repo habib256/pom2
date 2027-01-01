@@ -21,21 +21,17 @@
 // is kept as he draws it, and where POM2 differs, is tabled in DEV.md
 // § Memory heatmap and in MemoryHeatmap.h.
 
-// Memory Heatmap, what is shown: six independent choices — the columns
-// MAIN, AUX, ROM & I/O and the magnified pages I/O, zero page, stack — any
-// combination, the last one shown refusing to go. What is ticked fills the
-// window (heatview::layoutFor): the columns side by side as always; the pages
-// under the ROM & I/O column, in a column of their own when it is hidden, or
-// over the whole canvas when no column is shown.
+// Memory Heatmap, what is shown: any combination of six choices — the columns
+// MAIN, AUX, ROM & I/O and the magnified pages I/O, zero page, stack. The last
+// one shown refuses to go. Where they are placed: heatview::layoutFor.
 //
-// Chosen from the toolbar's six chips or the View popup; a click on a
-// column's title or a grid's caption shows it ALONE (a solo), and the same
-// click again brings back what was ticked before. A solo is not saved: the
-// options text keeps the choice it will restore.
+// A click on a column's title or a grid's caption shows it ALONE (a solo);
+// the same click again restores the choice. A solo is not saved: the options
+// text keeps the choice it will restore.
 //
-// The pages read their bytes from the column that holds them, or, when that
-// column is hidden, from a page source: the same copy, made for them alone
-// (refresh(), pageCols_), and frozen with the rest.
+// The pages read their bytes from the column that holds them or, when it is
+// hidden, from a page source (pageCols_): the same copy, made for them alone
+// and frozen with the rest.
 
 #include "MemoryHeatmap_ImGui.h"
 

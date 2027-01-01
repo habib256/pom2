@@ -54,8 +54,8 @@ public:
         for (int i = 0; i < frameCount; ++i) {
             if (lock.owns_lock()) {
                 // A finished half-cycle hands the part of a sample it overran
-                // to the next one; dropped, every edge fell on a whole sample
-                // and a high cue played up to four semitones flat.
+                // to the next one; dropped, every edge would fall on a whole
+                // sample and a high cue play up to four semitones flat.
                 while (next_ < segments_.size() && segments_[next_].first <= 0.0) {
                     const double owed = segments_[next_].first;
                     if (++next_ < segments_.size()) segments_[next_].first += owed;

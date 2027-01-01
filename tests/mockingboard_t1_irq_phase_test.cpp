@@ -14,29 +14,21 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// The Mockingboard MMIO access-cycle sync — the fix OLDSKOOL FORT ET VERT
-// (French Touch, SHADOW 2021) depends on.
+// The Mockingboard MMIO access-cycle sync, which OLDSKOOL FORT ET VERT (French
+// Touch, SHADOW 2021) depends on.
 //
-// A stable-raster T1-IRQ demo reads the FREE-RUNNING VIA T1 counter ($C404)
-// inside its handler to phase-measure the beam and dispatch. That read must
-// reflect the counter as of the access's DATA cycle — the last cycle of the
-// instruction that performs it — because a real 6522 has already decremented
-// T1 on that φ2. POM2's lazy sync uses `getCycleCountNow() = cycleCounter +
-// cpu.cycles`, and cpu.cycles does NOT yet count the in-flight data cycle, so
-// without the +1 in `MockingboardCard::syncToCpuCycle()` the counter reads one
-// too high. In OLDSKOOL that one count wrapped a `mem[$03] - T1CL - $19` phase
-// from $00 to $FF, jumping a self-modified BVC into a slice that RTS'd off the
-// 3-byte IRQ frame -> SP=0 -> crash ~10 s in.
+// A stable-raster T1-IRQ demo reads the FREE-RUNNING T1 counter ($C404) in its
+// handler to phase-measure the beam. The read must reflect the access's DATA
+// cycle, the instruction's last, because a real 6522 has already decremented T1
+// on that φ2. `getCycleCountNow() = cycleCounter + cpu.cycles` does NOT yet
+// count that cycle; without the +1 in `MockingboardCard::syncToCpuCycle()` the
+// counter reads one too high. In OLDSKOOL that wraps a `mem[$03] - T1CL - $19`
+// phase from $00 to $FF, jumping a self-modified BVC into a slice that RTS's
+// off the 3-byte IRQ frame -> SP=0 -> crash ~10 s in.
 //
-// This pins the mechanism WITHOUT the disk: arm T1 free-running, peek the raw
-// counter just before an executed `LDA $C404`, run the instruction, and
-// require the value the CPU read to reflect the data cycle (4-cycle LDA abs ->
-// counter advanced to cycleCounter+4, then the -1 read-back). Reverting the +1
-// yields one-too-high and fails here.
-//
-// Distinct from via_t1_rearm_chain (direct VIA read-back, no MMIO sync — the
-// -1 bias TRIBU's closed-loop re-arm needs, which this fix leaves untouched)
-// and mockingboard_sync_smoke (MMIO/batch convergence over a window).
+// Distinct from via_t1_rearm_chain (direct VIA read-back, no MMIO sync: the -1
+// bias TRIBU's closed-loop re-arm needs) and mockingboard_sync_smoke (MMIO/batch
+// convergence over a window).
 
 #include "M6502.h"
 #include "Memory.h"
@@ -49,18 +41,14 @@
 #include <memory>
 #include <utility>
 
-// MockingboardCard lives in the global namespace.
-
-// A debug hook that is ATTACHED but never stops anything — the shape the CPU
-// is left in after a step-over fires and the transient that armed it is
-// dropped. `M6502::step` gates its interrupt-entry split on the hook POINTER
-// (see the comment there: testing an "armed" flag on that path costs 7.2 %),
-// so an idle hook left attached still splits an IRQ entry into two
-// `advanceCycles` calls and moves the sub-instruction phase this test pins.
-// `EmulationController::runCpuSlice` therefore detaches it as soon as nothing
-// is armed — pinned by `debugger` case "idle hook detaches". Here we pin the
-// other half: with a hook attached and nothing armed, the phase read is
-// IDENTICAL, so a debugging session that has gone quiet cannot drift OLDSKOOL.
+// A debug hook that is ATTACHED but never stops anything: what a step-over
+// leaves behind. `M6502::step` gates its interrupt-entry split on the hook
+// POINTER (testing an "armed" flag there costs 7.2 %), so an idle hook still
+// splits an IRQ entry into two `advanceCycles` calls, which moves the
+// sub-instruction phase this test pins.
+// `EmulationController::runCpuSlice` detaches it once nothing is armed (pinned
+// by `debugger` case "idle hook detaches"); here, with it attached, the phase
+// read must be IDENTICAL.
 class IdleHook : public M6502DebugHook
 {
 public:
@@ -98,15 +86,12 @@ static std::pair<uint8_t, uint8_t> phaseProbe(M6502DebugHook* hook)
     emit({0xEA});
 
     cpu.setProgramCounter(0x0300);
-    // `run(1)` rather than `step()`: the per-instruction hook is consulted by
-    // `M6502::run`'s debugged loop, not by `step()`. One instruction either
-    // way (run returns as soon as the budget is met), and the same driver is
-    // used with and without a hook so the two probes are comparable.
+    // `run(1)`, not `step()`: only `M6502::run`'s debugged loop consults the
+    // per-instruction hook. It runs one instruction either way.
     while (cpu.getProgramCounter() != ldaPc) cpu.run(1);
 
-    // Peek T1 as of the pre-instruction cycle — no sync. Since 2026-09-12
-    // the peek answers what a GUEST read would (`counterReadback`, the -1
-    // bias), so the gap below is the cycle count alone.
+    // The peek does not sync, and answers what a GUEST read would
+    // (`counterReadback`, the -1 bias): the gap below is the cycle count alone.
     const uint16_t peekBefore =
         static_cast<uint16_t>(card->peekViaRegister(0, 0x04)) |
         static_cast<uint16_t>(card->peekViaRegister(0, 0x05) << 8);
@@ -114,8 +99,8 @@ static std::pair<uint8_t, uint8_t> phaseProbe(M6502DebugHook* hook)
     cpu.run(1);                                  // execute LDA $C404
     const uint8_t got = cpu.getAccumulator();    // value the CPU read
 
-    // LDA abs = 4 cycles; the data-cycle sync lands on cycleCounter+4, and
-    // both sides now carry the same -1 read-back: got == (peekBefore - 4).
+    // LDA abs = 4 cycles, the sync landing on the last; both sides carry the
+    // same -1 read-back.
     const uint8_t expected = static_cast<uint8_t>((peekBefore - 4) & 0xFF);
     return { got, expected };
 }
@@ -123,20 +108,15 @@ static std::pair<uint8_t, uint8_t> phaseProbe(M6502DebugHook* hook)
 // ── The same read, but as the IRQ handler's FIRST instruction ────────────
 //
 // A 6502 spends 7 bus cycles vectoring (push PCH/PCL/P + the two vector
-// fetches) BEFORE it fetches the handler's first opcode, so a real 6522 has
-// already been clocked 7 times by the time that instruction reads T1. POM2's
-// `M6502::step` used to fold those 7 into the single epilogue
-// `Memory::advanceCycles`, i.e. AFTER the handler's first instruction had
-// already run — so `syncToCpuCycle` saw a bus 7 cycles behind and the read
-// came out 7 too high. The `debugHook_` path (which ends the step at the
-// vector target) published them separately and was right all along.
+// fetches) BEFORE it fetches the handler's first opcode, so `M6502::step` must
+// publish them before that instruction reads T1, with or without a hook.
+// Published after it, the read comes out 7 too high (5 below, not 12).
 //
 // Delta the hardware gives for `LDA $C404` as handler[0]:
 //   7 (entry) + 4 (LDA abs, synced to its data cycle) + 1 (6522 read-back)
-//   = 12
-// The old un-hooked path gave 5. Both probes must now say 12.
+//   = 12 from the raw counter; 11 from the peek, which applies the read-back.
 //
-// Returns { raw 16-bit T1 counter peeked just before the entry, A }.
+// Returns { 16-bit T1 counter peeked just before the entry, A }.
 static std::pair<uint16_t, uint8_t> irqPhaseProbe(M6502DebugHook* hook)
 {
     Memory mem;
@@ -208,12 +188,12 @@ static int checkIrqCase(const char* what, std::pair<uint16_t, uint8_t> r)
     return 0;
 }
 
-// ── Warm RESET keeps T1 in phase with the CPU (bug hunt 2026-11-17) ──────
+// ── Warm RESET keeps T1 in phase with the CPU ────────────────────────────
 // The 6522 keeps its counters through RES ([B] W65C22 data sheet § 3.9). The
-// card re-anchored its lazy sync on getCycleCountNow(), which between two
-// instructions still counts the last one: a free-running T1 fell behind the
-// CPU by that instruction's length (3 here, a JMP) for good. Returns the
-// drift in cycles (0 = in phase).
+// trap: between two instructions getCycleCountNow() still counts the last one,
+// so re-anchoring the lazy sync on it leaves a free-running T1 behind the CPU by
+// that instruction's length (3 here, a JMP) for good. Returns the drift in
+// cycles (0 = in phase).
 static long long warmResetT1Drift(bool resetMidway)
 {
     Memory mem;
@@ -307,7 +287,6 @@ int main()
             got, expected);
         return 1;
     }
-    // Same probe with a debug hook attached that arms nothing.
     IdleHook idle;
     const auto hooked = phaseProbe(&idle);
     if (idle.calls == 0) {

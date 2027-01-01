@@ -16,31 +16,17 @@
 
 // MAME wozfdc / floppy_image flux-model parity smoke test.
 //
-// Verifies that POM2's verbatim port of MAME's Disk II LSS preserves the
-// algorithmic invariants of MAME's source-of-truth implementation:
+// POM2's verbatim port of MAME's Disk II LSS keeps MAME's invariants,
+// bit-exact (no fuzzy matching, no time tolerances):
 //
-//   1. DiskImage::fluxEvents(track) emits one flux event per "1" bit
-//      cell, at sub-cell-tick offset 4 within the cell — matches MAME's
-//      `floppy_image_device::cache_fill` path that places a flux change
-//      at each cell's centre.
-//
-//   2. DiskImage::getNextTransition(track, lssCycle) returns the next
-//      flux event at or after the supplied LSS-cycle time, wrapping
-//      across revolution boundaries when the current revolution has no
-//      more events past the cursor — matches MAME's `get_next_transition`
-//      semantics including the cross-revolution lookup.
-//
-//   3. DiskIICard's lssSync path drives the data register through the
-//      same MAME PROM lookup → ALU → state-update sequence, recovering
-//      a known nibble pattern (D5 AA 96 prologue) byte-for-byte from a
-//      synthetic track.
-//
-//   4. DiskImage::writeFlux splices a flux event window back into the
-//      nibble buffer such that re-reading via the LSS reproduces the
-//      same nibble at the spliced byte position.
-//
-// All assertions are bit-exact against MAME's algorithmic output for the
-// same input — no fuzzy matching, no time tolerances.
+//   1. DiskImage::fluxEvents: one flux event per "1" bit cell, at LSS-cycle
+//      offset 4 (the cell's centre) — MAME's `floppy_image_device::cache_fill`.
+//   2. DiskImage::getNextTransition: the next event at or after an LSS-cycle
+//      time, wrapping across the revolution — MAME's `get_next_transition`.
+//   3. DiskIICard's lssSync: the same PROM lookup → ALU → state-update
+//      sequence, recovering D5 AA 96 byte for byte from a synthetic track.
+//   4. DiskImage::writeFlux splices a flux window back into the nibble buffer
+//      so that the same nibble is at the spliced byte position.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"

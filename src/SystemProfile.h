@@ -23,12 +23,10 @@
 //   * a default cycles-per-frame (1.023 MHz for II/II+/IIe/IIc; the
 //     IIc Plus too: its 4 MHz comes from the built-in Zip-compatible accelerator)
 //
-// Profile switching happens via `MainWindow::applyProfile()` which does
-// a full cold-reset: stops the CPU worker, wipes RAM + soft switches,
-// re-loads the new ROM, re-plugs the slot cards from the settings (the profile's built-ins forced), and restarts
-// from the new reset vector. Disk and HDV image MOUNT PATHS are
-// preserved across the switch so the user can test the same software
-// stack under different machines without re-mounting.
+// `MainWindow::applyProfile()` switches with a full cold reset: stops the
+// CPU worker, wipes RAM + soft switches, loads the new ROM, re-plugs the
+// slot cards from the settings (the profile's built-ins forced), restarts
+// from the new reset vector. Disk and HDV MOUNT PATHS are preserved.
 
 #ifndef POM2_SYSTEM_PROFILE_H
 #define POM2_SYSTEM_PROFILE_H
@@ -70,10 +68,9 @@ enum class SystemProfile {
     // French Touch / DIX target. See CpuClock.h VideoStandard.
     AppleIIePAL,         // Apple //e Enhanced PAL (65C02, 312 lines, 50 Hz)
     AppleIIcPAL,         // Apple //c PAL (Le Chat Mauve RGB adapter machine)
-    // Appended after the first release of the enum (palette command ids use
-    // the numeric value within a session, so existing values stay put; the
-    // DISPLAY order lives in allProfiles(), which slots this one between
-    // the //c+ and the Enhanced PAL).
+    // New values are APPENDED: palette command ids use the numeric value
+    // within a session, so existing ones stay put. The DISPLAY order lives
+    // in allProfiles().
     AppleIIeUnenhancedPAL, // Apple //e Unenhanced PAL — NMOS 6502 + 50 Hz.
                            // The French Touch machine: the 6502-only demo
                            // corpus (OLDSKOOL FORT ET VERT…) counts cycles
@@ -127,10 +124,9 @@ std::string_view profileKey(SystemProfile p);
 /// reset — `Memory::loadAppleIIRom(path, pickLower16KFor32K)`. [C] A //c-class dump
 /// (apple2c-32Kv0.rom, apple2cp.rom) is TWO firmware banks with bank 0, whose reset
 /// vector is $FA62 (bank 1: $C788), in the LOWER half; a //e "system + video" dump puts
-/// its 16 KB firmware in the UPPER half. Same file size, opposite slicing, and nothing in the bytes
-/// says which — so the answer is a property of the PROFILE and belongs here
-/// rather than being re-spelled at each `loadAppleIIRom` call site (bug hunt
-/// #10: Reload ROM used the //e slicing on a //c and rebooted into bank 1).
+/// its 16 KB firmware in the UPPER half. Same file size, opposite slicing,
+/// and nothing in the bytes says which: ask the PROFILE here at every
+/// `loadAppleIIRom` call site (the //e slicing boots a //c into bank 1).
 bool profileUsesLowerRomHalf(SystemProfile p);
 
 /// The machine a launch with no `system_profile` key comes up as, given
@@ -140,11 +136,10 @@ bool profileUsesLowerRomHalf(SystemProfile p);
 /// the first of allProfiles() whose ROM loads. `nullopt` = no usable firmware at all.
 ///
 /// One function because two paths must agree on it: the constructor's
-/// startup probe, and "Reload ROM" after the first-launch download — which
-/// used to reload the ][+ ROM of the machine a ROM-less start falls back to,
-/// while the next launch came up as a //e with the full slot map (bug hunt
-/// 2026-11-18 round 2). `allowIIe = false` is `--ii-plus`: the ][+ or
-/// nothing.
+/// startup probe, and "Reload ROM" after the first-launch download. If they
+/// differ, the reload keeps the ][+ a ROM-less start falls back to while the
+/// next launch comes up as a //e with the full slot map.
+/// `allowIIe = false` is `--ii-plus`: the ][+ or nothing.
 std::optional<SystemProfile> defaultProfileForRoms(
     const std::function<bool(SystemProfile)>& romLoads, bool allowIIe = true);
 
@@ -161,10 +156,10 @@ std::array<int, 7> bootScanOrder(SystemProfile p);
 /// The settings key that holds `slot`'s card under `cfg`: `slot_N_card`,
 /// except on a //c-class machine: the INTERNAL expansion connector (POM2
 /// slot 3) has its own key, `iic_expansion_card`, and the DB-15 RGB adapter
-/// (slot 7) `iic_rgb_adapter`. The first used to share `slot_3_card` with
-/// the //e, so a //e with a Mockingboard in slot 3 put a Mockingboard 4c
-/// inside every //c the user switched to — and a 4c answering at $C400 from
-/// power-on kept the //c from reaching "Check Disk Drive." (2026-09-17).
+/// (slot 7) `iic_rgb_adapter`. Never share `slot_3_card` with the //e: its
+/// slot-3 Mockingboard would become a Mockingboard 4c inside every //c, and
+/// a 4c answering at $C400 from power-on keeps the //c from reaching
+/// "Check Disk Drive."
 std::string slotCardSettingKey(const ProfileConfig& cfg, int slot);
 
 /// Is `slot` the //c-class internal expansion connector (POM2 slot 3 of a
@@ -181,13 +176,11 @@ bool isIicExpansionConnector(const ProfileConfig& cfg, int slot);
 /// except for the user-pluggable "chatmauve" rear-connector adapter — the
 /// force-emptied virtual connectors of a `noPhysicalSlots` machine. On
 /// those slots the live mapping carries the PROFILE's value, and writing
-/// it back would clobber the user's real saved choice (e.g. quitting on
-/// //c used to overwrite slot_4_card=mockingboard with the on-board
-/// "mouseaw"). `savedKey` is the slot's currently-persisted value: an
-/// empty `cardKey` over a saved "chatmauve" IS a user choice (adapter
-/// removal must stick), an empty over anything else is the force-empty.
-/// Shared by the ~MainWindow persist loop and the Slot Config panel's
-/// Apply button so both sites apply the identical guard.
+/// it back would clobber the user's saved choice (quitting on a //c would
+/// replace slot_4_card=mockingboard with the on-board "mouseaw").
+/// `savedKey` is the slot's currently-persisted value: an empty `cardKey`
+/// over a saved "chatmauve" IS a user choice (adapter removal must stick),
+/// an empty over anything else is the force-empty.
 bool slotKeyIsUserChoice(const ProfileConfig& cfg, int slot,
                          std::string_view cardKey, std::string_view savedKey);
 
@@ -195,8 +188,8 @@ bool slotKeyIsUserChoice(const ProfileConfig& cfg, int slot,
 /// button and the ~MainWindow shutdown loop): slotKeyIsUserChoice, plus a
 /// slot the configuration resolve EMPTIED on its own — a Videoterm on a //e,
 /// a VidHD on a ][+, the same single-instance card twice. There the plan
-/// reads "" while `savedKey` still names `droppedKey`; writing it erased a
-/// choice the user never made, and the card was gone on the profile it fits.
+/// reads "" while `savedKey` still names `droppedKey`: writing "" would lose
+/// the card on the profile it fits.
 bool slotKeyShouldPersist(const ProfileConfig& cfg, int slot,
                           std::string_view cardKey, std::string_view savedKey,
                           std::string_view droppedKey);
@@ -210,12 +203,10 @@ const std::array<SystemProfile, 9>& allProfiles();
 
 /// Stable machine identity stamped into a snapshot header's `flags` word,
 /// so a snapshot taken on one machine cannot be silently restored onto
-/// another. Derived from the profile's canonical PERSISTENCE KEY rather than
-/// from the enum's numeric value: the key is already contractually stable
-/// (it is written to state.cfg and accepted on the command line), whereas
-/// the enum is appended to and its order is deliberately not the display
-/// order. Never returns 0 — 0 is reserved on the wire to mean "written
-/// before this field existed", which must keep loading.
+/// another. Derived from the profile's canonical PERSISTENCE KEY, not from
+/// the enum's numeric value: the key is contractually stable (written to
+/// state.cfg, accepted on the command line). Never returns 0: on the wire it
+/// means "written before this field existed", which must keep loading.
 std::uint32_t snapshotMachineId(SystemProfile p);
 
 /// Reverse lookup for the refusal message. Returns an empty view when the
@@ -244,10 +235,9 @@ inline std::uint16_t wozHardwareBit(SystemProfile p)
 
 /// The Apple II 3.5 Disk Controller card (catalog `superdrive`) is offered
 /// on every //e with slots, enhanced or not, NTSC or PAL, and nowhere else.
-/// One predicate for the factory, the Slot Config picker and `resolve()`,
-/// which used to disagree: the picker offered it on profiles where the
-/// factory then refused it in silence, and the staged change never cleared
-/// (bug hunt 2026-11-01 round 4).
+/// One predicate for the factory, the Slot Config picker and `resolve()`:
+/// if they disagree, the factory refuses in silence what the picker offers
+/// and the staged change never clears.
 /// [B] Apple, "Apple II 3.5 Disk Controller Card Owner's Guide" (1991) and
 ///     Tech Info Library article 9292 (2/97): the card is for "an Apple IIGS
 ///     or Apple IIe computer". Neither says ENHANCED //e, and neither lists
@@ -257,8 +247,7 @@ inline std::uint16_t wozHardwareBit(SystemProfile p)
 ///     $D319) splits on `BIT $CC09 / BVS`. The IIGS branch uses 65816 code
 ///     (XCE, LDA [dp],Y, the $C036 speed register); the //e branch, followed
 ///     from the boot, ProDOS and SmartPort entries, is NMOS-only. So an
-///     unenhanced //e's 6502 runs it, and POM2 used to refuse that machine
-///     on a rule nobody had sourced.
+///     unenhanced //e's 6502 runs it.
 /// [F] The ][ / ][+: Apple does not list them. The //e branch calls only
 ///     monitor entries a ][+ also has ($FABA, $FB39, $FC58, $FE89, $FE93),
 ///     so it may run there; kept out until a real card is tried in one.

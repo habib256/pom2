@@ -60,9 +60,8 @@ int main()
            pom2::FastChip::speedMHz(32) == 4.55 && pom2::FastChip::speedMHz(1) == 0.20,
            "the speed table (User's Guide p. 23)");
 
-    // Below 1 MHz a slow-down window must not speed the machine UP: it
-    // returned a bare 1.0, so at 0.40 MHz every speaker click ran 52 ms at
-    // full speed (bug hunt 2026-11-18 round 2).
+    // Below 1 MHz a slow-down window must not speed the machine UP: a bare
+    // 1.0 would run 52 ms at full speed on every speaker click at 0.40 MHz.
     {
         pom2::FastChip slow;
         slow.setPowerOnSpeed(3);                         // 0.40 MHz

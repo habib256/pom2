@@ -83,10 +83,8 @@ pom2::WindowRect pom2::centredWindowOnMonitors(GLFWwindow* window, int w, int h)
 void MainWindow::setGlfwWindow(GLFWwindow* w)
 {
     window = w;
-    // Catch up the title once the handle is available — the constructor
-    // may have resolved a non-default profile before main.cpp could hand
-    // us the window, so the initial title from glfwCreateWindow wouldn't
-    // reflect the active machine otherwise.
+    // Catch up the title: the constructor may have resolved a non-default
+    // profile before main.cpp could hand us the window.
     if (window) {
         const auto& cfg = pom2::profileConfig(activeProfile);
         std::string title = "POM2 " POM2_VERSION_STRING " — ";
@@ -101,9 +99,8 @@ void MainWindow::setGlfwWindow(GLFWwindow* w)
         // holds it — a monitor left of the primary has NEGATIVE coordinates,
         // and must keep its window — inside that monitor's work area, title
         // bar included, and recentred on the primary when its monitor is
-        // gone. It used to be clamped to the primary's VIDEO MODE and kept
-        // wherever its corner was on a screen, so a 1568x850 window saved
-        // on a 1920x1080 screen reopened half off a 1366x768 one.
+        // gone. Never clamp to the primary's VIDEO MODE: a 1568x850 window
+        // saved on a 1920x1080 screen would reopen half off a 1366x768 one.
         if (!kioskMode() && loadWindowGeometryFromSettings()) {
             const pom2::WindowRect fit = pom2::fitWindowToMonitors(
                 window, {savedWinX_, savedWinY_, savedWinW_, savedWinH_});
@@ -145,12 +142,10 @@ void MainWindow::captureWindowGeometryNow()
     if (!window || kioskMode() || settingsReadOnly()) return;
     // A MAXIMIZED window reports the maximized rect. Do NOT un-maximize to
     // measure: on X11 glfwRestoreWindow only posts a _NET_WM_STATE message
-    // and returns, so the very next query still reads the maximized rect —
-    // and we would have un-maximized the user's window for nothing. Record
-    // the flag and KEEP whatever non-maximized geometry we already had
-    // (from an earlier capture or from settings), so re-maximizing on
-    // restore lands correctly and un-maximizing afterwards gives a sane
-    // floating size instead of a screen-sized rectangle.
+    // and returns, so the very next query still reads the maximized rect.
+    // Record the flag and KEEP the non-maximized geometry we already had
+    // (an earlier capture or settings), so un-maximizing after a restore
+    // gives a sane floating size instead of a screen-sized rectangle.
     const bool maximized = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) != 0;
     savedWinMaximized_ = maximized;
     if (!maximized) {

@@ -36,7 +36,6 @@ HdvController_ImGui::FrameResult HdvController_ImGui::render(
 
     // ─── Card status ────────────────────────────────────────────────────
     const bool writable = snap.persistenceState == "session" ? !snap.writeProtected : snap.supportsWriteBack;
-    // Header status LED: grey empty / green mounted / yellow write-protected.
     pom2::statusLed(snap.imageLoaded,
                     snap.imageLoaded && !writable,
                     /*error=*/false,
@@ -44,9 +43,6 @@ HdvController_ImGui::FrameResult HdvController_ImGui::render(
     ImGui::TextUnformatted(snap.imageLoaded
         ? (writable ? "Mounted" : "Mounted (write-protected)")
         : "Empty");
-    // The ProDOS block-device ROM is built into the card (no external
-    // .rom file to load) — flag it so the user knows nothing else is
-    // needed for slot 5 to work.
     ImGui::TextColored(ImVec4(0.4f, 0.85f, 0.4f, 1.0f),
                        "Boot ROM: built-in (slot 5, $C500-$C5FF)");
     ImGui::Separator();
@@ -58,11 +54,9 @@ HdvController_ImGui::FrameResult HdvController_ImGui::render(
                     snap.blockCount,
                     (snap.blockCount * 512.0) / (1024.0 * 1024.0));
         if (writable) {
-            // Two polarities on purpose. A disk image is writable by default
-            // (2026-09-08) and the tick is the user's visible opt-OUT; a host
-            // FOLDER stays an opt-in, because syncing a guest DELETE back
-            // into someone's real directory is a different hazard from
-            // touching an image file.
+            // Two polarities on purpose: a disk image is writable by default
+            // and the tick opts OUT; a host FOLDER stays an opt-in, because
+            // it syncs a guest DELETE back into a real directory.
             if (snap.isSynthVolume) {
                 bool wb = snap.writeBackEnabled;
                 if (ImGui::Checkbox("Sync to host folder (on eject)", &wb)) {
@@ -126,8 +120,7 @@ HdvController_ImGui::FrameResult HdvController_ImGui::render(
 
     ImGui::Separator();
 
-    // Direct boot — bypasses any host-side weirdness in PR#5 dispatch.
-    // Sets PC = $C500 and lets the slot-5 boot loader take over.
+    // Direct boot: PC = $C500, without going through PR#5 dispatch.
     ImGui::BeginDisabled(!snap.imageLoaded);
     if (ImGui::Button("Boot HDV (jump $C500)")) {
         r.requestBoot = true;
@@ -154,11 +147,9 @@ HdvController_ImGui::FrameResult HdvController_ImGui::render(
         ImGui::BeginChild("##hdv_lib", ImVec2(0, 540), true,
                           ImGuiWindowFlags_HorizontalScrollbar);
         for (const auto& entry : snap.library) {
-            // PushID(fullPath): the label carries the "* " mount marker, so a
-            // row's ImGui ID changed the moment it was mounted (losing its
-            // hover/active state mid-click), and two images with the same
-            // basename in different folders shared one ID. The path is the
-            // stable identity.
+            // The path is the stable ID: the label carries the "* " mount
+            // marker, so it changes on a mount (losing hover/active state
+            // mid-click), and two folders can hold the same basename.
             ImGui::PushID(entry.fullPath.c_str());
             const bool current = (entry.fullPath == snap.imagePath);
             const std::string label = (current ? "* " : "  ") + entry.displayName;

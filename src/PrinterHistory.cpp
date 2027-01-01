@@ -73,12 +73,10 @@ constexpr const char* kIndexMagic = "pom2-printer-history\t1";
 // long paper while refusing compressed image bombs before stb allocates the
 // decoded raster (which is then copied into the caller's RGBA vector).
 constexpr uintmax_t kMaxPagePngBytes = 64u * 1024u * 1024u;
-// Sized from what the HEAD can put on paper, not from a round number: the
-// caps are a decompression-bomb guard and have to sit ABOVE POM2's own
-// output. A tractor form runs to kMaxPaperLengthIn, so at the DEFAULT
-// 144 dpi any sheet past 56.9" already blew a flat 8192 — addPage archived
-// the PNG and committed the index row, and loadRgba then refused to reopen
-// the user's own printout, for good.
+// Sized from what the HEAD can put on paper: a decompression-bomb guard has to
+// sit ABOVE POM2's own output, or addPage archives a printout that loadRgba
+// then refuses to reopen. A tractor form runs to kMaxPaperLengthIn; at the
+// DEFAULT 144 dpi a flat 8192 would already refuse any sheet past 56.9".
 constexpr int kMaxPageDimension =
     static_cast<int>(ImageWriter::kMaxPaperLengthIn * ImageWriter::kMaxDpi) + 1;
 constexpr uint64_t kMaxPagePixels =
@@ -121,12 +119,10 @@ std::string nowStamp()
 #else
     localtime_r(&t, &tm);
 #endif
-    // 72, not 20: `%04d` is a MINIMUM width, and nothing in the type system
-    // stops `tm_year + 1900` (an int) from needing 11 characters, so the
-    // fields' worst case is 72 bytes. GCC 13 says so out loud under -O3 +
-    // _FORTIFY_SOURCE (-Wformat-truncation), and it is right that a 32-byte
-    // buffer can only answer by truncating — which would put a malformed
-    // timestamp in the durable print-history index rather than fail loudly.
+    // `%04d` is a MINIMUM width, and `tm_year + 1900` (an int) may need 11
+    // characters: the fields' worst case is 72 bytes. A smaller buffer would
+    // truncate into a malformed timestamp in the durable index, and GCC 13
+    // says so under -O3 + _FORTIFY_SOURCE (-Wformat-truncation).
     char buf[80];
     std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d",
                   tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
@@ -176,28 +172,20 @@ bool validPageFile(const std::string& name)
 constexpr const char* kLockName = "index.lock";
 
 /// Mutual exclusion between the POM2 processes that share one history
-/// directory — it is per user, so two windows print into the same one.
-///
-/// Every change to the store is a READ-MODIFY-WRITE of the index: merge what
-/// is on disk, pick the next `pNNNNNN.png`, write the whole index back. Two
-/// instances interleaving those steps both read the same index, both took
-/// the same number, and the later index write dropped the earlier one's row
-/// — whose PNG the next launch's sweep then deleted, or which was simply
-/// overwritten by the other page of the same name (bug hunt 2026-11-18).
-/// Unique names alone (`O_EXCL`) would settle the first half and not the
-/// second, so the whole transaction is serialised instead.
+/// directory (it is per user). Every change to the store is a
+/// READ-MODIFY-WRITE of the index: merge what is on disk, pick the next
+/// `pNNNNNN.png`, write it back. Interleaved, two instances take the same
+/// number and the later write drops the earlier one's row, whose PNG is then
+/// overwritten or swept. Unique names alone (`O_EXCL`) settle only the first half.
 ///
 /// An advisory lock on a file of its own, never on the index: the index is
 /// replaced by rename on every write, and a lock on the old inode protects
-/// nothing. The lock file is never deleted — removing a lock file is itself
-/// a race. Held for an index read and write, milliseconds; never across a
-/// PNG encode.
+/// nothing. The lock file is never deleted — removing one is itself a race.
+/// Held for an index read and write, milliseconds; never across a PNG encode.
 ///
-/// It is BOUNDED. This runs on the render thread, and the other holder may
-/// be a process that is stopped in a debugger or hung: after `kWaitMs` the
-/// caller goes ahead unlocked, which is exactly the behaviour before this
-/// existed, and says so once. On a filesystem that cannot lock at all the
-/// same thing happens at once.
+/// BOUNDED: this runs on the render thread, and the other holder may be
+/// stopped in a debugger or hung. After `kWaitMs` — or at once on a filesystem
+/// that cannot lock — the caller goes ahead unlocked and says so once.
 ///
 /// NOT recursive: two of these in one process block each other like two
 /// processes do (which is what lets a test stand two instances side by
@@ -268,13 +256,11 @@ private:
 
 uint64_t PrinterHistory::highestPageFileNumber() const
 {
-    // The index is the normal record of which file numbers are taken. When it
-    // did not parse there is no record at all — and `nextFile_` then stayed at
-    // 1 while `p000001.png…` sat right there on disk. The next print reused
-    // p000001, overwrote the oldest printout, and committed a good index
-    // naming only that one; the following open() saw a PARSED index and swept
-    // every other PNG away. The directory listing is the only surviving
-    // evidence of what is taken, so read it.
+    // The index is the normal record of which file numbers are taken; when it
+    // did not parse, the directory listing is the only surviving evidence.
+    // With `nextFile_` left at 1 the next print would overwrite p000001.png
+    // and commit a good index naming only that one, behind which the following
+    // open() would sweep every other PNG away.
     uint64_t highest = 0;
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(pom2::fsPath(dir_), ec)) {
@@ -328,9 +314,9 @@ bool PrinterHistory::open(const std::string& dir, std::string& err)
     activeJob_ = 0;
     lastPageEpoch_ = 0;
     // The merge tells "a row we dropped" from "a foreign row still being
-    // written" by this mark. Left at 0 it took every row open() had just
-    // dropped for a foreign one: a PNG deleted by hand came back as a dead
-    // row on the first print of every launch (bug hunt 2026-11-18).
+    // written" by this mark. Left at 0 it takes every row open() just dropped
+    // for a foreign one: a PNG deleted by hand comes back as a dead row on
+    // the first print.
     struct MarkMerge {
         PrinterHistory& h;
         ~MarkMerge() { h.nextFileAtLastMerge_ = h.nextFile_; }
@@ -339,11 +325,9 @@ bool PrinterHistory::open(const std::string& dir, std::string& err)
     const StoreLock lock(dir_);
     // EVERY row, including those whose PNG is not on disk: another POM2
     // commits its row first and lands the file ~100 ms later, from its writer
-    // thread, outside any lock. Read the usual way (missing rows dropped),
-    // that page was absent from `live` below, and a PNG that landed between
-    // this read and the sweep reaching it was deleted as an orphan — the
-    // other window's printout, while it was still showing it (bug hunt
-    // 2026-11-18). The dead rows are dropped just below instead.
+    // thread, outside any lock. Dropped here, that page would be absent from
+    // `live`, and a PNG landing before the sweep reaches it would be deleted
+    // as an orphan. The dead rows are dropped just below instead.
     const IndexState state = readIndex(/*keepMissing=*/true);
     std::vector<std::string> live;
     live.reserve(pages_.size());
@@ -356,15 +340,12 @@ bool PrinterHistory::open(const std::string& dir, std::string& err)
                                 }),
                  pages_.end());
 
-    // The sweep below deletes every PNG the index does not mention, and the
-    // index is the ONLY record of which those are. An index that did not
-    // parse therefore mentions nothing, and the sweep turned "POM2 cannot
-    // read this file" into "POM2 deleted up to 200 of your printouts" —
-    // silently, on open, for a file that is one truncated write or one
-    // foreign version tag away. So: sweep only behind an index we actually
-    // read. A bad one is moved aside under a name that says what it is (the
-    // user may want to look at it, and a fresh index is written on the next
-    // page) and every PNG is left exactly where it is.
+    // The sweep below deletes every PNG the index does not mention, so it runs
+    // only behind an index we actually read: one that did not parse (a
+    // truncated write, a foreign version tag) mentions nothing, and the sweep
+    // would delete up to 200 printouts. A bad one is moved aside under a name
+    // that says what it is (the user may want to look at it; the next page
+    // writes a fresh index) and every PNG is left where it is.
     if (state == IndexState::Bad) {
         // Both no-sweep paths leave PNGs on disk that no index accounts for,
         // so the filename counter has to come from the directory instead.
@@ -502,10 +483,10 @@ PrinterHistory::IndexState PrinterHistory::readIndex(bool keepMissing)
 
 void PrinterHistory::mergeForeignPages()
 {
-    // The history directory is per user, so two POM2 windows share it. Each
-    // used to write ITS pages_ as the whole index — dropping the other's rows
-    // — and both picked the same next pNNNNNN.png. The next launch's sweep
-    // then deleted every PNG the surviving index did not name.
+    // The history directory is per user, so two POM2 windows share it. Writing
+    // OUR pages_ as the whole index would drop the other's rows — whose PNGs
+    // the next launch's sweep deletes — and both would pick the same next
+    // pNNNNNN.png.
     std::vector<HistoryPage> own = std::move(pages_);
     pages_.clear();
     const IndexState state = readIndex(/*keepMissing=*/true);
@@ -513,9 +494,8 @@ void PrinterHistory::mergeForeignPages()
     pages_ = std::move(own);
     // Jobs only when the index did not parse: a parsed one already carried
     // every job number (readIndex). Walking nextJob_ past the highest PNG on
-    // every page split a document in two whenever the writer thread had
-    // already landed the previous sheet's file (printer_history, macOS CI
-    // 2026-11-23).
+    // every page splits a document in two whenever the writer thread has
+    // already landed the previous sheet's file (printer_history).
     resumeCountersFromDirectory(/*jobs=*/state != IndexState::Parsed);
     if (state != IndexState::Parsed) return;
     auto number = [](const HistoryPage& p) -> uint64_t {
@@ -524,10 +504,9 @@ void PrinterHistory::mergeForeignPages()
     };
     // A row WE hold that the index no longer names, and whose PNG is gone,
     // was erased or evicted by the other instance (it deletes under the store
-    // lock, so by now the file is gone too). Keeping it wrote the row back on
-    // our next index write: a dead entry in both windows that only a restart
-    // cleared. A page of ours still waiting for its encode has no file yet
-    // either, and is not that case.
+    // lock, so by now the file is gone too). Kept, our next index write would
+    // bring it back as a dead entry in both windows. A page of ours still
+    // waiting for its encode has no file yet either, and is not that case.
     {
         std::vector<std::string> waiting;
         {
@@ -582,8 +561,8 @@ void PrinterHistory::trimToCap(std::vector<std::string>& evicted)
 bool PrinterHistory::writeIndex(std::string& err) const
 {
     const fs::path final = pom2::fsPath(dir_) / pom2::fsPath(kIndexName);
-    // Unique per process + per call: two POM2 instances printing into one
-    // per-user history both wrote `index.txt.tmp`. See tempSiblingPath().
+    // Unique per process + per call: two POM2 instances print into one
+    // per-user history. See tempSiblingPath().
     const fs::path tmp   = tempSiblingPath(final);
 
     // Anything already at the temp path is ours to clear or a plant to
@@ -665,23 +644,16 @@ void PrinterHistory::encodeInline()
 void PrinterHistory::startWriter()
 {
 #ifdef __EMSCRIPTEN__
-    // The browser build is compiled WITHOUT pthreads by design, so
-    // `pthread_create` answers ENOTSUP and `std::thread`'s constructor
-    // THROWS — and the same build has no exception landing pads
-    // (`-fignore-exceptions` is emcc's default and nothing turns it off), so
-    // the throw reaches `std::terminate` → `abort()`. Printing ONE page tore
-    // the whole module down: black page, the shell's error box, the machine
-    // and every unflushed disk write gone. A guest `PR#1` with a form feed, or
-    // the palette's "Print screen", was enough.
+    // The browser build has no pthreads: `std::thread`'s constructor THROWS
+    // ENOTSUP, and with no exception landing pads (`-fignore-exceptions` is
+    // emcc's default) the throw abort()s the whole module — one printed page
+    // would lose the machine and every unflushed disk write.
     //
-    // So encode inline, exactly as `BlockWriteBackExecutor`'s and
-    // `EmulationController`'s browser branches already do for the media
-    // write-backs. `addPage` has already pushed, and `writerQuit_` makes
-    // `writerLoop`'s wait fall straight through — it then drains what is
-    // queued and returns on the first empty queue rather than blocking the
-    // tab's one thread for ever. The cost is the ~100-140 ms per Letter page
-    // at 144 dpi that the thread existed to hide: a visible hitch, which is
-    // the price of a page that lands at all.
+    // So encode inline, as `BlockWriteBackExecutor`'s and
+    // `EmulationController`'s browser branches do. `addPage` has already
+    // pushed, and `writerQuit_` makes `writerLoop` drain the queue and return
+    // instead of blocking the tab's one thread for ever. The cost is a visible
+    // hitch, ~100-140 ms per Letter page at 144 dpi.
     encodeInline();
     return;
 #else
@@ -694,8 +666,8 @@ void PrinterHistory::startWriter()
         if (alive) return;
         // The previous writer is gone (it threw, and ThreadGuard turned that
         // into a return instead of a std::terminate). Reap it and spawn a
-        // fresh one rather than queueing onto a thread that will never run
-        // again — that is what used to hang `flushPending` for good.
+        // fresh one rather than queue onto a thread that will never run again,
+        // which flushPending would wait on.
         writer_.join();
         std::lock_guard<std::mutex> lk(qMtx_);
         writerQuit_ = false;
@@ -714,19 +686,14 @@ void PrinterHistory::startWriter()
                 {
                     std::lock_guard<std::mutex> lk(h->qMtx_);
                     h->writerAlive_ = false;
-                    // Anything still queued has just lost its only consumer.
-                    // A producer that read `writerAlive_ == true` a moment
-                    // ago — between the throw and this lock — has already
-                    // pushed onto a queue nothing will drain, and no later
-                    // liveness check can see that push: the flag it tested
-                    // was still true. So the DYING thread disowns the queue
-                    // here, under the same lock the push takes. The pages
-                    // surface through the normal write-failure path (the row
-                    // leaves the index, the user is told) instead of sitting
-                    // invisible until the next flush.
-                    //
-                    // Harmless on the normal exit: writerLoop only returns
-                    // with the queue empty.
+                    // Anything still queued has just lost its only consumer,
+                    // and a producer that read `writerAlive_ == true` just
+                    // before this lock has already pushed: no later liveness
+                    // check can see that. So the DYING thread disowns the
+                    // queue here, under the same lock the push takes, and the
+                    // pages surface through the write-failure path (the row
+                    // leaves the index, the user is told). Harmless on the
+                    // normal exit: writerLoop only returns with it empty.
                     for (const auto& q : h->queue_)
                         h->failedFiles_.push_back(q.file);
                     h->queue_.clear();
@@ -802,13 +769,10 @@ void PrinterHistory::flushPending()
     {
         std::unique_lock<std::mutex> lk(qMtx_);
         // `|| !writerAlive_`: this runs on the ImGui render thread (erase,
-        // clear, quit), and waiting on "the queue drains" alone means waiting
-        // forever when the thread that drains it has died — the window stops
-        // painting, the cancel button included. A dead writer instead fails
-        // the accepted pages the way a failed encode does: they leave the
-        // queue, land in `failedFiles_`, and reconcileWriteFailures() drops
-        // their rows from the durable index so nothing points at a PNG that
-        // will never exist.
+        // clear, quit), and a dead writer never drains the queue — waiting on
+        // that alone would freeze the window for good. Its pages fail the way
+        // a failed encode does: into `failedFiles_`, and
+        // reconcileWriteFailures() drops their rows from the durable index.
         qDoneCv_.wait(lk, [this] { return queue_.empty() || !writerAlive_; });
         if (!queue_.empty()) {
             pom2::log().warn("PrinterHistory",
@@ -883,10 +847,9 @@ bool PrinterHistory::addPage(const ImageWriter::Page& page, int model,
     HistoryPage p;
     p.file    = name;
     p.savedAt = nowStamp();
-    // Sheets ejected close together are one document; a sheet much later is
-    // a new one. Without this every page of a report is its own "job" and
-    // re-preview becomes useless.
-    // The global next number may have advanced when another window printed.
+    // Sheets ejected close together are one document, for re-preview; a sheet
+    // much later is a new one. The global next number may have advanced when
+    // another window printed.
     if (lastPageEpoch_ == 0 || now - lastPageEpoch_ > kJobGapSeconds)
         activeJob_ = nextJob_++;
     p.job = activeJob_;
@@ -898,9 +861,9 @@ bool PrinterHistory::addPage(const ImageWriter::Page& page, int model,
     p.h      = page.h;
     p.dpi    = page.dpi;
 
-    // Treat metadata as a transaction. In particular, do not queue the PNG
-    // until the index commit succeeds: a locked index on Windows used to make
-    // addPage return false while the writer still created an unindexed orphan.
+    // Treat metadata as a transaction: the PNG is not queued until the index
+    // commit succeeds, or an index locked on Windows makes addPage return
+    // false while the writer still creates an unindexed orphan.
     lastPageEpoch_ = now;
     ++nextFile_;
     pages_.insert(pages_.begin(), std::move(p));   // newest first
@@ -917,10 +880,10 @@ bool PrinterHistory::addPage(const ImageWriter::Page& page, int model,
         return false;
     }
 
-    // The committed index no longer references evicted pages. Deletion is
-    // best effort: a transient Windows file lock may leave an orphan, but can
-    // no longer leave a live row pointing at a missing file. Under the store
-    // lock, so another instance that finds the row gone finds the file gone.
+    // The committed index no longer references evicted pages. Deletion is best
+    // effort: a transient Windows file lock may leave an orphan, never a live
+    // row pointing at a missing file. Under the store lock, so another
+    // instance that finds the row gone finds the file gone.
     for (const auto& file : evicted) removeOrQueue(file);
     lock.reset();
 
@@ -929,11 +892,9 @@ bool PrinterHistory::addPage(const ImageWriter::Page& page, int model,
     // page at 144 dpi costs ~100-140 ms to convert and deflate.
     //
     // PUSH FIRST, spawn after, and decide from the liveness read taken in the
-    // SAME critical section as the push. Calling startWriter() before the
-    // push tested a `writerAlive_` that could go false in between — the page
-    // then landed on a queue whose writer was already gone. Reading it under
-    // the push's own lock closes that order; a writer dying with the lock not
-    // yet taken is handled on its side, by AliveGuard.
+    // SAME critical section as the push: read before it, `writerAlive_` can go
+    // false in between and the page lands on a queue whose writer is gone. A
+    // writer dying with the lock not yet taken is handled by AliveGuard.
     bool needWriter = false;
     {
         std::unique_lock<std::mutex> lk(qMtx_);
@@ -1125,8 +1086,8 @@ bool PrinterHistory::clear(std::string& err)
     const auto previousPages = pages_;
     const StoreLock lock(dir_);              // after flushPending: not recursive
     // "Everything" includes what another instance printed since we last
-    // looked: unmerged, its rows left the index here and its PNGs stayed on
-    // disk as orphans until the next launch.
+    // looked: unmerged, its rows would leave the index here and its PNGs stay
+    // on disk as orphans until the next launch.
     mergeForeignPages();
     const auto doomed = pages_;
     pages_.clear();

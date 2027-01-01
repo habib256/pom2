@@ -9,8 +9,8 @@ namespace pom2 {
 
 /// SIGHUP (the terminal closed, the ssh session dropped) ends the program
 /// the way SIGTERM does: `Stop`, the program's own handler, sets its stop
-/// flag and the normal quit saves. Untaken, its default action killed the
-/// process and the last writes to a disk with it (bug hunt 2026-12-23).
+/// flag and the normal quit saves. Untaken, its default action kills the
+/// process, and the last writes to a disk with it.
 ///
 /// A hangup the parent chose to ignore stays ignored: that is how nohup
 /// works, and it is what the first call asks. Nothing to do on Windows.

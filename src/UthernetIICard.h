@@ -23,11 +23,10 @@
 // cross-checked against the Uthernet II manual (2018-11-17). The chip
 // itself is W5100Device; this file is only the bus glue.
 //
-// Address decode ([D] AppleWin `Uthernet2.cpp:1411-1472` @ d3c98bae, `W5100.h:5-11` @ d3c98bae)
-// ----------------------------------------------------------
+// Address decode ([D] AppleWin `Uthernet2.cpp:1411-1472` @ d3c98bae, `W5100.h:5-11` @ d3c98bae).
 // Only A0 and A1 reach the card, so the four registers repeat four times
-// across the 16-byte $C0nX window. The canonical addresses are the
-// $C0n4-$C0n7 group:
+// across the 16-byte $C0nX window ($C0n0 aliases MODE…); some drivers rely on
+// it, so the mask is applied rather than the range. Canonical addresses:
 //
 //   $C0n4  MODE     RW  W5100 mode register (bit 0 = indirect mode, bit 1
 //                       = address auto-increment, bit 7 = soft reset)
@@ -38,21 +37,14 @@
 //
 // The last three exist only with MODE bit 0 set: see directBus().
 //
-// Because only two address lines are decoded, $C0n0 aliases MODE, $C0n1
-// aliases ADDR_HI and so on. That is real hardware behaviour and some
-// drivers rely on it, so the mask is applied rather than the range.
-//
 // No slot ROM: like the Uthernet I, the card has no boot PROM, so
-// `slotRomRead` keeps the SlotPeripheral default (the floating bus). Every driver is
-// loaded from disk.
+// `slotRomRead` keeps the SlotPeripheral default (the floating bus). Every
+// driver is loaded from disk.
 //
-// What runs on it
-// ---------------
-// Anything written for the W5100's hardware TCP: **A2Stream**, **Contiki
-// with the W5100 driver**, the Uthernet II builds of **IP65** (telnet65,
-// irc65, wget65), **ADTPro**, and the various IRC/Gopher/HTTP clients in
-// the modern Apple II scene. Because TCP and UDP run on host sockets,
-// none of this needs libslirp or elevated privileges.
+// What runs on it: anything written for the W5100's hardware TCP — A2Stream,
+// Contiki with the W5100 driver, the Uthernet II builds of IP65 (telnet65,
+// irc65, wget65), ADTPro, IRC/Gopher/HTTP clients. TCP and UDP run on host
+// sockets, so none of it needs libslirp or elevated privileges.
 
 #ifndef POM2_UTHERNET_II_CARD_H
 #define POM2_UTHERNET_II_CARD_H

@@ -483,9 +483,9 @@ int main()
 
     // A 140 KB DOS 3.3 disk named `.img` whose catalog chain does not step
     // down (17/15 -> 17/14 -> 17/12): Dos33Disk::open keeps the extension's
-    // order, and the import took the ProDOS layout's (block order) where the
-    // catalog had listed it in DOS order — it wrote LAST's sectors and left
-    // BIG unreadable (bug hunt 2026-12-16).
+    // order, so the import must take the DOS order the catalog listed it in,
+    // not the ProDOS layout's (block order), which writes over LAST's sectors
+    // and leaves BIG unreadable.
     {
         using namespace pom2::dos33fs;
         Dos33Disk built;

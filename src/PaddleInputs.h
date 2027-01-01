@@ -14,8 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// PaddleInputs — the Apple II game-port state, split out of the Memory
-// god-object (TODO P2, "one concern per file"). Four paddles ($C064-$C067),
+// PaddleInputs — the Apple II game-port state. Four paddles ($C064-$C067),
 // three push-buttons ($C061-$C063), and the Open/Solid-Apple + Shift modifier
 // keys OR'd onto PB0/PB1/PB2. Memory owns one of these and forwards its
 // $C061-$C067 reads and $C070 re-arm to it; the only piece Memory keeps is
@@ -23,8 +22,8 @@
 // passed in rather than duplicated here.
 //
 // Threading: the modifier keys are written from the GLFW key callback (the UI
-// thread) and read by the CPU worker, so they are atomics — exactly as they
-// were as bare Memory members. The paddle value/button arrays are written
+// thread) and read by the CPU worker, so they are atomics. The paddle
+// value/button arrays are written
 // only under stateMutex (MainWindow's joystick block takes lockState()) and
 // read by the worker while it holds the same lock, so they need no atomics;
 // `input_io_smoke` and `ui_worker_contention` pin both facts.
@@ -138,8 +137,8 @@ public:
     // The Apple keys reach PB0/PB1 on a //e or //c only: a ][ / ][+ has no
     // Open- or Solid-Apple key ([B] Apple II Reference Manual 1979, the
     // keyboard; [D] MAME `apple2.cpp` flags_r L441-448 @ b2a182f0b7 reads sw0/sw1 or
-    // the Shift/Ctrl mods, never an Apple key). Host Alt (Alt-Tab, a macOS
-    // Option chord) pressed a ][+ game's fire buttons (bug hunt 2026-11-07).
+    // the Shift/Ctrl mods, never an Apple key): host Alt (Alt-Tab, a macOS
+    // Option chord) must not press a ][+ game's fire buttons.
     bool button0(bool iiPlus = false) const {
         if (iiPlus && iiShiftWiring() == IiShiftWiring::Sw01) return !shift_.load(std::memory_order_relaxed);
         const bool apple = !iiPlus && openApple_.load(std::memory_order_relaxed);
@@ -164,13 +163,13 @@ public:
         // (page image: "The two pull-down resistors in a paddle set are
         // installed in the plug" — two, for PB0 and PB1). [A] (by report) AppleWin GH#1234, users' machines: a bare ][+ reads
         // 1 1 1 1 on $C061-$C063, a //e enhanced 1 0 0 1, a Kraft joystick
-        // leaves SW2 high; the SWITCHES photos (input_io_smoke_test.cpp) too. [D] MAME 14c441d5 and AppleWin Joystick.cpp:622-656 @ d3c98bae agree. POM2 read 0
-        // here — the mame0287 rule, since corrected upstream — so a program
-        // reading the Shift mod on SW2 saw Shift held for ever.
+        // leaves SW2 high; the SWITCHES photos (input_io_smoke_test.cpp) too. [D] MAME 14c441d5 and AppleWin Joystick.cpp:622-656 @ d3c98bae agree. Reading 0
+        // here (the mame0287 rule, since corrected upstream) shows a program
+        // that reads the Shift mod on SW2 a Shift held for ever.
         // With no third button fitted a press still GROUNDS PB2, like the
         // Shift mod's wire: POM2's convention [F], kept because the host
         // input recordings made before `setThirdButton` were played on it.
-        // `docs/audits/parite-apple2-2026-11-01.md`.
+        // `docs/archive/parite-apple2-2026-11-01.md`.
         return !(connected() && button_[2]);
     }
     /// PADDL2 / PADDL3 replaced by Shift / Ctrl (][+ only). -1 = the timer.
@@ -200,9 +199,9 @@ public:
     // (`apple2e.cpp:985` @ mame0289) to three figures. Sather's formula turns it into
     // a resistance: one count is 10.8/.022 = ~491 ohms of pot.
     //
-    // `kFloorCycles` — the `+ 100` term, which POM2 and MAME both used to
-    // drop. The network emits a ~2.2 us pulse even with the pot at zero, so
-    // the shortest pulse is not zero-length. PREAD cannot see the difference
+    // `kFloorCycles` — the `+ 100` term, which MAME drops. The network emits a
+    // ~2.2 us pulse even with the pot at zero, so the shortest pulse is not
+    // zero-length. PREAD cannot see the difference
     // (its first sample is 10 cycles after the strobe, by which time a 2-cycle
     // pulse is long gone, so PDL(0) is still 0), but a guest timing the line
     // with its own tighter loop can.
@@ -225,7 +224,7 @@ public:
     //     one game (GH#1128: "286 worked for right, but not down").
     // A program with its own loop sees it: Learning with Leeper counts 33
     // cycles a pass and wants 96 passes (3168 cycles) for right and down, so
-    // the 255 x 11 of before 2026-12-12 never moved its player either way.
+    // a stop worth only 255 x 11 would never move its player either way.
     // [A] nick3092, Applefritter "IIe Joystick Issue" #1 and #16 (April
     //     2022). Two sticks with X pots of 114 and 118 kOhm topped out at
     //     244 and 233 on one //e, both 255 on a //c. Replacing C37 on the
@@ -265,12 +264,11 @@ public:
     // So PDL(1) read straight after PDL(0) still sees the first strobe's
     // count — the "add a delay between PDL reads" artifact of the hardware.
     //
-    // Sather says the same in his own words, which is a stronger claim than
-    // MAME parity — [B] `Understanding the Apple II` (1983), p. 7-24 (page image), on exactly
+    // [B] `Understanding the Apple II` (1983), p. 7-24 (page image), on exactly
     // this Applesoft symptom: "the timer pulse may still be high from the
     // previous PREAD routine which read Timer 0, and the timers are not
     // retriggered by C07X if they have not yet reset from the previous
-    // trigger." He also notes (p. 7-11) that the 558's RESET input "is not utilized
+    // trigger." Sather also notes (p. 7-11) that the 558's RESET input "is not utilized
     // in the Apple" and that all four triggers are tied to the one $C07X line, which
     // is why POM2 re-arms all four axes here rather than the addressed one.
 
@@ -349,8 +347,7 @@ private:
     // Boot-time value: cycleCounter - latch_ must exceed every paddle
     // threshold (max pulseCycles(255) = 3368) at power-on so an un-strobed $C064-$C067
     // reads low — else the //e "no paddle connected" self-test is confused.
-    // `0 - (~0 - 0xFFFF)` = 0x10000 > 3368. (Copied verbatim from the old
-    // Memory member's rationale.)
+    // `0 - (~0 - 0xFFFF)` = 0x10000 > 3368.
     std::array<uint64_t, 4> latch_{ ~uint64_t(0) - 0xFFFFu, ~uint64_t(0) - 0xFFFFu,
                                     ~uint64_t(0) - 0xFFFFu, ~uint64_t(0) - 0xFFFFu };
     std::array<uint32_t, 4> armed_{ 0, 0, 0, 0 };   // pulseCycles(value) at the trigger

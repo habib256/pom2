@@ -97,8 +97,7 @@ StorageCoordinator::applySmartPortPanel(
     const bool persists = slot != autoSmartPortSlot_;
 
     // Mounts are collected under the lock and performed after it: an HDV is up
-    // to 32 MiB and this panel runs every frame with the CPU worker live, so
-    // reading the image inline froze the machine and the window together.
+    // to 32 MiB and this panel runs every frame with the CPU worker live.
     struct PendingMount {
         std::size_t    unitIndex = 0;
         SmartPortUnit* unit      = nullptr;
@@ -114,10 +113,9 @@ StorageCoordinator::applySmartPortPanel(
     };
     std::vector<PendingType> pendingTypes;
     // Every change of what is IN a bay — a type swap, a clear, an eject, a
-    // mount — clears the rewind ring (CLAUDE.md, and
-    // `invalidateRewindForMediaChange` above: SmartPortCard/SmartPortUnit
-    // have no media-identity check on snapshot restore, bug hunt 4 #8)
-    // through the command that runs it after the critical section below:
+    // mount — clears the rewind ring (`invalidateRewindForMediaChange`:
+    // SmartPortCard/SmartPortUnit have no media-identity check on snapshot
+    // restore) through the command that runs it after the critical section below:
     // `setMediaBayType`, `ejectMediaBay`, `pom2::mountSmartPortUnit`.
 
     {
@@ -145,18 +143,12 @@ StorageCoordinator::applySmartPortPanel(
                                      std::to_string(unitIndex);
 
             if (action.clearType || !action.setType.empty()) {
-                // Deferred, like the ejects below. Replacing the unit first
-                // saves its unsaved writes — explicitly, a failed save
-                // refusing the swap (the destructor's flush discards its
-                // result, and a failed write-back once took the guest's only
-                // copy while the panel said "type = hdv": bug hunt 4 #3).
-                // That save, up to a 32 MiB HDV, ran HERE, inside the state
-                // lock, with the CPU worker and the painter stopped (CLAUDE.md:
-                // never hold stateMutex across file I/O; bug hunt
-                // 2026-12-17). `setMediaBayType` is the three-phase form of
-                // the same swap: it saves unlocked, refuses the swap with the
-                // medium still mounted when the save fails, persists the
-                // bay's keys and clears the rewind ring.
+                // Deferred, like the ejects below: the outgoing unit's save
+                // (up to a 32 MiB HDV) must not run under the state lock, nor
+                // be left to the unit's destructor, whose flush discards its
+                // result. `setMediaBayType` saves unlocked, refuses the swap
+                // with the medium still mounted when the save fails, persists
+                // the bay's keys and clears the rewind ring.
                 pendingTypes.push_back(
                     {unitIndex, action.clearType ? std::string() : action.setType});
                 continue;
@@ -183,15 +175,11 @@ StorageCoordinator::applySmartPortPanel(
                     {unitIndex, unit, action.mountPath, base});
             }
             if (action.eject) {
-                // Deferred, like the mounts below: `unit->eject()` writes the
-                // whole image back — 155 ms of stateMutex for a dirty 32 MiB
-                // HDV unit, the CPU worker and the paint thread both stopped
-                // (CLAUDE.md). `ejectMediaBay` is the three-phase form of the
-                // same operation (2 ms under the lock, measured on the same
-                // image) and it re-resolves the card by slot, so it is safe
-                // to run once this critical section has been released. It
-                // persists `_path`/`_type`/`_writeback` itself and clears the
-                // rewind ring, so nothing is remembered here.
+                // Deferred, like the mounts below: `unit->eject()` holds
+                // stateMutex 155 ms for a dirty 32 MiB HDV unit, the
+                // three-phase `ejectMediaBay` 2 ms (measured on the same
+                // image). It re-resolves the card by slot, persists
+                // `_path`/`_type`/`_writeback` and clears the rewind ring.
                 pendingEjects.push_back(unitIndex);
             }
         }
@@ -230,7 +218,7 @@ StorageCoordinator::applySmartPortPanel(
     for (auto& mount : pendingMounts) {
         std::string mountError;
         // The outgoing save first, unlocked, like every other mount: the adopt
-        // below did it under stateMutex (76 ms, 32 MiB HDV; bug hunt 2026-11-01).
+        // below would do it under stateMutex (76 ms for a 32 MiB HDV).
         if (!flushOutgoingBay(controller, slot, int(mount.unitIndex), mountError)) {
             status.message = "SmartPort unit " + std::to_string(mount.unitIndex) +
                              ": mount refused: " + mountError;

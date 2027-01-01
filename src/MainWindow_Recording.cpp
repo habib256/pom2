@@ -49,8 +49,8 @@ namespace {
 
 // 30 s of stereo at 44.1 kHz (10 MB): the UI drains every frame, but a
 // native file dialog blocks the UI thread while the machine and the audio
-// keep running, and an 8 s ring lost frames behind one left open (bug hunt
-// 2026-11-19). The panel drains it before it opens a dialog of its own.
+// keep running (8 s was too short for one left open). The panel drains it
+// before it opens a dialog of its own.
 constexpr std::size_t kRingFrames = 30 * 44100;
 
 // Where a file is written before it is handed over. On the desktop the
@@ -170,9 +170,7 @@ void MainWindow::saveAudioTakesAtQuit()
     }
     // As the .mid takes are (MainWindow::saveMidiTakeAtQuit): a free
     // numbered name in the user data folder, else in the system's temporary
-    // folder, the one a quit can still count on. One name tried once used
-    // to drop the capture when it was taken or the write failed (bug hunt
-    // 2026-12-17).
+    // folder, the one a quit can still count on.
     if (ayTake_ && !ayTake_->writes.empty()) {
         std::vector<uint8_t> bytes = pom2::aymusic::encodeVgm(*ayTake_);
         const char* ext = bytes.empty() ? ".ym" : ".vgm";
@@ -216,9 +214,8 @@ void MainWindow::stopAyCaptureForRebuild(Memory& mem)
     ayCaptureSlot_ = 0;
 }
 
-// A YM file holds ONE chip: encodeYm5(..., 0) keeps the first AY, and a
-// tune whose voices sit on the second one came out silent with no word of
-// it (bug hunt 2026-12-22). The VGM keeps both.
+// encodeYm5(..., 0) keeps the first AY: a tune whose voices sit on the
+// second one comes out silent, so the panel must say it. The VGM keeps both.
 constexpr const char* kYmOneChip = "A YM file holds ONE chip: the first AY is saved.\n"
                                    "Save the .vgm to keep both AYs.";
 
@@ -332,9 +329,8 @@ void MainWindow::renderRecordingSection()
             }
         }
     } else if (pumpRecording(), !wavWriter_) {
-        // The pump just ended the take (the device changed rate): its
-        // status is shown below; nothing left to draw (round 2: this read
-        // wavWriter_ after it had been reset).
+        // The pump just ended the take (the device changed rate) and reset
+        // wavWriter_: nothing left to draw, its status is shown below.
     } else {
         // No ring: stopped, its dialog cancelled, and kept until it is saved
         // or discarded.

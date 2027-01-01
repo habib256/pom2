@@ -34,21 +34,14 @@ namespace pom2 {
 namespace {
 
 /// Cycles per second the machine is *actually* running at, for turning an
-/// emuCycles span into the seconds figures on the timeline.
+/// emuCycles span into the seconds figures on the timeline. A constant would
+/// be wrong: PAL runs 20280 cycles at 50.08 Hz (1.015625 MHz), and the //c
+/// Plus's built-in Zip-compatible accelerator ~4.09 MHz.
 ///
-/// This used to be a hardcoded 1022727.0. That is the NTSC nominal, and it
-/// is wrong on two of POM2's profiles:
-///   * **//c Plus** runs its built-in Zip-compatible accelerator at ~4.09
-///     MHz. Dividing its cycle stamps by the NTSC clock reported a 30-second
-///     ring as "120.0 s", disagreeing by a factor of four with the "history
-///     (s)" slider sitting right beside it.
-///   * **PAL** runs 20280 cycles at 50.08 Hz (1.015625 MHz).
-///
-/// The worker's own budget is the honest source: cyclesPerFrame x refresh
-/// is what it spends per wall-clock second at 1×, and a socket or slot
-/// accelerator (the //c Plus's, a Zip Chip, a TransWarp) multiplies that —
-/// which the live clock carries (emulatedCpuClockHz ÷ the stock clock).
-/// Since 2026-10-21 the //c Plus's 4× is that accelerator, not its budget.
+/// The worker's budget, cyclesPerFrame x refresh, is what it spends per
+/// wall-clock second at 1×; a socket or slot accelerator (the //c Plus's, a
+/// Zip Chip, a TransWarp) multiplies that, which the live clock carries
+/// (emulatedCpuClockHz ÷ the stock clock).
 double effectiveCpuHz(EmulationController& ctrl)
 {
     const VideoTiming& t = pom2VideoTiming(ctrl.getVideoStandard());
@@ -70,14 +63,11 @@ double effectiveCpuHz(EmulationController& ctrl)
 
 void Rewind_ImGui::syncScrub(EmulationController& ctrl)
 {
-    // The controller owns the scrub; this flag is a view of it. Any resume
-    // that did not come through this panel — toolbar Play, Machine > Run, the
-    // `machine.run` palette command, the kiosk menu — ended the scrub behind
-    // our back. Without this resync `scrubbing_` stayed true forever: the next
-    // drag skipped beginScrubIfNeeded's park (early-out below), so it seeked a
-    // RUNNING machine and the slider visibly did nothing, and a released F6
-    // hold called rewindEndAndResume with a stale cursor, teleporting the
-    // machine back into a timeline the user had already left.
+    // The controller owns the scrub; this flag is a view of it. A resume from
+    // elsewhere — toolbar Play, Machine > Run, the `machine.run` palette
+    // command, the kiosk menu — ends the scrub behind our back. A stale
+    // `scrubbing_` makes the next drag skip beginScrubIfNeeded's park and seek
+    // a RUNNING machine, and a released F6 hold resume from a stale cursor.
     if (scrubbing_ && !ctrl.rewindScrubbing()) scrubbing_ = false;
 }
 
@@ -137,7 +127,7 @@ void Rewind_ImGui::seekSample(EmulationController& ctrl, size_t index)
 //
 // `canSeek` is the ring's Record flag: with recording off the frames stay
 // (and are drawn) but `rewindBeginScrub` refuses, so the seek controls are
-// disabled and say why instead of doing nothing (bug hunt 2026-12-19).
+// disabled and say why instead of doing nothing.
 void Rewind_ImGui::drawPcTrace(EmulationController& ctrl, double cpuHz, bool canSeek)
 {
     if (samples_.empty()) return;
@@ -223,8 +213,8 @@ void Rewind_ImGui::drawPcTrace(EmulationController& ctrl, double cpuHz, bool can
                           i + 1, (samples_.back().cycle - sample.cycle) / cpuHz,
                           canSeek ? "Drag to rewind" : "Tick Record to rewind");
         // One seek per sample the drag reaches: a restore that fails leaves
-        // `cursor_` behind, and comparing against it alone reissued the full
-        // reconstruct under the state lock on every held frame.
+        // `cursor_` behind, and comparing against it alone would reissue the
+        // full reconstruct under the state lock on every held frame.
         if (canSeek && ImGui::IsItemActive() && i != dragAsked_
             && (!scrubbing_ || i != cursor_)) {
             dragAsked_ = i;
@@ -276,9 +266,8 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
     }
     // The ring was cleared mid-scrub (a media write, a drop, Assemble and
     // advance, an Apply): end the scrub through the controller, which
-    // resumes the live machine — forgetting it here left F6's release with
-    // nothing to resume and the controller still scrubbing (bug hunt
-    // 2026-12-10).
+    // resumes the live machine. Only clearing the flag here would leave the
+    // controller scrubbing and F6's release with nothing to resume.
     if (scrubbing_ && count == 0) {
         ctrl.rewindEndAndResume(cursor_);
         scrubbing_ = false;
@@ -291,14 +280,10 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
     // ── Record toggle + buffer stats ─────────────────────────────────────
     bool rec = enabled;
     if (ImGui::Checkbox("Record", &rec)) {
-        // setEnabled is no longer just an atomic flip: re-enabling restarts
-        // the delta chain (sinceKeyframe_ = 0, prevBlob_.clear() — the
-        // timeline-splice fix), and the worker's capture() reads and
-        // move-assigns prevBlob_ under stateMtx. Unserialised, the clear
-        // races that vector access (UB), or slips after a capture and the
-        // first resumed frame deltas against the stale pre-pause blob —
-        // the exact splice bug the clear was added to fix. Same lock the
-        // history slider below already takes.
+        // Under the state lock: setEnabled is not just an atomic flip.
+        // Re-enabling clears the ring and prevBlob_, which the worker's
+        // capture() reads and swaps under stateMtx; unserialised, that is a
+        // data race (UB).
         if (rec) {
             std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             ctrl.rewind().setEnabled(true);
@@ -316,9 +301,8 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
     ImGui::Text("%zu frames  ·  %.1f s  ·  %.1f MB",
                 count, spanSec, static_cast<double>(bytes) / (1024.0 * 1024.0));
     ImGui::SameLine();
-    // History length in seconds. The ring counts *frames*, so the
-    // conversion is the profile's refresh rate, not a hardcoded 60 — on the
-    // 50 Hz PAL profiles that constant made the slider read 20 % short.
+    // History length in seconds. The ring counts *frames*, so the conversion
+    // is the profile's refresh rate (50 Hz on PAL), not a hardcoded 60.
     // Takes effect immediately; shrinking evicts the oldest frames. Disabled
     // while scrubbing because front-eviction would shift every frame index
     // and desync `cursor_`.

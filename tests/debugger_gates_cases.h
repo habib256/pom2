@@ -671,9 +671,6 @@ static void testIndexedStoresAreNotReads()
     std::printf("[ OK ] an indexed store is not a read of the program\n");
 }
 
-// Interrupts. The IRQ line is held: the handler ($0400 INC $11 / $0402 RTI)
-// is re-entered as soon as it returns, the interrupted instruction at $0800
-// being offered each time and never run. An entry is 7 cycles, INC 5, RTI 6.
 // With nothing armed at all, a Step that takes an interrupt stops at the
 // handler's first instruction, as with a breakpoint somewhere.
 static void testStepStopsAtTheVector()
@@ -701,6 +698,9 @@ static void testStepStopsAtTheVector()
     std::printf("[ OK ] an unarmed Step stops at the interrupt's handler\n");
 }
 
+// Interrupts. The IRQ line is held: the handler ($0400 INC $11 / $0402 RTI)
+// is re-entered as soon as it returns, the interrupted instruction at $0800
+// being offered each time and never run. An entry is 7 cycles, INC 5, RTI 6.
 static void testGoingBackThroughInterrupts()
 {
     using D = pom2::Debugger;
@@ -746,9 +746,9 @@ static void testGoingBackThroughInterrupts()
     };
     const auto stop = where();
     assert(stop.first == 0x0400);
-    // Run Back: the same breakpoint, one interrupt earlier. A replay that
-    // took the entry and the handler's first instruction as one step never
-    // stood on $0400 and ran past every one of them.
+    // Run Back: the same breakpoint, one interrupt earlier. A replay taking
+    // the entry and the handler's first instruction as one step would never
+    // stand on $0400, and would run past every one of them.
     ctrl.setRunBackBudget(std::chrono::hours(1));
     assert(ctrl.debugRunBack());
     assert(ctrl.debugger().lastHit().reason == D::Reason::Breakpoint);
@@ -1506,9 +1506,9 @@ struct PacedProcessor final : SlotPeripheral {
 };
 
 // Step Back over a card's processor lands where the processor WAS: a replay
-// of a rewind frame runs it with what it owed when the frame was captured,
-// not from zero — which ran it up to an instruction ahead of the original,
-// in a state the machine never had, and nothing the 6502 sees told.
+// of a rewind frame runs it with what it owed when the frame was captured.
+// From zero it would run up to an instruction ahead of the original, in a
+// state the machine never had, with nothing the 6502 sees to tell.
 static void testStepBackKeepsACardProcessorsPace()
 {
     using Mode = EmulationController::Mode;
@@ -1748,12 +1748,12 @@ static void testAnInterruptKeepsTheAmnestyItHoldsUp()
 }
 
 // Step Back / Run Back re-execute history on the caller's thread, the CPU
-// stepped directly. The memory heatmap's feed (Memory::setHeatSink) stays
-// attached, so every replayed access reached it as a live one — the older
-// frame's clock clearing the map, opcode fetches filed as data reads, $C066
-// marks timed. The verbs hold a HeatReplayMute for their whole length: the
-// sink is still fed (the bus is the bus), but only ever muted, and the mute
-// ends with the verb. (That MemoryHeatmap honours the mute: memory_heatmap.)
+// stepped directly, with the memory heatmap's feed (Memory::setHeatSink)
+// still attached. Taken as live, a replayed access would clear the map (the
+// older frame's clock), file opcode fetches as data reads and time $C066
+// marks. So the verbs hold a HeatReplayMute for their whole length: the sink
+// is fed, but only ever muted, and the mute ends with the verb. (That
+// MemoryHeatmap honours the mute: memory_heatmap.)
 static void testGoingBackMutesTheHeatmap()
 {
     using Mode = EmulationController::Mode;

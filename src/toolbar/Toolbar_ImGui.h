@@ -16,11 +16,7 @@
 
 // Toolbar_ImGui — quick-access button bar pinned just below the menu bar.
 //
-// Surfaces the actions that the user reaches for many times per session
-// (power-cycle, reset, pause, step, speed, profile switch, screenshot)
-// so they stop being buried in three different menus. Same
-// snapshot+Result-of-user-actions pattern
-// as the other `*_ImGui` panels: the host (`MainWindow`) builds a
+// Same pattern as the other `*_ImGui` panels: the host (`MainWindow`) builds a
 // `Snapshot` under `stateMutex`, the toolbar reads it (no live emulator
 // touch) and returns a `Result` for the host to apply.
 //
@@ -47,8 +43,8 @@ public:
         bool          isRunning          = false;
         int           cyclesPerFrame     = POM2_TIMING_NTSC.cyclesPerFrame;
         // Active video standard: the 1×/2×/4× buckets derive from its
-        // cyclesPerFrame (17030 NTSC / 20280 PAL) — a hardcoded NTSC 1x made
-        // "1×" run a PAL machine at 852 kHz (−16 %).
+        // cyclesPerFrame (17030 NTSC / 20280 PAL) — a hardcoded NTSC 1× would
+        // run a PAL machine at 852 kHz (−16 %).
         VideoStandard videoStandard      = VideoStandard::NTSC;
         SystemProfile activeProfile      = SystemProfile::AppleIIPlus;
         // True when the display is currently in a monochrome phosphor mode

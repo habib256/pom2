@@ -8,15 +8,15 @@
 // through `$Cn00` / `$Cn04`, then `$C800` with INTCXROM on, validates three
 // reads, patches ProDOS's clock vector and prints the date it read.
 //
-// Two facts this states, one of which is a limitation:
+// What each placement gives:
 //   * //e: the chip under the internal ROM answers at $C300 — the first
 //     place the driver looks — and the driver prints the injected date.
 //   * II+, motherboard placement only: POM2's chip under the Monitor ROM
 //     ($F800-$FFFF, the AppleWin placement). Neither this driver nor the
 //     original SMT one ever probes there (both scan slot ROMs then $C800),
 //     so the driver reports "Not Found". ProDOS 8 itself has NO built-in
-//     NSC support at any version — only the ThunderClock driver is built
-//     in. Documented in DEV.md § No-Slot Clock.
+//     NSC support at any version, only the ThunderClock driver.
+//     Documented in docs/dev/card-no-slot-clock.md § No-Slot Clock (DS1216E SmartWatch).
 //   * II+, chip ALSO under the ROM of the card in slot 1 (`nsclock_slot`,
 //     the fresh-install default): the driver's slot scan finds it at $C100
 //     on its second probe and reads the date. That is how a real II+ was
@@ -149,9 +149,9 @@ std::string runDriver(const std::string& rom, bool iie, int nscSlot,
     mem.setNoSlotClock(&nsc);
     if (nscSlot >= 1) mem.slotBus().plug(nscSlot, std::make_unique<RomCard>());
     // On a ][+ the driver probes the other slots too, and an EMPTY one reads
-    // the floating bus: it took the beam's bytes for a clock whenever the
-    // machine's timing let it ("8/0/0" in 2026-10, "10/20/48" in 2026-12).
-    // With a card in each, the answer is the driver's alone.
+    // the floating bus, whose bytes it can take for a clock ("8/0/0",
+    // "10/20/48") when the timing lets it. With a card in each, the answer is
+    // the driver's alone.
     if (!iie)
         for (int s = 1; s <= 7; ++s)
             if (s != 6 && s != nscSlot) mem.slotBus().plug(s, std::make_unique<RomCard>());
@@ -253,9 +253,8 @@ int main()
     const std::string iip = runDriver(romIIp, false, -1, bootPo, driversPo, why);
     if (iip.empty()) { std::printf("FAIL (II+): %s\n", why.c_str()); return 3; }
     if (iip.find("NO-SLOT CLOCK - 9/7/26") != std::string::npos) {
-        // The invariant: a chip under the Monitor ROM is never read by this
-        // driver on a II+ (it probes the slot ROMs, then $C800, DEV.md § No-Slot
-        // Clock). The fixed time on the screen would mean it was.
+        // A chip under the Monitor ROM is never read by this driver on a II+
+        // (see the header); the fixed time on the screen would mean it was.
         std::printf("FAIL: on the II+ the driver read the chip under the Monitor "
                     "ROM.\nScreen:\n%s\n", iip.c_str());
         return 4;

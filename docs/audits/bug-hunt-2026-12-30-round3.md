@@ -57,7 +57,6 @@ are identical, 51 before. A write that follows a sense lays down the P6's flux a
 - `BBR` / `BBS`: Sather's table is about plain branches; that these behave alike is inferred.
 - What an IWM does with a cell cut by L7 falling in the middle of a byte. (At an underrun the last cell is
   whole: [B] US 4,742,448 col. 10, and a real Liron's /WRREQ, [sixth round](bug-hunt-2026-12-30-round6.md).)
-- The No-Slot Clock's hundredths and the CFFA's saved settings, open here, were corrected in the [fourth round](bug-hunt-2026-12-30-round4.md).
 
 ## Not covered
 

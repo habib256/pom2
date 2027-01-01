@@ -170,9 +170,8 @@ def emit_overrides(name, per_locale):
     if not rows:
         # ONE value-initialised placeholder, not `[] = {}`. A zero-length array
         # is a GCC/Clang extension that MSVC rejects outright (C2466: "cannot
-        # allocate an array of constant size 0"), which broke the Windows
-        # release build. Consumers iterate to `...Count`, which stays 0, so the
-        # placeholder is never read.
+        # allocate an array of constant size 0"). Consumers iterate to
+        # `...Count`, which stays 0, so the placeholder is never read.
         return ("inline constexpr IwOverride %s[1] = {};   "
                 "// MSVC rejects a zero-length array (C2466); Count stays 0\n"
                 "inline constexpr size_t %sCount = 0;" % (name, name))

@@ -17,8 +17,8 @@
 // ClockCard — ThunderClock+-compatible real-time clock card. Plugs into
 // a slot (4 by convention) and emulates the bit-banged uPD1990AC RTC
 // chip well enough that ProDOS 8 / 2.4's hardcoded ThunderClock driver
-// reads host wall-clock through it. With this in place ProDOS file
-// timestamps and BASIC.SYSTEM `DATE` / `TIME` reflect real time.
+// reads host wall-clock through it (file timestamps, BASIC.SYSTEM
+// `DATE` / `TIME`).
 //
 // Detection signature
 // -------------------
@@ -146,11 +146,10 @@ public:
     void    advanceCycles(int cycles) override;
 
     /// Emulated CPU clock, for converting the chip's own-crystal TP rate
-    /// into emulated cycles. The uPD1990AC's TP derives from ITS crystal
-    /// (a real-time reference), so the period in CPU cycles must follow
-    /// the host standard: left at the NTSC constant, TP ran 0.7 % slow in
-    /// wall-clock under PAL (64 Hz became 63.55 Hz for a guest using TP
-    /// IRQs as a timebase). Wired from EmulationController::setVideoStandard.
+    /// into emulated cycles. TP is a real-time reference, so its period in
+    /// CPU cycles must follow the host standard: an NTSC constant under PAL
+    /// runs TP 0.7 % slow (63.55 Hz for 64 Hz).
+    /// Wired from EmulationController::setVideoStandard.
     void setCpuClock(double hz) override;
     void setMachineCpuClock(double hz) override;
     /// The video standard's crystal clock, never scaled by an accelerator.
@@ -165,8 +164,8 @@ public:
     /// Snapshot/rewind: 'CLK1'-tagged blob with the uPD1990AC bit-bang
     /// state (40-bit shift register + edge-detect latches + mode), the
     /// user time offset and the TP/IRQ timer. Host wall-clock is NOT
-    /// serialized — the clock keeps telling real time — but a rewind
-    /// mid-shift-out used to resume against the LIVE shift register and
+    /// serialized: the clock keeps telling real time. The shift register
+    /// must be: a rewind mid-shift-out resuming against the live one would
     /// hand ProDOS a garbled date.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
@@ -187,11 +186,10 @@ public:
     /// [D] MAME upd1990a.cpp:353 @ mame0289 `m_testmode` — mode code 7 latched.
     bool testModeActive() const { return testMode_; }
 
-    /// Time-source hook. Defaults to `pom2::hostLocalTimeNow()` (HostClock.h: local time, or a
-    /// recording's own clock; reentrant:
-    /// this card converts on the CPU thread while the UI thread converts
-    /// times of its own); the public test factory below swaps in a
-    /// deterministic source.
+    /// Time-source hook. Defaults to `pom2::hostLocalTimeNow()` (HostClock.h:
+    /// local time, or a recording's own clock). Must be reentrant: this card
+    /// converts on the CPU thread while the UI thread converts times of its
+    /// own. The test factory below swaps in a deterministic source.
     using TimeFn = std::tm (*)();
 
     /// Test-only factory: build a ClockCard that reads time through
@@ -208,13 +206,12 @@ public:
     // ROM and the 256 B variant leave it empty (open bus).
     uint8_t expansionRomRead(uint16_t offset) override;
     bool    peekExpansionRom(uint16_t offset, uint8_t& out) const override;
-    /// [D] MAME a2thunderclock.cpp:73 @ mame0289 `take_c800() const override { return true; }`
-    /// — the ThunderClock+ drives /IOSTB, but only when the 2 KB Thunderware
-    /// EPROM is actually loaded. With the synthetic ROM, or with the 256-byte
-    /// slot-ROM-only dump `tryLoadDump` also accepts, `expansionRomRead`
-    /// answers $FF for the whole window — latching it then starved whichever
-    /// card really serves $C800 (bug hunt #9; same rule as the Grappler+).
     bool installSessionIdentity(const std::vector<uint8_t>& bytes);
+    /// [D] MAME a2thunderclock.cpp:73 @ mame0289 `take_c800() const override { return true; }`
+    /// — the ThunderClock+ drives /IOSTB, but here only with the 2 KB
+    /// Thunderware EPROM loaded: the synthetic ROM and the 256-byte dump
+    /// answer $FF for the whole window, and latching it then would starve
+    /// whichever card really serves $C800 (same rule as the Grappler+).
     bool takesC800() const override { return expansionRomLoaded_; }
     /// The enable latch lets go on ANY $CC00-$CFFF access, and RESET clears
     /// it; the EPROM answers $C800-$CBFF only (its A10 is grounded).
@@ -287,9 +284,8 @@ private:
     // upd1990a.cpp:246-283 @ mame0289 (`m_timer_clock->enable(0)`, l. 249);
     // master 5cc9a8d408 `m_counter_held`. Audit parite-upd1990a constat 1.
     //
-    // For a test injector returning a fixed timestamp, the offset is
-    // captured once and the effective time stays pinned — matching the
-    // existing fixed-snapshot behaviour the smoke test relies on.
+    // With a test injector returning a fixed timestamp the effective time
+    // stays pinned; the smoke test relies on it.
     bool        userOffsetActive  = false;
     bool        zoned_            = false;   // from a CLK1 record: times in the host's zone
     std::time_t userOffsetSeconds = 0;
@@ -315,27 +311,23 @@ private:
     // (Selection of 64 Hz, 256 Hz or 2 048 Hz)"; p. 797, "64 Hz (duty 50 %)
     // is output from the TP terminal". [D] MAME a2thunderclock.cpp @ mame0289
     // clocks the chip from that 32.768 kHz crystal, not the bus (audit
-    // parite-upd1990a-2026-11-01; `kChipXtalHz`). Nothing the Apple's
-    // clock does reaches that crystal, so TP is real time under any
-    // accelerator and on either standard. The Q8 period used to be counted
-    // in the machine's (accelerated) CPU cycles: the same real-time rate, but
-    // a record no detached validator — built at the standard clock — could
-    // reproduce, so every session saved with a Zip Chip, a FASTChip or a
-    // TransWarp running and TP armed was refused by its own loader
-    // (2026-11-30). CPU cycles reach this timebase through `toStandard_`
-    // with `standardCarry_` kept for exactness; on a stock machine the two
-    // clocks are one and nothing is converted. The exact half-period is
-    // `timebaseHz() / (2·rate)`, which is fractional: 249.69 cycles at
-    // 2048 Hz on an NTSC machine. Rounding that to a whole 250 and
-    // subtracting it every toggle is a SYSTEMATIC error, not a dithered one —
-    // measured 2045.45 Hz against a nominal 2048 (-0.12 %, 4.5 s/hour for a
-    // guest using TP as its timebase). The chip's TP derives from its own
-    // 32.768 kHz crystal, so it is a real-time reference and that drift is
-    // the same defect class as the 0.7 % PAL error `setCpuClock` exists to
-    // fix. In Q8 the residue is carried and the rate lands within 10 ppm.
-    /// Exact half-period for `hz`, in 1/256ths of a CPU cycle, at
-    /// timebaseHz(). One place so setTpRate, setCpuClock and the
-    /// snapshot loader cannot drift apart.
+    // parite-upd1990a-2026-11-01; `kChipXtalHz`). So TP is real time under
+    // any accelerator and on either standard.
+    //
+    // Never count it in accelerated CPU cycles: the rate would be the same,
+    // but the detached session validator, built at the standard clock, could
+    // not reproduce the record and the loader would refuse the session. CPU
+    // cycles reach this timebase through `toStandard_`, with
+    // `standardCarry_` kept for exactness; on a stock machine the two clocks
+    // are one and nothing is converted.
+    //
+    // Why Q8: the half-period `timebaseHz() / (2·rate)` is fractional (249.69
+    // cycles at 2048 Hz, NTSC). A whole 250 is a SYSTEMATIC error, measured
+    // 2045.45 Hz for 2048 (-0.12 %, 4.5 s/hour); in Q8 the residue is
+    // carried and the rate lands within 10 ppm.
+    /// Exact half-period for `hz`, in 1/256ths of a cycle at timebaseHz().
+    /// One place so setTpRate, setCpuClock and the snapshot loader cannot
+    /// drift apart.
     int  tpHalfPeriodQ8For(int hz) const;
 
     // Once supplied, machine time owns these guest-visible oscillators;
@@ -368,8 +360,8 @@ private:
 
     // DATA_OUT's pulse in REGISTER_HOLD (1 Hz) and TIME_READ (0.5 Hz): the
     // level the count starts from and the timebase cycles since; a Hold strobe
-    // does not restart them. In the snapshot since
-    // 2026-11-07 (second optional tail): a restore used to restart the wave.
+    // does not restart them, nor does a restore (the snapshot's second
+    // optional tail; a record without it restarts the wave).
     bool     dataOutStart_  = false;
     uint64_t dataOutCycles_ = 0;
     bool dataOut() const;

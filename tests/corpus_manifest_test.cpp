@@ -209,7 +209,7 @@ int main()
             "one drive given twice");
     refuses("title a\n  check x\n", 1, "a title without a profile");
     // Ids and check names become path components and the scratch is
-    // remove_all'd per title: `..` removed $TMPDIR (bug hunt 2026-11-07).
+    // remove_all'd per title: an accepted `..` would remove $TMPDIR.
     refuses("title .. iie\n  check x\n", 1, "a title id of '..'");
     refuses("title /abs iie\n  check x\n", 1, "an absolute title id");
     refuses("title a/b iie\n  check x\n", 1, "a title id with a separator");

@@ -268,7 +268,7 @@ void uthernet2()
     assert(t.r(g.sock(0, kW5100SnSr)) == kW5100SnSrEstablished);
     assert(net2.connected == 1);
 
-    // ── The slot /IRQ (2026-12-22): the W5100's /INT through the card's 1G07,
+    // ── The slot /IRQ: the W5100's /INT through the card's 1G07,
     // (IR & IMR) != 0. A session armed with IMR comes back asserted — S0's
     // unacknowledged CON and the TIMEOUT its pulled cable wrote — and the
     // guest's acknowledgement releases it: nothing stays stuck.
@@ -299,11 +299,10 @@ void uthernet2()
     assert(o.r(g.sock(2, kW5100SnSr)) == kW5100SnSrListen);
     assert(net3.listened == 1);
 
-    // ── `uthernet_slirp_restricted` survives a load (bug hunt 2026-12-22).
-    // The load wires the real host factory and resolver (wireNetSessionCard);
-    // a restricted host's publish hook (configureUthernetII) must TAKE them
-    // away before the first access reopens the saved sockets — it used to
-    // only ever add them. Nothing below opens a host socket.
+    // ── `uthernet_slirp_restricted` survives a load. The load wires the real
+    // host factory and resolver (wireNetSessionCard); a restricted host's
+    // publish hook (configureUthernetII) must TAKE them away before the first
+    // access reopens the saved sockets. Nothing below opens a host socket.
     auto locked = machine(SystemProfile::AppleIIe);
     requireLoad(*locked, saved);
     W5100Device& lc = at<UthernetIICard>(*locked, 3)->chip();
@@ -606,9 +605,9 @@ void uthernet1()
         requireRefused(*copy, local, "short frame with an explicit FCS");
     }
 
-    // A session saved before 2026-12-22: the blob is v2 (4193 bytes) and the
-    // ISQ flag follows it. Since v3 the flag is the blob's last byte, so the
-    // two records differ only in the version; the old one loads the same.
+    // A v2 session: the blob is 4193 bytes and the ISQ flag follows it. Since
+    // v3 the flag is the blob's last byte, so the two records differ only in
+    // the version; the old one loads the same.
     {
         auto old = saved; old.slots[3].state[4 + 4] = 2;      // A098 v2
         auto again = machine(SystemProfile::AppleIIe);
@@ -707,7 +706,7 @@ void superSerial()
     m.memWrite(0xC0A8, 'X');                                  // "sent"
     m.advanceCycles(100);
     assert((m.memRead(0xC0A9) & 0x60) == 0);                  // carrier and DSR: active
-    const SessionArchive saved = capture(*source);            // used to be refused
+    const SessionArchive saved = capture(*source);            // a live link is no refusal
     const auto& rec = saved.slots[2];
     assert(rec.kind == Card::Serial);
     assert(rec.state.size() == 19);
@@ -774,13 +773,12 @@ void superSerial()
     assert(at<SuperSerialCard>(*source, 2) == ssc);
     assert(ssc->clientConnected() && link.stops == 0);
     assert(m.memRead(0xC0A8) == 'B');
-    // The TX ring and its machine-time stamps went together (bug hunt
-    // 2026-12-16: the load cleared the bytes and kept the stamps, so a Hayes
-    // modem's escape guard read a byte that was no longer there).
+    // The TX ring and its machine-time stamps go together: a stamp left behind
+    // makes a Hayes modem's escape guard read a byte that is no longer there.
     assert(ssc->txQueueDepth() == 0 && std::isinf(ssc->nextTxStamp()));
 
     // A different machine loaded over it: the listener is joined first, with
-    // no lock held, and the load goes through (it used to be refused).
+    // no lock held, and the load goes through.
     auto other = machine(SystemProfile::AppleIIe);
     requireLoad(*source, capture(*other));
     assert(link.stops == 1);

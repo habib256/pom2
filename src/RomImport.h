@@ -19,11 +19,9 @@
 // The probe lists are exact filenames (`roms/apple2c-32Kv0.rom`,
 // `roms/mouse_341-0270-c.bin`, …) and a dump found elsewhere almost never
 // carries that name: MAME calls the same chip `341-0270-c.4b`, a forum calls
-// it `AppleMouse.rom`, and a romset is a .zip. Renaming by hand is the step
-// users got wrong, and dropping such a file on the window was refused as
-// "not a disk image".
+// it `AppleMouse.rom`, and a romset is a .zip.
 //
-// So identify by CONTENT instead: every entry of `romFetchCatalog()` carries
+// So identify by CONTENT: every entry of `romFetchCatalog()` carries
 // the SHA-256 of the dump POM2 vouches for, and a byte-identical file is that
 // dump whatever it is called. A loose file is hashed as is; a zip is opened
 // in-process (`ZipMember.h`) and every member hashed, plus the multi-chip

@@ -88,8 +88,8 @@ uint32_t livePixel(TMS9918& v, int x, int y)
     return buf[std::size_t(y) * TMS9918::kScreenWidth + x];
 }
 
-// 6. Two table-addressing rules the bus tests above do not reach (bug hunt
-//    2026-11-28; sources at TMS9918::gfxIIPatternMask / hybridLineR4).
+// 6. Two table-addressing rules the bus tests do not reach (sources at
+//    TMS9918::gfxIIPatternMask / hybridLineR4).
 void testTableMasks()
 {
     const uint32_t white = TMS9918::kPalette[15], blue = TMS9918::kPalette[4];
@@ -127,13 +127,12 @@ void testTableMasks()
     }
 }
 
-// 8. The access window at the access's own cycle (bug hunt 2026-12-17).
+// 8. The access window at the access's own cycle, not the instruction's first.
 //    The VDP advances at instruction boundaries; an access `k` cycles into
 //    an instruction passes `k` (EzColorCard::inFlight). Two data writes
 //    `gap` cycles apart must fare the same whether placed by hand at their
 //    cycles (no CPU, k = 0) or the second arriving k cycles into an
-//    instruction that started at gap - k. Before, the second was judged at
-//    the instruction's first cycle.
+//    instruction that started at gap - k.
 void testAccessAtItsCycle()
 {
     struct Out { uint64_t drops; uint8_t b0, b1; };
@@ -166,7 +165,7 @@ void testAccessAtItsCycle()
             for (int k = 1; k <= 5 && k < gap; ++k) {
                 const Out byHand  = run(phase, gap, 0);       // at its cycle, no CPU
                 const Out inFlite = run(phase, gap - k, k);   // k cycles into an instruction
-                const Out atStart = run(phase, gap - k, 0);   // the old reading
+                const Out atStart = run(phase, gap - k, 0);   // judged at the instruction's start
                 if (!same(byHand, inFlite)) ++mismatches;
                 if (!same(byHand, atStart)) ++oldWouldDiffer;
             }
@@ -595,13 +594,12 @@ int main(int argc, char** argv)
     mem.slotBus().reset();
     CHECK(card->vdp().regsData()[1] == 0 && "bus reset resets the VDP");
     // [B] TI Data Manual § 2.1.7: /RESET «clears VDP registers 0 and 1» —
-    // only those; R2-R7 keep the program's values (bug hunt 2026-11-28:
-    // POM2 cleared all eight and whitened the backdrop).
+    // only those; R2-R7 keep the program's values (the backdrop is not whitened).
     CHECK(card->vdp().regsData()[0] == 0);
     CHECK(card->vdp().regsData()[2] == 0x06 && card->vdp().regsData()[7] == 0x14
           && "bus RESET keeps R2-R7");
     // …its registers, not its DRAM: MAME tms9928a.cpp device_reset leaves
-    // VRAM alone, and a Ctrl-Reset used to wipe it (bug hunt 2026-10-31).
+    // VRAM alone, so a Ctrl-Reset must not wipe it.
     CHECK(card->vdp().vramData()[0x1234] == 0x11 && card->vdp().vramData()[0x1236] == 0x33
           && "bus RESET keeps VRAM");
     CHECK(card->vdp().vramData()[0x0800] == 0xF0 && "…the patterns too");
@@ -666,13 +664,13 @@ int main(int argc, char** argv)
         CHECK(drops(modes[3], 7) == 0 && drops(modes[2], 3) == 0);
     }
 
-    // 5b. Bug hunt 2026-11-07, three VDP fixes, on fresh cards.
+    // 5b. VDP rules, on fresh cards.
     auto vAddr = [](TMS9918& v, uint16_t a, bool write) {
         v.writeControl(uint8_t(a)); v.writeControl(uint8_t((write ? 0x40 : 0x00) | (a >> 8)));
     };
     auto vReg = [](TMS9918& v, int r, uint8_t x) { v.writeControl(x); v.writeControl(uint8_t(0x80 | r)); };
-    {   // R1 bit 7 clear (4K DRAM mapping) still reaches all 16 KB — it used
-        // to wrap at $0FFF, so $1234 landed on $0234 (the name table's page).
+    {   // R1 bit 7 clear (4K DRAM mapping) still reaches all 16 KB: no wrap at
+        // $0FFF, which would land $1234 on $0234 (the name table's page).
         EzColorCard c;
         TMS9918& v = c.vdp();
         CHECK(v.isSiliconStrictMode() && v.regsData()[1] == 0);
@@ -688,7 +686,7 @@ int main(int argc, char** argv)
         // VDPVRAM.cc:290-355 @ a0a4f24199 (called with true for 16K, VDP.cc:
         // 1507; tmp[addr4(addr8)] = data[addr8]) and meisei vdp.c:365-372 @
         // pipagerardo 1f0c777a46be (to 16K: buf[i] = ram[(i&0x203f)|(i>>1&0xfc0)
-        // |(i<<6&0x1000)]). Until 2026-12-22 POM2 moved it to $0934.
+        // |(i<<6&0x1000)]).
         vReg(v, 1, 0x80); c.advanceCycles(40);
         CHECK(v.vramData()[0x0474] == 0xAA && "16K mapping: the same cell, rearranged");
         vReg(v, 1, 0x00); c.advanceCycles(40);
@@ -803,7 +801,7 @@ int main(int argc, char** argv)
         CHECK(enters(99, 2, 0x20) == 101 && "collision: when line 100 is done");
     }
     {   // A snapshot taken while a data-port write waits for its VRAM slot
-        // keeps it: the restored VDP lands the byte (it used to be dropped).
+        // keeps it: the restored VDP lands the byte.
         EzColorCard c;
         TMS9918& v = c.vdp();
         vReg(v, 1, 0xC0); c.advanceCycles(64);         // Graphics I, display on
@@ -816,8 +814,8 @@ int main(int argc, char** argv)
         r.loadSnapshotState(b.data(), b.size());
         r.advanceCycles(40);
         CHECK(r.vdp().vramData()[0x0400] == 0x5A && "restored pending write lands");
-        // A blob from before the fix (bits 1-2 of the strict byte clear)
-        // still loads, with no access pending.
+        // An older blob (bits 1-2 of the strict byte clear) still loads,
+        // with no access pending.
         b[4 + TMS9918::kStateBytes - 3] &= 0x01;
         EzColorCard o;
         o.loadSnapshotState(b.data(), b.size());
@@ -854,8 +852,8 @@ int main(int argc, char** argv)
     // A BLANKED screen shows the backdrop, so a mid-line write shows there
     // too: R7 changes the colour from the beam on, and R1's unblank leaves the
     // lines above blank and shows the picture from the next line ([D] openMSX
-    // VDP.cc:1385-1387 @ a0a4f24199). Until 2026-12-23 a blanked display had
-    // no beam catch-up: both writes took the whole frame.
+    // VDP.cc:1385-1387 @ a0a4f24199). A blanked display needs the beam
+    // catch-up too, or both writes take the whole frame.
     for (const bool unblank : {false, true}) {
         EzColorCard c;
         TMS9918& v = c.vdp();
@@ -887,10 +885,10 @@ int main(int argc, char** argv)
         }
     }
 
-    // 6. The VDP keeps its own crystal's time (bug hunt 2026-10-31). The card
-    // is told the CPU clock (setCpuClock: an accelerator, a PAL machine); the
-    // VDP's tables are in 1.022727 MHz cycles, so the card converts. Before,
-    // a 4x accelerator fired the frame flag 4x as often.
+    // 6. The VDP keeps its own crystal's time. The card is told the CPU clock
+    // (setCpuClock: an accelerator, a PAL machine); the VDP's tables are in
+    // 1.022727 MHz cycles, so the card converts, or a 4x accelerator would
+    // fire the frame flag 4x as often.
     {
         auto firstF = [](double hz) {
             EzColorCard c;
@@ -933,15 +931,15 @@ int main(int argc, char** argv)
         CHECK(near(tenFrames(1022727.0, 4.0), 681200) && "NTSC at 4x: four times the CPU cycles");
         CHECK(near(tenFrames(1015625.0, 1.0), 170670 * 1015625.0 / 1022727.0) && "PAL: 59.92 Hz");
         // The VDP's frame is its own 262 x 342 clocks, not the 59.94 Hz
-        // broadcast field (17062) — POM1 989d019b, ported 2026-11-16.
+        // broadcast field (17062) — POM1 989d019b.
         static_assert(TMS9918::kCyclesPerFrame == 17067, "342 x 262 x 4/21");
     }
 
     // ── An indexed store's phantom read REACHES the card (NMOS) ──────────
     // `STA $C080,X` with X = $40 reads $C0C0 one cycle before it writes it
-    // (M6502::nmosIndexDummyRead). Report from pom2games: the byte lands at
-    // the pointer and not one further, "so the read does not reach the card".
-    // It does; what differs is the VDP.
+    // (M6502::nmosIndexDummyRead). With the window on, the byte lands at the
+    // pointer and not one further, which looks as if the read never reached
+    // the card. It does; what differs is the VDP.
     {
         struct Rig {
             Memory mem;
@@ -1101,11 +1099,10 @@ int main(int argc, char** argv)
     }
 
     // ── The E-Z Color's picture never takes the Apple's screen ───────────
-    // `preferScreenSource` is pinned in card_video_source, but nothing
-    // asserted the ANSWER this card gives it. Revert the one-line override and
-    // the whole suite stays green while a Videx Videoterm plugged beside an
-    // E-Z Color loses its 80 columns — the card's picture belongs to its own
-    // monitor (Display ▸ Card Monitor), not to the main screen.
+    // `preferScreenSource` is pinned in card_video_source; this pins the ANSWER
+    // this card gives it. Without its override, a Videx Videoterm plugged
+    // beside an E-Z Color loses its 80 columns: the card's picture belongs to
+    // its own monitor (Display ▸ Card Monitor), not to the main screen.
     {
         EzColorCard ez;
         CHECK(!ez.takesMonitor());

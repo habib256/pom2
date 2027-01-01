@@ -8,16 +8,9 @@
 #ifndef TMS9918DIAGNOSTICS_H
 #define TMS9918DIAGNOSTICS_H
 
-// Plain-data TMS9918 drop diagnostics, split out of TMS9918.h.
-//
-// EmulationController exposes getTms9918DropDiagnostics() and so needs this
-// type — but pulling in the whole TMS9918.h for a POD counter block dragged
-// the entire VDP (raster model, sprite engine, framebuffer) into the "core"
-// controller's include graph. This header carries the struct alone, so the
-// controller depends on the data it returns rather than on the chip.
-//
-// TMS9918.h includes this and re-exports it as TMS9918::DropDiagnostics, so
-// every existing spelling keeps working.
+// Plain-data TMS9918 drop diagnostics, apart from TMS9918.h so that
+// EmulationController (getTms9918DropDiagnostics()) does not include the whole
+// VDP. TMS9918.h re-exports the struct as TMS9918::DropDiagnostics.
 
 #include <cstdint>
 #include <unordered_map>

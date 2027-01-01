@@ -31,29 +31,25 @@
 //         the byte count (Apple IIc Technical Reference ch. 7, IIgs Firmware
 //         Reference ch. 7).
 //   PASC  the Apple Pascal 1.x BIOS jump table, whose address the system
-//         keeps at $EC/$ED: entries only — the BIOS returns through the
-//         p-machine, not to the JSR — and console read/write left out, as
-//         izapple2's tracePascal.go does. The table must look like one —
-//         its first three entries the same JMP or JSR (1.1's is JSR $FF9E
-//         ×n in the language card) — so a stray $EC/$ED does not log.
-//   MON   the Monitor's character output (COUT, $FDED, while it holds its
-//         JMP (CSW)), one line per carriage return, and each GETLN ($FD6A /
-//         $FD67 / $FD6F, or NXTCHAR $FD75 as Integer BASIC enters it) paired
-//         with the line it returns ($0200, X long) —
-//         izapple2's traceMonitor.go, with the echo of the typed line kept out.
+//         keeps at $EC/$ED: entries only (the BIOS returns through the
+//         p-machine), console read/write left out. The table must look like
+//         one, so a stray $EC/$ED does not log. After izapple2's tracePascal.go.
+//   MON   COUT ($FDED, while it holds its JMP (CSW)), one line per carriage
+//         return, and each GETLN ($FD6A / $FD67 / $FD6F, or NXTCHAR $FD75 as
+//         Integer BASIC enters it) paired with the line it returns ($0200, X
+//         long), its echo kept out. After izapple2's traceMonitor.go.
 //   DISK  a card's own lines (CardTraceSink.h): the Disk II's seeks, motor,
 //         drive select and writes, hung on the cards by SlotBus::setCardTrace.
 //   MOS   Applecorn's BBC Micro MOS calls (bobbimanners/Applecorn): while the
 //         CPU reads aux RAM (RAMRD), an entry into the kernel at $D000+ from
-//         below $C000 is a call, named through the page-2 vectors and the
-//         $FFxx jump block, and the way back out is its result — plus the
-//         language ($8000) and service ($8003) entries of the paged ROM.
-//         After izapple2's traceApplecorn.go.
+//         below $C000, named through the page-2 vectors and the $FFxx jump
+//         block; the way back out is its result. Plus the paged ROM's language
+//         ($8000) and service ($8003) entries. After izapple2's traceApplecorn.go.
 //   CPM65 CP/M-65's BDOS (function in Y, parameter in XA, C on error; paired
 //         with its return) and BIOS (entries) — David Given's cpm65. The
-//         entries move with every build (izapple2 hard-codes one), so they
-//         are recognised by their code: the BDOS's STA/STX/JSR/JSR icall/JMP
-//         prologue and the BIOS's jmpdispatch over a 16-entry table.
+//         entries move with every build, so they are recognised by their code:
+//         the BDOS's STA/STX/JSR/JSR icall/JMP prologue and the BIOS's
+//         jmpdispatch over a 16-entry table.
 //
 // A call is caught at its entry address and closed when the CPU reaches the
 // return address at the stack depth the call will return to — so a nested
@@ -61,7 +57,8 @@
 // (a nested call from a higher stack, a CP/M 3 RSX, does: `(no return)`),
 // and one that never returns (MLI QUIT, BDOS 0, an error unwind) is reported
 // as such when the stack passes beneath it. Idea and call tables after
-// izapple2's traceProDOS.go and traceCpm.go.
+// izapple2's traceProDOS.go and traceCpm.go. Each decoder in detail:
+// docs/dev/debugger-os-call-trace.md § OS-call trace (`OsCallTrace`).
 //
 // Cost: the MLI half rides the Debugger's per-instruction hook, so it puts
 // the CPU on the debugged loop only while it is on (Debugger::armed). The
@@ -147,11 +144,11 @@ public:
     /// The Debugger's entry: on6502Instruction once per instruction RUN. An
     /// instruction is offered again when a debugger stop parks the CPU on it
     /// (Run offers it once more) or an IRQ/NMI is taken at its boundary (again
-    /// after the RTI). The MLI/SmartPort/CP/M-65 BDOS halves guard against it
-    /// (`reoffered`), but COUT appended its byte twice ("OOKK") and the Pascal
-    /// BIOS, CP/M-65 BIOS and Applecorn entries logged twice (bug hunt
-    /// 2026-11-07). So an offer at the (pc, SP) of one not yet retired — or of
-    /// one an interrupt deferred — is dropped, once for every decoder.
+    /// after the RTI). So an offer at the (pc, SP) of one not yet retired — or
+    /// of one an interrupt deferred — is dropped, once for every decoder;
+    /// otherwise COUT takes its byte twice ("OOKK") and the Pascal BIOS,
+    /// CP/M-65 BIOS and Applecorn entries, which have no `reoffered` guard,
+    /// log twice.
     void offer6502(uint16_t pc);
     /// The offered instruction executed (Debugger::onStepCompleted).
     void retire6502() { offered_ = false; }
@@ -169,9 +166,8 @@ public:
     /// A counter the UI watches to notice the list CHANGED without copying
     /// it. Every mutation must move it, `clear()` included: the Debugger
     /// panel only re-copies when this differs from what it last saw
-    /// (`Debugger_ImGui_Machine.cpp`, captureSnapshot), so a clear that left it alone drew the
-    /// emptied lines for ever — the "Clear" button looked dead until the
-    /// guest happened to make another traced call.
+    /// (`Debugger_ImGui_Machine.cpp`, captureSnapshot). If clear() left it
+    /// alone, the "Clear" button would look dead until the next traced call.
     uint64_t emitted() const { return emitted_; }
     void clear() { lines_.clear(); ++emitted_; }
     /// The machine jumped in time: open calls name a timeline that is gone.
@@ -220,10 +216,10 @@ private:
     /// The entry of a call already open — same return address, same stack
     /// level — offered to the hook a second time: a debugger stop on the
     /// entry (the instruction is offered again on Run), or an IRQ taken
-    /// there (offered again after the RTI). Decoding it twice opened a second
-    /// copy, and `abandon`'s `<=` then closed the first with a bogus
-    /// "-> (no return)" (DBG-2, bug hunt 2026-11-01 round 2). The BDOS and
-    /// Monitor halves carried this guard already.
+    /// there (offered again after the RTI). Decoded twice it would open a
+    /// second copy, and `abandon`'s `<=` would close the first with a bogus
+    /// "-> (no return)" (DBG-2). The Z80 BDOS and
+    /// Monitor halves check inline (the Monitor by stack level alone).
     static bool reoffered(const std::vector<Pending>& open, const Pending& c)
     {
         return !open.empty() && open.back().sp == c.sp && open.back().ret == c.ret;

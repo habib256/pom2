@@ -1,19 +1,16 @@
 // The SmartPort bus blob is self-delimiting — including the old one.
 //
-// Every owner of a `SmartPortBusDevice` hands `loadSnapshotState` the whole
-// REMAINDER of its own blob and then continues reading at the offset the bus
-// returns (LironCard.cpp:319, IIcExternalSmartPort.cpp:208). The id table was
-// four entries until 2026-09-08 and eight after, and the loader that grew it
-// read "up to kMaxUnits ids while bytes remain": on a pre-2026-09-08 snapshot
-// it ate four bytes of the OWNER's tail, put them in ids_[4..7] and returned
-// an offset four bytes too far. The owner's `active_` / `busMediaMask_` /
-// per-drive mechanism sections then all came from the wrong place, and the
-// stolen bytes became host-assigned chain numbers nobody assigned — so a
-// packet addressed to a device that is not on the chain was served, and a
-// WRITE to it landed on a real disk.
-//
-// This pins the contract instead: whatever the blob's vintage, the bus
+// Every owner of a `SmartPortBusDevice` (LironCard, IIcExternalSmartPort)
+// hands `loadSnapshotState` the whole REMAINDER of its own blob and continues
+// reading at the offset the bus returns. The id table had four entries until
+// 2026-09-08, eight after. Contract: whatever the blob's vintage, the bus
 // consumes exactly its own bytes and never invents a chain number.
+//
+// The trap is a loader that reads "up to kMaxUnits ids while bytes remain":
+// on a four-entry blob it eats four bytes of the OWNER's tail, so `active_`,
+// `busMediaMask_` and the per-drive mechanism sections are read four bytes too
+// far, and the stolen bytes become chain numbers nobody assigned (ids_[4..7]):
+// a WRITE to a device not on the chain lands on a real disk.
 
 #include "SmartPortBusDevice.h"
 
@@ -98,7 +95,7 @@ int transact(SmartPortBusDevice& bus, const std::vector<uint8_t>& f)
 
 /// The bytes a pre-2026-09-08 build wrote for an idle bus whose host had
 /// assigned chain numbers 2 and 3 (a //c+: its internal MIG drive is 1).
-/// Hand-written, NOT derived from the current writer — that is the point.
+/// Hand-written on purpose, NOT derived from the current writer.
 std::vector<uint8_t> legacyBlobV1()
 {
     return {
@@ -210,7 +207,7 @@ int main()
               "a truncated id table is rejected");
     }
 
-    // ── 4. an empty bay is no drive (the Liron's rule, 2026-12-02) ──────
+    // ── 4. an empty bay is no drive (the Liron's rule) ──────────────────
     // `joinsChainAtInit` false: the INIT scan skips the slot, so the drives
     // behind it are numbered on without a hole; once numbered, a slot keeps
     // its number until the next bus reset whatever its bay does. The bus

@@ -219,10 +219,10 @@ private:
     std::map<uint64_t, int> histogram_;
 };
 
-/// The line alone, driven by hand (bug hunt 2026-12-09): a time jump drops
-/// what was in hand instead of waiting for the counter to climb back to its
-/// old stamps; the exchanges count as host I/O, an idle poll does not; a
-/// Cancel reaches a file that has just started.
+/// The line alone, driven by hand: a time jump drops what was in hand instead
+/// of waiting for the counter to climb back to its old stamps; the exchanges
+/// count as host I/O, an idle poll does not; a Cancel reaches a file that has
+/// just started.
 void lineUnits(const fs::path& work)
 {
     AdtEngine::Config cfg;
@@ -233,8 +233,8 @@ void lineUnits(const fs::path& work)
     const std::vector<uint8_t> bytes(64, 0xA5);
 
     // A file starts at a late stamp; then the deck's counter moves back
-    // near 0 (a rewind, a session load). Kept, the transmission waited
-    // ~1e9 cycles for its next edge and refused every file meanwhile.
+    // near 0 (a rewind, a session load). Kept, the transmission would wait
+    // ~1e9 cycles for its next edge and refuse every file meanwhile.
     check(line.sendFile(bytes, adtaudio::kBootstrapLeaderCycles), "file queued");
     uint64_t c = 1'000'000'000ull;
     line.inputPositive(c);
@@ -532,7 +532,7 @@ int main()
     const int rc = scenario(work);      // the machine and its disk are gone when it returns
     fs::remove_all(work, ec);
     // Failures first: a broken lineUnits (no ROM needed) must not read as a
-    // SKIP when the ROM-backed scenario skips (bug hunt 2026-12-09).
+    // SKIP when the ROM-backed scenario skips.
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
     if (rc == 77) return 77;
     std::printf("adt_cassette: OK\n");

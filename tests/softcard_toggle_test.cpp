@@ -80,7 +80,7 @@ void testXlate()
 
 // The Z80 is clocked from the Apple bus, not by a 6502 accelerator: under a
 // 4x Zip its 33 T-states (16.5 bus cycles) cost ~66 cycles of the
-// accelerated budget. It used to cost 16 — the Z80 ran 4x fast.
+// accelerated budget (16 would mean a Z80 running 4x fast).
 void testAcceleratorDoesNotSpeedTheZ80()
 {
     Memory mem;
@@ -258,8 +258,7 @@ void testControllerArbitration()
 // Every device stamps an access with Memory's counter + the 6502's in-flight
 // cycles. During the Z80's tenure the counter stands at the start of the Z80
 // instruction, so the in-flight part must be where the access falls in it
-// (Zilog M-cycles, 2 T-states to a 6502 cycle). It was 0: every access of an
-// instruction landed on its first cycle.
+// (Zilog M-cycles, 2 T-states to a 6502 cycle), not 0.
 struct StampRecorder : SlotPeripheral {
     M6502* cpu = nullptr;
     std::vector<int> stamps;          // a write is recorded as its cycle + 100
@@ -373,8 +372,7 @@ void testPortsAreBusCycles()
 // Menu changes leave the same DMA budget and retired NOP count; the
 // hardware accelerator remains in the CPU-to-slot-bus conversion — both ways:
 // 0.2 is a FASTChip set to 0.20 MHz, where a bus cycle is a fifth of a CPU
-// cycle (until 2026-12-04 the ratio was clamped at 1 and the Z80 slowed down
-// with the 6502).
+// cycle (a ratio clamped at 1 would slow the Z80 down with the 6502).
 void testMachineClock()
 {
     for (double stock : {1022727.0, 1015625.0})
@@ -408,8 +406,7 @@ void testMachineClock()
 
 // A debugger Step (`dmaStepOne`) is exactly ONE instruction, a DD/FD prefix
 // with its opcode — even under a FASTChip at 0.20 MHz, where an instruction
-// can advance no whole CPU cycle (dmaRun(1), the Step before 2026-12-04, ran
-// on to the next one).
+// can advance no whole CPU cycle (dmaRun(1) would run on to the next one).
 void testStepRetiresOneInstruction()
 {
     for (double accelerator : {1.0, 0.2}) {

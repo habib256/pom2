@@ -16,11 +16,9 @@
 
 // Synthetic Sony 800K WOZ2 fixture, shared by the tests that need one.
 //
-// Extracted from `woz35_load_test.cpp` on 2026-09-05, when the commercial
-// 3.5" WOZ images left the repository (TODO.md § G1) and
-// `storage_coordinator_test` — which had been copying "The Oregon Trail
-// 800K.woz" — aborted on the missing file. A core test must not depend on a
-// disk POM2 is not allowed to redistribute.
+// A core test must not depend on a disk POM2 is not allowed to redistribute,
+// and the commercial 3.5" WOZ images are not in the repository
+// (docs/backlog/release.md § G1).
 //
 // The encoder here is deliberately a SECOND, INDEPENDENT implementation,
 // written against MAME `flopimg.cpp:2019 @ mame0289 build_mac_track_gcr` rather than

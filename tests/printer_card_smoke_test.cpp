@@ -18,20 +18,15 @@
 // three observable surfaces:
 //
 //   1. Slot ROM fingerprint — the PR#n trampoline at $Cn00, the Pascal
-//      autodetect bytes, and the output handler at $Cn31 must match the
-//      header's documented layout. Anything that shifts these bytes
-//      breaks every Apple II program that uses `PR#N` against this card.
-//   2. Data port spool — a write to $C0(8+s)1 enqueues the raw byte; a
+//      autodetect bytes, and the output handler at $Cn31 match the layout
+//      PrinterCard.h documents; shifting them breaks every `PR#N` program.
+//   2. Data port spool — a write to $C0(8+s)0 or 1 enqueues the raw byte; a
 //      read from any device-select offset returns $FF (always ready);
 //      spoolText() does the Apple II 7-bit text rendering (strip bit 7,
 //      CR → LF, NUL dropped) the UI relies on.
-//   3. CPU-driven `PR#1 : PRINT` flow — a small 6502 program JSRs the
-//      slot ROM hook ($C100) to install CSWL/CSWH, then "prints" two
-//      characters + a CR by JSR'ing the output handler directly. The
-//      CSWL/CSWH zero-page bytes and the spool contents are then
-//      asserted. This is the real proof that the synthetic ROM
-//      executes correctly under the CPU — not just that the bytes are
-//      there.
+//   3. CPU-driven `PR#1 : PRINT` flow — a small 6502 program runs the slot
+//      ROM's hook and output handler: proof that the synthetic ROM executes,
+//      not just that the bytes are there.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -52,9 +47,9 @@ void testRomFingerprint()
     PrinterCard card(1);
 
     // The 256-byte page is hand-assembled, and each region declares where it
-    // ends (SlotRomAsm.h). SmartPortCard's write routine silently ate its own
-    // ProDOS STATUS this way; the byte checks below say the layout is right,
-    // this says nothing had to be truncated to make it so.
+    // ends (SlotRomAsm.h), or one routine silently eats the next. The byte
+    // checks below say the layout is right; this says nothing was truncated
+    // to make it so.
     assert(!card.romLayoutError());
 
     // PR#n entry at $Cn00 — JMP $Cn20 (skip the Pascal sig region).
@@ -67,9 +62,9 @@ void testRomFingerprint()
     assert(card.slotRomRead(0x07) == 0x18);     // CLC
     assert(card.slotRomRead(0x0B) == 0x01);     // firmware revision
     assert(card.slotRomRead(0x0C) == 0x10);     // device class = printer
-    // The entry table the signature promises (bug hunt 2026-09-29: it was
-    // NOP fill, so PINIT ran a sled at $CnEA off the page): PINIT $Cn40,
-    // PREAD $Cn43, PWRITE $Cn48, PSTATUS $Cn4E.
+    // The entry table the signature promises (NOP fill there sends PINIT to
+    // $CnEA and off the page): PINIT $Cn40, PREAD $Cn43, PWRITE $Cn48,
+    // PSTATUS $Cn4E.
     assert(card.slotRomRead(0x0D) == 0x40 && card.slotRomRead(0x0E) == 0x43 &&
            card.slotRomRead(0x0F) == 0x48 && card.slotRomRead(0x10) == 0x4E);
     assert(card.slotRomRead(0x40) == 0xA2 && card.slotRomRead(0x41) == 0x00 &&
@@ -200,9 +195,8 @@ void testCpuPrintFlow()
 
     // Program at $0800 — the real protocol: after PR#1 the FIRST character
     // goes to $C100 with the character in A (COUT's JMP (CSWL)), which hooks
-    // CSW and prints it; the rest go through the hook. It used to be called
-    // with no character, which is how the dropped first one hid (bug hunt
-    // 2026-10-23).
+    // CSW and prints it; the rest go through the hook. Calling $C100 with no
+    // character would hide a dropped first one.
     //
     //   $0800  A9 C8      LDA #$C8         ; 'H' | $80
     //   $0802  20 00 C1   JSR $C100        ; hook CSW and print 'H'
@@ -254,13 +248,13 @@ void testCpuPrintFlow()
 } // namespace
 
 // The access pattern The Print Shop's "Apple Parallel Interface" driver
-// really makes, traced off the disk (bug hunt, 2026-08-18): the character
-// goes to the data latch at offset 0, a copy to offset 2 as the strobe, and
-// offset 4 is polled for ready. The card never sees our slot ROM at all.
+// really makes, traced off the disk (2026-08-18): the character goes to the
+// data latch at offset 0, a copy to offset 2 as the strobe, and offset 4 is
+// polled for ready. It never goes through our slot ROM.
 //
-// With offset 1 as the only data port this spooled NOTHING — 702 bytes of a
-// real ESC G page dropped — while offset 4 kept answering 0xFF, so Print Shop
-// reported the job printed. Each character must land exactly ONCE.
+// With offset 1 as the only data port this spools NOTHING (702 bytes of a
+// real ESC G page, traced), while offset 4 answers 0xFF, so Print Shop
+// reports the job printed. Each character must land exactly ONCE.
 void testDirectDriveParallelStream()
 {
     PrinterCard card(1);
@@ -282,9 +276,9 @@ void testDirectDriveParallelStream()
 }
 
 // A spooled byte is paper: the rewind epoch moves the moment the guest
-// writes it, not when the UI next drains the spool. A held F6 that began its
-// scrub in between rewound past the bytes, the drain printed them, and the
-// guest sent them again.
+// writes it, not when the UI next drains the spool. Otherwise a held F6 that
+// begins its scrub in between rewinds past the bytes, the drain prints them,
+// and the guest sends them again.
 void testSpoolBumpsTheRewindEpoch()
 {
     PrinterCard card(1);

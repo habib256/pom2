@@ -23,11 +23,10 @@
 //    560-wide framebuffer (DHGR, 80-col, Chat Mauve, the OE demod output) is
 //    minified horizontally by s/2 whenever the screen widget is narrower than
 //    560 physical pixels — while the vertical axis still magnifies by s.
-//    Neither branch of the shader's sampleSrc() filtered that at first: a
-//    `mag <= 1.25` shortcut point-sampled, and above it Catmull-Rom is a
-//    reconstruction filter, not a decimation one. A flat 1-on/1-off 560-dot
-//    grid — which must present as a flat mid-grey — came out swinging the
-//    full 0..255, i.e. scattered white dots and dotted lines, with single-dot
+//    Point sampling does not filter that, nor does Catmull-Rom (a
+//    reconstruction filter, not a decimation one): a flat 1-on/1-off 560-dot
+//    grid — which must present as a flat mid-grey — then swings the full
+//    0..255, i.e. scattered white dots and dotted lines, with single-dot
 //    vertical detail dropping out entirely. The height comes from 192 lines
 //    but a card picture (UltraTerm, VidHD, Videoterm, E-Z Color) is taller,
 //    so the vertical axis minifies too (1d). And the vertical kernel must not
@@ -46,9 +45,9 @@
 // 3. PERSISTENCE IS A PROPERTY OF TIME, NOT OF THE HOST'S PRESENT RATE. The
 //    pass runs once per host present (vsync); `persistence` is what one frame
 //    of the 60/50 Hz machine keeps. Applied raw per pass, a 120 Hz panel
-//    decayed the afterglow twice per emulated frame (0.16 instead of 0.4) and
-//    a 144 Hz one 2.4 times (bug hunt 2026-11-01). Two presents 1/120 s apart
-//    must leave what one present 1/60 s later leaves.
+//    would decay the afterglow twice per emulated frame (0.16 instead of 0.4)
+//    and a 144 Hz one 2.4 times. Two presents 1/120 s apart must leave what
+//    one present 1/60 s later leaves.
 //
 // Needs a real GL context; exits 77 (ctest SKIP) where none can be made.
 
@@ -138,19 +137,17 @@ std::vector<uint8_t> dotGrid560()
 // ── 1. minification must low-pass ────────────────────────────────────────
 // 307x230 is what AspectMode::Crt43 produces in a short content region
 // (magX = 0.55 against a 560-wide source, magY = 1.20); 350x240 is a small
-// docked panel; 420x288 is the Square s = 1.5 case (magX = 0.75), which
-// before the box existed cleared the old point-sampling shortcut and took
-// the Catmull-Rom path — and aliased just as badly, because Catmull-Rom
-// reconstructs, it does not decimate. All three now take the horizontal box
-// (mag2.x <= 1.25); checkCubicBranch below is the case past it.
+// docked panel; 420x288 is the Square s = 1.5 case (magX = 0.75). All three
+// take the horizontal box (mag2.x <= 1.25); checkCubicBranch below is the case
+// past it.
 //
 // The bound is the physics, not a magic number. One output pixel covers
 // w = 560/dstW source texels; over a period-2 square wave an exact BOX filter
 // of width w (1 < w < 2) still leaves a residual swing of (2-w)/w — 0.095 at
 // w = 1.82, but 0.50 at w = 1.33, where 1.33 texels simply cannot average a
 // 2-texel period away. So each case is checked against its own analytic
-// ceiling plus 15 % + 8 codes of driver headroom. The shipped code swings the
-// full 0..255 at every one of them.
+// ceiling plus 15 % + 8 codes of driver headroom. Unfiltered, every one of
+// them swings the full 0..255.
 bool checkMinify(pom2::CrtEffectStack& fx)
 {
     fx.setParams(neutral());
@@ -180,10 +177,10 @@ bool checkMinify(pom2::CrtEffectStack& fx)
                         "exact box filter would; span %d > %d\n", span, ceiling);
             ok = false;
         }
-        // The average is taken in LIGHT (2026-12-04): half the columns lit is
-        // half the light of white, code 186 on a gamma-2.2 screen — not 128,
-        // which is 22 % of it and made a striped line dimmer in a narrow
-        // window than in a wide one. The centre of the residual swing is
+        // The average is taken in LIGHT: half the columns lit is half the
+        // light of white, code 186 on a gamma-2.2 screen — not 128, which is
+        // 22 % of it and would make a striped line dimmer in a narrow window
+        // than in a wide one. The centre of the residual swing is
         // checked, within the swing's own asymmetry.
         const int centre = (s.lo + s.hi) / 2;
         if (centre < 160 || centre > 215) {
@@ -233,7 +230,7 @@ std::vector<uint8_t> renderOnce(pom2::CrtEffectStack& fx, const std::vector<uint
 // A 1-on/1-off 280-dot grid magnified 3x is RESOLVED, not greyed (black and
 // white reached), and half its columns lit is half the light of white: the
 // mean light over a row is 0.5. Interpolated in encoded values the same row
-// held 31-36 % of white's light (bug hunt 2026-12-04, round 2). Bounds: 0.499
+// holds 31-36 % of white's light. Bounds: 0.499
 // measured on Apple's GL; clipped negative lobes can add a little light and
 // the 8-bit output rounds, so 0.45..0.56 leaves room for a driver and still
 // fails the encoded-value interpolation by a wide margin.
@@ -273,15 +270,14 @@ bool checkCubicBranch(pom2::CrtEffectStack& fx)
 // ── 1c. the vertical kernel does not depend on the horizontal one ────────
 // One lit row of white across the width. The horizontal filter cannot change
 // it (the row is uniform along x), so the light it keeps depends only on the
-// vertical kernel and the window height. Until 2026-12-05 the horizontal box
-// (mag2.x <= 1.25) took its taps between rows — the GPU's bilinear on encoded
-// values — while the cubic branch filtered in light: 0.60 of a source row's
+// vertical kernel and the window height. Trap: a horizontal box (mag2.x <=
+// 1.25) whose taps fall between rows gets the GPU's bilinear on encoded
+// values, while the cubic branch filters in light: 0.60 of a source row's
 // light at 349 px wide against 1.09 at 351 (280-wide source, 288 high), and
-// at the default 2x window 1.09 for a 280-wide mode against 0.58 for a
-// 560-wide one, so toggling 80 columns halved every horizontal stroke.
-// Tolerance: the same kernel at the same height gives the same light, up to
-// the 8-bit rounding of the 3-6 output pixels it lights (under 0.01 source
-// rows); 0.05 is a fifth of nothing like the 0.5 the defect made.
+// toggling 80 columns at the default 2x window halves every horizontal stroke
+// (1.09 for a 280-wide mode against 0.58 for a 560-wide one). Tolerance: the same kernel at the same height gives the
+// same light, up to the 8-bit rounding of the 3-6 output pixels it lights
+// (under 0.01 source rows); 0.05 is a tenth of the 0.5 that trap makes.
 bool checkRowLightAcrossSwitch(pom2::CrtEffectStack& fx)
 {
     fx.setParams(neutral());
@@ -318,9 +314,9 @@ bool checkRowLightAcrossSwitch(pom2::CrtEffectStack& fx)
 // The target height comes from 192 lines, but a card picture reaches the
 // pass at its own height (UltraTerm 80x48: 720x432), so a window 300 px high
 // minifies it by 0.694. A lone lit raster must keep that much light (in
-// OUTPUT rows) whichever row it is on: the exact box conserves light. Before
-// the vertical box it kept 0.125 to 0.715 depending on its row, and
-// single-raster strokes vanished row by row. Tolerance 0.03 output rows: the
+// OUTPUT rows) whichever row it is on: the exact box conserves light. Without
+// a vertical box it keeps 0.125 to 0.715 depending on its row, and
+// single-raster strokes vanish row by row. Tolerance 0.03 output rows: the
 // raster lights one or two output pixels, each rounded to 8 bits.
 bool checkVerticalMinify(pom2::CrtEffectStack& fx)
 {
@@ -535,11 +531,11 @@ bool checkBloom(pom2::CrtEffectStack& fx)
 // ── 4b. the halo of a lone line is smooth, whatever the source grid ──────
 // One tap of the bloom is `bloomRadius` dots of the 560-dot line, so on a
 // 560-wide source at the default radius 2 it is 2 texels, and on a tall card
-// picture the vertical step is several rows. Until 2026-12-05 the nine taps
-// were points that far apart: the texels between them got nothing, and the
-// halo of one white column came out striped (`0 25 0 16 0 7 0 2` at 560 ->
-// 560, radius 2) or as separate ghost copies of the column (`16 7 0 0 0 0 6
-// 19 19 6` at 560 -> 1120, radius 4). The halo must fall away from the line
+// picture the vertical step is several rows. Nine point taps that far apart
+// leave the texels between them unlit: the halo of one white column comes out
+// striped (`0 25 0 16 0 7 0 2` at 560 -> 560, radius 2) or as separate ghost
+// copies of the column (`16 7 0 0 0 0 6 19 19 6` at 560 -> 1120, radius 4).
+// The halo must fall away from the line
 // without a single rise: each pixel at most one code (8-bit rounding) above
 // the one before it. Measured as (bloom on) - (bloom off), from the first
 // output pixel outside the line.
@@ -595,13 +591,13 @@ bool checkBloomSmooth(pom2::CrtEffectStack& fx)
 }
 
 // ── 4c. beyond the picture's edge is black, not the edge texel ───────────
-// The bloom's textures are CLAMP_TO_EDGE, and until 2026-12-05 every tap that
-// fell off the picture read the first or last column or row — so a lone
-// white column at x = 0 had a halo several times brighter than the same
-// column in the middle (`60 54 47 40` against `13 13 12 12` at 560 -> 1120,
-// radius 2; 56 against 26 on the nine-point path; 34 against 14 with taps
-// between texels), and so did every glyph stroke in text column 0 or 79 and
-// in the top or bottom row. A tube's border is black: the halo of a line on
+// The bloom's textures are CLAMP_TO_EDGE: an unmasked tap that falls off the
+// picture reads the first or last column or row, and a lone white column at
+// x = 0 gets a halo several times brighter than the same column in the middle
+// (`60 54 47 40` against `13 13 12 12` at 560 -> 1120, radius 2; 56 against 26
+// on the nine-point path; 34 against 14 with taps between texels), as does
+// every glyph stroke in text column 0 or 79 and in the top or bottom row. A
+// tube's border is black: the halo of a line on
 // the picture's edge is the halo of the same line anywhere else. Checked on
 // the first eight output pixels past the line, on both edges against the
 // middle, within 2 codes (8-bit rounding of two renders, and a driver).
@@ -672,9 +668,9 @@ bool checkBloomEdge(pom2::CrtEffectStack& fx)
 
 // ── 4d. past the step cap the halo stays round ───────────────────────────
 // The bloom's step is held at 8 texels (a cost bound). Held per axis, a
-// 1440x216 picture shown 4:3 reached the cap across at radius 3.1 and never
-// down, so at radius 6 the halo of a line was 8.4 px wide (RMS of its light)
-// across against 15.8 px down. A vertical line 5 texels wide and a horizontal
+// 1440x216 picture shown 4:3 would reach the cap across at radius 3.1 and
+// never down: at radius 6 the halo of a line would be 8.4 px wide (RMS of its
+// light) across against 15.8 px down. A vertical line 5 texels wide and a horizontal
 // line 1 row high are both 2.9 px on this screen; their halos' RMS widths
 // must agree within 15 %.
 double haloRms(pom2::CrtEffectStack& fx, bool rows, float radius)

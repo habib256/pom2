@@ -78,7 +78,7 @@ void drawAllocation(DiskInspectorPane& pane, const diskview::BlockVolumeScan& sc
     // The browser's GL has no vertex offset: one draw list holds 65 536
     // vertices, four a cell, and past that the picture is garbled. There the
     // cells grow (and the grid scrolls) so that no more than 12 000 show, and
-    // a selected file is lightened, not outlined (2026-12-14).
+    // a selected file is lightened, not outlined.
     const bool oneIndexRange = !(ImGui::GetIO().BackendFlags & ImGuiBackendFlags_RendererHasVtxOffset);
     const float smallest = std::max(4.f, ImGui::GetFontSize() * .45f);
     const float minimumCell = !oneIndexRange ? smallest

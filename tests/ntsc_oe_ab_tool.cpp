@@ -17,11 +17,9 @@
 // Phase-4-final A/B verification tool (NOT in ctest — needs a real GL
 // context; run manually on a host with a display / GL driver).
 //
-// Goal: prove that splitting the OpenEmulator path from a single-pass
-// "demod + CRT effects" shader (NtscPostProcessor today) into
+// Checks that the split OpenEmulator path
 //   demod-only (NtscPostProcessor)  →  shared effects (CrtEffectStack)
-// produces output equivalent to the current single-pass OE shader, before
-// that refactor is committed.
+// gives output equivalent to a single-pass "demod + CRT effects" shader.
 //
 // Method: build a deterministic 560×192 composite signal via Apple2Display
 // (HGR scene), run the OE post-processing pipeline, glReadPixels the RGBA
@@ -31,10 +29,8 @@
 //   POM2_BASELINE=1 build/ntsc_oe_ab   # capture pipeline → /tmp/oe_ab_cfgN.raw
 //   build/ntsc_oe_ab                    # diff current pipeline vs baseline
 //
-// Workflow:
-//   1. With AB_SPLIT_PIPELINE 0 (current single-pass OE), run BASELINE.
-//   2. Refactor NtscPostProcessor → demod-only + route through CrtEffectStack.
-//   3. Set AB_SPLIT_PIPELINE 1, rebuild, run (compare) → read the deltas.
+// Baseline with AB_SPLIT_PIPELINE 0 on a single-pass NtscPostProcessor;
+// compare with AB_SPLIT_PIPELINE 1 on the split one.
 //
 // A near-zero delta on the "off" config (neutral grading, no geometry) is
 // the equivalence proof; non-neutral configs quantify the (expected, small)
@@ -50,7 +46,7 @@
 
 #include <GLFW/glfw3.h>
 // Pom2GL.h, not a bare <GL/gl.h>: that header does not exist on macOS and is
-// frozen at GL 1.1 on Windows, so this harness only ever built on Linux.
+// frozen at GL 1.1 on Windows.
 #include "Pom2GL.h"
 
 #include <cmath>

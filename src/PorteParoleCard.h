@@ -50,9 +50,10 @@
 //
 //   * The optional memory: socket Z7 takes a 2 KB 2716 REPROM or 6116 RAM,
 //     mapped at $C800-$CEFF and selected by any $Cnxx access, deselected by
-//     $CFxx; $Cn00-$CnFF reads its last page (Annexe 5, p. 67); "la carte Porte Parole est normalement livrée sans
-//     mémoire associée". No software that fills it is known, so the card
-//     answers $Cnxx and $C800 with the floating bus, as a card without it.
+//     $CFxx; $Cn00-$CnFF reads its last page (Annexe 5, p. 67); "la carte
+//     Porte Parole est normalement livrée sans mémoire associée". No software
+//     that fills it is known, so the card answers $Cnxx and $C800 with the
+//     floating bus, as a card without it.
 //   * The audio path: an on-board LF amplifier drives J1 (an external
 //     speaker) or J2 (the Apple's own speaker, unplugged from the
 //     motherboard and plugged into the card). POM2 mixes the card as its
@@ -106,8 +107,8 @@ public:
     /// crystal times an accelerator, never the speed menu's pacing
     /// (setMachineCpuClock, which wins once given). Under x2 or slow motion
     /// the chip keeps the guest's own time, as the 6522s do, and its record
-    /// no longer depends on the host's pacing (2026-11-30: a session saved at
-    /// one speed-menu setting and loaded at another rescaled the remainder).
+    /// does not depend on the host's pacing: a session may be saved at one
+    /// speed-menu setting and loaded at another.
     /// setCpuClock alone (a hand-built card, a session validator) still sets it.
     /// The paced clock it is handed is kept for the host side: the two
     /// clocks' ratio is the pacing k the voice is rendered at (HostPacing.h,

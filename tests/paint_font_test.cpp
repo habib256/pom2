@@ -175,9 +175,8 @@ void testBdf()
     assert(!PaintFont::fromBdf("hello", f, err));
     assert(!PaintFont::fromBdf("STARTFONT 2.1\nENDFONT\n", f, err));
     assert(!PaintFont::fromBdf("STARTFONT 2.1\nSTARTCHAR x\nENCODING 1\nBBX 9999 2 0 0\n", f, err));
-    // Offsets past int's range: std::abs(INT_MIN) and sscanf's %d were
-    // undefined behaviour, and whether the file loaded depended on the
-    // build (bug hunt 2026-12-09). Refused, whatever the build.
+    // Offsets past int's range are refused, whatever the build:
+    // std::abs(INT_MIN) and sscanf's %d on them are undefined behaviour.
     assert(!PaintFont::fromBdf("STARTFONT 2.1\nSTARTCHAR x\nENCODING 65\n"
                                "BBX 8 8 -2147483648 -2147483648\nBITMAP\nFF\nENDCHAR\n", f, err));
     assert(!PaintFont::fromBdf("STARTFONT 2.1\nSTARTCHAR x\nENCODING 65\n"
@@ -320,9 +319,9 @@ void testTrueType()
 
 // A crafted glyph: 5998 on-curve points zig-zagging far past the em. Every
 // segment spans the whole (clamped) box, so a scan that visits each segment
-// on each subsample row did ~36 M visits a glyph — a quarter of a second, on
-// the UI thread, per character drawn (bug hunt 2026-12-09). The work bound
-// leaves it blank, its advance kept.
+// on each subsample row makes ~36 M visits a glyph — a quarter of a second,
+// on the UI thread, per character drawn. The work bound leaves it blank, its
+// advance kept.
 void testTrueTypeWorkBound()
 {
     constexpr int n = 5998;
@@ -350,10 +349,10 @@ void testTrueTypeWorkBound()
 }
 
 // A composite whose components all name itself, 400 000 of them (3.2 MB).
-// The part budget did not count a component past the depth limit, so each
-// visit at the last depth walked the whole list for free, ~250 times: 0.4 s
-// a character optimised, 4.5 s for a 30 MB font (bug hunt 2026-12-17). Now
-// every component met counts, the walk ends after 256, the glyph is blank.
+// Every component met counts against the part budget, past the depth limit
+// too: the walk ends after 256 and the glyph is blank. Uncounted there, the
+// last depth walks the whole list ~250 times: 0.4 s a character optimised,
+// 4.5 s for a 30 MB font.
 void testTrueTypeCompositeBudget()
 {
     constexpr int n = 400000;
@@ -376,8 +375,8 @@ void testTrueTypeCompositeBudget()
 }
 
 // A square of two crossing edges around the whole clamped box (8 x 8 em):
-// under the edge bound, but its fill visited every sample of the box, 2.3 s
-// a glyph at 512 px (bug hunt 2026-12-17). The box bound leaves it blank;
+// under the edge bound, but filling it visits every sample of the box, 2.3 s
+// a glyph at 512 px unbounded. The box bound leaves it blank;
 // the shipped font's widest glyphs still draw at the slider's top size.
 void testTrueTypeBoxBound()
 {
@@ -510,9 +509,9 @@ void testCaretRescale()
 }
 
 // D3: in an HGR colour every lit point is drawn, snapped to the colour's
-// column — a stroke one point wide on the other parity used to vanish. The
-// new points are a superset of the old, and every row of a glyph that lit a
-// point still lights one.
+// column: dropping the points of the other parity makes a stroke one point
+// wide vanish. The snapped points are a superset of those that rule keeps,
+// and every row of a glyph that lit a point still lights one.
 void testStampColumns()
 {
     // Stems one point wide, as a thin font draws them at a small size (the
@@ -536,7 +535,7 @@ void testStampColumns()
                 std::map<int, std::set<int>> lit, before, after;
                 layoutText(f, text, x0, 10, x0, 280, 192, [&](int px, int py) {
                     lit[py].insert(px);
-                    if ((px & 1) == parity) before[py].insert(px);            // the old rule
+                    if ((px & 1) == parity) before[py].insert(px);            // the dropping rule
                     after[py].insert(texttool::textStampColumn(px, c, false));
                 });
                 for (const auto& [y, xs] : lit) {
@@ -546,7 +545,7 @@ void testStampColumns()
                     if (before[y].empty()) someRowWasLost = true;
                 }
             }
-    assert(someRowWasLost);                                  // the defect was real
+    assert(someRowWasLost);                                  // the samples do exercise the loss
     // White, Black and DHGR draw every point where it is.
     assert(texttool::textStampColumn(5, HgrColor::White, false) == 5);
     assert(texttool::textStampColumn(5, HgrColor::Violet, true) == 5);
@@ -585,7 +584,7 @@ void testFallback()
     PaintFont d;
     assert(PaintFont::fromBdf(bdf, d, err));
     assert(d.glyph('x') == d.glyph('*') && d.glyph('x') != d.glyph('?'));
-    // TrueType: a character the map lacks is no longer the .notdef box.
+    // TrueType: a character the map lacks is not the .notdef box.
     std::string terr;
     const auto face = PaintFont::parseTrueType(makeFont(), terr);
     assert(face);

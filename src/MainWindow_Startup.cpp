@@ -45,20 +45,16 @@
 
 std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIPlus)
 {
-    // Probe a few common locations so the binary works whether launched
-    // from build/ or the repo root. Apple IIe (16 KB ROM at $C000-$FFFF
-    // with internal I/O ROM in $C100-$CFFF) takes precedence: if
-    // roms/apple2e.rom is present we run as a IIe (128 KB, 80-col, IIe
-    // soft switches). Otherwise the legacy II+ path runs as before.
+    // Three roots, so the binary works whether launched from build/ or the
+    // repo root. The IIe (16 KB ROM at $C000-$FFFF with internal I/O ROM in
+    // $C100-$CFFF) takes precedence over the II+.
     static const char* iieRomCandidates[]   = { "roms/apple2e.rom",
                                                 "../roms/apple2e.rom",
                                                 "../../roms/apple2e.rom" };
     // The ][+ fallback probes what the ][+ PROFILE probes — apple2p.rom
-    // first, then the generic apple2.rom — through the same three roots. The
-    // hand-kept list here knew only the generic name, so a user holding
-    // apple2p.rom alone got "NO ROM" on a first run while README promised
-    // the fallback; applyProfile (which does use the profile's list) never
-    // runs on a first run because the auto-probed profile IS the saved one.
+    // first, then the generic apple2.rom — through the same three roots:
+    // no hand-kept list, because applyProfile (which uses the profile's)
+    // does not run when the auto-probed profile IS the saved one.
     std::vector<std::string> romCandidates;
     for (const auto& probe :
          pom2::profileConfig(pom2::SystemProfile::AppleIIPlus).romProbeOrder)
@@ -80,12 +76,10 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
     // (portable bundle, AppImage, /usr/bin). See ResourcePaths.h.
     //
     // "Present" means it LOADS, not that a file of that name exists: a
-    // 0-byte or half-copied roms/apple2e.rom used to put the machine in //e
-    // mode, fail to load, and never reach the valid apple2p.rom beside it —
-    // the documented fallback (//e → ][+ → //c PAL) only worked for a file
-    // that was absent (bug hunt 2026-11-18 round 2). The check is the real
-    // loader's own staging step (open, size, read); the constructor holds no
-    // lock and the worker is not started, so the file I/O is free here.
+    // 0-byte or half-copied roms/apple2e.rom must not hide the valid
+    // apple2p.rom beside it. The check is the real loader's own staging step
+    // (open, size, read); the constructor holds no lock and the worker is
+    // not started, so the file I/O is free here.
     const auto mainRomLoads = [](const std::string& path) {
         Memory::AppleIIRomImage image;
         std::string error;
@@ -129,11 +123,9 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
     if (iiePresent || iiPlusPresent) romPath = probedRom;
     charRomPath.clear();
     // Restore user-selected character ROM locale (toolbar dropdown).
-    // ProfileDefault keeps the legacy auto-probe; anything else maps
-    // to a specific file in roms/. The override is applied here BEFORE
-    // the probe so the very first frame already shows the chosen font
-    // — otherwise applyProfile() catches up a few hundred ms later
-    // and the user briefly sees the wrong glyphs.
+    // ProfileDefault keeps the auto-probe. Applied BEFORE the probe so the
+    // very first frame already shows the chosen font: applyProfile() would
+    // catch up only a few hundred ms later.
     charRomLocale = pom2::charRomLocaleFromKey(
         settings->getString("char_rom_locale", "default"));
     pom2::ProfileCharRom chosen;
@@ -141,17 +133,13 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
     if (charRomLocale != pom2::CharRomLocale::ProfileDefault &&
         pom2::charRomFitsProfile(pom2::charRomEntry(charRomLocale),
             iieClass ? pom2::SystemProfile::AppleIIe : pom2::SystemProfile::AppleIIPlus)) {
-        // resolveCharRomPath probes roms/X, ../roms/X, ../../roms/X —
-        // same prefix sweep as the legacy IIe probe, so the override
-        // works whether POM2 is launched from the repo root or from
-        // build/.
+        // resolveCharRomPath sweeps the same three roots as the IIe probe.
         chosen = pom2::loadCatalogCharRom(pom2::charRomEntry(charRomLocale));
         if (!chosen.bytes.empty()) {
             charRomPath = chosen.path;
         } else {
-            // File missing — fall through to the legacy probe so we
-            // don't end up with a blank screen, and reset the saved
-            // locale so the dropdown reflects what actually loaded.
+            // File missing: fall through to the probe (no blank screen), and
+            // reset the locale so the dropdown shows what actually loaded.
             charRomLocale = pom2::CharRomLocale::ProfileDefault;
         }
     }
@@ -168,10 +156,8 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
         }
     }
 
-    // Constructor: the CPU worker is not running yet (controller->start()
-    // comes later), so the raw accessor is correct here — there is no
-    // second thread to be raced by. Everything past start() uses
-    // lockState().
+    // Constructor: the CPU worker is not running yet, so the raw accessor is
+    // correct here. Everything past controller->start() uses lockState().
     if (iiePresent) {
         controller->memory().setIIEMode(true);
         pom2::applyProfileRamWorks(controller->memory(), *settings, *probed);
@@ -188,9 +174,8 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
     } else {
         romStatus = std::string("No system ROM loaded: ") + romPath;
         romLoaded_ = false;
-        // First-launch newcomer with no firmware: greet them with the
-        // Welcome panel (folders + expected filenames + Reload button)
-        // instead of leaving them staring at a bare "NO ROM" screen.
+        // No firmware: the Welcome panel (folders + expected filenames +
+        // Reload button) rather than a bare "NO ROM" screen.
         show(pom2::PanelId::Welcome) = true;
     }
     if (chosen.bytes.empty())
@@ -203,12 +188,10 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
 void MainWindow::restoreStartupAudio()
 {
     namespace fs = std::filesystem;
-    // Load the MAME floppy sound samples (head step, motor spin, insert
-    // click) for both 5.25" and 3.5" form factors. Each FloppySoundDevice
-    // instance stores a single sample bank; we have two — one per form
-    // factor — wired to DiskIICard / Sony35Drive / SmartPortCard. Probe
-    // paths mirror the ROM probe order; the first directory containing
-    // either set wins, the other set degrades to silent if absent.
+    // The MAME floppy sound samples (head step, motor spin, insert click):
+    // one FloppySoundDevice, one bank, per form factor, wired to DiskIICard /
+    // Sony35Drive / SmartPortCard. The first directory
+    // containing either set wins; the other degrades to silent if absent.
     static const char* floppySampleDirs[] = {
         "roms/floppy_samples",
         "../roms/floppy_samples",
@@ -233,7 +216,7 @@ void MainWindow::restoreStartupAudio()
     }
     // The recorded ImageWriter II bank (Scott Lawrence, CC BY — see
     // roms/printer_samples/README.txt). Shipped, unlike the Virtual ][ set
-    // below; without it the printer is the synthesiser it always was.
+    // below; without it the printer is the synthesiser.
     for (const char* d : { "roms/printer_samples", "../roms/printer_samples",
                            "../../roms/printer_samples" }) {
         const std::string dir = pom2::findResource(d);
@@ -259,10 +242,7 @@ void MainWindow::restoreStartupAudio()
     }
     // One call for the whole host-side audio block — levels, mutes, pans,
     // master, downmix — mirroring `audioCoordinator_->persist()` on the way
-    // out (MainWindow_Session.cpp). It used to be hand-rolled here in two
-    // separate blocks plus a third inside the printer setup, and the copies
-    // had already drifted: `printer_sound_pan` and the cassette mute were
-    // written on exit and never read back. One function, one keyspace.
+    // out (MainWindow_Session.cpp): one function, one keyspace.
     audioCoordinator_->restore(*settings,
                                controller->speaker(),
                                controller->cassette(),
@@ -273,13 +253,12 @@ void MainWindow::restoreStartupAudio()
 
 void MainWindow::configureStartupSlots(std::optional<pom2::SystemProfile> probed)
 {
-    // Plug all expansion cards in their user-configured slots. The
-    // mapping is read from `slot_1_card`..`slot_7_card` settings; absent
-    // keys fall back to kDefaultCards (SlotConfigurationCoordinator.cpp).
+    // Absent `slot_N_card` keys fall back to kDefaultCards
+    // (SlotConfigurationCoordinator.cpp).
     // For the machine whose ROM is loaded, and its CPU: the plan drops the
     // cards that machine cannot hold, and the factory picks firmware by the
-    // CPU. applyProfile below does it again only for ANOTHER profile, so a
-    // saved //e Enhanced kept a ][+'s plan and a ][+ ran on a 65C02.
+    // CPU. Both must be right HERE: applyProfile below does it again only
+    // for ANOTHER profile.
     activeProfile = probed == pom2::SystemProfile::AppleIIePAL
                         ? pom2::SystemProfile::AppleIIe
                         : pom2::SystemProfile::AppleIIPlus;
@@ -302,24 +281,15 @@ void MainWindow::restoreSony35Media()
     namespace fs = std::filesystem;
     // Disk II / HDV / CFFA / SmartPort media are restored by
     // StorageCoordinator::restoreMediaFromSettings(), at the end of
-    // plugSlotsFromSettings() above — one pass against the finished topology
-    // rather than a second one here.
-    //
-    // This block used to do it, and it ran AFTER the plug pass, so every image
-    // was opened twice at startup. It also called insertDisk() with the
-    // default argument, so drive 2 was never restored at all: its path was
-    // persisted on exit and silently ignored on the next launch.
+    // plugSlotsFromSettings() above: a second pass here would open every
+    // image twice.
 
     // ── Restore previously-mounted 3.5" disks ─────────────────────────
-    // Same pattern as the 5.25" / HDV restore above. Only honour the
-    // paths when the file still exists; silently skip otherwise so a
-    // moved / deleted image doesn't block startup.
+    // A moved / deleted image is skipped, so it doesn't block startup.
     std::error_code ec;
     // Write-back BEFORE the mount: `mount35` reads the flag off the image
     // to decide what the staged copy inherits, and the drive presents a
-    // medium with write-back off as write-protected. Persisting only the
-    // paths meant a user who had opted in got the disk back read-only on
-    // every launch — and lost the session's writes at the next eject.
+    // medium with write-back off as write-protected.
     for (int drive = 1; drive < EmulationController::kSony35Drives; ++drive)
         controller->connectExternalSony35(drive, settings->getBool(
             "disk35_connected_" + std::to_string(drive + 1), false));
@@ -337,11 +307,10 @@ void MainWindow::restoreSony35Media()
             settings->holdUnresolvedPath("disk35_path_" + suffix);
         const bool mounted = present &&
                              controller->mount35(drive, path, /*click=*/false);
-        // Migrate on EVERY path, the empty / missing / failed ones too:
-        // skipping it left a legacy `false` on the drive for good, and
-        // every disk mounted there later came up write-protected with no
-        // UI to undo it (bug hunt 2026-09-29). With nothing mounted there
-        // is nothing to notch, and the flag simply reverts.
+        // Migrate on EVERY path, the empty / missing / failed ones too: a
+        // legacy `false` left on the drive would bring every disk mounted
+        // there later up write-protected, with no UI to undo it. With nothing
+        // mounted there is nothing to notch, and the flag simply reverts.
         std::vector<std::string> warnings;
         image.setWriteBackEnabled(pom2::StorageCoordinator::migrateLegacyWriteBack(
             wb, mounted ? std::vector<std::string>{ path }
@@ -364,7 +333,7 @@ void MainWindow::initializeControlServer()
     aiServer->setProfileLabel(std::string(pom2::profileConfig(activeProfile).displayName));
     if (settings->getBool("ai_control_enable", false) &&
         aiServer->start(static_cast<uint16_t>(aiPortInput))) {
-        // The guest may not LISTEN on the port the server took (bug hunt 2026-12-09).
+        // The guest may not LISTEN on the port the server took.
         auto st = controller->lockState();
         pom2::reserveOwnListenerPort(st.memory().slotBus(), pom2::AiControlServer::lastListenPort().load());
     }
@@ -374,17 +343,12 @@ void MainWindow::restoreStartupProfile(std::optional<pom2::SystemProfile> probed
 {
     const bool iiePresent = probed == pom2::SystemProfile::AppleIIePAL;
     const bool otherOnly = probed && !iiePresent && probed != pom2::SystemProfile::AppleIIPlus;
-    // Determine the active profile from what the legacy boot path
-    // resolved. If a `system_profile` setting was persisted from a
-    // previous launch AND it disagrees with the auto-detected one, the
-    // user explicitly picked that profile last time — honour it via a
-    // full cold reset via applyProfile() (which the menu also calls).
-    // (activeProfile already names the detected one: the card plan above.)
-    // `--ii-plus` (forceIIPlus) must win over any persisted profile: it was
-    // requested precisely to avoid the IIe path. Without this guard the
-    // saved-profile catch-up below would re-apply a saved iie/iic/iic+ and
-    // silently defeat the flag. (forceIIPlus already suppressed the IIe ROM
-    // probe above, so activeProfile is AppleIIPlus here.)
+    // activeProfile names the auto-detected machine (the card plan above). A
+    // persisted `system_profile` that disagrees with it is the user's pick:
+    // honoured through applyProfile(), a full cold reset.
+    // `--ii-plus` (forceIIPlus) must win over any persisted profile, or the
+    // catch-up below would silently defeat the flag. (It already suppressed
+    // the IIe ROM probe, so activeProfile is AppleIIPlus here.)
     //
     // A fresh install (no `system_profile` key) defaults to **//e Enhanced
     // PAL**: 50 Hz European timing is what the French Touch / DIX demo corpus
@@ -403,9 +367,9 @@ void MainWindow::restoreStartupProfile(std::optional<pom2::SystemProfile> probed
                     : settings->getString("system_profile", defaultProfile);
     // The //c DB-15 adapter's own key, decided ONCE from the configuration as
     // it was saved: the pre-split `slot_7_card=chatmauve` is a //c's adapter
-    // only when that configuration was a //c's. Read again at every resolve,
-    // a runtime //e → //c switch then a relaunch still inherited a //e's
-    // slot 7 (bug hunt 2026-12-10); written now, the carry-over never runs.
+    // only when that configuration was a //c's. Written now, so the carry-over
+    // in resolve() never runs: read again at every resolve, a runtime
+    // //e → //c switch then a relaunch would inherit a //e's slot 7.
 #ifndef __EMSCRIPTEN__
     pom2::adoptIicMockingboardDefault(*settings);
 #endif
@@ -421,12 +385,10 @@ void MainWindow::restoreStartupProfile(std::optional<pom2::SystemProfile> probed
     if (!savedProfile.empty()) {
         const pom2::SystemProfile saved = pom2::profileFromKey(savedProfile);
         if (saved != activeProfile) {
-            // Saved choice differs from auto-probe — re-run the full
-            // profile machinery (slots will replug, ROMs reload, etc.).
-            // A RESTORE, not a choice: nothing to persist. It also runs
-            // before main() can call setKioskMode, so `!settingsReadOnly()`
-            // was still true and a `--kiosk` launch wrote state.cfg (bug
-            // hunt 2026-10-16). Nothing else writes the key: until the
+            // A RESTORE, not a choice: nothing to persist. The flag is
+            // needed because this runs before main() can call setKioskMode:
+            // `settingsReadOnly()` is still false, and a `--kiosk` launch
+            // would write state.cfg. Nothing else writes the key: until the
             // user picks a machine, every launch resolves the default again.
             restoringSavedProfile_ = true;
             applyProfile(saved);
@@ -466,20 +428,16 @@ void MainWindow::applyStartupMachineSettings()
     // Profile-specific floppy motor pitch — applies only to the 5.25"
     // bank. The 3.5" instance keeps motorPitch=1.0 because the 35_*.wav
     // samples are already recorded at the Sony 800K cadence, so a pitch
-    // bump would over-shift them. applyProfile() already calls
-    // setMotorPitch internally; do it here for the paths that don't go
-    // through applyProfile (auto-probe matching the saved profile, or
-    // no saved profile at all).
+    // bump would over-shift them. Here for the paths that don't go through
+    // applyProfile (auto-probe matching the saved profile, or none saved).
     controller->floppySound525().setMotorPitch(floppyMotorPitchForProfile(activeProfile));
     updateDriveSoundBank();
 
-    // The machine's snapshot identity, unconditionally — `applyProfile` step
-    // 10 sets it, and the two branches above that SKIP applyProfile (the
-    // saved profile already matches the auto-probe, or `--ii-plus`) left it at
-    // 0. A zero id makes the guard dead both ways: every snapshot taken this
-    // session is stamped "unknown", and a snapshot from a real profile loads
-    // onto this machine unchallenged. Cheap and idempotent when applyProfile
-    // did run.
+    // The machine's snapshot identity, unconditionally: `applyProfile` step 10
+    // sets it, but a launch may SKIP applyProfile (the saved profile matches
+    // the auto-probe, or `--ii-plus`). A zero id makes the guard dead both
+    // ways: snapshots taken this session are stamped "unknown", and one from
+    // a real profile loads onto this machine unchallenged.
     controller->setMachineId(pom2::snapshotMachineId(activeProfile));
     // The saved profile may have replaced the machine used during probing.
     aiServer->setProfileLabel(std::string(pom2::profileConfig(activeProfile).displayName));

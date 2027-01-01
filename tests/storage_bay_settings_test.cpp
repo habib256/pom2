@@ -37,12 +37,10 @@
 namespace {
 
 // A host-folder volume must not overwrite the user's hdv_path, through the
-// COMMAND path (moved here from storage_rebuild_persist, which no longer
-// links the controller — TODO G5-4). The Slot Config media column wrote the
-// bay keys itself, with none of the coordinator's guards: ticking
-// "Write-back" on a synthesised `[host folder] …` volume replaced `hdv_path`
-// with the sentinel, and the next launch tried to mount a path that is not a
-// file. The guarded setters refuse to touch the key for exactly this case.
+// COMMAND path (storage_rebuild_persist does not link the controller — TODO
+// G5-4). The coordinator's guarded setters refuse to touch the key for a
+// synthesised `[host folder] …` volume: saved, the sentinel would be mounted
+// at the next launch as a path that is not a file.
 void testHostFolderLeavesHdvPathAlone()
 {
     const std::string image =
@@ -117,8 +115,8 @@ void testHostFolderOnSmartPortBay()
 
     // An empty 3.5" unit (the fresh-install //e's slot 5) is only LENT to
     // the folder: the kind the settings keep stays 3.5", so ejecting the
-    // folder can no longer save `_type=hdv` over the user's unit, and a
-    // failed mount puts the 3.5" unit back instead of wiping the bay.
+    // folder does not save `_type=hdv` over the user's unit, and a failed
+    // mount puts the 3.5" unit back instead of wiping the bay.
     const std::string k35(pom2::SmartPort35Unit::kKindKey);
     {
         auto state = controller.lockState();
@@ -150,7 +148,7 @@ void testHostFolderOnSmartPortBay()
     std::puts("  ok: a host folder mounts on an empty SmartPort unit");
 
     // The folder ejected, an image FILE in the lent unit: the keys name an
-    // HDV. `_type=35` beside the .hdv path failed to mount at the next launch.
+    // HDV. `_type=35` beside the .hdv path fails to mount at the next launch.
     // Through Slot Config's column (0) and the SmartPort panel (1).
     const std::string hdv = pom2test::tempPath("pom2-lent.hdv");
     { std::ofstream f(hdv, std::ios::binary); const std::vector<char> zero(280 * 512); f.write(zero.data(), std::streamsize(zero.size())); }

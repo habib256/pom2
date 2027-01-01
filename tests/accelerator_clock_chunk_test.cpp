@@ -1,27 +1,26 @@
 // The clock the emuCycles consumers hold is the clock the CHUNK ran at.
 //
-// Since 2026-09-09 the frame is budgeted in BASE cycles and the accelerator
-// multiplier is re-read every 4096-cycle chunk (`transwarp_chunk_sampling`),
-// but `refreshAcceleratorClock()` — the fan-out that hands SpeakerDevice,
+// The frame is budgeted in BASE cycles and the accelerator multiplier is
+// re-read every 4096-cycle chunk (`transwarp_chunk_sampling`), so
+// `refreshAcceleratorClock()` — the fan-out that hands SpeakerDevice,
 // CassetteDevice, the floppy sound banks and every slot card the Hz they use
-// to turn a cycle stamp into a second — was still sampled ONCE, before the
-// frame's first chunk. The two then disagree for the whole of any frame in
-// which a TransWarp slow window opens or closes:
+// to turn a cycle stamp into a second — must be sampled per chunk too.
+// Sampled once a frame, it is wrong for any frame in which a TransWarp slow
+// window opens or closes:
 //
 //   window opening 1/3 into the frame: 22 901 CPU cycles burned, devices
 //     told 3 579 544 Hz — those cycles are worth 1 374 096 Hz. 2.61x out.
 //   the frame in which it closes:      49 417 CPU cycles burned, devices
 //     told 1 022 727 Hz — worth 2 965 098 Hz. 2.9x the other way.
 //
-// That is the //c+ defect of bug hunt #7 and the TransWarp defect of #10,
-// re-entering through the frame edge: a replay cursor fed a clock 2.6x wrong
-// for a frame either starves or runs up onto the producer, trips its
-// re-anchor and drops the backlog — a click at every boundary of every DOS
-// disk read (slot 6 ships at stock speed on the shipped DIP block, so RWTS
-// polling $C0EC holds a window open for the whole read).
+// A replay cursor fed such a clock either starves or runs up onto the
+// producer, trips its re-anchor and drops the backlog — a click at every
+// boundary of every DOS disk read (slot 6 ships at stock speed on the shipped
+// DIP block, so RWTS polling $C0EC holds a window open for the whole read).
+// The //c+ accelerator is exposed to the same trap.
 //
-// The invariant this pins is the simple one: after a frame, the clock the
-// devices are holding must be the clock the machine is running at.
+// The invariant pinned: after a frame, the clock the devices are holding must
+// be the clock the machine is running at.
 
 #include "CpuClock.h"
 #include "EmulationController.h"
@@ -111,11 +110,10 @@ void checkAgrees(EmulationController& c, const char* what)
 
 // The other half of the contract: what an accelerator must NOT re-clock.
 // The Mockingboard's 6522s tick on the slot bus's phase 0 (MAME: the a2bus
-// clock), which a TransWarp leaves alone. Before 2026-09-29 the fan-out
-// handed the card 3.5x and its VIAs ticked once per CPU cycle, so T1-paced
-// music ran 3.5x fast. Arm a one-shot T1 at $FFFF and let one frame of NOPs
-// run at 3.3x: the timer must have moved one frame of BUS ticks (17 045),
-// not one frame of CPU cycles (~56 460).
+// clock), which a TransWarp leaves alone; VIAs ticking once per CPU cycle
+// play T1-paced music 3.5x fast. Arm a one-shot T1 at $FFFF and let one frame
+// of NOPs run at 3.3x: the timer must have moved one frame of BUS ticks
+// (17 045), not one frame of CPU cycles (~56 460).
 void checkMockingboardStaysOnPhase0()
 {
     auto c = makeWithTranswarp();
@@ -335,9 +333,9 @@ void checkAuxSlotFollowsSpeedMenu()
         }
 }
 
-// The //e aux slot is SlotBus slot 0 (PremiumSoftCard::kAuxSlot), and every
-// clock fan-out walked slots 1-7: the Premium SoftCard's Z80 divided by the
-// stock NTSC 1 022 727 Hz for ever — 0.7 % fast on PAL, ~3.3x under a
+// The //e aux slot is SlotBus slot 0 (PremiumSoftCard::kAuxSlot): a clock
+// fan-out that walks only slots 1-7 leaves the Premium SoftCard's Z80 dividing
+// by the stock NTSC 1 022 727 Hz — 0.7 % fast on PAL, ~3.3x under a
 // TransWarp, 4x under a FASTChip.
 void checkAuxSlotGetsTheClock()
 {
@@ -366,8 +364,8 @@ void checkAuxSlotGetsTheClock()
 }  // namespace
 
 // An accelerator that goes away (a profile switch, a replug) must take the
-// beam's ratio with it. The clock-only fast path kept the accelerated ratio:
-// the beam ran ~1/3.5 speed on the stock machine (bug hunt 2026-11-07).
+// beam's ratio with it. The trap is the clock-only fast path: if it keeps the
+// accelerated ratio, the beam runs at ~1/3.5 speed on the stock machine.
 void testRatioFollowsTheAcceleratorAway()
 {
     auto c = makeWithTranswarp();

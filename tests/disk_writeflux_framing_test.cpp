@@ -18,24 +18,23 @@
 //
 // A nibble-store image has no angular length, so the flux the head lays
 // down has to be framed back into nibbles the way the read sequencer does
-// it. Two properties must hold, and both were broken before 2026-07:
+// it. Two properties must hold:
 //
 //   1. A data field written over an existing track lands EXACTLY, and
-//      nothing outside the written window moves. The old re-pack aligned
-//      the incoming cells to the nibble grid of the track that was already
-//      there; the moment the new content padded its sync run differently
-//      (which a real sector write always does) every nibble after the
-//      first $FF was assembled from its neighbours' cells. DOS 3.3
-//      answered I/O ERROR and the track stayed unreadable — CATALOG failed
-//      too, and Print Shop hung forever retrying its setup save.
+//      nothing outside the written window moves. Aligning the incoming
+//      cells to the nibble grid of the track already there fails as soon as
+//      the new content pads its sync run differently (a real sector write
+//      always does): every nibble after the first $FF is assembled from its
+//      neighbours' cells. DOS 3.3 then answers I/O ERROR, CATALOG fails too,
+//      and Print Shop hangs retrying its setup save.
 //
 //   2. The cell grid comes from the WRITE clock, not the revolution
 //      anchor. The head emits one cell every `cyc` LSS cycles from the
 //      moment write mode came on, so a burst's transitions are exact
-//      multiples of `cyc` apart. Quantising them against the revolution
-//      phase instead put the grid at an arbitrary sub-cell offset:
-//      adjacent transitions rounded into the same cell, one was dropped,
-//      and the framing slipped a bit at a time.
+//      multiples of `cyc` apart. Quantised against the revolution phase, the
+//      grid sits at an arbitrary sub-cell offset: adjacent transitions round
+//      into the same cell, one is dropped, and the framing slips a bit at a
+//      time.
 //
 // The write is flushed in ~30-transition chunks, which is what DiskIICard
 // does — a nibble straddles a chunk boundary constantly, so this also
@@ -110,10 +109,9 @@ std::vector<uint8_t> dataField()
 // anchor handed to writeFlux — in the live controller it is latched at
 // motor-on (cpuCycleTotal*2, arbitrary mod 8) while the burst origin is
 // latched at Q7-on, so anchor ≢ origin (mod cyc) is the NORMAL case. The
-// hold-back seam test used to run on the anchor grid instead of the
-// write-clock grid, and any anchor not congruent to the origin dropped one
-// bit per flush seam (~345 of 353 data-field nibbles corrupted). Returns 0
-// on success.
+// hold-back seam test must run on the write-clock grid: on the anchor grid,
+// any anchor not congruent to the origin drops one bit per flush seam (~345 of
+// 353 data-field nibbles corrupted). Returns 0 on success.
 int writeAndCheck(const fs::path& img, int track, int startNib, int chunk,
                   int64_t anchor)
 {
@@ -198,13 +196,12 @@ int writeAndCheck(const fs::path& img, int track, int startNib, int chunk,
 
 // Bug hunt #7: a burst that re-arms a couple of cells after the last one
 // ended is the same pass of the head (DOS 3.3's format loop drops Q7 for ~50
-// CPU cycles between a sector's address field and its data field). The old
-// code re-derived its angle from the revolution anchor and the cell-width map
-// the first burst had just rewritten: the anchor sits `revs` revolutions back,
-// the first burst changed the track's padded period, and `(t - anchor) mod
-// period` moved by revs x dP -- so the second burst landed tens of nibbles
-// away from where the head was and erased the field before it. Returns 0 when
-// the second burst's first nibble lands exactly after the first burst's last.
+// CPU cycles between a sector's address field and its data field). Its angle
+// must not be re-derived from the revolution anchor: the anchor sits `revs`
+// revolutions back, the first burst changed the track's padded period, and
+// `(t - anchor) mod period` moves by revs x dP — tens of nibbles, erasing the
+// field before it. Returns 0 when the second burst's first nibble lands
+// exactly after the first burst's last.
 int resumeAndCheck(const fs::path& img, int track, int startNib, int revs)
 {
     DiskImage disk;
@@ -303,9 +300,8 @@ int main()
     // Several start positions (inside a gap, inside a data field, and one
     // that wraps the end of the track buffer), both a chunked and a
     // single-shot flush, and revolution anchors that do / do not share the
-    // write-clock grid's phase mod 8 (anchor 0 is the lucky congruent case
-    // the old code passed; 1/3/5 are the normal live-controller case it
-    // corrupted).
+    // write-clock grid's phase mod 8 (anchor 0 is the lucky congruent case;
+    // 1/3/5 are the normal live-controller one).
     for (int startNib : {400, 1200, 3000, DiskImage::kSectorTrackNibbles - 150}) {
         for (int chunk : {30, 4, 100000}) {
             for (int64_t anchor : {int64_t{0}, int64_t{1}, int64_t{3},

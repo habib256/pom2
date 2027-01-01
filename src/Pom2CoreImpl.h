@@ -94,8 +94,8 @@ public:
     void applySpeed(double multiplier);
     /// Every card goes in through here, whatever the accelerator does at that
     /// moment: told the bus clock and the CPU's, as applySpeed tells them. A
-    /// Disk II never told the first coasted a quarter of its second under a
-    /// Zip Chip, and its states were refused.
+    /// Disk II never told the first coasts a quarter of its second under a
+    /// Zip Chip, and its states are refused.
     void plug(int slot, std::unique_ptr<SlotPeripheral> card);
     std::int64_t clockStartEpoch = -1;
     std::int64_t clockUtcOffset = 0;    // seconds, the machine's zone: part of its state
@@ -115,10 +115,8 @@ public:
     pom2::Block512Backing* hardDiskTracked() const;
     int hardDiskSlot = 0;
     // Non-owning; their slots own them. A LIST, not one pointer: `pullAudio`
-    // mixes every card on the bus, so a second attached card was being mixed
-    // at a rate and volume it was never told about — `attachMockingboard`
-    // simply overwrote the single pointer and the earlier card kept 44 100
-    // while the mixer consumed 48 000.
+    // mixes every card on the bus, so each one must be told the sample rate
+    // and the volume (a forgotten card renders at 44 100 into a 48 000 mix).
     std::vector<MockingboardCard*> mockingboards;
     std::vector<PhasorCard*> phasors;   // non-owning; their slots own them
     pom2::PassportMidiCard* passportMidi = nullptr;   // non-owning; its slot owns it
@@ -153,9 +151,9 @@ public:
     // correction went out. Until they move, that correction is not published.
     bool               mousePushOut = false;
     int                mousePushHoleX = 0, mousePushHoleY = 0;
-    // Calls spent waiting on a push the holes never showed: one that could
-    // not move the cursor (target past the clamp, mouse off, a guest that
-    // stopped reading) latched setMouse false for the whole session.
+    // Calls spent waiting on a push the holes never showed. Without a limit,
+    // one that cannot move the cursor (target past the clamp, mouse off, a
+    // guest that stopped reading) latches setMouse false for the whole session.
     int                mousePushWaits = 0;
     ::VideoStandard    videoStandard = ::VideoStandard::NTSC;
     double cpuClockHz = static_cast<double>(POM2_CPU_CLOCK_HZ);

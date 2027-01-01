@@ -3,8 +3,9 @@
 `.pom2session` bundles CPU/RAM state, supported card state and embedded
 floppy/block contents and program tapes, including unsaved writes. Opening a
 bundle reconstructs its machine profile, firmware, CPU, memory and supported
-card topology automatically; the original ROM and media files are not needed. It complements `.pom2snap`, whose contract remains
-CPU/RAM without slot restoration. Both formats deliberately have different
+card topology automatically; the original ROM and media files are not needed.
+It complements `.pom2snap`, whose contract remains CPU/RAM without slot
+restoration. Both formats deliberately have different
 magic bytes: loading a session as a snapshot must fail rather than silently
 dropping its cards and disks.
 
@@ -21,16 +22,17 @@ dropping its cards and disks.
   reconstructed as well. Slinky's sparse 1 MB RAM and the clock's in-progress serial and
   timer state are included; host wall-clock time continues advancing (the
   calendar is the real date, the one part of the card outside the machine's
-  time — DEV.md § Clock & threading, the host-pacing law). The
+  time — docs/dev/clock-threading.md § Clock, worker thread and clock sources, the host-pacing law). The
   clock counts its TP and DATA_OUT phases on the video standard's clock, never
   an accelerator's (the uPD1990AC has its own crystal), so its record is the
   same with a Zip Chip, a FASTChip or a TransWarp running; under one, the
   fraction of a standard-clock cycle not yet counted follows as an IEEE double
-  (`CLK1` grows from 54 to 62 bytes). Until 2026-11-30 the record held a TP
-  period in accelerated cycles and such a session was refused by its own
-  loader. A clock the guest has set is written as `CLK2`, and a set No-Slot
-  Clock as version 4 (since 2026-12-30): their offset is in no time zone. An
-  older POM2 refuses both; a clock never set keeps the older record.
+  (`CLK1` grows from 54 to 62 bytes). A session saved under an accelerator
+  before 2026-11-30 may hold a TP period in accelerated cycles; the loader
+  derives the period again, so such a record is refused. A clock the guest
+  has set is written as `CLK2`, and a set No-Slot Clock as version 4 (since
+  2026-12-30): their offset is in no time zone. An older POM2 refuses both; a
+  clock never set keeps the older record.
 - Read-only or writable 5.25-inch media: DOS/ProDOS
   sector images, 13-sector images and nibble images, including normalized
   supported wrappers. Both drives of every Disk II are embedded as nibble
@@ -70,9 +72,9 @@ dropping its cards and disks.
   character being shifted out — since 2026-11-30 also, flagged by status
   bit 4, the chip's bus time and that character's end as IEEE doubles
   (`ACI1` grows from 13 to 29 bytes), restored bit for bit so the character
-  ends on the cycle it would have: the 1/16-tick remainder alone truncated,
-  and a character ending less than 1/16 tick past a whole tick (from the
-  334th back-to-back MIDI byte on NTSC) ended one tick early. A record
+  ends on the cycle it would have: the 1/16-tick remainder alone truncates,
+  ending a character less than 1/16 tick past a whole tick (from the 334th
+  back-to-back MIDI byte on NTSC) one tick early. A record
   without the times loads as before. In the flags at `ACI1` offset 8,
   bit 5 marks an overrun waiting for the valid receive byte to be read.
   Bit 3 marks an overrun already visible to software. They are mutually
@@ -149,13 +151,12 @@ dropping its cards and disks.
   saved accelerator multiplier (the `BUSCLOCK` section) once its core is
   restored and before any card takes its record — the same order whether
   the load rebuilds the machine or loads in place over the running one.
-  Without it a rebuilt machine started on the stock clock until its first
-  chunk, and one loaded in place on whatever its accelerator was doing (a Zip
+  On any other clock (stock, or whatever the live accelerator is doing: a Zip
   Chip, FASTChip or TransWarp in another state than at the save, the //c
-  Plus's 4x slowed by a slot access): a card that rescales a remainder to its
+  Plus's 4x slowed by a slot access) a card that rescales a remainder to its
   clock (the Porte Parole) or checks one against it (the Workstation Card)
-  lost the record's exactness or refused it, and the ALS CP/M Card, the
-  AppleWin mouse and the SSI263s ran off the saved timeline. The records
+  would lose the record's exactness or refuse it, and the ALS CP/M Card, the
+  AppleWin mouse and the SSI263s would run off the saved timeline. The records
   checked against the clock before anything is replaced (the Workstation
   Card's remainders) are checked against the one the load will apply, not
   the one the live card happens to run at. **Only the accelerator comes from
@@ -164,12 +165,11 @@ dropping its cards and disks.
   The speed menu, slow motion and MAX (`--cpu-max`, the speed slider) are the
   host's pacing and stay as the user has them — through a load in place and
   through a rebuild alike, where they are kept as the factor of a video frame
-  they are (x2 of an NTSC frame becomes x2 of a PAL session's; MAX stays MAX;
-  a rebuild used to reset them to the profile's 1x); the cards are put on the
-  clock the two make together, as every chunk computes it. No card record
+  they are (x2 of an NTSC frame becomes x2 of a PAL session's; MAX stays MAX);
+  the cards are put on the clock the two make together, as every chunk computes it. No card record
   depends on the pacing: the chips with a time base of their own (the speech
   chips, DEV.md § Clock sources) count the machine's time, never the paced
-  clock, since 2026-11-30. A recording or a playback of host input running
+  clock. A recording or a playback of host input running
   at the load ends there ("the machine jumped in time"), before the clock
   moves: a playback pins the clock to its recording's, and the load is exact. The video standard needs
   nothing: a load in place is the same profile (the machine identity is the
@@ -393,7 +393,7 @@ the `--session-load`, the *Session breakpoints replace mine* tick, or
 `--session-keep-debugger` or `"debugger":"keep"`. Unless told to keep it,
 the load holds the machine from before the swap until the session's
 breakpoints are in, then gives it back as it was (as saved, below): no
-instruction of the restored machine runs without them *(2026-12-22)*.
+instruction of the restored machine runs without them.
 
 **Running or stopped** *(2026-11-30)*. A session saved by a person also
 records whether the machine was running or stopped (the `RUNSTATE` section).
@@ -668,23 +668,20 @@ Slot kinds are 0 empty, 1 Disk II, 2 Mockingboard A/C, 3 Sound II, 4 SNES MAX,
 5 Slinky and 6 ThunderClock+ (v3+), 7 built-in serial, 8 IOU mouse,
 9 Le Chat Mauve, 10 SmartPort and 11 onboard Sony media (v4+),
 and 12 ProDOS HDV (v6+). Version 7 adds 13 CFFA, 14 TransWarp, 15 Phasor,
-16 SSI263 Echo+, 17 S.A.M., 18 4play and 19 TMS5220C Echo+; 20 Porte Parole
-(MEA8000) joined v7 on 2026-11-07 — a build older than that refuses a session
-that carries it, with "invalid session card record", rather than misreading it
-— and 21 Passport MIDI (MC6840 + MC6850) joined it later the same way, as
-did 22 Mouse Card (AppleWin model), 23 Mouse Card (68705), 24 Grappler+,
-25 Grappler (1981), 26 Apple Parallel Interface, 27 the synthetic printer
-card, 28 VidHD, 29 Saturn 128K, 30 Videx Videoterm, 31 Videx UltraTerm and
-32 E-Z Color on 2026-11-29; 33 Microsoft SoftCard, 34 SoftCard II, 35 ALS
-CP/M Card, 36 Applicard, 37 Premium SoftCard //e, 38 Workstation Card,
-39 Liron, 40 DAN ][ and 41 CCS 7710 joined the same day, and so did 42
-Uthernet I, 43 Uthernet II and 44 FujiNet, numbered explicitly after them.
-45 is the A.L.F. Apple Music II (2026-11-29) and 46 the Apple SCSI Rev C
-(2026-12-11). 47 and 48 are the two Mountain Computer MusicSystem cards
-(2026-12-28).
-New kinds
-are appended, never renumbered; an older reader's kind bound refuses them
-with that message before any record is decoded, so the version stays 7.
+16 SSI263 Echo+, 17 S.A.M., 18 4play and 19 TMS5220C Echo+, then, appended
+without a version change:
+
+| Joined v7 | Kinds |
+|---|---|
+| 2026-11-07 | 20 Porte Parole (MEA8000) |
+| later | 21 Passport MIDI (MC6840 + MC6850) |
+| 2026-11-29 | 22 Mouse Card (AppleWin model), 23 Mouse Card (68705), 24 Grappler+, 25 Grappler (1981), 26 Apple Parallel Interface, 27 synthetic printer card, 28 VidHD, 29 Saturn 128K, 30 Videx Videoterm, 31 Videx UltraTerm, 32 E-Z Color, 33 Microsoft SoftCard, 34 SoftCard II, 35 ALS CP/M Card, 36 Applicard, 37 Premium SoftCard //e, 38 Workstation Card, 39 Liron, 40 DAN ][, 41 CCS 7710, 42 Uthernet I, 43 Uthernet II, 44 FujiNet, 45 A.L.F. Apple Music II |
+| 2026-12-11 | 46 Apple SCSI Rev C |
+| 2026-12-28 | 47 and 48, the two Mountain Computer MusicSystem cards |
+
+New kinds are appended, never renumbered; an older reader's kind bound refuses
+them with "invalid session card record" before any record is decoded, rather
+than misreading them, so the version stays 7.
 Kind 2's identity is empty for a Mockingboard A/C and `02` for one of the
 two Mockingboards a MEGA Audio emulates (2026-11-29; its state is the same
 MBS2 blob with variant byte 2, and its T1 counter may hold -1, the `$FFFE`
@@ -847,9 +844,9 @@ the fraction of a slot-bus tick each card's divider carries (`SlotBusClock`,
 `busClockFraction`: the Mockingboards, the Phasor, the Passport MIDI, the
 68705 mouse, the //c IOU mouse, the E-Z Color, the Disk II's motor clock), applied after every
 card has taken its record. The section is written only when the multiplier
-is not 1 or a carry is not 0, which only an accelerator makes. Before it the
-carries were left out, and a 6522, 6840, 68705 or VDP restored under an
-accelerator ran one tick off the saved timeline. **Compatibility:** an older
+is not 1 or a carry is not 0, which only an accelerator makes. Without the
+carries a 6522, 6840, 68705 or VDP restored under an accelerator runs one tick
+off the saved timeline. **Compatibility:** an older
 POM2 skips it and restores as before (stock clock, carries at 0); a file
 without it loads on the multiplier 1 — right for every file this POM2
 writes, and what a file from an older POM2 always loaded on. A reader that
@@ -899,9 +896,9 @@ that does not come back out byte for byte from the drive it restores.
 The `SSIPACE` section (2026-12-12) follows `PREWRITE` and is written only
 while an SSI263 (a Sound II, an SSI263 speech card, a Phasor) is inside a phoneme
 whose rate a program changed: where that change left the period, which no
-card record holds. Without it the restored chip asked for its next phoneme
-early (55 ms in the measured case) when a program changed the phone or the
-rate again before the period ended. The SDK state carries the same section at
+card record holds. Without it the restored chip asks for its next phoneme
+early (55 ms in the measured case) when a program changes the phone or the
+rate again before the period ends. The SDK state carries the same section at
 the end of its machine snapshot. Payload, little-endian: version u8 (1),
 entry count u8 (1-7), then per entry slot u8 (1-7, ascending, each once),
 length u8, and the card's record: its 4-byte tag (`MBA`, `EPA` or `PHA` and a
@@ -918,7 +915,7 @@ a Disk II has a head step that a magnet pattern may still cancel (within 256
 cycles: `DiskIICard::seekPhaseW`), or whose click has not sounded yet, or
 while a drive's phase lines are not what the controller's latch gives back.
 Without it a session saved between the two magnets of the //c firmware's
-addressing pattern came back with the head half a track off. The SDK state
+addressing pattern comes back with the head half a track off. The SDK state
 holds the same in its Disk II timing record. Payload, little-endian: version
 u8 (1), entry count u8 (1-7), then per entry slot u8 (1-7, ascending, each
 once) and the 20 bytes a rewind frame carries: the tag `D2P` and a NUL, the
@@ -1078,7 +1075,6 @@ All restored media acquire a private `(session disk)` name and host notch.
 SmartPort runtime media hashes are rebased to that name so an in-progress
 transfer survives without referring to the source path.
 
-
 Version 5 writable/modified media use `DMS` + byte 1, a protection byte,
 then a u32-length legacy media payload (`DRO1` / `DWO1` / `D35` + byte 1).
 Protection bits 0, 1 and 2 preserve the container lock, host notch and
@@ -1226,7 +1222,6 @@ HDV drives, mixed SmartPort chains, partial transfers, source independence,
 2IMG locks, dirty zero blocks, malformed-record atomicity and dense-image
 refusal. The Chrome persistence smoke compares whole archives after deleting
 both floppy and HDV source files and reloading their IndexedDB checkpoints.
-
 
 ## Version 7 device records
 
@@ -1412,10 +1407,9 @@ Where each processor stands, and what resumes it exactly:
   Apple bus cycle (ALS) and the fraction of an accelerated cycle are the
   only things between two instructions; all are carried. The ALS's tick
   deadline survives the load's time jump (`AlsCpmCard::onTimeJump` drops only
-  a deadline more than one period ahead of the counter: until 2026-11-29 it
-  dropped every one, so a rewind or a session moved the next tick by up to a
-  period). The tick is phase 1 / 16384 since 2026-12-04 (the card's
-  schematic; 60 Hz before), with the record unchanged: a session saved
+  a deadline more than one period ahead of the counter: dropping every one
+  would move the next tick by up to a period at a rewind or a session). The
+  tick is phase 1 / 16384 since 2026-12-04 (the card's schematic; 60 Hz before), with the record unchanged: a session saved
   before holds a deadline up to a 60 Hz period ahead, which the time jump
   re-arms when it is more than the new period away — that one tick comes up
   to a period late, the record still loads.
@@ -1446,8 +1440,7 @@ Where each processor stands, and what resumes it exactly:
   decides that mechanism's write-protect sense, which the runtime carries:
   the opt-in travels too, so a bay whose opt-in differs from the process
   default (`POM2_MEDIA_WRITE_DEFAULT`, a settings restore) loads back as
-  saved — before 2026-11-29's fix such a session was refused by its own
-  loader. A protected unit (its notch) round-trips protected; a WRITE to it
+  saved. A protected unit (its notch) round-trips protected; a WRITE to it
   pending at the save is answered `$2B` after the load, as before it.
 * **DAN ][** — the ATmega is modelled at its protocol: a READ's reply queue
   is its buffer, a WRITE streaming in keeps its bytes. A disk swapped under

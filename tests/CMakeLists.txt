@@ -6,21 +6,16 @@
 # bounded core subset before configuring the full suite below.
 
 # ─── Probe binaries (build-only, no add_test) ─────────────────────────────
-# Besides the ctest suite this file declares manual PROBE executables: eyeball
-# tools that dump a screen, a raster trace, an audio A/B or a PPM for a human
-# to look at. They assert nothing reproducible, several need media that is not
-# in the tree, and a few take minutes. The aggregate `probes` target builds
-# those currently available; they are not registered with add_test().
-# From the repository root, build and run one explicitly:
+# Manual tools that dump a screen, a raster trace, an audio A/B or a PPM for a
+# human to look at: nothing reproducible to assert, media often not in the
+# tree, a few take minutes. The `probes` target builds those available
+# (POM2_PROBE_TARGETS below owns the list; dependency guards can reduce it):
 #     cmake --build build --target dix_menu_raster_probe
 #     ./build/tests/dix_menu_raster_probe
-# POM2_PROBE_TARGETS below owns the list; dependency guards can reduce it.
 #
-# CRITICAL: tests use assert() heavily, but the parent CMakeLists builds in
-# Release by default which adds -DNDEBUG (silently stripping every assert).
-# We re-enable asserts for *test* compilation only via -UNDEBUG, applied
-# after the Release flags so the last definition wins. Without this every
-# test would print "OK" regardless of whether its checks actually held.
+# CRITICAL: tests use assert(), and the parent's default Release build adds
+# -DNDEBUG, which silently strips every one. -UNDEBUG, for test compilation
+# only, comes after the Release flags so the last definition wins.
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-UNDEBUG>)
 
 # Native Virtual II AIFF decoding uses CoreFoundation file URLs.
@@ -144,19 +139,18 @@ if(POM2_PORTABLE_TESTS_ONLY)
 endif()
 
 # Download through a temporary file and verify the digest only after a
-# successful transfer. CMake's file(DOWNLOAD EXPECTED_HASH ...) reports a
-# failed transfer as a fatal configure error before STATUS can be inspected,
-# which made a fresh offline build impossible despite the warnings below
-# promising a graceful fallback.
+# successful transfer: file(DOWNLOAD EXPECTED_HASH ...) turns a failed transfer
+# into a fatal configure error before STATUS can be inspected, so a fresh
+# offline build would be impossible.
 function(pom2_download_pinned url output sha256 label status_var)
     set(_timeout 30)
     if(ARGC GREATER 5)
         set(_timeout "${ARGV5}")
     endif()
     set(_tmp "${output}.download")
-    # A transient HTTP failure used to silently omit an exerciser until
-    # the CI registration check, after the entire build. Avoid delaying
-    # offline developer builds. Never retry a digest mismatch.
+    # Retry a transient HTTP failure on CI only (an exerciser left out shows
+    # up after the entire build); never delay an offline developer build, never
+    # retry a digest mismatch.
     set(_attempts 1)
     if("$ENV{GITHUB_ACTIONS}" STREQUAL "true")
         set(_attempts 3)
@@ -339,24 +333,17 @@ endif()
 # state AND the architectural cycle count. Two ctests:
 #   tomharte_6502   → NMOS 6502 (6502/v1)     — 100% across the gated subset
 #   tomharte_65c02  → WDC 65C02 (wdc65c02/v1)  — 100% across the gated subset
-# (DEV.md § Tom Harte ProcessorTests documents the decimal-mode caveats and the
-# 4 decimal bugs this suite surfaced + fixed.)
+# Decimal-mode caveats: docs/dev/cpu-6502-corpus.md § Tom Harte 65x02 corpus: what passes, what does not, and why.
 #
 # The full corpus is ~1.4 GB per CPU, so the gate ships only a curated,
-# SHA-256-pinned subset (tests/tomharte_*.manifest). The configure-time
-# download is ON by default since 2026-08-29 (see below;
-# -DPOM2_FETCH_TOMHARTE=OFF for an offline build). Without it the harness still builds
-# and the two ctests soft-skip. tests/fetch_tomharte.sh pulls a full variant for
-# exhaustive local runs (build/test_tomharte_cpu <nmos|cmos> <dir>).
+# SHA-256-pinned subset (tests/tomharte_*.manifest). tests/fetch_tomharte.sh
+# pulls a full variant for exhaustive local runs
+# (build/test_tomharte_cpu <nmos|cmos> <dir>).
 
-# Default ON since 2026-08-29. It used to be OFF "to keep normal builds
-# light", and the price of that was a gate that ran ZERO vectors on every
-# developer machine and every per-push CI job while printing a green line.
-# The corpus is ~140 MB fetched once and skipped on every later configure
-# (the `if(NOT EXISTS)` below), so the cost is one download, not one per
-# build. Turn it off with -DPOM2_FETCH_TOMHARTE=OFF for an offline or
-# bandwidth-constrained checkout — the ctests then report Skipped, never
-# Passed.
+# Default ON: OFF means a gate that runs ZERO vectors everywhere. ~140 MB,
+# fetched once and skipped on every later configure (the `if(NOT EXISTS)`
+# below). -DPOM2_FETCH_TOMHARTE=OFF for an offline or bandwidth-constrained
+# checkout: the harness still builds and the ctests report Skipped, never Passed.
 option(POM2_FETCH_TOMHARTE "Download the curated Tom Harte ProcessorTests subset at configure time" ON)
 
 set(TH_DIR_6502  "${CMAKE_CURRENT_BINARY_DIR}/tomharte/6502")
@@ -414,22 +401,14 @@ endif()
 
 add_test(NAME tomharte_6502  COMMAND test_tomharte_cpu nmos "${TH_DIR_6502}")
 add_test(NAME tomharte_65c02 COMMAND test_tomharte_cpu cmos "${TH_DIR_65C02}")
-# SKIP_RETURN_CODE, not a bare exit 0: without the corpus these verify NOTHING,
-# and a "Passed 0.00 sec" line for a suite that ran zero vectors is precisely
-# the "reports success while doing nothing" failure TODO.md warns about. The
-# harness returns 77 on every zero-vector path; ctest then prints "Skipped".
+# Without the corpus these verify NOTHING: the harness returns 77 on every
+# zero-vector path, so ctest prints "Skipped" and not "Passed".
 set_tests_properties(tomharte_6502 tomharte_65c02 PROPERTIES
                      TIMEOUT 120
                      SKIP_RETURN_CODE 77)
 
 
-# ─── System profile smoke test ─────────────────────────────────────────────
-# Pins the 5 SystemProfile entries (II / II+ / IIe / IIc / IIc+) and their
-# CPU/iieMode defaults. Walks a canonical profile-switch cycle (II+ →
-# IIe → IIc → IIc+ → II → II+) and verifies Memory+CPU state stays
-# consistent. Doesn't exercise the GUI applyProfile path (needs
-# ImGui+GLFW) but locks the core invariants.
-# ─── //c 32 KB ROM slicing follows the profile (bug hunt #10) ────────────
+# ─── //c 32 KB ROM slicing follows the profile ────────────────────────────
 add_executable(test_iic_rom_bank_slice
     iic_rom_bank_slice_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SystemProfile.cpp
@@ -449,6 +428,11 @@ if(WIN32)
 endif()
 add_test(NAME iic_rom_bank_slice COMMAND test_iic_rom_bank_slice)
 
+# ─── System profile smoke test ─────────────────────────────────────────────
+# Pins the 5 SystemProfile entries (II / II+ / IIe / IIc / IIc+) and their
+# CPU/iieMode defaults. Walks a canonical profile-switch cycle (II+ →
+# IIe → IIc → IIc+ → II → II+) and verifies Memory+CPU state stays
+# consistent. The GUI applyProfile path (ImGui+GLFW) is not exercised.
 add_executable(test_system_profile
     system_profile_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SystemProfile.cpp
@@ -756,20 +740,16 @@ add_test(NAME smartport_35_smoke COMMAND test_smartport_35)
 set_tests_properties(smartport_35_smoke PROPERTIES TIMEOUT 5)
 
 
-# smartport_bus_handshake's 120 s is not padding. It drives real firmware to
-# completion, and the coverage leg builds Debug + instrumented: measured at
-# 3.0 s in this Release tree and 16.6 s in that configuration, against the
-# 30 s it used to carry — and that leg then runs the suite at -j(nproc) on a
-# shared runner. The two boot tests below have 5x headroom at their 60 s in
-# the same measurement, so they keep it.
 # ─── The SmartPort BUS protocol, as far as POM2 speaks it ────────────────
 # `liron_boot35` below pins the card with its bus responder OFF (a Liron with
 # an empty port, which is what ships). This one pins it ON: the firmware sees
 # a device, sends its command packet, and reads back a decoded, checksummed
 # reply. Every step of the frame was read out of `roms/liron.rom` with POM2's
-# own disassembler, and every one of them is easy to break silently — a
-# mis-framed decoder still hands back a reply and still looks fine until
-# block numbers matter, so the decoded command is asserted too.
+# own disassembler. The decoded command is asserted too: a mis-framed decoder
+# still hands back a reply that looks fine until block numbers matter.
+# Its 120 s is not padding: 3.0 s in Release, 16.6 s in the coverage leg's
+# Debug + instrumented build, which then runs at -j(nproc) on a shared runner.
+# The two boot tests below have 5x headroom at 60 s in the same measurement.
 
 add_executable(test_smartport_bus_handshake
     smartport_bus_handshake_test.cpp
@@ -844,11 +824,10 @@ set_tests_properties(liron_boot35 PROPERTIES TIMEOUT 60 LABELS slow)
 # ─── The //c+ boots an 800K disk with its OWN firmware ────────────────────
 # Not the host-served SmartPort substitute at slot 5 (`iic_onboard_smartport_
 # smoke` pins that): the ROM drives the MIG, the MIG selects the drive, the
-# IWM walks the bit cells. Mutation-checked — restoring either half of the
-# 2026-09-01 controller fix turns this red with the firmware's own "UNABLE TO
-# FIND A BOOTABLE DISK ONLINE." Note the slot-6 DiskIICard: a //c+ has an
-# on-board 5.25" drive, and without it the fall-through reads the floating
-# bus and $FF looks like "drive enabled". ROM/disk-gated: SKIPs cleanly.
+# IWM walks the bit cells. A broken controller fails with the firmware's own
+# "UNABLE TO FIND A BOOTABLE DISK ONLINE." Note the slot-6 DiskIICard: a //c+
+# has an on-board 5.25" drive, and without it the fall-through reads the
+# floating bus and $FF looks like "drive enabled". ROM/disk-gated: SKIPs cleanly.
 
 add_executable(test_iicplus_boot35
     iicplus_boot35_test.cpp
@@ -874,20 +853,17 @@ endif()
 add_test(NAME iicplus_boot35
          COMMAND test_iicplus_boot35
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-# 240, not 60: the test boots TWICE since 2026-09-08 (a write-protected and a
-# writable copy), and one instrumented boot already took 51 s on the coverage
-# runner — the nightly coverage leg timed it out at 60.
+# 240, not 60: the test boots TWICE (a write-protected and a writable copy),
+# and one instrumented boot takes 51 s on the coverage runner.
 set_tests_properties(iicplus_boot35 PROPERTIES TIMEOUT 240 LABELS slow)
 
 
 # ─── The 3.5" GCR read path, end to end, no firmware ──────────────────────
 # blocks → Sony35Drive's zoned encoder → flux → IWMDevice's window walker →
-# $C0EC → decodeSectors → blocks. TODO § Storage asked for this harness
-# BEFORE any card, and it is what found the two 2026-09-01 faults: the IWM
-# running on the CPU clock instead of its own 7.16 MHz one, and a flux query
-# one tick late. Covers all five speed zones on both heads.
-# `POM2_GCR_CONTROL_ONLY=1` runs only the encoder→decoder control, which
-# says in one run whether the format or the controller broke.
+# $C0EC → decodeSectors → blocks. All five speed zones on both heads. Catches
+# an IWM run on the CPU clock instead of its own 7.16 MHz one, and a flux query
+# one tick late. `POM2_GCR_CONTROL_ONLY=1` runs only the encoder→decoder
+# control, which says in one run whether the format or the controller broke.
 
 add_executable(test_sony35_iwm_read_path
     sony35_iwm_read_path_test.cpp
@@ -969,13 +945,12 @@ add_test(NAME iic_external_smartport
 set_tests_properties(iic_external_smartport PROPERTIES TIMEOUT 240 LABELS slow)
 
 # ─── //c: a Disk II read after a SmartPort write ─────────────────────────
-# a2filecmd (2026-09-16): on the `iic` preset a BASIC copy from the internal
-# 5.25" to an HDV on the SmartPort stopped after 496 bytes with NO DEVICE
-# CONNECTED. The //c's SmartPort firmware leaves drive 2 (the rear port)
-# selected, ProDOS turns the motor on before re-selecting drive 1, and
-# DiskIICard skipped its sequencer reset whenever the motor came on over an
-# EMPTY drive (MAME resets whenever the drive exists). Real //c firmware,
-# ProDOS 2.4.3 + BASIC.SYSTEM, the copied file checked byte for byte.
+# The //c's SmartPort firmware leaves drive 2 (the rear port) selected and
+# ProDOS turns the motor on before re-selecting drive 1, so DiskIICard must
+# reset its sequencer even when the motor comes on over an EMPTY drive (MAME
+# resets whenever the drive exists); otherwise a BASIC copy from the 5.25" to
+# an HDV stops after 496 bytes with NO DEVICE CONNECTED (a2filecmd). Real //c
+# firmware, ProDOS 2.4.3 + BASIC.SYSTEM, the copied file checked byte for byte.
 # Two full boots' worth of work, hence `slow`. ROM/disk-gated: SKIPs cleanly.
 
 add_executable(test_iic_diskii_after_smartport
@@ -1220,8 +1195,8 @@ add_test(NAME rewind_roundtrip COMMAND test_rewind)
 set_tests_properties(rewind_roundtrip PROPERTIES TIMEOUT 5)
 
 
-# ─── Snapshot identity guards (hunt #4: #13, #14, #29) ────────────────────
-# The three defects a matching `snapshotMachineId` cannot catch, because it
+# ─── Snapshot identity guards ─────────────────────────────────────────────
+# Three defects a matching `snapshotMachineId` cannot catch, because it
 # hashes the profile key alone: a RamWorks bank-count mismatch silently
 # dropping up to 8 MB of aux, a 65C02 blob restored onto an NMOS core, and
 # SnapshotIO's memory writer leaving the tail of a longer previous snapshot
@@ -1648,19 +1623,14 @@ add_test(NAME cffa_card_smoke COMMAND test_cffa_card)
 set_tests_properties(cffa_card_smoke PROPERTIES TIMEOUT 5)
 
 
-# ─── ProDOS HDV block-device card smoke test ──────────────────────────────
-# Pins the slot-5 block-device ROM signature and the $C0D0-$C0D2 block read
-# protocol used by the embedded ProDOS driver.
 # ─── StorageCoordinator: the settings round-trip across a slot rebuild ───
-# Its first tests. 1640 lines of pure logic deciding which disk goes where and
-# what gets written to state.cfg, reachable only through a UI panel — so the
-# one place a mistake shows up is a user's lost mount or lost write-back.
+# Which disk goes where and what gets written to state.cfg: otherwise a mistake
+# shows up only as a user's lost mount or lost write-back.
 add_executable(test_storage_rebuild_persist
     storage_rebuild_persist_test.cpp
     ${POM2_TEST_CORE_SOURCES}
     # The pure half of the coordinator (TODO G5-4): capture + persist, and
-    # the cards they inspect. No StorageCoordinator.cpp, no
-    # EmulationController — it used to drag both, for a settings round-trip.
+    # the cards they inspect. No StorageCoordinator.cpp, no EmulationController.
     ${CMAKE_SOURCE_DIR}/src/StorageCoordinator_Persist.cpp
     ${CMAKE_SOURCE_DIR}/src/Settings.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
@@ -1699,7 +1669,7 @@ endif()
 add_test(NAME storage_rebuild_persist COMMAND test_storage_rebuild_persist)
 set_tests_properties(storage_rebuild_persist PROPERTIES TIMEOUT 10)
 
-# ─── HDV register-level contract (DEV.md § Register-level contract) ───────
+# ─── HDV register-level contract (docs/dev/storage-hdv-card.md § Register-level contract) ───────
 # The card is POM2's own invention, so the written contract is the reference.
 # This pins its clauses, the negative ones above all.
 add_executable(test_hdv_register_contract
@@ -1728,6 +1698,9 @@ endif()
 add_test(NAME hdv_register_contract COMMAND test_hdv_register_contract)
 set_tests_properties(hdv_register_contract PROPERTIES TIMEOUT 20)
 
+# ─── ProDOS HDV block-device card smoke test ──────────────────────────────
+# Pins the slot-5 block-device ROM signature and the $C0D0-$C0D2 block read
+# protocol used by the embedded ProDOS driver.
 add_executable(test_hdv_card
     hdv_card_smoke_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -1789,11 +1762,6 @@ add_test(NAME hdv_mass_storage_smoke COMMAND test_hdv_mass_storage)
 set_tests_properties(hdv_mass_storage_smoke PROPERTIES TIMEOUT 10)
 
 
-# ─── HDV write-back smoke test ────────────────────────────────────────────
-# Pins .hdv plain round-trip, .2mg header preservation (incl. trailing
-# comment chunk), 2MG WP flag honoured even with user opt-in, and opt-in
-# default off (writes to a non-write-back card silently dropped, file
-# untouched on eject).
 # ─── Media write by default (policy, 2026-09-08) ────────────────────────
 # A peripheral writes unless the user protects it, and the protection is a
 # visible, editable toggle in every media panel. Pins the default at every
@@ -1839,6 +1807,11 @@ if(WIN32)
 endif()
 add_test(NAME media_write_default COMMAND test_media_write_default)
 
+# ─── HDV write-back smoke test ────────────────────────────────────────────
+# Pins .hdv plain round-trip, .2mg header preservation (incl. trailing
+# comment chunk), 2MG WP flag honoured even with user opt-in, and opt-in
+# default off (writes to a non-write-back card silently dropped, file
+# untouched on eject).
 add_executable(test_hdv_writeback
     hdv_writeback_smoke_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -2023,8 +1996,7 @@ set_tests_properties(prodos_image_file PROPERTIES TIMEOUT 30)
 # retry and discards every later guest save. Pins both halves: the stamp is
 # published on the failure path, and every file the decode writes carries it
 # exactly, so the test does not depend on how the host's clock and its
-# filesystem's timestamps happen to line up (bug hunt 4 #4 — the first attempt
-# passed on macOS and failed on Linux for precisely that reason).
+# filesystem's timestamps line up (they differ between macOS and Linux).
 add_executable(test_prodos_synth_failed_flush
     prodos_synth_failed_flush_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Block512Backing.cpp
@@ -2235,14 +2207,11 @@ add_test(NAME virtual_ii_sound
 set_tests_properties(virtual_ii_sound PROPERTIES TIMEOUT 20)
 
 # ─── Printer grain scheduler: a burst must THIN, not STACK ───────────────
-# Bug hunt #13. `schedule()` clamped its cursor onto the kMaxAheadSeconds cap
-# while the drop gate was strictly greater, so once a burst reached the cap
-# every later grain was placed on the identical frame and their attacks
-# summed. One carriageReturn(8.0) parked the cursor there (its spacing is the
-# 0.53 s sweep) and the line that followed it inside one ImageWriter tick
-# produced a 0.26 full-scale single-frame step at the default volume — 2.6x
-# AudioSource::kClickThreshold, the bar the Audio panel's own crackle
-# detector uses.
+# Once `schedule()`'s cursor reaches the kMaxAheadSeconds cap, later grains must
+# be dropped: placed on the cap they share one frame and their attacks sum. One
+# carriageReturn(8.0) parks the cursor there (its spacing is the 0.53 s sweep);
+# stacked, the line after it gives a 0.26 full-scale single-frame step at the
+# default volume, 2.6x AudioSource::kClickThreshold (the Audio panel's bar).
 add_executable(test_printer_grain_pileup
     printer_grain_pileup_test.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterSoundDevice.cpp
@@ -2260,13 +2229,12 @@ add_test(NAME printer_grain_pileup COMMAND test_printer_grain_pileup
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(printer_grain_pileup PROPERTIES TIMEOUT 30)
 
-# ─── Paper tray ownership (bug hunt #15) ─────────────────────────────────
-# Who may put a sheet in the tray. "Clear all" must empty it (it used to eject
-# the platen's sheet back into the stack it had just cleared, and the odometer
-# bump then archived that sheet to the durable print history); and a form feed
-# in the BYTE STREAM ejects on every head, while the front-panel button keeps a
-# blank sheet on the platen — the ESC/P and Diablo parsers used to route the
-# guest's $0C through the panel's rule.
+# ─── Paper tray ownership ────────────────────────────────────────────────
+# Who may put a sheet in the tray. "Clear all" must empty it: ejecting the
+# platen's sheet into the cleared stack also archives it to the durable print
+# history (odometer bump). A form feed in the BYTE STREAM ($0C; ESC/P and Diablo
+# too) ejects on every head; the front-panel button keeps a blank sheet on the
+# platen.
 add_executable(test_printer_paper_tray
     printer_paper_tray_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
@@ -2330,10 +2298,9 @@ set_tests_properties(floppy_sound_crackle PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE
 
 
 # ─── AudioDevice + dual FloppySoundDevice mixer smoke test ───────────────
-# Pins (a) two FloppySoundDevice instances coexisting with different
-# form factors (regression for the single-bank limitation that left the
-# 3.5" SmartPort silent before the split), and (b) the AudioDevice
-# master volume / master mute applying post-mix.
+# Pins (a) two FloppySoundDevice instances coexisting with different form
+# factors (a shared bank leaves the 3.5" SmartPort silent), and (b) the
+# AudioDevice master volume / master mute applying post-mix.
 add_executable(test_audio_mixer
     audio_mixer_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/FloppySoundDevice.cpp
@@ -2402,9 +2369,7 @@ set_tests_properties(audio_warmup PROPERTIES TIMEOUT 20)
 
 # ─── The buffer ladder's state (AudioBufferLadder.h) ──────────────────────
 # The climb, the learned rung, the pin and the browser's one climb per load,
-# driven by a fake clock and counter. Before this file the state lived in
-# AudioCoordinator behind the real device, and no test reached it (2026-11-01
-# mutation audit).
+# driven by a fake clock and counter, no real device.
 add_executable(test_audio_buffer_ladder audio_buffer_ladder_test.cpp)
 target_include_directories(test_audio_buffer_ladder PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME audio_buffer_ladder COMMAND test_audio_buffer_ladder)
@@ -2819,9 +2784,8 @@ set_tests_properties(disk_2mg_writeback_smoke PROPERTIES TIMEOUT 5)
 # ─── Disk image refuse-strict error-path smoke test ─────────────────────
 # Pins the "loadFile refuses with a specific lastError" behaviour for the
 # main classes of malformed inputs (wrong size, 2IMG with bad offset,
-# 2IMG with wrong payload size, empty file, truncated WOZ). Pre-refactor
-# these were silent failures that fell through to the DOS 3.3 path; the
-# UI now has a single string to surface to the user via getLastError().
+# 2IMG with wrong payload size, empty file, truncated WOZ): none may fall
+# through to the DOS 3.3 path, and the UI shows getLastError().
 add_executable(test_disk_refuse
     disk_refuse_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -3319,9 +3283,8 @@ set_tests_properties(woz_compat PROPERTIES TIMEOUT 20)
 # ─── Disk II controller write-side smoke test ────────────────────────────
 # Drives the controller as a CPU would (write-mode + cycle-paced Q6H stores)
 # and reads back the track to confirm the LSS pacing actually lands distinct
-# bytes on disk. Pins the SAVE/LOAD I/O ERROR regression: before the fix
-# every store collapsed to one value because writeLatch was overwritten
-# without per-store cycle stamping.
+# bytes on disk: without per-store cycle stamping of writeLatch every store
+# collapses to one value and SAVE/LOAD ends in I/O ERROR.
 
 add_executable(test_disk_write_controller
     disk_write_controller_smoke_test.cpp
@@ -3451,7 +3414,7 @@ set_tests_properties(smartport_card_smoke PROPERTIES TIMEOUT 10)
 # ─── //c-class on-board SmartPort ($C500 ROM hole + block I/O via Memory) ──
 # Pins that //c/+/c+ punch the slot-5 SmartPort firmware through the forced
 # INTCXROM mask only when the card holds media, and stream blocks through the
-# (never-masked) $C0D0-$C0DF device-select. See project_iic_smartport_boot.
+# (never-masked) $C0D0-$C0DF device-select.
 add_executable(test_iic_onboard_smartport
     iic_onboard_smartport_test.cpp
     ${CMAKE_SOURCE_DIR}/src/IIcExternalSmartPort.cpp
@@ -4099,11 +4062,10 @@ add_test(NAME dos33_save_smoke COMMAND test_dos33_save)
 set_tests_properties(dos33_save_smoke PROPERTIES TIMEOUT 60)
 
 # ─── DOS 3.3 INIT smoke test ────────────────────────────────────────────
-# Can POM2 format a disk? Nothing but INIT writes a whole track, and with the
-# shipped P6 ROM it could not (bug hunt #7: the revolution anchor a burst is
-# reduced against drifted by revolutions x the period change every sync run
-# made). Boots the master, INITs a blank image in drive 2, CATALOGs it and
-# round-trips a SAVE / LOAD through it.
+# Can POM2 format a disk? Nothing but INIT writes a whole track, where (with the
+# P6 ROM; the legacy gate is immune) a burst's revolution anchor must not drift
+# by revolutions x the period change of each sync run. Boots the master,
+# INITs a blank image in drive 2, CATALOGs it and round-trips a SAVE / LOAD.
 add_executable(test_diskii_format
     diskii_format_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -4259,18 +4221,18 @@ if(WIN32)
     target_link_libraries(test_diskii_unformatted PRIVATE winmm)
 endif()
 add_test(NAME diskii_unformatted_disk COMMAND test_diskii_unformatted)
-# Two full DOS 3.3 boots and two INITs of 35 tracks, hence `slow`. The 300 s
-# it first carried was enough uninstrumented (14 s) and not under llvm-cov in
-# the coverage job, where it timed out and then passed in 166 s on the re-run.
+# Two full DOS 3.3 boots and two INITs of 35 tracks, hence `slow`. 14 s
+# uninstrumented; under llvm-cov in the coverage job 300 s timed out once and
+# the re-run took 166 s.
 set_tests_properties(diskii_unformatted_disk PROPERTIES
     TIMEOUT 900 LABELS slow SKIP_RETURN_CODE 77)
 
 # ─── A SAVE survives whatever the host does while it writes ──────────────
-# Bug hunt 2026-09-16: a flush, or a drive-2 insert / eject, in the middle of
-# a DOS 3.3 SAVE on drive 1 corrupted the sector being written (the write
-# line level and the controller-wide sequencer state were reset), and the
-# legacy gate answered "not protected" to a notched disk so SAVE silently
-# wrote nothing. Every disturbance on both read gates; VERIFY is the check.
+# A flush, or a drive-2 insert / eject, in the middle of a DOS 3.3 SAVE on
+# drive 1 must keep the write line level and the controller-wide sequencer
+# state, or the sector being written is corrupted; and the legacy gate must
+# answer "protected" for a notched disk, or SAVE silently writes nothing.
+# Every disturbance on both read gates; VERIFY is the check.
 
 add_executable(test_diskii_write_integrity
     diskii_write_integrity_test.cpp
@@ -4536,7 +4498,6 @@ endif()
 add_test(NAME iie_c8xx_smoke COMMAND test_iie_c8xx)
 
 
-# ─── HDV boot dump (diagnostic, not a CTest target) ─────────────────────
 # Probe: does A2 File Cmd's VDrive driver spam the //c's printer port (the
 # "crackling from the printer sound" report)? Counts each SSC's TX bytes.
 add_executable(iic_a2fc_printer_port_probe EXCLUDE_FROM_ALL
@@ -4560,6 +4521,7 @@ if(UNIX AND NOT APPLE)
         ${CMAKE_DL_LIBS} Threads::Threads m)
 endif()
 
+# ─── HDV boot dump (diagnostic, not a CTest target) ─────────────────────
 add_executable(hdv_boot_dump EXCLUDE_FROM_ALL
     hdv_boot_dump.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -4670,17 +4632,15 @@ endif()
 add_test(NAME iie_memory_smoke COMMAND test_iie_memory)
 set_tests_properties(iie_memory_smoke PROPERTIES TIMEOUT 5)
 
-# ─── Paging latches the snapshot / the CPU view used to get wrong ─────────
-# Bug hunt #13 (2026-09-09). Two pins:
-#   * the $C800-$CFFE expansion-window OWNER now travels in Memory's MEX blob
-#     (tenth byte of the paging/IOU section, 0 = unclaimed) — `intC8Rom` was
-#     already there, its slot-side partner was in no section at all, so a
-#     rewind whose PC sat in a card's expansion ROM came back on the floating
+# ─── Paging latches in the snapshot and in the CPU view ───────────────────
+#   * the $C800-$CFFE expansion-window OWNER travels in Memory's MEX blob (tenth
+#     byte of the paging/IOU section, 0 = unclaimed), beside `intC8Rom`: without
+#     it a rewind whose PC sits in a card's expansion ROM lands on the floating
 #     bus;
 #   * `peekCpuWriteTarget` resolves the LANGUAGE CARD's write target, which is
 #     RAM whenever write-enable is set even while reads see ROM — the power-on
-#     latch pair. The Memory Viewer's undo record used to hold the ROM byte and
-#     pushed it into LC RAM.
+#     latch pair. An undo record of the Memory Viewer that held the ROM byte
+#     would push it into LC RAM.
 add_executable(test_mem_paging_latch_snapshot
     mem_paging_latch_snapshot_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -4702,11 +4662,9 @@ add_test(NAME mem_paging_latch_snapshot COMMAND test_mem_paging_latch_snapshot)
 set_tests_properties(mem_paging_latch_snapshot PROPERTIES TIMEOUT 5)
 
 # ─── Input I/O (keyboard / paddles / buttons) ────────────────────────────
-# The behaviour-preserving safety net for the Memory god-object split
-# (extract Keyboard + PaddleInputs): pins the $C000/$C010 latch, the
-# $C061-$C063 buttons + Open/Solid-Apple, and the $C064-$C067 paddle RC
-# timing with the $C070 re-arm, all through memRead/memWrite. Written before
-# the split so the extraction has something to be checked against.
+# Pins the $C000/$C010 latch, the $C061-$C063 buttons + Open/Solid-Apple, and
+# the $C064-$C067 paddle RC timing with the $C070 re-arm, all through
+# memRead/memWrite.
 add_executable(test_input_io
     input_io_smoke_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -5281,17 +5239,14 @@ endif()
 add_test(NAME video_event_publish COMMAND test_video_event_publish)
 set_tests_properties(video_event_publish PROPERTIES TIMEOUT 5)
 
-# Double-buffer page-flip heuristic: a lone-direction PAGE2 flip applies
-# frame-wide (no tear against mid-redraw RAM); two-direction frames keep the
-# exact beam-raced replay.
 # ─── Mixed-mode text band across a beam split ─────────────────────────────
 # fillCompositeSignal blanks scanlines [160,192) for every band that is
 # mixed GRAPHICS and lets patchMixedTextBand composite crisp text over the
-# demodulated picture. The gate for that patch used to be the frame's FINAL
-# soft-switch state, so a frame that left mixed mode inside the band ($C052
-# at scanline 170 — the French Touch raster shape) showed ten black
-# scanlines in the three composite pipelines while the LUT/mono ones painted
-# text rows 20-21. (Bug hunt #12, 2026-09-09.)
+# demodulated picture. That patch must not be gated on the frame's FINAL
+# soft-switch state: a frame that leaves mixed mode inside the band ($C052
+# at scanline 170 — the French Touch raster shape) would show ten black
+# scanlines in the three composite pipelines where LUT/mono paint text rows
+# 20-21.
 add_executable(test_mixed_band_beam_split
     mixed_band_beam_split_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display.cpp
@@ -5323,6 +5278,9 @@ endif()
 add_test(NAME mixed_band_beam_split COMMAND test_mixed_band_beam_split)
 set_tests_properties(mixed_band_beam_split PROPERTIES TIMEOUT 10)
 
+# Double-buffer page-flip heuristic: a lone-direction PAGE2 flip applies
+# frame-wide (no tear against mid-redraw RAM); two-direction frames keep the
+# exact beam-raced replay.
 add_executable(test_drol_pageflip_render
     drol_pageflip_render_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display.cpp
@@ -5417,8 +5375,8 @@ endif()
 
 # Disk II motor coast (556 one-shot) on the legacy nibble gate: $C0E8 keeps
 # the spindle driven ~1 s (RWTS's pre-$C0E9 spin check depends on it), $C0E9
-# cancels, then the drive really stops. The instant stop this replaces made
-# every headless RWTS call pay the one-second motor-on wait.
+# cancels, then the drive really stops. An instant stop makes every headless
+# RWTS call pay the one-second motor-on wait.
 add_executable(test_diskii_motor_coast
     diskii_motor_coast_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -5445,7 +5403,7 @@ if(WIN32)
 endif()
 add_test(NAME diskii_motor_coast COMMAND test_diskii_motor_coast)
 
-# A pending head step does not survive a rewind (bug hunt 2026-10-27).
+# A pending head step does not survive a rewind.
 add_executable(test_diskii_step_rewind
     diskii_step_rewind_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -5735,8 +5693,7 @@ set_tests_properties(text_oecpu_crisp PROPERTIES TIMEOUT 5)
 # ─── Double lo-res dot phase vs MAME lores_update<Double> ─────────────────
 # Pins the DLGR bit stream (composite signal + MonoWhite framebuffer) against
 # MAME's own word builder, and the is_80_column demod phase term that goes
-# with it. Fails on the pre-fix tree at (y=0,x=7).
-# (Bug hunt #15, 2026-09-09.)
+# with it.
 add_executable(test_dlgr_mame_phase
     dlgr_mame_phase_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display.cpp
@@ -5800,10 +5757,9 @@ endif()
 add_test(NAME dlgr_render_smoke COMMAND test_dlgr_render)
 set_tests_properties(dlgr_render_smoke PROPERTIES TIMEOUT 5)
 
-# ─── Display golden-hash oracle (Phase 0 refactor net) ────────────────────
+# ─── Display golden-hash oracle ───────────────────────────────────────────
 # Freezes the byte-for-byte output of every CPU decode path (scene × colour
-# pipeline) + the composite signal generator, so the display layering
-# refactor can prove behaviour-preservation. Regenerate goldens with
+# pipeline) + the composite signal generator. Regenerate goldens with
 # POM2_GOLDEN_RECORD=1. See display_golden_hash_test.cpp header.
 add_executable(test_display_golden
     display_golden_hash_test.cpp
@@ -5900,9 +5856,9 @@ endif()
 add_test(NAME display_dirty_skip COMMAND test_display_dirty_skip)
 set_tests_properties(display_dirty_skip PROPERTIES TIMEOUT 30)
 
-# An empty drive must not hang the guest: the bit-level LSS used to freeze
-# its data register for an unloaded drive, so the universal
-# `LDA $C08C,X / BPL` nibble wait never exited (Ultima V $D407, drive 2).
+# An empty drive must not hang the guest: if the bit-level LSS froze its data
+# register for an unloaded drive, the universal `LDA $C08C,X / BPL` nibble wait
+# would never exit (Ultima V $D407, drive 2).
 # See diskii_empty_drive_test.cpp header.
 add_executable(test_diskii_empty_drive
     diskii_empty_drive_test.cpp
@@ -5958,8 +5914,8 @@ set_tests_properties(tnfs_client PROPERTIES TIMEOUT 90)
 
 # The same client against a server that LIES: a READ declaring more bytes
 # than were asked for, a directory that never ends, replies answering another
-# command. Every case below was a live defect — TnfsClient talks to public
-# servers POM2 neither owns nor audits, so its bounds are load-bearing.
+# command. TnfsClient talks to public servers POM2 neither owns nor audits, so
+# its bounds are load-bearing.
 add_executable(test_tnfs_client_hostile
     tnfs_client_hostile_test.cpp
     ${CMAKE_SOURCE_DIR}/src/TnfsClient.cpp
@@ -6126,7 +6082,7 @@ endif()
 add_test(NAME display_persistence_smoke COMMAND test_display_persistence)
 set_tests_properties(display_persistence_smoke PROPERTIES TIMEOUT 5)
 
-# ─── Bug hunt #5 beam-raced display regressions ─────────────────────────
+# ─── Beam-raced display regressions ─────────────────────────────────────
 add_executable(test_display_beam_regressions
     display_beam_regressions_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display.cpp
@@ -6210,10 +6166,7 @@ endif()
 add_test(NAME decimal_sbc_cmos COMMAND test_decimal_sbc_cmos)
 set_tests_properties(decimal_sbc_cmos PROPERTIES TIMEOUT 5)
 
-# ─── 6502 cycle-count test ────────────────────────────────────────────────
-# Pins per-instruction CYCLE counts (Klaus/cmos pin results, not timing).
-# Guards the RMW dummy-cycle accounting (INC/DEC abs were 5, must be 6).
-# ─── NMOS indexed dummy read (bug hunt #8) ───────────────────────────────
+# ─── NMOS indexed dummy read ─────────────────────────────────────────────
 # `STA $C030,X` clicks the speaker twice on an NMOS 6502: the un-fixed
 # address is read before the high byte is corrected. Cycle-neutral, so the
 # speaker toggle counter is the bus witness.
@@ -6235,15 +6188,12 @@ if(WIN32)
 endif()
 add_test(NAME cpu_nmos_index_dummy_read COMMAND test_cpu_nmos_index_dummy_read)
 
-# ─── Undocumented READ opcodes touch the bus (bug hunt #14) ──────────────
+# ─── Undocumented READ opcodes touch the bus ─────────────────────────────
 # `NOP $C030` ($0C), `LAX $C0EC` ($AF), `NOP $C083,X` ($1C/$3C/$5C/$7C/$DC/
 # $FC), LAS/LAX abs,Y and LAX (zp),Y|(zp,X) all perform a real read at their
-# effective address on silicon. POM2 modelled them as NOPs that never touched
-# the bus, so the soft switch never fired. Cycle-neutral, so the speaker
-# toggle counter is the bus witness — same shape as cpu_nmos_index_dummy_read
-# above, and every case asserts its cycle count so the pin guards the timing
-# the fix must not move. The store/RMW forms stay silent on purpose and that
-# boundary is asserted too.
+# effective address on silicon, so a soft switch fires. Cycle-neutral: the
+# speaker toggle counter is the bus witness, and every case asserts its cycle
+# count too. The store/RMW forms stay silent on purpose; that is asserted too.
 add_executable(test_cpu_undoc_bus_access
     cpu_undoc_bus_access_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -6262,6 +6212,10 @@ if(WIN32)
 endif()
 add_test(NAME cpu_undoc_bus_access COMMAND test_cpu_undoc_bus_access)
 set_tests_properties(cpu_undoc_bus_access PROPERTIES TIMEOUT 10)
+
+# ─── 6502 cycle-count test ────────────────────────────────────────────────
+# Pins per-instruction CYCLE counts (Klaus/cmos pin results, not timing).
+# Guards the RMW dummy-cycle accounting (INC/DEC abs must be 6, not 5).
 add_executable(test_cpu_cycle_count
     cpu_cycle_count_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -6306,8 +6260,8 @@ add_test(NAME woz_writeflux_smoke COMMAND test_woz_writeflux)
 set_tests_properties(woz_writeflux_smoke PROPERTIES TIMEOUT 10)
 
 # ─── A sector written to a WOZ reads back at every cell width ─────────────
-# Bug hunt 2026-12-30: cells counted on the write's clock, and the cell a
-# flush cuts in two. See woz_write_cells_test.cpp.
+# Cells are counted on the write's clock; also the cell a flush cuts in two.
+# See woz_write_cells_test.cpp.
 add_executable(test_woz_write_cells
     woz_write_cells_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -6408,11 +6362,6 @@ endif()
 add_test(NAME floatingbus_page2_smoke COMMAND test_floatingbus_page2)
 set_tests_properties(floatingbus_page2_smoke PROPERTIES TIMEOUT 5)
 
-# ─── Video scanner vs Sather's printed scanning map ───────────────────────
-# Pins Memory::floatingBus to Understanding the Apple II, Fig. 5.6 (p. 5-11):
-# all 32 character rows x (HBL base, display base) plus the page's five
-# stated rules. See video_scanner_sather_test.cpp — including the erratum in
-# the book's own Applesoft sequence, which its table settles against it.
 # UI-022: the memory heatmap's recording, the diversion that feeds it and
 # the view that paints it — HGR page 1 cleared lights $2000-$3FFF in the bank
 # RAMWRT selects, the two $D000 banks and RamWorks banks apart, the ROM / I/O
@@ -6441,6 +6390,11 @@ endif()
 add_test(NAME memory_heatmap COMMAND test_memory_heatmap)
 set_tests_properties(memory_heatmap PROPERTIES TIMEOUT 60)
 
+# ─── Video scanner vs Sather's printed scanning map ───────────────────────
+# Pins Memory::floatingBus to Understanding the Apple II, Fig. 5.6 (p. 5-11):
+# all 32 character rows x (HBL base, display base) plus the page's five
+# stated rules. See video_scanner_sather_test.cpp — including the erratum in
+# the book's own Applesoft sequence, which its table settles against it.
 add_executable(test_video_scanner_sather
     video_scanner_sather_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -6489,12 +6443,11 @@ add_test(NAME arekkusu_disks COMMAND test_arekkusu_disks WORKING_DIRECTORY ${CMA
 set_tests_properties(arekkusu_disks PROPERTIES TIMEOUT 300 LABELS slow)
 
 # ─── STORAGE-015: the speed menu's x2/x4 fast-forwards the whole machine ──
-# Under x4 the crystal handed to the Disk II stayed at 1 MHz while the CPU was
-# told 4 MHz, so the platter turned at a quarter of the program's pace and DOS
-# 3.3's RWTS never read a sector: Dirtbike (the author's own game, tracked)
-# sat on the boot screen. $65C4 is in its attract loop (the build of
-# pom2games e6ea537, which boots through RWTS sectors), reached after ~30 M
-# cycles at x1; exit 4 means the budget ran out before it.
+# The crystal handed to the Disk II must scale with the CPU's clock, or the
+# platter turns at a quarter of the program's pace at x4 and DOS 3.3's RWTS
+# never reads a sector. Boots Dirtbike (the author's own game, tracked). $65C4
+# is in its attract loop (the build of pom2games e6ea537, which boots through
+# RWTS sectors), reached after ~30 M cycles at x1; exit 4 = budget ran out.
 foreach(_pom2_speed 2 4)
     add_test(NAME diskii_speed_x${_pom2_speed}
              COMMAND pom2_headless --iie --pal --no-setup
@@ -6576,7 +6529,7 @@ set_tests_properties(smartport_write_dispatch PROPERTIES TIMEOUT 10)
 
 # ─── SmartPort $Cn0A Unidisk/Liron real-hardware driver entry ──────────────
 # Software (French Touch DIX) hardcodes JSR $Cn0A; verify it reaches the block
-# dispatch and reads (the entry used to be $00 = BRK → DIX froze after boot).
+# dispatch and reads (an entry of $00 = BRK freezes DIX after boot).
 add_executable(test_smartport_unidisk_entry
     smartport_unidisk_entry_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -6950,9 +6903,9 @@ set_tests_properties(mouse_card_quadrature_smoke PROPERTIES TIMEOUT 5)
 # Boots the REAL mouse firmware (MCU 341-0269 + slot ROM 341-0270-c) on a
 # full M6502+Memory+SlotBus, drives ProDOS InitMouse/SetMouse/ReadMouse,
 # feeds an identical host ramp (>256 px, exercises the 8-bit wrap) into X
-# and Y, and asserts X tracks the host to the same extent as Y. Pins the
-# "[MouseCard] X stuck at ~8 px while Y covers full range" symptom against
-# regression. Skips if the user-provided ROMs are absent.
+# and Y, and asserts X tracks the host to the same extent as Y (symptom: X
+# stuck at ~8 px while Y covers the full range). Skips without the
+# user-provided ROMs.
 add_executable(test_mouse_card_axis_parity
     mouse_card_axis_parity_test.cpp
     ${CMAKE_SOURCE_DIR}/src/M68705P3.cpp
@@ -6979,7 +6932,7 @@ set_tests_properties(mouse_card_axis_parity PROPERTIES TIMEOUT 30)
 # Absolute closed-loop cursor sync. Boots the real firmware and pins the
 # property that the host-side feedback loop in MainWindow::onMouseMove
 # converges the guest cursor to an absolute target (pixel-exact) and
-# recovers after a clamp-edge excursion — the open-loop drift it fixes.
+# recovers after a clamp-edge excursion (an open loop drifts there).
 # Skips if the user-provided ROMs are absent.
 add_executable(test_mouse_card_absolute_sync
     mouse_card_absolute_sync_test.cpp
@@ -7006,12 +6959,10 @@ set_tests_properties(mouse_card_absolute_sync PROPERTIES TIMEOUT 60)
 
 
 # ─── Slot configuration smoke test ───────────────────────────────────────
-# Pins the slot constructor refactor (Phase 1 of the Mouse Card / Slot
-# Configuration UI work): SuperSerialCard / ProDOSHardDiskCard rebuild
-# their slot ROM signatures and trampolines around the constructor-
-# supplied slot, and DiskIICard / LeChatMauveCard expose their slot via
-# `getSlot()` for the slot-panel UI even when the ROM itself doesn't bake
-# the slot in.
+# SuperSerialCard / ProDOSHardDiskCard rebuild their slot ROM signatures and
+# trampolines around the constructor-supplied slot; DiskIICard /
+# LeChatMauveCard expose theirs via `getSlot()` for the slot-panel UI even when
+# the ROM itself doesn't bake the slot in.
 add_executable(test_slot_config
     slot_config_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -7168,8 +7119,7 @@ endif()
 
 add_test(NAME imagewriter_smoke COMMAND test_imagewriter)
 
-# Escape-sequence defects from the 2026-10-27 bug hunt (imagewriter_smoke is
-# at its size budget).
+# More ImageWriter escape sequences (imagewriter_smoke is at its size budget).
 add_executable(test_imagewriter_escape
     imagewriter_escape_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
@@ -7434,8 +7384,7 @@ set_tests_properties(socket_compat PROPERTIES TIMEOUT 90)
 
 
 # ─── Stereo audio bus ───────────────────────────────────────────────────
-# Pins the 2026-08-01 mono → stereo conversion: the centre pan law that
-# keeps every existing mono source at its old level, native-stereo
+# Pins the centre pan law that keeps a mono source at its level, native-stereo
 # sources bypassing that law, the mono-downmix switch, and the per-chip
 # placement on Mockingboard (AY1 left / AY2 right) and Phasor (VIA pair
 # per side) with the mono fold-down proving the level is unchanged.
@@ -7610,11 +7559,10 @@ set_tests_properties(kiosk_navigation PROPERTIES TIMEOUT 5)
 # ─── CLI Phase-C runner against a live machine ───────────────────────────
 # The other half of the CLI: what a parsed plan DOES. Pins that --load
 # stores bytes rather than executing soft switches on its way across
-# $C000-$CFFF (it went through memWrite, the CPU bus), that it lands in MAIN
+# $C000-$CFFF (never through memWrite, the CPU bus), that it lands in MAIN
 # RAM regardless of the guest's RAMWRT, that the first failed action stops
-# the ones after it (CliDispatcher.h promised that and nothing did it — a
-# failed --load then let --run jump the CPU into zero RAM), and the
-# --save-tape path resolver that had no callers at all.
+# the ones after it (CliDispatcher.h's promise: a failed --load must not let
+# --run jump the CPU into zero RAM), and the --save-tape path resolver.
 add_executable(test_cli_runner
     cli_runner_test.cpp
     ${CMAKE_SOURCE_DIR}/src/CliDispatcher.cpp
@@ -7668,17 +7616,16 @@ add_test(NAME cli_runner COMMAND test_cli_runner)
 set_tests_properties(cli_runner PROPERTIES TIMEOUT 180)
 
 
-# ─── Keyboard chord policy + the Emscripten abort()-stub scan ────────────
-# KeyChord.h is GLFW-free on purpose (same shape as MouseGrab.h), so the
-# layouts that broke the input path — AZERTY, QWERTZ under AltGr, macOS
-# French Option — can be driven here instead of on a borrowed laptop. The
-# second half is a source scan: Emscripten's GLFW port implements
-# glfwGetKeyName and friends as abort(), which tears the WASM module down,
-# and none of them is a compile error, so only a scan catches the class.
 add_executable(test_quick_slot_commands quick_slot_commands_test.cpp)
 target_include_directories(test_quick_slot_commands PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME quick_slot_commands COMMAND test_quick_slot_commands)
 
+# ─── Keyboard chord policy + the Emscripten abort()-stub scan ────────────
+# KeyChord.h is GLFW-free on purpose (same shape as MouseGrab.h), so the risky
+# layouts — AZERTY, QWERTZ under AltGr, macOS French Option — are driven here.
+# The second half is a source scan: Emscripten's GLFW port implements
+# glfwGetKeyName and friends as abort(), which tears the WASM module down,
+# and none of them is a compile error, so only a scan catches the class.
 add_executable(test_key_chord_policy key_chord_policy_test.cpp)
 target_include_directories(test_key_chord_policy PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(test_key_chord_policy PRIVATE
@@ -7687,13 +7634,6 @@ add_test(NAME key_chord_policy COMMAND test_key_chord_policy)
 set_tests_properties(key_chord_policy PROPERTIES TIMEOUT 15)
 
 
-# ─── Mockingboard smoke test ─────────────────────────────────────────────
-# Pins the four behaviours music drivers depend on: $Cn0X / $Cn8X address
-# decode (VIA1 / VIA2 selection from the slot ROM window), VIA → AY
-# register addressing via the canonical LATCH → WRITE control sequence,
-# 6522 timer 1 IRQ generation in both continuous and one-shot modes
-# (incl. T1CL-read clearing IFR.T1 and dropping the slot IRQ line), and
-# end-to-end AY tone synthesis producing a non-silent waveform.
 # ─── Mockingboard music out: VGM / YM5 / WAV (AUDIO-013) ──────────────────
 # A real card driven through its 6522s, captured, encoded, and read back by a
 # VGM reader written in the test from the specification: the same writes at
@@ -7792,6 +7732,13 @@ add_test(NAME sfx_preview COMMAND test_sfx_preview)
 set_tests_properties(sfx_preview PROPERTIES TIMEOUT 15)
 
 
+# ─── Mockingboard smoke test ─────────────────────────────────────────────
+# Pins the four behaviours music drivers depend on: $Cn0X / $Cn8X address
+# decode (VIA1 / VIA2 selection from the slot ROM window), VIA → AY
+# register addressing via the canonical LATCH → WRITE control sequence,
+# 6522 timer 1 IRQ generation in both continuous and one-shot modes
+# (incl. T1CL-read clearing IFR.T1 and dropping the slot IRQ line), and
+# end-to-end AY tone synthesis producing a non-silent waveform.
 add_executable(test_mockingboard
     mockingboard_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
@@ -7984,9 +7931,9 @@ set_tests_properties(mockingboard_sync_smoke PROPERTIES TIMEOUT 5)
 # ─── Mockingboard 4am-style detection smoke test ───────────────────────
 # Stages the EXACT 6502 instruction sequence used by Total Replay / 4am /
 # French Touch / Nox Archaist to detect a Mockingboard: two LDA ($10),Y
-# reads of T1CL with a STA in between, then SBC. After the lazy sync
-# patch the accumulator must hold $F8 (= -8) — the difference between
-# two T1CL reads exactly 8 CPU cycles apart. Pre-fix this would be $00.
+# reads of T1CL with a STA in between, then SBC. The accumulator must hold
+# $F8 (= -8), the difference between two T1CL reads exactly 8 CPU cycles
+# apart; $00 means the lazy timer sync is not running.
 add_executable(test_mockingboard_4am_detect
     mockingboard_4am_detect_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
@@ -8237,7 +8184,7 @@ target_link_libraries(test_adt_machine_transport PRIVATE pom2_core_test)
 add_test(NAME adt_machine_transport COMMAND test_adt_machine_transport)
 set_tests_properties(adt_machine_transport PROPERTIES TIMEOUT 90)
 
-# ─── The telnet keyboard bridge is a terminal, not a clipboard (hunt #14) ─
+# ─── The telnet keyboard bridge is a terminal, not a clipboard ────────────
 # Control bytes reach $C000 (Ctrl-C, $08, ESC), ENTER is one CR even under
 # negotiated BINARY and across a split CR LF, a new client does not inherit
 # the previous one's unread RX, and the ACIA's RDR is a latch. The sixth
@@ -8269,9 +8216,8 @@ set_tests_properties(ssc_keyboard_bridge PROPERTIES TIMEOUT 90)
 # Memory::memWrite, /reset accepts hard/soft/cold, /speed adjusts
 # cycles/frame, and unknown paths return 404 / wrong methods return 405.
 # Stands up a real EmulationController + the server on an EPHEMERAL
-# 127.0.0.1 port (the test asks the kernel for one and hands it to
-# AiControlServer — a fixed 36502 collided with a parallel ctest run) so the
-# test exercises the full path including the worker thread.
+# 127.0.0.1 port (asked of the kernel: a fixed 36502 collides with a parallel
+# ctest run) so the test exercises the full path including the worker thread.
 add_executable(test_ai_control_json ai_control_json_test.cpp)
 target_include_directories(test_ai_control_json PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME ai_control_json COMMAND test_ai_control_json)
@@ -8397,9 +8343,8 @@ set_tests_properties(woz_writeback_smoke PROPERTIES TIMEOUT 5)
 
 # ─── H.E.R.O. read-hang probe (diagnostic, not a CTest target) ────────────
 # Loads a .dsk image and walks the nibble buffer, the bit stream, and
-# the actual LSS read path to spot where the prologue D5 AA 96 disappears.
-# Used to investigate the long-standing "$96 repeated, no D5/AA seen"
-# stall during the H.E.R.O. title screen load.
+# the actual LSS read path to spot where the prologue D5 AA 96 disappears
+# ("$96 repeated, no D5/AA seen" stall in the H.E.R.O. title screen load).
 add_executable(hero_probe EXCLUDE_FROM_ALL
     hero_probe.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -8525,19 +8470,9 @@ if(WIN32)
     target_link_libraries(oe_signal_view PRIVATE winmm)
 endif()
 
-# ─── CRT barrel/scanline moiré viewer (diagnostic, EXCLUDE_FROM_ALL, GL) ───
-# Compiles the CrtEffectStack shader offscreen and renders a barrel + scanline
-# + shadow-mask test (optional PPM source via argv[1]) → /tmp/crt_barrel_*.ppm.
-# Used to confirm the analytic-AA fix kills barrel moiré. No CI hash (the GL
-# path is FP/driver-dependent); inspect the PPMs by eye.
 # ── CRT glass pass: resampling + first-frame persistence (GL) ─────────────
-# The first ctest that links CrtEffectStack.cpp (only the two EXCLUDE_FROM_ALL
-# diagnostics did before), so tools/coverage_linked_sources.txt gains a source
-# — it may grow, and this grows it.
-#
-# Needs a real GL 3.2 context. Exits 77 (ctest SKIP) where none can be made,
-# which is what CI gets; run it locally / on any machine with a GPU.
-# Same link shape as oe_signal_view / crt_barrel_view below. (Bug hunt #13, 2026-09-09.)
+# Needs a real GL 3.2 context; exits 77 (ctest SKIP) where none can be made.
+# Same link shape as oe_signal_view / crt_barrel_view below.
 add_executable(test_crt_glass_resample
     crt_glass_resample_test.cpp
     ${CMAKE_SOURCE_DIR}/src/CrtEffectStack.cpp
@@ -8556,16 +8491,16 @@ if(WIN32)
 endif()
 
 add_test(NAME crt_glass_resample COMMAND test_crt_glass_resample)
-# 120: the software-GL job (Mesa llvmpipe) is the one that runs it, at 6.4-7.1 s
-# before the cases added on 2026-12-05 (about 2.4 times the pixels through a
-# heavier shader); 0.6 s on a GPU. 20 would have been within reach.
+# 120: the software-GL job (Mesa llvmpipe) runs it, at 6.4-7.1 s before the
+# 2026-12-05 cases (about 2.4 times the pixels through a heavier shader);
+# 0.6 s on a GPU. 20 is within reach of that job.
 set_tests_properties(crt_glass_resample PROPERTIES
     TIMEOUT 120
     SKIP_RETURN_CODE 77)
 
 # ── 3D voxel view: a render-target size the driver refuses (GL) ────────────
-# A size past GL_MAX_TEXTURE_SIZE left the old storage attached and was taken
-# as accepted. SKIPs (77) without a GL context, as crt_glass_resample.
+# A size past GL_MAX_TEXTURE_SIZE leaves the old storage attached: it must not
+# be taken as accepted. SKIPs (77) without a GL context, as crt_glass_resample.
 add_executable(test_voxel3d_targets
     voxel3d_targets_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Voxel3DRenderer.cpp
@@ -8611,9 +8546,13 @@ set_tests_properties(crt_glass_knobs PROPERTIES
     TIMEOUT 120
     SKIP_RETURN_CODE 77)
 
-# Built and run by ctest since 2026-09-17 (TODO G5-10): it CHECKS the mask
-# pitch (exit 3) and the RGB bandwidth pre-pass (exit 4), which had no pin at
-# all. SKIPs (77) without a GL context; the CI `gl-software` job gives it one.
+# ─── CRT barrel/scanline moiré viewer (GL), also a ctest (TODO G5-10) ──────
+# Compiles the CrtEffectStack shader offscreen and renders a barrel + scanline
+# + shadow-mask test (optional PPM source via argv[1]) → /tmp/crt_barrel_*.ppm,
+# to inspect by eye for barrel moiré (no CI hash: the GL path is
+# FP/driver-dependent). It CHECKS the mask pitch (exit 3) and the RGB bandwidth
+# pre-pass (exit 4). SKIPs (77) without a GL context; the CI `gl-software` job
+# gives it one.
 add_executable(crt_barrel_view
     crt_barrel_view.cpp
     ${CMAKE_SOURCE_DIR}/src/CrtEffectStack.cpp
@@ -8661,9 +8600,9 @@ set_tests_properties(disk_writeflux_anchor PROPERTIES TIMEOUT 10)
 # Writes a DOS 3.3 data field over a stock 16-sector track through
 # writeFlux, chunked the way DiskIICard flushes, and asserts the payload
 # reads back byte-for-byte with no collateral damage to its neighbours.
-# Pins both halves of the 2026-07 fix: frame the incoming cells with the
-# read sequencer's self-sync rule instead of the old track's nibble grid,
-# and take the cell grid from the write clock, not the revolution anchor.
+# Pins both rules: frame the incoming cells with the read sequencer's
+# self-sync rule, not the old track's nibble grid, and take the cell grid from
+# the write clock, not the revolution anchor.
 # See disk_writeflux_framing_test.cpp.
 add_executable(test_disk_writeflux_framing
     disk_writeflux_framing_test.cpp
@@ -8674,12 +8613,8 @@ add_executable(test_disk_writeflux_framing
 )
 target_include_directories(test_disk_writeflux_framing PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME disk_writeflux_framing COMMAND test_disk_writeflux_framing)
-# 60, not 10. The test is the suite's most instrumentation-sensitive one:
-# 0.6 s native, 10.3 s under ASan+UBSan — just over the old budget, so the
-# project's own sanitizer sweeps reported it as a failure while it was
-# passing. The timeout is there to catch a HANG in the write-back framing,
-# and 60 s still does that with two orders of magnitude of margin over the
-# native cost (bug hunt 8).
+# 60, not 10: 0.6 s native but 10.3 s under ASan+UBSan. The timeout is there to
+# catch a HANG in the write-back framing, not to bound the cost.
 set_tests_properties(disk_writeflux_framing PROPERTIES TIMEOUT 60)
 
 # ─── ProDOSHardDiskCard slot-ROM STATUS X/Y + no-media read ───────────────
@@ -9017,16 +8952,7 @@ target_link_libraries(test_superdrive_prodos_boot PRIVATE pom2_core_test)
 add_test(NAME superdrive_prodos_boot COMMAND test_superdrive_prodos_boot)
 set_tests_properties(superdrive_prodos_boot PROPERTIES TIMEOUT 90)
 
-# ─── HGR sprite blit (the byte layer under the sprite editor) ─────────────
-# `HgrSpriteBlit.h` has always documented itself as "unit-tests standalone
-# (hgr_sprite_blit_smoke)"; POM2 never had that test, and hgrsprite/ was the
-# one module in the tree with no coverage at all. Pins extract/stamp against
-# the row interleave, their edge clipping, magnifyColor2x's colour clock, and
-# the DHGR-target ca65 export helpers — the last of which is where bug hunt 8
-# found a heap over-read (the export sized its rows from the un-clipped shape
-# width while the rasteriser clips at the 140-pixel DHGR line).
-# Pure: no ImGui, no GL, no emulator.
-# ─── Paint editor model: fill pattern, block-aware clip rotation (bug hunt #11)
+# ─── Paint editor model: fill pattern, block-aware clip rotation ──────────
 add_executable(test_hgr_paint_fill_pattern
     hgr_paint_fill_pattern_test.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
@@ -9059,6 +8985,11 @@ target_compile_definitions(test_paint_font PRIVATE
 add_test(NAME paint_font COMMAND test_paint_font)
 set_tests_properties(paint_font PROPERTIES TIMEOUT 60)
 
+# ─── HGR sprite blit (the byte layer under the sprite editor) ─────────────
+# Pins extract/stamp against the row interleave, their edge clipping,
+# magnifyColor2x's colour clock, and the DHGR-target ca65 export helpers, which
+# must size their rows from the CLIPPED shape width (the rasteriser clips at the
+# 140-pixel DHGR line) or over-read the heap. No ImGui, no GL, no emulator.
 add_executable(test_hgr_sprite_blit
     hgr_sprite_blit_test.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteBlit.cpp
@@ -9124,13 +9055,7 @@ target_include_directories(test_hgr_sprite_undo PRIVATE
 add_test(NAME hgr_sprite_undo COMMAND test_hgr_sprite_undo)
 set_tests_properties(hgr_sprite_undo PROPERTIES TIMEOUT 10)
 
-# ─── DHGR 560-dot converter vs real renderDhgr ────────────────────────────
-# Pins (1) the converter's internal ColorNTSC DHGR decode byte-identical to
-# Apple2Display::renderDhgr (the optimisation target IS the canvas), (2)
-# solid-field conversions land the trivial optimum, (3) ICM refinement is
-# monotone on the frozen-target cost. Gate for imageToDhgrPage560 and any
-# Apple2VideoDecode LUT change.
-# ─── Phosphor on text, zero-persistence erase (bug hunt #10) ─────────────
+# ─── Phosphor on text, zero-persistence erase ────────────────────────────
 add_executable(test_mono_text_phosphor
     mono_text_phosphor_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display.cpp
@@ -9187,6 +9112,12 @@ if(WIN32)
 endif()
 add_test(NAME phosphor_decay_zero COMMAND test_phosphor_decay_zero)
 
+# ─── DHGR 560-dot converter vs real renderDhgr ────────────────────────────
+# Pins (1) the converter's internal ColorNTSC DHGR decode byte-identical to
+# Apple2Display::renderDhgr (the optimisation target IS the canvas), (2)
+# solid-field conversions land the trivial optimum, (3) ICM refinement is
+# monotone on the frozen-target cost. Gate for imageToDhgrPage560 and any
+# Apple2VideoDecode LUT change.
 add_executable(test_dhgr_convert
     dhgr_convert_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display.cpp
@@ -9263,7 +9194,7 @@ set_tests_properties(z80_q_flags PROPERTIES TIMEOUT 15)
 # (CRCs captured on real Zilog silicon; zexall covers the undocumented
 # X/Y flags, but not MEMPTR itself: WZ is always $0112 in its harness, so
 # BIT n,(HL) only has to leave X/Y at 0 — WZ is pinned by the SingleStepTests
-# sweep, DEV.md § Z80 core). Binaries are freely redistributable (GPL,
+# sweep, docs/dev/cpu-z80.md § Z80 core). Binaries are freely redistributable (GPL,
 # shipped with anotherlin/z80emu); downloaded once at configure time,
 # SHA-256 pinned, same pattern as the Klaus 6502 tests. Each run retires
 # ~46 G T-states → a couple of minutes per exerciser.
@@ -10079,8 +10010,8 @@ if(WIN32)
 endif()
 
 # ─── IWM + //c+ MIG snapshot round-trip ───────────────────────────────────
-# Pins the emuCycles stamps and MIG RAM that used to fall out of the
-# snapshot, freezing the IWM after a rewind on //c-class profiles.
+# The emuCycles stamps and MIG RAM are in the snapshot; without them the IWM
+# freezes after a rewind on //c-class profiles.
 add_executable(test_iwm_mig_snapshot
     iwm_mig_snapshot_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
@@ -10162,8 +10093,8 @@ if(UNIX AND NOT APPLE)
         ${CMAKE_DL_LIBS} Threads::Threads m)
 endif()
 if(WIN32)
-    # ws2_32: the networking TUs in this target are host-socket
-    # code on Windows too since 2026-08-01 (src/SocketCompat.h).
+    # ws2_32: the networking TUs are host-socket code on Windows too
+    # (src/SocketCompat.h).
     target_link_libraries(test_uthernet_cs8900 PRIVATE ws2_32)
 endif()
 add_test(NAME uthernet_cs8900_smoke COMMAND test_uthernet_cs8900)
@@ -10194,8 +10125,8 @@ if(UNIX AND NOT APPLE)
         ${CMAKE_DL_LIBS} Threads::Threads m)
 endif()
 if(WIN32)
-    # ws2_32: the networking TUs in this target are host-socket
-    # code on Windows too since 2026-08-01 (src/SocketCompat.h).
+    # ws2_32: the networking TUs are host-socket code on Windows too
+    # (src/SocketCompat.h).
     target_link_libraries(test_uthernet2_w5100 PRIVATE ws2_32)
 endif()
 add_test(NAME uthernet2_w5100_smoke COMMAND test_uthernet2_w5100)
@@ -10206,12 +10137,10 @@ set_tests_properties(uthernet2_w5100_smoke PROPERTIES TIMEOUT 90)
 # POM2 mirrors $C0E0-$C0EF into the on-board IWM on //c-class profiles with
 # an alt firmware bank. MAME wires its IWM as *the* slot-6 controller;
 # POM2 keeps the DiskIICard authoritative for 5.25", so on a plain //c the
-# mirror was a second controller on the same soft switches — its
-# phase/motor handling fought the DiskIICard's over one drive, drifting the
-# head and dropping DOS 3.3 RWTS into endless seek/retry storms. Print Shop
-# on a //c could then neither save its setup nor load its print overlay, so
-# printing to the ImageWriter silently produced nothing while the serial
-# path itself was byte-exact. Gated on isPlus_; this pins both directions.
+# mirror would be a second controller on the same soft switches: its
+# phase/motor handling fights the DiskIICard's over one drive, the head drifts
+# and DOS 3.3 RWTS falls into endless seek/retry storms (Print Shop on a //c
+# then prints nothing). Gated on isPlus_; this pins both directions.
 add_executable(test_iic_diskii_no_iwm_conflict
     iic_diskii_no_iwm_conflict_test.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryProfile_IIcClass.cpp
@@ -10245,9 +10174,9 @@ set_tests_properties(iic_diskii_no_iwm_conflict PROPERTIES TIMEOUT 10)
 # character on the 6551 status register and spins until DCD reads active.
 # Reporting DCD/DSR inactive with no telnet client is right for the modem
 # port (MAME mos6551.cpp:37-39, AppleWin SerialComms.cpp:864) but wrong at
-# an armed printer tap: PR#1 wedged the guest and no byte reached the spool
-# on all three //c profiles. ssc_acia_smoke missed it because it exercises
-# the tap against the card's synthetic ROM, which only checks TDRE.
+# an armed printer tap: PR#1 wedges the guest and no byte reaches the spool, on
+# all three //c profiles.
+# ssc_acia_smoke cannot see it: the card's synthetic ROM only checks TDRE.
 # Pins the status contract, the firmware's wait-loop shape, and a real
 # DOS 3.3 boot + PR#1 + PRINT reaching the spool (ROM/disk gated → SKIPs).
 add_executable(test_iic_printer_port
@@ -10275,16 +10204,13 @@ if(WIN32)
     target_link_libraries(test_iic_printer_port PRIVATE winmm ws2_32)
 endif()
 add_test(NAME iic_printer_port COMMAND test_iic_printer_port)
-# 240, not 60. 6.9 s native, 56 s under ASan+UBSan — 7 % of headroom, which
-# any parallel `ctest -j` erases, and it duly timed out in a sanitizer sweep
-# while passing when run alone. Same reasoning as disk_writeflux_framing: the
-# budget is there to catch a HANG, and 240 s still does that with two orders
-# of magnitude over the native cost.
+# 240, not 60: 6.9 s native but 56 s under ASan+UBSan, headroom any parallel
+# `ctest -j` erases. The budget is there to catch a HANG.
 set_tests_properties(iic_printer_port PROPERTIES TIMEOUT 240)
 
 # ── //c+ cold-boot probe (diagnostic, not a CTest target) ───────────────
 # Full on-board stack: IWM + SmartPortHub + 2x Sony 3.5" + slot-6 Disk II.
-# See iicplus_boot_probe.cpp header for the SENSE bug it was written for.
+# See the iicplus_boot_probe.cpp header (SENSE line).
 add_executable(iicplus_boot_probe EXCLUDE_FROM_ALL
     iicplus_boot_probe.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -10318,7 +10244,7 @@ if(WIN32)
     target_link_libraries(iicplus_boot_probe PRIVATE winmm)
 endif()
 
-# ── //c+ boot + 5.25" write round-trip (pins the 2026-07 SENSE + routing fixes)
+# ── //c+ boot + 5.25" write round-trip (pins SENSE + routing) ──────────────
 add_executable(test_iic_plus_boot_write
     iic_plus_boot_write_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -10356,7 +10282,7 @@ add_test(NAME iic_plus_boot_write
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(iic_plus_boot_write PROPERTIES LABELS "slow" TIMEOUT 300)
 
-# ─── Per-card snapshot/rewind serialization (2026-07-29 hunt) ────────────
+# ─── Per-card snapshot/rewind serialization ──────────────────────────────
 add_executable(test_card_snapshot_state
     card_snapshot_state_test.cpp
     ${CMAKE_SOURCE_DIR}/src/CffaCard.cpp
@@ -10396,8 +10322,8 @@ if(UNIX AND NOT APPLE)
         ${CMAKE_DL_LIBS} Threads::Threads m)
 endif()
 if(WIN32)
-    # ws2_32: the networking TUs in this target are host-socket
-    # code on Windows too since 2026-08-01 (src/SocketCompat.h).
+    # ws2_32: the networking TUs are host-socket code on Windows too
+    # (src/SocketCompat.h).
     target_link_libraries(test_card_snapshot_state PRIVATE ws2_32)
 endif()
 add_test(NAME card_snapshot_state COMMAND test_card_snapshot_state
@@ -10453,10 +10379,6 @@ foreach(v old instr)
         pom2_add_dd1_probe(dd1_audio_${v} ${CMAKE_BINARY_DIR}/dd1_ab/Mockingboard_${v}.cpp)
     endif()
 endforeach()
-
-# ═══════════════════════════════════════════════════════════════════════
-# Regression pins added 2026-08-02 (bug-hunt sweep).
-# ═══════════════════════════════════════════════════════════════════════
 
 # ─── VBL frame phase across a RUNTIME video-standard switch ───────────────
 # Pins that `advanceCycles`'s incremental frame base re-aligns when
@@ -10549,8 +10471,8 @@ set_tests_properties(disk35_atomic_save PROPERTIES TIMEOUT 20)
 # ─── W5100 receive-path robustness ──────────────────────────────────────
 # Pins the UDP half of W5100Device::receiveOnePacketFromSocket against a
 # real loopback peer: an oversized datagram is dropped WHOLE (never
-# truncated with a wrong in-band length — and never fatal, which is how
-# Winsock's WSAEMSGSIZE used to read), a zero-length datagram is a
+# truncated with a wrong in-band length, never fatal: on Winsock it is
+# WSAEMSGSIZE), a zero-length datagram is a
 # datagram and not a peer close, and reads through the $8000 mirror decode
 # registers like the low copy ($8426 pulls a packet, $8403 is SN_SR).
 add_executable(test_w5100_udp_recv
@@ -10570,13 +10492,12 @@ add_test(NAME w5100_udp_recv COMMAND test_w5100_udp_recv)
 set_tests_properties(w5100_udp_recv PROPERTIES TIMEOUT 20)
 
 # ─── Memory viewer write-path locking contract ───────────────────────────
-# Pins the recursive-lock freeze: a byte typed into a Memory Viewer is only
-# STAGED while it draws, and applied later by flushPendingWrites() — the
-# write sink takes the non-recursive state mutex itself. Since 2026-11-30 the
-# viewers draw from a copy taken under the lock (captureMemoryViewerFrame);
-# the test drives a real headless Dear ImGui frame (no backend, no GL)
-# through a click, two typed digits, and the wheel (three rows a notch).
-# NOTE: the first test here that links ImGui.
+# A byte typed into a Memory Viewer is only STAGED while it draws, and applied
+# later by flushPendingWrites(): the write sink takes the non-recursive state
+# mutex itself (writing while drawing freezes). The viewers draw from a copy
+# taken under the lock (captureMemoryViewerFrame); the test drives a real
+# headless Dear ImGui frame (no backend, no GL) through a click, two typed
+# digits, and the wheel (three rows a notch).
 add_executable(test_memory_viewer_write_lock
     memory_viewer_write_lock_test.cpp
     ${CMAKE_SOURCE_DIR}/src/memoryviewer/MemoryViewer_ImGui.cpp
@@ -10638,11 +10559,10 @@ set_tests_properties(shortcut_help PROPERTIES TIMEOUT 5)
 
 
 # ─── Audio-source teardown inventory ─────────────────────────────────────
-# Pins the two-Mockingboard use-after-free: "mockingboard" (A/C) and
-# "mockingboard_c" (Sound II) are distinct catalog keys so both plug, and the
-# single `mockingboardCard` alias could only unregister ONE AudioSource before
-# slotBus().clear() destroyed both. Registration oracle = mixSources writing
-# AudioSource::lastBufferPeak.
+# Two Mockingboards can be plugged ("mockingboard" A/C and "mockingboard_c"
+# Sound II are distinct catalog keys), so EVERY AudioSource must be unregistered
+# before slotBus().clear() destroys the cards (use-after-free). Registration
+# oracle = mixSources writing AudioSource::lastBufferPeak.
 add_executable(test_audio_source_teardown
     audio_source_teardown_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
@@ -10699,10 +10619,9 @@ add_test(NAME disk_path_snapshot COMMAND test_disk_path_snapshot)
 set_tests_properties(disk_path_snapshot PROPERTIES TIMEOUT 15)
 
 # ─── Disk II insert path on a 512 KB thread stack ────────────────────────
-# Pins the 2026-08-23 arm64-macOS SIGBUS: the insert chain used to stack
-# three ~242 KB DiskImage temporaries, overflowing macOS's 512 KB default
-# std::thread stack (the AI server's HTTP thread crashed the real app). The
-# test forces a 512 KB pthread stack so the regression fails on Linux too.
+# A DiskImage is ~242 KB: three stacked temporaries overflow macOS's 512 KB
+# default std::thread stack (SIGBUS on the AI server's HTTP thread). The test
+# forces a 512 KB pthread stack so the regression fails on Linux too.
 add_executable(test_diskii_insert_thread_stack
     diskii_insert_thread_stack_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
@@ -10728,9 +10647,9 @@ endif()
 add_test(NAME diskii_insert_thread_stack COMMAND test_diskii_insert_thread_stack)
 set_tests_properties(diskii_insert_thread_stack PROPERTIES TIMEOUT 15)
 
-# ─── The Disk II write head's window (bug hunt 2026-12-04) ───────────────
-# A 30 s write window on a 512 KiB thread (the macOS CPU worker's stack): the
-# WOZ splice recursed once per revolution and overflowed it. Also: an erase
+# ─── The Disk II write head's window ─────────────────────────────────────
+# A 30 s write window on a 512 KiB thread (the macOS CPU worker's stack): a
+# WOZ splice that recurses once per revolution overflows it. Also: an erase
 # with no transition, a step with Q7 high, Q6/Q7 kept at motor-on (both
 # sequencers), RESET selects drive 1 and keeps the burst, the legacy gate's
 # phase-1 inhibit, and the session clocks (a hostile empty-drive catch-up, a
@@ -10755,11 +10674,11 @@ set_tests_properties(diskii_drives_off PROPERTIES TIMEOUT 60)
 
 # ─── Mockingboard emuCycles timeline test ──────────────────────────────
 # The two ways the cycle-stamped stream stops describing the machine: a
-# backward jump of the cycle counter (rewind / snapshot load), which used
-# to block the audio thread's front-ordered replay queue for the whole
-# rewind depth; and an out-of-band bank wipe (AY /RESET strobe, card
-# reset), whose ~40 ms of already-queued pre-reset writes replayed on top
-# of the zeroed bank and left the card holding its last note forever
+# backward jump of the cycle counter (rewind / snapshot load), which can block
+# the audio thread's front-ordered replay queue for the whole rewind depth; and
+# an out-of-band bank wipe (AY /RESET strobe, card reset), where ~40 ms of
+# already-queued pre-reset writes must not replay on top of the zeroed bank, or
+# the card holds its last note forever
 # (DIX `loader.a RESET_AY`, called at every demo hand-off). Same source
 # list as `mockingboard_audio_quality`.
 add_executable(test_mockingboard_timeline
@@ -11012,7 +10931,7 @@ set_tests_properties(child_process PROPERTIES TIMEOUT 120)
 # ─── ImageWriter character ROMs (printer plan phase A) ───────────────────
 # Pins that ESC a actually changes the face, that proportional advance comes
 # from the glyph's escapement, and that the international sets are the ROM's
-# real substitutions rather than the old nearest-CP437 approximation.
+# real substitutions, not a nearest-CP437 approximation.
 add_executable(test_printer_glyph
     printer_glyph_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
@@ -11114,9 +11033,9 @@ set_tests_properties(printer_history PROPERTIES TIMEOUT 30)
 
 
 # ─── Durable atomic file replace ────────────────────────────────────────
-# Header-only: every write-back path commits through replaceFileAtomic, and
-# since the fsync was added to it a platform that reported the flush as a
-# failure would break every save. Pins the success path, the empty payload,
+# Header-only: every write-back path commits through replaceFileAtomic, which
+# fsyncs, so a platform that reports the flush as a failure breaks every save.
+# Pins the success path, the empty payload,
 # and that a failed commit leaves the destination untouched.
 add_executable(test_atomic_file_replace
     atomic_file_replace_test.cpp
@@ -11128,8 +11047,7 @@ set_tests_properties(atomic_file_replace PROPERTIES TIMEOUT 30)
 # ─── Panel catalog + registry ───────────────────────────────────────────
 # Pins src/PanelCatalog.h + src/PanelRegistry.*: the one list the menus, the
 # command palette, the palette's dispatch and the settings round-trip are all
-# derived from. Six hand-kept lists before; the cases pin what makes one list
-# trustworthy (unique ids/keys, catalog order, unbound entries reported).
+# derived from (unique ids/keys, catalog order, unbound entries reported).
 add_executable(test_panel_registry
     panel_registry_test.cpp
     ${CMAKE_SOURCE_DIR}/src/PanelRegistry.cpp
@@ -11137,8 +11055,8 @@ add_executable(test_panel_registry
 target_include_directories(test_panel_registry PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME panel_registry COMMAND test_panel_registry)
 set_tests_properties(panel_registry PROPERTIES TIMEOUT 30)
-# Every catalogued panel has a menu row (a source scan of MainWindow_*.cpp):
-# the Card Monitor was reachable from the palette alone until 2026-12-22.
+# Every catalogued panel has a menu row, not the palette alone (a source scan
+# of MainWindow_*.cpp).
 add_executable(test_panel_menu_rows panel_menu_rows_test.cpp)
 target_include_directories(test_panel_menu_rows PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(test_panel_menu_rows PRIVATE POM2_SOURCE_DIR=${CMAKE_SOURCE_DIR})
@@ -11175,16 +11093,6 @@ target_link_libraries(test_media_file_lock PRIVATE Threads::Threads)
 add_test(NAME media_file_lock COMMAND test_media_file_lock)
 set_tests_properties(media_file_lock PROPERTIES TIMEOUT 60)
 
-# ─── Run-control debugger ───────────────────────────────────────────────
-# Pins src/Debugger.{h,cpp} and the M6502 hook. Case 2 is the load-bearing
-# one: a breakpoint must stop BEFORE its instruction runs, or the register
-# dump the user reads is the state coming out instead of going in. See the
-# file header.
-#
-# Cases 14/15 drive the real EmulationController, which is why its object
-# graph is linked in: what they pin is the RUN-CONTROL side of a reset — a
-# step-over transient must not outlive Stop / F12 / a profile switch, and
-# bootFromSlot must reset the cassette CPU side the way coldBoot does.
 # ─── UI-017: instruction trace to a file + callgrind export ───────────────
 # A known 6502 loop traced byte for byte, every format token, and the
 # callgrind file read back by an independent reader (totals, routines by the
@@ -11239,6 +11147,16 @@ add_test(NAME instruction_trace COMMAND test_instruction_trace)
 set_tests_properties(instruction_trace PROPERTIES TIMEOUT 30)
 
 
+# ─── Run-control debugger ───────────────────────────────────────────────
+# Pins src/Debugger.{h,cpp} and the M6502 hook. Case 2 is the load-bearing
+# one: a breakpoint must stop BEFORE its instruction runs, or the register
+# dump the user reads is the state coming out instead of going in. See the
+# file header.
+#
+# Cases 14/15 drive the real EmulationController, which is why its object
+# graph is linked in: what they pin is the RUN-CONTROL side of a reset — a
+# step-over transient must not outlive Stop / F12 / a profile switch, and
+# bootFromSlot must reset the cassette CPU side the way coldBoot does.
 add_executable(test_debugger
     debugger_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Debugger.cpp
@@ -11326,11 +11244,6 @@ add_test(NAME interrupt_load COMMAND test_interrupt_load)
 set_tests_properties(interrupt_load PROPERTIES TIMEOUT 30)
 
 
-# ─── Package payload manifest ───────────────────────────────────────────
-# tools/fetch_test_media.py's cache logic, offline (PKG-4, bug hunt
-# 2026-11-01): a cached zip that fails the manifest is downloaded once more
-# and replaced, and a good one is not re-fetched. Every CI job runs that
-# script first; a poisoned Actions cache used to fail every later run alike.
 # Probes write under pom2test::probeOutDir(), never a literal path (CLI-3/4).
 if(UNIX)
     # The self-test first (negative controls), then the real scan.
@@ -11341,6 +11254,10 @@ endif()
 
 find_program(POM2_PYTHON3 NAMES python3 python)
 if(POM2_PYTHON3)
+    # tools/fetch_test_media.py's cache logic, offline (PKG-4): a cached zip that
+    # fails the manifest is downloaded once more and replaced, a good one is not
+    # re-fetched. Every CI job runs that script first: a poisoned Actions cache
+    # would otherwise fail every later run alike.
     add_test(NAME fetch_test_media
              COMMAND ${POM2_PYTHON3} -I ${CMAKE_SOURCE_DIR}/tools/fetch_test_media.py --self-test)
     set_tests_properties(fetch_test_media PROPERTIES TIMEOUT 30)
@@ -11351,14 +11268,13 @@ if(POM2_PYTHON3)
     set_tests_properties(midi2ym PROPERTIES TIMEOUT 30)
 endif()
 
-# Not a C++ test: what needs pinning here is packaging/bundle.manifest and its
-# reader, packaging/stage_data.sh. Both failure modes it guards are SILENT —
-# a package that lost fonts/ drops the UI to ImGui's bitmap face with blank
-# icon boxes, and one that gained disks_5.4/ turns a 2 MB download into a
-# 200 MB one carrying media that is not ours to redistribute. The self-test
+# ─── Package payload manifest ───────────────────────────────────────────
+# Not C++: packaging/bundle.manifest and its reader, packaging/stage_data.sh.
+# Both failure modes are SILENT: a package without fonts/ drops the UI to
+# ImGui's bitmap face with blank icon boxes, one with disks_5.4/ turns a 2 MB
+# download into 200 MB of media that is not ours to redistribute. The self-test
 # stages the payload into a temp dir, verifies it, then plants a deny-listed
-# folder and requires the verifier to REJECT it — a guard that always passes
-# is worse than no guard, because it reads as a guarantee.
+# folder and requires the verifier to REJECT it.
 #
 # UNIX-only: the Windows release job builds with -DPOM2_ENABLE_TESTS=OFF, and
 # the script is bash.
@@ -11404,10 +11320,9 @@ endif()
 # ─── Headless boot capture (the release packages' smoke) ────────────────
 # Runs the SAME command every release job runs against its packaged binary:
 # boot roms/apple2.rom for 300 frames with no disk, render a frame, and
-# fail if it came out a single flat colour. What it pins is the smoke ITSELF —
-# if this drifts (a ROM probe path changes, tickFrame stops advancing, the
-# display returns an empty buffer) every package job would start failing at
-# once, on real hardware paths, with no local way to reproduce it.
+# fail if it came out a single flat colour. It pins the smoke ITSELF: a drift
+# (ROM probe path, tickFrame, empty display buffer) would fail every package
+# job at once with no local way to reproduce it.
 #
 # Needs roms/apple2.rom, which tools/fetch_test_media.py puts in a source
 # checkout (git tracks no ROM); not registered when it is absent
@@ -11437,8 +11352,8 @@ if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2.rom")
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(headless_until_budget PROPERTIES TIMEOUT 120
                          PASS_REGULAR_EXPRESSION "\\$0300 was not reached in 20000[0-9] cycles")
-    # Exit 4 exactly: WILL_FAIL took any non-zero exit (a parse error's 1,
-    # the flat-capture 3), so the pin said nothing (bug hunt 2026-12-10).
+    # Exit 4 exactly: WILL_FAIL takes any non-zero exit (a parse error's 1,
+    # the flat-capture 3), so it would pin nothing.
     add_test(NAME headless_until_budget_exit
              COMMAND sh -c "\"$0\" --until 0x0300 --cycles 200000 >/dev/null; test $? -eq 4"
                      $<TARGET_FILE:pom2_headless>
@@ -11547,8 +11462,7 @@ if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2e.rom")
 endif()
 
 # The capture draws with the machine's own character generator: a //e's 4 KB
-# set (MouseText, lower case), a ][+'s 2 KB one. Until 2026-12-16 none was
-# loaded and every screenshot used POM2's built-in font (bug hunt, pass 3).
+# set (MouseText, lower case), a ][+'s 2 KB one; never POM2's built-in font.
 if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2e.rom"
    AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2e_char.rom")
     add_test(NAME headless_iie_char_rom
@@ -11588,9 +11502,8 @@ foreach(_cpu_case apple2o:00 apple2p:00 apple2e_unenh:00 apple2e:01)
     endif()
 endforeach()
 
-# --disk takes a .zip like the GUI's positional (MediaSource.h): it used to
-# reach insertDisk raw and be refused by its size. The zip is made here by
-# `cmake -E tar --format=zip` around a copy of the tracked DIRTBIKE.dsk, and
+# --disk takes a .zip like the GUI's positional (MediaSource.h). The zip is made
+# by `cmake -E tar --format=zip` around a copy of the tracked DIRTBIKE.dsk, and
 # HOME / XDG_DATA_HOME point the media cache into the build tree.
 if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2.rom"
    AND EXISTS "${CMAKE_SOURCE_DIR}/disks_5.4/DIRTBIKE.dsk")
@@ -11626,13 +11539,11 @@ endif()
 # ─────────────────────────────────────────────────────────────────────────
 # Pins src/AppleKeyLatch.h: $C061/$C062 bit 7 is one wire with two things
 # pressing it — the host's Left/Right Alt and the on-screen //e keyboard's
-# latches — and the sources must be INDEPENDENT. Regression pinned: the
-# keyboard panel republishes its latches every frame and its closed branch
-# kept firing for the whole session, so a direct assignment from either side
-# stamped the other back to false. Opening the keyboard window once and
-# closing it used to disable Left/Right Alt for good (Open-Apple+Ctrl+Reset
-# stopped cold-booting), and it read as an emulator fault because Memory ORs
-# the paddle buttons into the same case. Header-only and emulator-free.
+# latches — and the sources must be INDEPENDENT. The keyboard panel republishes
+# its latches every frame, even closed, so a direct assignment from either side
+# stamps the other back to false: Left/Right Alt go dead and
+# Open-Apple+Ctrl+Reset no longer cold-boots. Memory ORs the paddle buttons
+# into the same case. Header-only and emulator-free.
 add_executable(test_apple_key_latch apple_key_latch_test.cpp)
 target_include_directories(test_apple_key_latch PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
@@ -11652,7 +11563,7 @@ set_tests_properties(mouse_paddle_buttons PROPERTIES TIMEOUT 5)
 
 # Cards with a picture of their own (CardVideoSource.h): which one the Apple
 # II Screen and the Card Monitor panel get when two are plugged, and when the
-# Card Monitor tab offers itself. Header-only, with fakes (bug hunt 2026-10-31).
+# Card Monitor tab offers itself. Header-only, with fakes.
 add_executable(test_card_video_source card_video_source_test.cpp)
 target_include_directories(test_card_video_source PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME card_video_source COMMAND test_card_video_source)
@@ -11668,9 +11579,8 @@ set_tests_properties(card_video_source PROPERTIES TIMEOUT 5)
 #
 # Both harnesses SYNTHESISE their seeds. Not one file under `disks_5.4/`,
 # `disks_3.5/` or `hdv/` is tracked by git, so a corpus-reading fuzzer would
-# silently test nothing on a fresh clone or in CI — passing for the worst
-# possible reason. Both also seed from a VALID container: random bytes are
-# rejected at the magic and never reach the walker where the bugs would be.
+# silently test nothing on a fresh clone or in CI. Both also seed from a VALID
+# container: random bytes are rejected at the magic and never reach the walker.
 #
 # Fixed seeds keep them deterministic (a failure reproduces exactly, and CI
 # does not flake). Both accept `<seed> <iters>` for a longer soak when
@@ -11678,17 +11588,15 @@ set_tests_properties(card_video_source PROPERTIES TIMEOUT 5)
 #
 #   ./tests/test_fuzz_disk_image 99 20000
 #
-# Run them under sanitizers after any change to a loader — that is where they
-# earn their keep, since a plain build only catches an outright crash:
+# Run them under sanitizers after any change to a loader (a plain build only
+# catches an outright crash):
 #
 #   cmake -B build_asan -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined" \
 #         -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
 #   cmake --build build_asan -j8 --target test_fuzz_disk_image test_fuzz_snapshot
 #   (cd build_asan && ctest -R fuzz_)
 #
-# Provenance: 72 000 mutants across both surfaces found nothing on 2026-08-20,
-# which is the result these pin — the parsers were already right, and the
-# point is to keep them that way.
+# Provenance: 72 000 mutants across both surfaces found nothing on 2026-08-20.
 add_executable(test_fuzz_disk_image
     fuzz_disk_image_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -11739,21 +11647,14 @@ set_tests_properties(fuzz_snapshot PROPERTIES TIMEOUT 120)
 
 
 # ─── Test timeout policy ────────────────────────────────────────────────────
-# Applied ONCE, here, over every test defined above — not per add_test, so it
-# cannot drift back out of alignment as tests are added.
+# Applied once, as a sweep over every test at the END of this file, not per
+# add_test, so it cannot drift as tests are added.
 #
-# Why it exists. 132 of the 189 declared TIMEOUTs were 5 or 10 seconds. That
-# was fine at `ctest --parallel 2` (what CI used) and false at anything wider:
-# on a 16-core box at `--parallel 8`, diskii_lss_smoke and printer_history both
-# blew their budget while taking 0.30 s and 1.24 s when run alone. A gate whose
-# greenness depends on the width of the runner is not a gate — it is a coin
-# toss that happens to be landing heads, and it fails at exactly the moment
-# somebody adds a test or CI moves to a bigger machine.
-#
-# FLOOR raises every test to a budget that survives a loaded machine. It does
-# NOT weaken the gate: these are pass/fail assertions, not benchmarks, so a
-# test that needs 30 s instead of 0.3 s is broken either way and the timeout is
-# a deadlock backstop, not a performance bound.
+# FLOOR raises every test to a budget that survives a loaded machine: on a
+# 16-core box at `--parallel 8`, diskii_lss_smoke and printer_history blew 5-10 s
+# budgets while taking 0.30 s and 1.24 s alone (mockingboard_t1_irq_phase: 5 s at
+# -j8, 0.02 s alone). The timeout is a deadlock
+# backstop, not a performance bound, so this does NOT weaken the gate.
 #
 # SCALE multiplies everything for environments where the whole suite is slower
 # by a known factor: sanitizers (ASan+UBSan is 2-5x), an emulated architecture,
@@ -11777,20 +11678,11 @@ if(POM2_COVERAGE)
     math(EXPR POM2_CTEST_TIMEOUT_SCALE "${POM2_TEST_TIMEOUT_SCALE} * 4")
 endif()
 
-# The floor/scale sweep itself lives at the END of this file, next to the
-# SKIP_RETURN_CODE sweep: a test declared below this point used to keep its own
-# TIMEOUT (mockingboard_t1_irq_phase, added 2026-09-02 with TIMEOUT 5, timed
-# out at -j8 on 2026-09-07 while clearing in 0.02 s alone). A directory-wide
-# sweep is only directory-wide if nothing is added after it.
-
 # Tests whose assertions are about ELAPSED WALL-CLOCK TIME — a bounded wait, a
 # poll deadline, a timeout that must fire — plus ai_control_server_smoke, which
 # runs a real EmulationController worker thread behind its HTTP deadlines.
-# (It no longer binds a fixed port: it asks the kernel for an ephemeral one,
-# so the old "needs port 36502 to itself" reason is gone; the deadlines are
-# not.) None of them can be made robust by a bigger budget — they measure the
-# very thing contention distorts. ctest runs a RUN_SERIAL test with nothing
-# else in flight, which is the only property that actually holds for them.
+# A bigger budget cannot make them robust: they measure the very thing
+# contention distorts. ctest runs a RUN_SERIAL test with nothing else in flight.
 # They are short, so the cost to total suite time is small.
 set(POM2_WALLCLOCK_TESTS
     ai_control_server_smoke
@@ -11806,9 +11698,7 @@ set(POM2_WALLCLOCK_TESTS
     tnfs_client
     tnfs_client_hostile
     w5100_udp_recv
-    # Added 2026-11-06 (bug hunt 2026-11-01 round 2, test quality #3): eight
-    # that had come to assert wall clock since the list was written — the
-    # autosave deadlines, the lock-hold budget, the serial and TCP transports,
+    # Autosave deadlines, the lock-hold budget, the serial and TCP transports,
     # the resolver's TTL, the ACIA's baud-rate credit, the LISTEN probe bound.
     block_autosave
     floppy_autosave
@@ -11818,10 +11708,10 @@ set(POM2_WALLCLOCK_TESTS
     uthernet2_w5100_smoke
     w5100_name_resolver
     ssc_acia_smoke
-    # Added q10 2026-12-23: two bounded-work assertions (assert(ms < 100)) with
+    # Two bounded-work assertions (assert(ms < 100)) with
     # no TestTimeScale, so parallel load on a busy runner made the margin thin.
     paint_font
-    # Added 2026-12-29: transfer deadlines, close and lock waits, a catch-up
+    # Transfer deadlines, close and lock waits, a catch-up
     # budget, a job stopped at its time budget.
     socket_compat
     ssc_keyboard_bridge
@@ -11841,14 +11731,10 @@ endforeach()
 # test that already exists.
 
 # ─── Host-policy coordinators ───────────────────────────────────────────
-# Ported from refactor/core-boundaries-and-coordinators. The coordinators are
-# renderer-free value/command boundaries over SlotBus + EmulationController —
-# they take no MainWindow dependency, which is why they cross the v0.8.5 panel
-# decomposition unchanged and their tests come with them.
-#
-# These link pom2_core_test (the assertion-enabled core archive) per target
-# rather than at directory scope, so the 197 pre-existing tests keep the
-# explicit source bundles they were written with.
+# Renderer-free value/command boundaries over SlotBus + EmulationController,
+# with no MainWindow dependency. These link pom2_core_test (the
+# assertion-enabled core archive) per target, not at directory scope, so the
+# older tests keep their explicit source bundles.
 if(TARGET pom2_core_test)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pom2Test.cmake)
 
@@ -12002,8 +11888,7 @@ add_executable(porte_parole_probe EXCLUDE_FROM_ALL porte_parole_probe.cpp)
 target_include_directories(porte_parole_probe PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(porte_parole_probe PRIVATE pom2_core_test)
 
-# Undocumented NMOS opcodes touch the bus at the documented opcode's cycle
-# (bug hunt 2026-10-27).
+# Undocumented NMOS opcodes touch the bus at the documented opcode's cycle.
 pom2_add_headless_test(test_m6502_undoc_access_timing
     NAME m6502_undoc_access_timing TIMEOUT 20
     SOURCES m6502_undoc_access_timing_test.cpp
@@ -12072,8 +11957,6 @@ pom2_add_headless_test(test_ssc_firmware
     SOURCES ssc_firmware_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
-# ─── Slot-card snapshot contract, every card in the catalog (TODO G5-2) ──
-# ─── The IWM releases a 3.5" drive the hub has deselected ────────────────
 # ─── The device clock is the machine's, not the standard's ────────────────
 pom2_add_headless_test(test_device_clock_fanout
     NAME device_clock_fanout TIMEOUT 20
@@ -12090,6 +11973,7 @@ pom2_add_headless_test(test_floppy_latch_events
     SOURCES floppy_latch_events_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# ─── The IWM releases a 3.5" drive the hub has deselected ────────────────
 pom2_add_headless_test(test_iwm_stale_sony
     NAME iwm_stale_sony TIMEOUT 30
     SOURCES iwm_stale_sony_test.cpp
@@ -12114,6 +11998,7 @@ pom2_add_headless_test(test_device_standard_clock
     SOURCES device_standard_clock_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# ─── Slot-card snapshot contract, every card in the catalog (TODO G5-2) ──
 pom2_add_headless_test(test_card_snapshot_contract
     NAME card_snapshot_contract TIMEOUT 60
     SOURCES card_snapshot_contract_test.cpp
@@ -12154,8 +12039,8 @@ pom2_add_headless_test(test_storage_coordinator
     LINK_LIBRARIES pom2_core_test
     COMPILE_DEFINITIONS POM2_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
-# One folder, one bay (MED-1): a host folder served into two bays wrote each
-# bay's view back over the other; the mount refuses the second.
+# One folder, one bay (MED-1): served into two bays, each would write its view
+# back over the other; the mount refuses the second.
 pom2_add_headless_test(test_host_folder_one_bay
     NAME host_folder_one_bay TIMEOUT 20
     SOURCES host_folder_one_bay_test.cpp
@@ -12178,36 +12063,36 @@ pom2_add_headless_test(test_served_media_mount
 
 # The Disk Commander writes over a host file only if no drive, no ADTPro
 # server (this process's or another's) holds it, and a typed Save as PNG path
-# never replaces (bug hunt 2026-12-22).
+# never replaces.
 pom2_add_headless_test(test_commander_media_guard
     NAME commander_media_guard TIMEOUT 20
     SOURCES commander_media_guard_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
 # A persisted media path that no longer resolves is warned about by EVERY
-# card kind (bug hunt #15): the Disk II, HDV and CFFA restore branches used
-# to skip the mount silently, and persistSessionSettings then erased the key.
+# card kind (Disk II, HDV, CFFA…): skipped silently, persistSessionSettings
+# then erases the key.
 pom2_add_headless_test(test_storage_restore_missing_path
     NAME storage_restore_missing_path TIMEOUT 20
     SOURCES storage_restore_missing_path_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
 # Log lines cannot be forged or turned into terminal escapes by an untrusted
-# string (a path out of state.cfg, a filename off the host FS) — bug hunt #15.
+# string (a path out of state.cfg, a filename off the host FS).
 add_executable(test_log_escape_sanitize log_escape_sanitize_test.cpp)
 target_include_directories(test_log_escape_sanitize PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME log_escape_sanitize COMMAND test_log_escape_sanitize)
 set_tests_properties(log_escape_sanitize PROPERTIES TIMEOUT 10)
 
-# The lock rule, measured (bug hunt #11): a contender thread samples
-# lockState() latency while each of the three formerly-locked write-backs runs.
+# The lock rule, measured: a contender thread samples lockState() latency while
+# each of three write-backs runs (none may hold the lock across file I/O).
 pom2_add_headless_test(test_storage_lock_budget
     NAME storage_lock_budget TIMEOUT 300
     SOURCES storage_lock_budget_test.cpp
     LINK_LIBRARIES pom2_core_test)
 set_tests_properties(storage_lock_budget PROPERTIES RUN_SERIAL TRUE LABELS slow)
 
-# Controller run-control races (bug hunt #11): dead worker reaped, Step
+# Controller run-control races: dead worker reaped, Step
 # retirement vs Run, Stop cancels queued steps, bootFromSlot un-suspends audio.
 pom2_add_headless_test(test_controller_mode_races
     NAME controller_mode_races TIMEOUT 300
@@ -12255,7 +12140,7 @@ pom2_add_headless_test(test_disk35_eject_pending
     LINK_LIBRARIES pom2_core_test)
 set_tests_properties(disk35_eject_pending PROPERTIES SKIP_RETURN_CODE 77)
 
-# The on-board 3.5" bays' two data-loss paths (bug hunt 2026-10-06): a
+# The on-board 3.5" bays' two data-loss paths: a
 # re-insert under another spelling of the same path must not install the
 # pre-flush image, and an eject must not drop a block written while its
 # commit ran unlocked.
@@ -12290,8 +12175,8 @@ set_tests_properties(smartport_profile_read PROPERTIES LABELS slow SKIP_RETURN_C
 set_tests_properties(smartport_eight_units PROPERTIES LABELS slow SKIP_RETURN_CODE 77
                      WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
-# Six SmartPort units behind the //c's rear port: the bus responder grew
-# from four to eight, and the //c firmware + ProDOS 2.4.3 enumerate them.
+# Six SmartPort units behind the //c's rear port (the bus responder takes up to
+# SmartPortBusDevice::kMaxUnits): the //c firmware + ProDOS 2.4.3 enumerate them.
 pom2_add_headless_test(test_iic_smartport_six_units
     NAME iic_smartport_six_units TIMEOUT 240
     SOURCES iic_smartport_six_units_test.cpp
@@ -12315,9 +12200,9 @@ pom2_add_headless_test(test_iic_mockingboard_4c
 set_tests_properties(iic_mockingboard_4c PROPERTIES LABELS slow SKIP_RETURN_CODE 77
                      WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
-# Bug hunt #19: there is ONE mix law. `Pom2Core::pullAudio` — the public
-# integration API — used to hand-roll a second mixer with no pan, master gain,
-# mute, mono, suspend or meters, and only one sound card.
+# There is ONE mix law: `Pom2Core::pullAudio`, the public integration API,
+# must share the mixer's pan, master gain, mute, mono, suspend and meters, and
+# carry every sound card.
 pom2_add_headless_test(test_audio_mix_law
     NAME audio_mix_law TIMEOUT 30
     SOURCES audio_mix_law_test.cpp
@@ -12492,25 +12377,25 @@ pom2_add_headless_test(test_user_layouts
     SOURCES user_layouts_test.cpp ${CMAKE_SOURCE_DIR}/src/UserLayouts.cpp
     LINK_LIBRARIES pom2_core_test)
 
-# Bug hunt #19: speech runs on the emuCycles timeline like the PSG side, so
-# a phoneme starts on the sample its stamped cycle falls in — it used to
-# take effect at CPU-NOW, a whole jitter buffer ahead of the music.
+# Speech runs on the emuCycles timeline like the PSG side: a phoneme starts on
+# the sample its stamped cycle falls in, not at CPU-NOW, which is a whole jitter
+# buffer ahead of the music.
 pom2_add_headless_test(test_ssi263_speech_timeline
     NAME ssi263_speech_timeline TIMEOUT 60
     SOURCES ssi263_speech_timeline_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
-# Bug hunt #19: the diagnostic capture is ONE acquisition of the card mutex
-# (it was 51 on the Mockingboard, 82 on the Phasor) and therefore ONE
-# instant — the panel used to show a machine state that never existed.
+# The diagnostic capture is ONE acquisition of the card mutex and therefore ONE
+# instant; one per accessor (51 on the Mockingboard, 82 on the Phasor) would show
+# a machine state that never existed.
 pom2_add_headless_test(test_card_diagnostics_atomic
     NAME card_diagnostics_atomic TIMEOUT 120
     SOURCES card_diagnostics_atomic_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
-# Bug hunt #18: four Mockingboard edges — a DDR write delivering the AY's
-# /RESET, the panel read-back matching the guest's, $C0nX on the floating
-# bus, and a rewind that no longer re-attacks the envelopes.
+# Four Mockingboard edges: a DDR write delivering the AY's /RESET, the panel
+# read-back matching the guest's, $C0nX on the floating bus, and a rewind that
+# does not re-attack the envelopes.
 pom2_add_headless_test(test_mockingboard_bus_edges
     NAME mockingboard_bus_edges TIMEOUT 60
     SOURCES mockingboard_bus_edges_test.cpp
@@ -12637,9 +12522,8 @@ endif()
 
 # ─── Public facade contract ─────────────────────────────────────────────
 # Pins include/pom2/core.hpp + src/Pom2Core.cpp: the PIMPL API must not leak
-# internal Memory / M6502 definitions to a consumer. Ported without the
-# find_package(pom2_core) install contract, which needs an installable library
-# target that the v0.8.5 tree does not define.
+# internal Memory / M6502 definitions to a consumer. The
+# find_package(pom2_core) install contract is pom2_core_sdk_consumer, below.
 if(TARGET pom2_core_test)
 # The compatibility corpus's two files, parsed with no machine: the manifest
 # grammar with its refusals, the expectations round trip, the frame hash.
@@ -12702,10 +12586,9 @@ endif()
 
 # ─── W5100 host-socket seam ─────────────────────────────────────────────
 # Drives W5100Device with an injected socket factory, so TCP connect
-# behaviour is exercised with NO host socket opened — nothing to bind, and
-# nothing for a sandboxed or parallel CI run to collide with. The SYN_SENT
-# cases in particular were previously reachable only against a real
-# unreachable peer, i.e. timing-dependent.
+# behaviour is exercised with NO host socket opened: nothing for a sandboxed or
+# parallel CI run to collide with, and SYN_SENT does not depend on the timing of
+# a real unreachable peer.
 if(TARGET pom2_core_test)
 pom2_add_headless_test(test_w5100_socket_seam
     NAME w5100_socket_seam TIMEOUT 10 PORTABLE
@@ -12717,8 +12600,7 @@ endif()
 # ─── FujiNet command-surface seam ───────────────────────────────────────
 # Drives FujiNetCard through an injected FujiNetLink: canned SmartPort
 # replies, no socket, no helper process, no peer. Printer-unit detection
-# depends entirely on what the far end enumerates, which a test previously
-# had no way to control without standing up a real SP-over-SLIP peer.
+# depends entirely on what the far end enumerates, which the test controls.
 if(TARGET pom2_core_test)
 pom2_add_headless_test(test_fujinet_link_seam
     NAME fujinet_link_seam TIMEOUT 10 PORTABLE
@@ -12730,8 +12612,7 @@ endif()
 # ─── Super Serial transport seam ────────────────────────────────────────
 # Drives the card's bridge behaviour with NO socket, listener or worker
 # thread: the test plays the far end on its own thread, so the ordering
-# assertions are deterministic instead of racing a worker. Every case here
-# previously needed a real telnet client on loopback.
+# assertions are deterministic instead of racing a worker.
 if(TARGET pom2_core_test)
 pom2_add_headless_test(test_ssc_transport_seam
     NAME ssc_transport_seam TIMEOUT 10 PORTABLE
@@ -12779,10 +12660,8 @@ pom2_add_headless_test(test_serial_panel_boundary
 endif()
 
 # ─── W5100 virtual-DNS resolver ─────────────────────────────────────────
-# The lookup is injectable, so these run with no network and no waiting.
-# The bounded wait was previously reachable only against a genuinely slow
-# resolver, and the in-flight cap only by a guest looping OPEN faster than
-# DNS could answer.
+# The lookup is injectable, so the bounded wait and the in-flight cap are
+# reached with no network and no waiting.
 if(TARGET pom2_core_test)
 pom2_add_headless_test(test_w5100_name_resolver
     NAME w5100_name_resolver TIMEOUT 90 PORTABLE
@@ -12847,11 +12726,9 @@ set_tests_properties(iiplus_rgb_data_line PROPERTIES TIMEOUT 30)
 # The only test that exercises POM2 as a DEPENDENCY rather than as a build.
 # It installs the pom2_core_sdk component into an isolated prefix, configures
 # examples/pom2_core_consumer as a standalone project through
-# find_package(pom2_core), builds it against POM2::core, and runs it.
-#
-# That end-to-end shape is the point: a broken export set, a missing header, a
-# renamed target or a dependency the package file forgets to re-find all pass
-# an in-tree build and fail here.
+# find_package(pom2_core), builds it against POM2::core, and runs it: a broken
+# export set, a missing header, a renamed target or a dependency the package
+# file forgets to re-find all pass an in-tree build and fail here.
 add_test(NAME pom2_core_sdk_consumer
     COMMAND ${CMAKE_COMMAND}
         -DPOM2_BINARY_DIR=${CMAKE_BINARY_DIR}
@@ -12881,17 +12758,11 @@ add_test(NAME pom2_imageconv_consumer
 set_tests_properties(pom2_imageconv_consumer PROPERTIES TIMEOUT 300)
 set_property(TEST pom2_imageconv_consumer APPEND PROPERTY LABELS slow)
 
-# ─── SlotRomAsm — the hand-assembled-ROM assembler itself ───────────────
-# Header-only, no core sources: the point is that this file can assert the
-# failures are REACHABLE. Every card test can only assert its layout flag is
-# clear, which an assembler whose finish() was `return true` would also
-# satisfy.
 # ─── The character-ROM catalog: keys, banks, and the profile partition ────
-# 0 % covered until 2026-09-01 — reachable only from the UI, yet what it
-# holds is a persistence contract (state.cfg stores the string key) written
-# out three times: the catalog vector, the enum→key switch, the key→enum
-# chain. A locale missing from the third reads back as ProfileDefault, so
-# the user's localised char ROM silently reverts on the next launch.
+# A persistence contract (state.cfg stores the string key) written out three
+# times: the catalog vector, the enum→key switch, the key→enum chain. A locale
+# missing from the third reads back as ProfileDefault, so the user's localised
+# char ROM silently reverts on the next launch.
 
 add_executable(test_char_rom_catalog
     char_rom_catalog_test.cpp
@@ -13001,6 +12872,10 @@ if(UNIX AND NOT APPLE)
 endif()
 
 
+# ─── SlotRomAsm — the hand-assembled-ROM assembler itself ───────────────
+# Header-only, no core sources. Asserts the layout failures are REACHABLE: a
+# card test only asserts its layout flag is clear, which an assembler whose
+# finish() was `return true` would also satisfy.
 add_executable(test_slot_rom_asm slot_rom_asm_test.cpp)
 target_include_directories(test_slot_rom_asm PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME slot_rom_asm COMMAND test_slot_rom_asm)
@@ -13593,29 +13468,18 @@ target_link_libraries(paint_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPE
 endif()
 
 # ─── `make probes` — one command that builds every EXCLUDE_FROM_ALL tool ──
-# The probes are deliberately not ctest tests (see the header of this file):
-# they assert nothing reproducible, several need media that is not in the
-# tree, and a few take minutes. But "not a test" had drifted into "not
-# buildable in practice": nobody knows the two dozen target names, so the
-# 2026-09-07 corpus sweep concluded "no built binary can boot an HDV" while
-# `hdv_boot_dump` sat right here, compiling fine, one `make` away.
-#
-# This aggregate fixes that without putting a minute-long eyeball tool into
-# the default build or the default ctest run:
-#     make probes           # build them all, catch the bit-rot
-#     make hdv_boot_dump    # …or just the one you need
+# Why they are not ctest tests: the header of this file.
+#     make probes          # build them all, catch the bit-rot
+#     make hdv_boot_dump    # …or just the one you need (this one boots an HDV)
 # Targets are added through if(TARGET) so a probe guarded by a missing
 # dependency (the GL ones) drops out instead of failing configuration. Keep
 # this LAST: nothing here registers a test, so the two directory-wide test
 # sweeps above still cover everything.
 
-# ═══ Bug hunt #12 (2026-09-09) — core: Disk II writes, SmartPort, timing ═══
-
 # ── The accelerator clock fan-out runs at chunk granularity ──────────────
-# The frame's budget has been chunk-granular since 2026-09-09 while
-# refreshAcceleratorClock() stayed frame-granular; a TransWarp slow window
-# opening or closing mid-frame then left every emuCycles consumer 2.6x (and
-# 2.9x the other way) off for a whole frame.
+# refreshAcceleratorClock() must follow the chunk-granular frame budget: at
+# frame granularity a TransWarp slow window opening or closing mid-frame leaves
+# every emuCycles consumer 2.6x (2.9x the other way) off for a whole frame.
 pom2_add_headless_test(test_accelerator_clock_chunk
     NAME accelerator_clock_chunk TIMEOUT 30
     SOURCES accelerator_clock_chunk_test.cpp
@@ -13631,9 +13495,9 @@ pom2_add_headless_test(test_phasor_mode_scale_timeline
     LINK_LIBRARIES pom2_core_test)
 
 # ── The SmartPort bus blob is self-delimiting — including the old one ────
-# The id table was four entries until 2026-09-08 and eight after, and both
-# owners hand the loader the remainder of THEIR blob. A loader that cannot see
-# where the table ends eats the owner's tail and invents chain numbers.
+# The id table is four entries in an SPB1 blob and states its own length since
+# SPB2; both owners hand the loader the remainder of THEIR blob. A loader that
+# cannot see where the table ends eats the owner's tail and invents chain numbers.
 add_executable(test_smartport_bus_blob_compat
     smartport_bus_blob_compat_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortBusDevice.cpp
@@ -13643,9 +13507,9 @@ add_test(NAME smartport_bus_blob_compat COMMAND test_smartport_bus_blob_compat)
 set_tests_properties(smartport_bus_blob_compat PROPERTIES TIMEOUT 10)
 
 # ── A SmartPort bay past unitCount() is invisible to the guest ───────────
-# The card has eight bays but answers for `unitCount()` of them. The SmartPort
-# call engine enforced that; $C0n0 unit-select did not — it folded on
-# kMaxUnits, so a guest reached (and wrote) a bay outside bayCount().
+# The card has kMaxUnits bays but answers for `unitCount()` of them: the SmartPort
+# call engine and $C0n0 unit-select alike. Folding on kMaxUnits would let a
+# guest reach (and write) a bay outside bayCount().
 add_executable(test_smartport_unit_visibility
     smartport_unit_visibility_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortCard.cpp
@@ -13674,7 +13538,7 @@ add_test(NAME smartport_unit_visibility COMMAND test_smartport_unit_visibility
 set_tests_properties(smartport_unit_visibility PROPERTIES TIMEOUT 10)
 
 # ── Disk II write-burst boundaries ───────────────────────────────────────
-# Pins the two flush boundaries that mis-filed a write burst:
+# Pins the two flush boundaries of a write burst:
 # commitInFlightWrite() re-bases writeStartTime (so a mid-burst
 # flushPendingWrites / insert / eject is transparent on the medium), and a
 # stepper pulse commits the burst BEFORE the head moves (so a write to one
@@ -13706,11 +13570,10 @@ add_test(NAME diskii_write_burst COMMAND test_diskii_write_burst
 set_tests_properties(diskii_write_burst PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
 
 # ── A nibble write must not destroy a WOZ quarter-track ──────────────────
-# writeNibbleAt took the non-WOZ branch on a WOZ image: its
-# invalidateWholeTrack cleared bitStream[qt], which expandTrackBits refuses
-# to rebuild for a WOZ, so the quarter-track was left with zero bit cells and
-# zero flux events — the track vanished from the medium. Pure DiskImage unit
-# test, synthetic WOZ1, no ROMs needed.
+# writeNibbleAt must not take its non-WOZ branch on a WOZ image: there
+# invalidateWholeTrack clears bitStream[qt], which expandTrackBits refuses to
+# rebuild for a WOZ, so the track vanishes (zero bit cells, zero flux). Pure
+# DiskImage unit test, synthetic WOZ1, no ROMs needed.
 add_executable(test_woz_nibble_write
     woz_nibble_write_test.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
@@ -13722,10 +13585,10 @@ target_include_directories(test_woz_nibble_write PRIVATE ${CMAKE_SOURCE_DIR}/src
 add_test(NAME woz_nibble_write COMMAND test_woz_nibble_write)
 set_tests_properties(woz_nibble_write PROPERTIES TIMEOUT 10)
 
-# ─── Snapshot loaders never half-apply (bug hunt #13, 2026-09-09) ────────
+# ─── Snapshot loaders never half-apply ───────────────────────────────────
 # The objects BELOW a card — nested in a card blob or in Memory's MEX
-# trailer — are outside card_snapshot_contract's catalog sweep. Pins the two
-# rules they broke: no live state a snapshot cannot carry (a SmartPort INIT
+# trailer — are outside card_snapshot_contract's catalog sweep. Pins two
+# rules for them: no live state a snapshot cannot carry (a SmartPort INIT
 # to device 0), and "refused ⇒ nothing changed" (the bus device's rx_ and the
 # SCC's device-wide header).
 add_executable(test_snapshot_partial_apply
@@ -13790,11 +13653,11 @@ if(TARGET pom2_core_test AND NOT EMSCRIPTEN)
     endforeach()
 endif()
 
-# ─── The libslirp half of the loopback perimeter (bug hunt #14, 2026-09-09) ─
-# `cfg.disable_host_loopback` only refuses the ALIAS route (10.0.2.2); a
-# guest frame naming 127.0.0.1 directly was dialled by slirp with the shipped
-# defaults. The backend drops 127/8, 0/8 and 169.254/16 destinations itself
-# unless `uthernet_allow_loopback` opts in. Skips (77) without libslirp.
+# ─── The libslirp half of the loopback perimeter ──────────────────────────
+# `cfg.disable_host_loopback` only refuses the ALIAS route (10.0.2.2); slirp
+# dials a guest frame naming 127.0.0.1 directly. The backend drops 127/8, 0/8
+# and 169.254/16 destinations itself unless `uthernet_allow_loopback` opts in.
+# Skips (77) without libslirp.
 add_executable(test_slirp_loopback_fence
     slirp_loopback_fence_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SlirpNetworkBackend.cpp)
@@ -13809,11 +13672,12 @@ endif()
 add_test(NAME slirp_loopback_fence COMMAND test_slirp_loopback_fence)
 set_tests_properties(slirp_loopback_fence PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
 
-# ─── The notch must never strand blocks the guest already wrote (hunt #14) ─
+# ─── The notch must never strand blocks the guest already wrote ───────────
 # Write-protect is the notch on the disk (CLAUDE.md), and the media panels
-# flip it on a MOUNTED image. `takeWriteBack()` gated on `isWriteProtected()`,
-# which includes that notch, so a disk protected AFTER a guest write reported
-# a successful save and then ejected the write away. See the file header.
+# flip it on a MOUNTED image. `takeWriteBack()` must not gate on
+# `isWriteProtected()`, which includes that notch: a disk protected AFTER a
+# guest write would report a successful save and eject the write away. See the
+# file header.
 add_executable(test_block512_notch_flush
     block512_notch_flush_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -13842,9 +13706,9 @@ add_test(NAME block512_notch_flush COMMAND test_block512_notch_flush)
 set_tests_properties(block512_notch_flush PROPERTIES TIMEOUT 10)
 
 # ─── HDV slot-ROM driver: the full (carry, A) contract of every arm ───────
-# ProDOS 8 TRM § 6.3 requires A = 0 on a successful driver call. READ fell out
-# of its 512-byte loop into `CLC / RTS` with A = the last byte of the block.
-# See the file header.
+# ProDOS 8 TRM § 6.3 requires A = 0 on a successful driver call; READ must not
+# leave its 512-byte loop with A = the last byte of the block. See the file
+# header.
 add_executable(test_hdv_driver_result
     hdv_driver_result_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -13871,13 +13735,12 @@ endif()
 add_test(NAME hdv_driver_result COMMAND test_hdv_driver_result)
 set_tests_properties(hdv_driver_result PROPERTIES TIMEOUT 10)
 
-# ─── A SmartPort call must report its OWN outcome (hunt #15) ─────────────────────────
+# ─── A SmartPort call must report its OWN outcome ────────────────────────
 # `SmartPortCard` has two front doors on the same units. The ProDOS driver
 # ($Cn0A) latches failures in the legacy `ioError_` word, which only a
 # $C0n0/1/2 register write clears; the $CE00 SmartPort handler writes none of
-# those and ends with `LDA $C0nF` on every path. One legitimately failing
-# ProDOS read therefore made every later SmartPort READ/STATUS return
-# carry-set + $27 with the payload already delivered.
+# those and ends with `LDA $C0nF` on every path. One failing ProDOS read must
+# not make later SmartPort READ/STATUS calls return carry-set + $27.
 add_executable(test_smartport_call_error_isolation
     smartport_call_error_isolation_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -13910,10 +13773,9 @@ add_test(NAME smartport_call_error_isolation
 set_tests_properties(smartport_call_error_isolation PROPERTIES TIMEOUT 10)
 
 # ─── The 3.5" guest-write path: writeFlux -> decodeAndCommit ──────────────
-# Nothing exercised it before. It commits by what the CELLS say, and it
-# filtered on the track but not on the latched head — so a sector whose side
-# byte disagreed with the head landed on the far side of the platter (11
-# blocks at track 20).
+# It commits by what the CELLS say, filtered on the track AND on the latched
+# head: otherwise a sector whose side byte disagrees with the head lands on the
+# far side of the platter (11 blocks at track 20).
 add_executable(test_sony35_write_head
     sony35_write_head_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Sony35Drive.cpp
@@ -13937,12 +13799,10 @@ endif()
 add_test(NAME sony35_write_head COMMAND test_sony35_write_head)
 set_tests_properties(sony35_write_head PROPERTIES TIMEOUT 15)
 
-# ─── AI control server: the /mem bank parameter (bug hunt #16) ────────────
-# `bank` used to be `bank == "aux"` with no else-branch, so every other value
-# was served from the main bank behind a 200 — and `main` is the RAW array, so
-# Language-Card RAM had no reachable spelling at all while the Debugger panel
-# and the Memory viewer showed it at the same address. Adds `bank=cpu`
-# (peekCpuView) and makes an unknown bank a 400. Same link line as
+# ─── AI control server: the /mem bank parameter ───────────────────────────
+# `main` is the RAW array, where Language-Card RAM is not reachable; `bank=cpu`
+# (peekCpuView) is what the Debugger panel and the Memory viewer show. An
+# unknown bank is a 400, never the main bank behind a 200. Same link line as
 # test_ai_control_server: the endpoint needs the whole controller graph.
 add_executable(test_ai_control_mem_bank
     ai_control_mem_bank_test.cpp
@@ -14023,7 +13883,7 @@ endif()
 add_test(NAME ai_control_mem_bank COMMAND test_ai_control_mem_bank)
 set_tests_properties(ai_control_mem_bank PROPERTIES TIMEOUT 60)
 
-# ─── Disk II head reach + weak-zone MAME parity (bug hunt #16) ───────────
+# ─── Disk II head reach + weak-zone MAME parity ──────────────────────────
 # Two READ-path pins:
 #   1. the head must reach every whole track the WOZ quarter-track map can
 #      carry (40), not stop at the 35-track .dsk count — MAME
@@ -14109,11 +13969,10 @@ add_test(NAME diskii_read_cadence COMMAND test_disk_protection_signals cadence)
 set_tests_properties(disk_protection_flux diskii_read_cadence PROPERTIES TIMEOUT 30)
 
 
-# ─── Two ctest entries that check the build's own contracts (hunt #16) ────
+# ─── Two ctest entries that check the build's own contracts ───────────────
 # sdk_component_excluded: the developer SDK (libpom2_core.a, headers, the
-# CMake package) must stay off a plain `cmake --install` — every packager
-# runs the plain form, and until 2026-09-09 every AppImage, .deb and tarball
-# shipped 55 MB of it. test_property_sweep: reads the GENERATED
+# CMake package, 55 MB) must stay off a plain `cmake --install`, the form every
+# packager runs (AppImage, .deb, tarball). test_property_sweep: reads the GENERATED
 # CTestTestfile back and fails on any entry the directory-wide sweeps at the
 # end of this file missed (a test registered after them).
 add_test(NAME sdk_component_excluded
@@ -14127,7 +13986,7 @@ add_test(NAME test_property_sweep
                  -DSCALE=${POM2_CTEST_TIMEOUT_SCALE}
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckTestProperties.cmake)
 
-# ─── SSI263 phoneme map / FILFREQ decode (bug hunt #16) ──────────────────
+# ─── SSI263 phoneme map / FILFREQ decode ─────────────────────────────────
 # Pins the phoneme CODE -> PCM table INDEX mapping (AppleWin indexes
 # g_nPhonemeInfo[] by code-2, and code $00 is the PA pause = silence) and
 # the SSI263's A2-only FILFREQ decode (registers 4..7 all land on FILFREQ).
@@ -14142,7 +14001,7 @@ target_include_directories(test_ssi263_phoneme_map PRIVATE ${CMAKE_SOURCE_DIR}/s
 add_test(NAME ssi263_phoneme_map COMMAND test_ssi263_phoneme_map)
 set_tests_properties(ssi263_phoneme_map PROPERTIES TIMEOUT 20)
 
-# ─── AY-3-8910 noise reset state (bug hunt #16) ──────────────────────────
+# ─── AY-3-8910 noise reset state ─────────────────────────────────────────
 # Pins the noise generator's output on the first base tick after a reset
 # against MAME's `noise_output() = m_rng & 1` with `m_rng` seeded to 1.
 # Header-only synth core, so no extra sources.
@@ -14161,11 +14020,11 @@ add_test(NAME ay8913_voicing COMMAND test_ay8913_voicing)
 set_tests_properties(ay8913_voicing PROPERTIES TIMEOUT 15)
 
 # ─── The //c+ MIG and the hub agree, and the //c answers its status reads ─
-# Bug hunt #17: `$C028` -> bank 0 cleared only the hub's copy of "internal
-# 3.5" selected" while the snapshot serialised the profile's; a restored MIG
-# blob never reached the hub (the internal Sony unreachable after a rewind);
-# and RDDHIRES ($C079-$C07F odd) / RDVBLMSK ($C041) answered the floating bus
-# on a //c where MAME's c000_iic_r answers the latch. ROM-optional.
+# `$C028` -> bank 0 clears BOTH copies of "internal 3.5" selected" (the hub's
+# and the profile's, which the snapshot serialises); a restored MIG blob reaches
+# the hub, or the internal Sony is unreachable after a rewind; and RDDHIRES
+# ($C079-$C07F odd) / RDVBLMSK ($C041) answer the latch on a //c, as MAME's
+# c000_iic_r, not the floating bus. ROM-optional.
 add_executable(test_iic_mig_hub_sync
     iic_mig_hub_sync_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -14195,12 +14054,11 @@ add_test(NAME iicplus_rom_blockwrite
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(iicplus_rom_blockwrite PROPERTIES TIMEOUT 120)
 
-# ─── HGR paint fill at the canvas edge columns (bug hunt #17) ─────────────
+# ─── HGR paint fill at the canvas edge columns ───────────────────────────
 # fillRegion floods by PERCEIVED colour, and the NTSC sliding window has no
 # context at x = 0/1 and x = 279, so those columns decode as a colour of their
-# own and the flood used to stop one column short — 192 of the 7680 visible
-# page bytes left holding the old picture on every chromatic recolour. Drives
-# the model through the REAL Apple2Display painter.
+# own: the flood must not stop one column short (192 of the 7680 visible page
+# bytes). Drives the model through the REAL Apple2Display painter.
 add_executable(test_hgr_paint_fill_edge
     hgr_paint_fill_edge_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display.cpp
@@ -14235,7 +14093,7 @@ endif()
 add_test(NAME hgr_paint_fill_edge COMMAND test_hgr_paint_fill_edge)
 set_tests_properties(hgr_paint_fill_edge PROPERTIES TIMEOUT 60)
 
-# ─── Cassette hostile input + //c I/O fence (bug hunt #17) ───────────────
+# ─── Cassette hostile input + //c I/O fence ──────────────────────────────
 # WAVE_FORMAT_EXTENSIBLE, a `data` chunk longer than the file, a DC-biased
 # rip, the auto-started capture's phase, and $C060/$C068 reaching the deck on
 # a //c (the 40/80-column switch there). Round trips through the real ROM.
@@ -14259,12 +14117,12 @@ add_test(NAME cassette_hostile COMMAND test_cassette_hostile
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(cassette_hostile PROPERTIES TIMEOUT 30)
 
-# ─── Bug hunt #17: the SDLC seams a LocalTalk frame crosses ───────────────
-# WR0 Send Abort left the one-byte transmit buffer loaded, so the first byte
-# of the retransmission was discarded and the aborted frame's stale byte
-# opened the next one; and `receiveFrame` shoved a whole frame into a FIFO
-# that signals full at two bytes, losing everything past it with neither the
-# overrun bit nor End Of Frame reaching RR1. Device-only, no ROM needed.
+# ─── The SDLC seams a LocalTalk frame crosses ─────────────────────────────
+# WR0 Send Abort empties the one-byte transmit buffer, or the aborted frame's
+# stale byte opens the next one and the retransmission loses its first byte; and
+# `receiveFrame` must hold the tail of a frame longer than the receive FIFO (three
+# bytes) and feed it as the reader makes room, or the rest is lost with neither
+# the overrun bit nor End Of Frame reaching RR1. Device-only, no ROM needed.
 
 add_executable(test_scc8530_sdlc_recovery
     scc8530_sdlc_recovery_test.cpp
@@ -14276,13 +14134,12 @@ add_test(NAME scc8530_sdlc_recovery COMMAND test_scc8530_sdlc_recovery)
 set_tests_properties(scc8530_sdlc_recovery PROPERTIES TIMEOUT 10)
 
 
-# ─── Bug hunt #17: the card's 65C02 ran at the caller's granularity ───────
-# `M6502::run(n)` overshoots to the end of the instruction and the surplus
-# was dropped, so the card's clock depended on the slice size — and the slot
-# bus is fanned out from M6502::step(), one host instruction (2-7 cycles) at
-# a time, where the card ran +22 % fast against its own SCC. The pin is the
-# invariant: the same firmware must cost the same Apple II cycles at every
-# granularity. ROM-gated: SKIPs cleanly.
+# ─── The card's 65C02 clock does not depend on the caller's granularity ───
+# `M6502::run(n)` overshoots to the end of the instruction; the surplus must be
+# carried, not dropped: the slot bus is fanned out from M6502::step(), one host
+# instruction (2-7 cycles) at a time, where a card that drops it runs +22 % fast
+# against its own SCC. The same firmware must cost the same Apple II cycles at
+# every granularity. ROM-gated: SKIPs cleanly.
 
 add_executable(test_workstation_card_pacing
     workstation_card_pacing_test.cpp
@@ -14372,8 +14229,8 @@ target_include_directories(lss_write_probe PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 # The Sirius Joyport gameplay probes — manual: each takes a ROM, a Disk II
 # PROM and a commercial disk (Bandits, Wavy Navy) on its command line, none of
-# which a runner has. Registered as ctest tests by mistake on 2026-11-06, they
-# could only ever return 77, and CI's skip check fails on that.
+# which a runner has. Never register them as ctest tests: they can only return
+# 77, and CI's skip check fails on that.
 add_executable(test_sirius_joyport_game EXCLUDE_FROM_ALL sirius_joyport_game_probe.cpp)
 target_include_directories(test_sirius_joyport_game PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_sirius_joyport_game PRIVATE pom2_core_test)
@@ -14557,9 +14414,8 @@ target_include_directories(test_file_path_picker PRIVATE ${CMAKE_SOURCE_DIR}/src
 add_test(NAME file_path_picker COMMAND test_file_path_picker)
 set_tests_properties(file_path_picker PROPERTIES TIMEOUT 15)
 
-# A modal that must be answered survives the windows POM2 focuses during its
-# first frames: the first-launch ROM offer was closed before it was drawn
-# (bug hunt pass 5, 2026-12-17; PersistentModal.h).
+# A modal that must be answered (the first-launch ROM offer) survives the
+# windows POM2 focuses during its first frames (PersistentModal.h).
 add_executable(test_persistent_modal
     persistent_modal_test.cpp
     ${IMGUI_DIR}/imgui.cpp
@@ -14834,8 +14690,7 @@ add_executable(test_pacing_invisible pacing_invisible_test.cpp)
 target_link_libraries(test_pacing_invisible PRIVATE pom2_core_test)
 add_test(NAME pacing_invisible COMMAND test_pacing_invisible)
 # 49 s optimised on an M-class Mac. The coverage job runs it unoptimised and
-# instrumented on a shared runner, where 300 s was not enough (two runs in a
-# row, 2026-12-01): the job measured nothing, "the suite is not green". The
+# instrumented on a shared runner, where 300 s is not enough (2026-12-01). The
 # final sweep multiplies this by 4 there: 1500 s.
 set_tests_properties(pacing_invisible PROPERTIES TIMEOUT 375 LABELS slow)
 
@@ -14875,7 +14730,7 @@ pom2_add_headless_test(test_screenshot_export
     LINK_LIBRARIES Threads::Threads)
 
 # An IWM access is stamped at its own bus cycle, not the instruction start:
-# the //c+ on-board IWM and the Liron card's (bug hunt 2026-11-07). One
+# the //c+ on-board IWM and the Liron card's. One
 # instruction per probe, then IWMDevice::emuCycles against start + offset.
 pom2_add_headless_test(test_iwm_access_stamp
     NAME iwm_access_stamp TIMEOUT 30
@@ -15052,8 +14907,7 @@ pom2_add_headless_test(test_thread_refused
 endif()
 
 # ─── The VS Code debug adapter's DAP protocol (no emulator, no build) ─────
-# tools/vscode-pom2/pom2_dap.py: DEV.md pins it as the adapter's test, but it
-# was registered with nothing and ran in no job (q10, 2026-12-23). Pure
+# tools/vscode-pom2/pom2_dap.py: DEV.md pins it as the adapter's test. Pure
 # Python over the tracked adapter; needs only an interpreter.
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
@@ -15063,33 +14917,21 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 # ═══ The directory-wide sweeps — LAST, and kept last ══════════════════════
-# A directory-wide sweep is only directory-wide if nothing is added after it.
-# Twice now (2026-09-07, 2026-09-09 — bug hunt #16 found fourteen entries
-# registered below the sweeps: eight with a TIMEOUT under the floor, ten with
-# no SKIP_RETURN_CODE, all running with media WRITABLE) tests appended at the
-# bottom of this file silently missed them. `test_property_sweep` reads the
-# generated CTestTestfile back and fails on the first entry these did not
-# reach, so the next append cannot repeat it — but the rule stands: add tests
-# ABOVE this banner.
+# Add tests ABOVE this banner: one registered below misses the TIMEOUT floor and
+# SKIP_RETURN_CODE and runs with media WRITABLE. `test_property_sweep` reads the
+# generated CTestTestfile back and fails on the first entry these did not reach.
 # ─── Skip semantics, applied to every test above ──────────────────────────
-# A test that cannot find its fixture must report SKIPPED, not PASSED. Before
-# this, only the two Tom Harte suites carried SKIP_RETURN_CODE and ~57 other
-# call sites did `printf("SKIP …"); return 0;` — so a missing ROM or disk image
-# produced a green "Passed 0.00 sec" line for a binary that had verified
-# nothing. That is exactly the failure mode TODO.md's honesty gate is about,
-# and it is the reason five fixture-path regressions went unnoticed for months.
-#
-# The convention is now uniform: 77 means "skipped", every other non-zero value
-# means "failed". Applied here as a directory-wide sweep rather than test by
-# test so a NEW add_test() cannot forget it.
+# A test that cannot find its fixture must report SKIPPED, not PASSED: 77 means
+# "skipped", every other non-zero value means "failed". Applied as a sweep so a
+# NEW add_test() cannot forget it.
 get_property(_pom2_all_tests DIRECTORY PROPERTY TESTS)
 if(_pom2_all_tests)
     set_tests_properties(${_pom2_all_tests} PROPERTIES SKIP_RETURN_CODE 77)
     # Media are writable by default in the product (MediaWritePolicy.h), but
     # dozens of tests boot the TRACKED images under disks_5.4/, disks_3.5/
     # and hdv/, and the Disk II / SmartPort units commit dirty media in their
-    # destructors — the first writable full run rewrote a tracked 2MG with a
-    # ProDOS boot's block updates. The suite therefore runs write-protected;
+    # destructors: a writable run rewrites a tracked 2MG with a ProDOS boot's
+    # block updates. The suite therefore runs write-protected;
     # `media_write_default` clears the variable and pins the real default.
     foreach(_pom2_t IN LISTS _pom2_all_tests)
         set_property(TEST ${_pom2_t} APPEND PROPERTY ENVIRONMENT

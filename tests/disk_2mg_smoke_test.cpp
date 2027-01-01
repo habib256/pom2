@@ -18,24 +18,15 @@
 //
 // 2IMG wraps a DOS-skew (format=0), ProDOS-skew (format=1), or NIB
 // (format=2) payload behind a 64-byte header that also carries the
-// volume number and write-protect flag. Real .2mg archives (Asimov etc.)
-// are the dominant interchange format today; without support the user
-// can't mount them at all.
+// volume number and write-protect flag. Each case synthesises a file and
+// loads it through DiskImage::loadFile: the sector order must follow the
+// format byte, and the payload must start right after the header.
 //
-// Each case synthesises a fresh 2IMG file (header + payload) and loads
-// it through DiskImage::loadFile, verifying:
-//   - the load succeeds
-//   - sector order matches the format byte
-//   - the LSS-side data is correctly addressable (track 0 nibble matches
-//     a known pattern in the synthetic NIB case, or the dos33_master
-//     boot signature in the DOS/ProDOS cases)
-//
-// The test also pins the flag-word semantics: bit 31 = locked /
-// write-protect (CiderPress kFlagLocked = 0x80000000; AppleWin agrees),
-// bit 8 = volume-number-valid (bits 0-7 = volume, default 254 when
-// absent). A regression here used to test bit 0 for WP and bit 31 for
-// volume-valid, so locked images mounted as "volume 0" and odd volume
-// numbers read back write-protected.
+// Flag word: bit 31 = locked / write-protect (CiderPress kFlagLocked =
+// 0x80000000; AppleWin agrees), bit 8 = volume-number-valid (bits 0-7 =
+// volume, default 254 when absent). Taking bit 0 for WP and bit 31 for
+// volume-valid mounts locked images as "volume 0" and write-protects every
+// odd volume number.
 
 #include "DiskImage.h"
 
@@ -95,8 +86,7 @@ bool loadFixture(const std::string& name, std::vector<uint8_t>& out,
                  std::size_t expectedSize)
 {
     static const char* prefixes[] = {
-        // Sector images live under disks_5.4/dsk/ since the 2026 move; the
-        // bare roots are kept for older trees.
+        // The bare roots are for older trees.
         "../../disks_5.4/dsk/", "../disks_5.4/dsk/", "disks_5.4/dsk/",
         "../../disks_5.4/", "../../disks2/", "disks_5.4/", "disks2/"
     };
@@ -184,9 +174,8 @@ bool runProDosCase()
     return true;
 }
 
-// Pin the flag-word semantics directly: bit 31 = locked (WP), bit 8 =
-// volume-valid, bits 0-7 = volume. The volume number is observable
-// through the nibblized address field of track 0 / physical sector 0:
+// The flag word (file head). The volume number is observable through the
+// nibblized address field of track 0 / physical sector 0:
 // 14 sync $FFs, D5 AA 96, then the volume in 4-and-4 encoding at
 // nibble offsets 17/18 (a = (vol >> 1) | $AA, b = vol | $AA).
 bool runFlagSemantics()
@@ -199,11 +188,9 @@ bool runFlagSemantics()
         uint8_t     wantVol;
         const char* what;
     } cases[] = {
-        // Locked bit alone: WP yes, volume defaults to 254 (the old
-        // bit-31-as-volume-valid bug decoded this as volume 0).
+        // Locked bit alone: WP yes, volume defaults to 254, not 0.
         { 0x80000000u, true,  254, "bit31 locked, no volume" },
-        // Volume-valid + odd volume: NOT write-protected (the old
-        // bit-0-as-WP bug locked every odd volume number).
+        // Volume-valid + odd volume: NOT write-protected.
         { (1u << 8) | 201u, false, 201, "bit8 + volume 201" },
         // Legacy lenient path: bit 0 with no volume field still reads
         // as WP (older POM2-written / malformed images).
@@ -247,9 +234,7 @@ bool runFlagSemantics()
 
 bool runNibCase()
 {
-    // Synthetic 232 960-byte NIB payload — pattern lets us verify the
-    // payload byte ended up at the right offset after the 64-byte header
-    // strip.
+    // 232 960-byte pattern: shows the 64-byte header was stripped exactly.
     constexpr std::size_t nibLen =
         static_cast<std::size_t>(DiskImage::kTracks) * DiskImage::kNibblesPerTrack;
     std::vector<uint8_t> payload(nibLen);

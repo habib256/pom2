@@ -2,22 +2,27 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Three ways a mounted 5.25" image used to lose data under a success message,
-// and the behaviour that replaces each (DiskImage_WriteBack.cpp,
-// MediaAutosave.h "External change", DiskImage::integrityWarning) — plus the
-// files POM2 writes beside an image (a diverted copy, a recovery copy), which
-// are checked the same way and held by their mount (2026-12-01):
+// Three ways a mounted 5.25" image can lose data under a success message, and
+// what is pinned against each (DiskImage_WriteBack.cpp, MediaAutosave.h
+// "External change", DiskImage::integrityWarning):
 //
-//   1. the image file changed by another program while mounted — the commit
-//      replaced it (and, for a sector format, mixed the two states);
-//   2. a damaged WOZ — refused outright on a CRC mismatch, mounted WRITABLE
-//      with track records silently skipped, and stamped CRC 0 on save;
-//   3. a dirty track of which some sectors no longer decode — the good ones
-//      were written, the bad ones kept the file's old bytes, "Saved".
+//   1. the image file changed by another program while mounted: the commit
+//      diverts to a sibling; it never replaces the file nor (for a sector
+//      format) mixes the two states;
+//   2. a damaged WOZ (CRC mismatch, bad track records): mounted read-only
+//      with a warning, never written back (a save would stamp a CRC
+//      over the damage, skipped track records included, and hide it);
+//   3. a dirty track of which some sectors no longer decode: the save is
+//      refused whole, and the surface kept in a recovery WOZ — writing the
+//      good sectors alone would leave the file's old bytes in the bad ones
+//      under a "Saved".
 //
-// Each fix was disabled in turn (2026-11-05) and this test failed every time:
-// never divert, trust the file time alone, accept a partly decoded track,
-// forget the damaged track records.
+// The files POM2 writes beside an image (a diverted copy, a recovery copy)
+// are checked the same way and held by their mount.
+//
+// Mutations this test was seen to catch (2026-11-05): never divert, trust the
+// file time alone, accept a partly decoded track, forget the damaged track
+// records.
 
 #include "TestTempPath.h"
 #include "DiskImage.h"
@@ -224,8 +229,8 @@ void untouchedFileIsWrittenInPlace()
 }
 
 /// A sector image whose file is deleted while it is mounted is written again
-/// whole, as a WOZ, a .nib and a 3.5" are (owner, 2026-12-17): it used to
-/// pre-fill from the missing file and fail every retry until the rescue copy.
+/// whole, as a WOZ, a .nib and a 3.5" are (owner, 2026-12-17); the commit must
+/// not need the missing file to pre-fill from.
 void vanishedSectorImageIsWrittenAgain()
 {
     const fs::path p = workDir() / "vanished.dsk";
@@ -249,11 +254,9 @@ void vanishedSectorImageIsWrittenAgain()
 }
 
 #if !defined(_WIN32)
-/// "Gone" is NOTHING at the image's name. A FIFO put there is something
-/// `stampMediaFile` cannot stamp, as a missing file cannot — and the
-/// 2026-12-17 rule took both for "gone" and renamed the guest's disk over the
-/// FIFO. It is no file this process recognises: the commit diverts (or
-/// fails), and the FIFO stays (bug hunt 2026-12-22).
+/// "Gone" is NOTHING at the image's name. `stampMediaFile` can stamp a FIFO
+/// no more than a missing file, but a FIFO is not "gone": it is no file this
+/// process recognises, so the commit diverts (or fails) and the FIFO stays.
 void fifoAtTheImagePathIsNeverReplaced()
 {
     const fs::path p = workDir() / "fifo.dsk";
@@ -376,8 +379,8 @@ void twoMountsOfOneImageDoNotDivertEachOther()
 
 void autosaveReportsTheDiversion()
 {
-    // The state machine must say "diverted", with the sibling in the text —
-    // not "saved", which is what a successful commit used to mean.
+    // A successful commit that diverted reads "diverted", with the sibling in
+    // the text — not "saved".
     pom2::MediaAutosave autosave;
     struct Done : pom2::MediaCommitOperation {
         pom2::MediaCommitResult r;
@@ -406,10 +409,9 @@ void autosaveReportsTheDiversion()
 }
 
 // The sibling a diverted mount saves to is a file like any other: another
-// program may rewrite it while the mount lives. Every commit used to replace
-// it whole, unchecked (bug hunt 2026-12-01). Now: left alone, and the mount
-// carries on in a fresh sibling — which it holds, so no other drive can mount
-// it meanwhile.
+// program may rewrite it while the mount lives. It is then left alone, and the
+// mount carries on in a fresh sibling — which it holds, so no other drive can
+// mount it meanwhile.
 void changedSiblingIsLeftAlone()
 {
     const fs::path p = workDir() / "sibling.dsk";
@@ -444,9 +446,9 @@ void changedSiblingIsLeftAlone()
 }
 
 // Write-protecting the copy (the Disk Library's notch) moves neither its time
-// nor its size, so it read as untouched, and the next save replaced it — the
-// atomic replace even carried the read-only mode onto the new contents. The
-// notch is the disk's: the copy is left alone like a stranger's.
+// nor its size, so the stamp alone reads it as untouched (and an atomic
+// replace would carry the read-only mode onto the new contents). The notch is
+// the disk's: the copy is left alone like a stranger's.
 void notchedSiblingIsNeverRewritten()
 {
     const fs::path p = workDir() / "notched.dsk";
@@ -534,7 +536,7 @@ void crcMismatchMountsReadOnly()
     woz[2000] ^= 0x10;                       // one flipped bit in track data
     writeFile(p, woz);
     auto img = mount(p);
-    CHECK(img->isLoaded());                  // it used to be refused outright
+    CHECK(img->isLoaded());                  // read, not refused outright
     CHECK(img->integrityWarning().find("CRC32") != std::string::npos);
     CHECK(img->isFileWriteProtected());
     CHECK(img->isWriteProtected());
@@ -557,15 +559,14 @@ void unreadableTrackRecordMountsReadOnly()
     CHECK(img->isLoaded());
     CHECK(img->integrityWarning().find("unreadable") != std::string::npos);
     CHECK(img->integrityWarning().find("3.00") != std::string::npos);
-    CHECK(img->isFileWriteProtected());      // it used to mount writable
+    CHECK(img->isFileWriteProtected());
 }
 
 // A TRK record whose track data starts inside the TRK table (start block 1
-// or 2: bytes 512-1535, the table being 256-1535) read as it was and mounted
-// WRITABLE, so a guest write spliced its bits over TRK records; two records
-// sharing data wrote each other's track (bug hunt 2026-12-01). They still
-// read — the file is not refused — but the image is held read-only, as the
-// 3.5" loader already did.
+// or 2: bytes 512-1535, the table being 256-1535): a guest write would splice
+// its bits over TRK records; two records sharing data would write each other's
+// track. They still read — the file is not refused — but the image is held
+// read-only, as the 3.5" loader does.
 void trackDataOverTheTrkTableMountsReadOnly()
 {
     const fs::path p = workDir() / "overtable.woz";
@@ -622,7 +623,7 @@ void partlyDecodableTrackIsRefusedAndRecovered()
     img->writeNibbleAt(5, at + 100, 0x80);
 
     std::string error, diverted;
-    CHECK(!commit(*img, error, diverted));   // it used to be "Saved 1 track"
+    CHECK(!commit(*img, error, diverted));   // not "Saved 1 track"
     CHECK(error.find("no longer decodes") != std::string::npos);
     // All or nothing: not one byte of the file moved.
     CHECK(readFile(p) == original);
@@ -654,10 +655,9 @@ void partlyDecodableTrackIsRefusedAndRecovered()
     CHECK(readFile(p) == original);
 }
 
-// Rule 3's copy is the mount's own side file. It used to be replaced on every
-// retry with no check, and could be mounted in another drive meanwhile (the
-// refusal said it "mounts as it is"): that drive saved into it, and the next
-// retry here put the old surface back over its work (bug hunt 2026-12-01).
+// Rule 3's copy is the mount's own side file: checked before each retry
+// replaces it, and held, so no other drive can mount it and have its saves
+// overwritten by the old surface at the next retry here.
 void recoveryCopyIsTheMountsOwn()
 {
     const fs::path p = workDir() / "held.dsk";
@@ -710,9 +710,9 @@ void recoveryCopyIsTheMountsOwn()
     CHECK(readFile(p) == original);
 
     // Mounted again (or in the next run): what a mount wrote is remembered
-    // in memory only, so its copy reads as a stranger's — and every remount
-    // took a new name, until the 99 ran out. The copy that already holds
-    // this very surface is reused, untouched and not held.
+    // in memory only, so its copy reads as a stranger's. The copy that already
+    // holds this very surface is reused, untouched and not held — or every
+    // remount would take a new name, until the 99 ran out.
     fs::last_write_time(third, fs::last_write_time(third) - std::chrono::hours(1));
     const auto thirdTime = fs::last_write_time(third);
     auto again = mount(p);
@@ -724,8 +724,8 @@ void recoveryCopyIsTheMountsOwn()
     CHECK(!heldByAMount(third));
     again.reset();
 
-    // Every name taken by other contents: the refusal says so — it used to
-    // say nothing about the copy it did not write.
+    // Every name taken by other contents: the refusal says that no copy was
+    // written.
     const fs::path q = workDir() / "crowded.dsk";
     writeFile(q, original);
     for (int n = 1; n <= 99; ++n)
@@ -744,8 +744,8 @@ void recoveryCopyIsTheMountsOwn()
 
 #if !defined(_WIN32)
 /// Two POM2 processes save one image at the same moment: whoever said "saved"
-/// has its writes in a file. Both used to find the file unchanged and to
-/// replace it, one over the other (2026-12-14).
+/// has its writes in a file. Without an interprocess lock both find the file
+/// unchanged and replace it, one over the other.
 void twoProcessesSavingAtOnceLoseNothing()
 {
     std::printf("-- two processes, one image\n");

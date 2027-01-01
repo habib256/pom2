@@ -14,24 +14,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Pom2GL.h — pull in the platform-correct OpenGL header, once.
+// Pom2GL.h — the platform-correct OpenGL header. Include this, never a bare GL
+// header. The tier (desktop GL vs GLES) comes from Pom2Build.h, so the WASM and
+// Raspberry Pi builds follow the same decision.
 //
-// Seven translation units used to repeat this #if/#elif/#else block, and they
-// had drifted: some included <GL/glext.h> and some did not, some used
-// <OpenGL/gl.h> and some <OpenGL/gl3.h>. Two bugs fell out of that on Windows,
-// where the block was never exercised until the release build ran:
-//
-//   * The Windows SDK's <GL/gl.h> is NOT self-contained — it uses WINGDIAPI and
-//     APIENTRY, which come from <windows.h>. Including it first yields a wall of
-//     "syntax error: 'void' should be preceded by ';'" inside gl.h itself.
-//   * That header is also frozen at OpenGL **1.1** (1995). Anything newer —
-//     GL_CLAMP_TO_EDGE is GL 1.2 — is simply absent, which is why MainWindow.cpp
-//     failed with "'GL_CLAMP_TO_EDGE': undeclared identifier". <GL/glext.h>
-//     supplies the modern enums.
-//
-// Include this instead of a bare GL header. The tier (desktop GL vs GLES) comes
-// from Pom2Build.h, so the WASM and Raspberry Pi builds are covered by the same
-// decision.
+// Two traps of the Windows SDK's <GL/gl.h>:
+//   * It is NOT self-contained: WINGDIAPI and APIENTRY come from <windows.h>.
+//     Included first, it yields "syntax error: 'void' should be preceded by ';'".
+//   * It is frozen at OpenGL 1.1 (1995): GL_CLAMP_TO_EDGE (GL 1.2) and anything
+//     newer are undeclared. <GL/glext.h> supplies them.
 
 #ifndef POM2_GL_H
 #define POM2_GL_H

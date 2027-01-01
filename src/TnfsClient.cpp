@@ -29,12 +29,8 @@
 #include <sys/socket.h>
 #endif
 
-// No host sockets under Emscripten, and TNFS is nothing but sockets — so the
-// whole client compiles out there and every entry point refuses with a reason
-// the caller can show. Without this the file could not be added to the build
-// at all: it referenced disableSigpipe, socklen_c and closeHostSocketValue
-// unguarded, which is how a translation unit in no SOURCES list drifts out of
-// compiling for one of POM2's two targets without anyone noticing.
+// No host sockets under Emscripten: every entry point refuses there with a
+// reason the caller can show.
 #if !POM2_HAS_SOCKETS
 
 namespace pom2 {
@@ -93,7 +89,6 @@ namespace {
 /// How long an LSEEK reply's position may trail its status byte over TCP.
 constexpr int kLseekPositionWaitMs = 500;
 
-/// Two-digit hex, for naming a protocol byte in an error message.
 std::string hex8(uint8_t v)
 {
     static const char* d = "0123456789ABCDEF";
@@ -112,13 +107,11 @@ uint16_t get16(const uint8_t* p)
     return static_cast<uint16_t>(p[0] | (static_cast<uint16_t>(p[1]) << 8));
 }
 
-/// TNFS has its OWN result table -- it is NOT errno, however much the names
-/// look like it (ACCESS_DENIED is 0x09 here and 0x0D in errno, and so on).
-/// [B] tnfs-protocol.md "List of Valid Return Codes" @ spectranet 5a82b42;
-/// the same values in fujinet-firmware lib/TNFSlib/tnfslib.h:76-110 @
-/// 8fde0c2c. Only the
-/// codes a caller can act on are named; the rest are reported numerically
-/// rather than guessed at.
+/// TNFS has its OWN result table, NOT errno (ACCESS_DENIED is 0x09 here and
+/// 0x0D in errno). [B] tnfs-protocol.md "List of Valid Return Codes" @
+/// spectranet 5a82b42; the same values in fujinet-firmware
+/// lib/TNFSlib/tnfslib.h:76-110 @ 8fde0c2c. Only the codes a caller can act on
+/// are named; the rest are reported numerically.
 const char* statusName(uint8_t s)
 {
     switch (s) {
@@ -166,13 +159,10 @@ bool TnfsClient::openTransport(const std::string& host, uint16_t port,
     closeTransport();
     ensureSocketStack();   // Winsock needs WSAStartup; no-op elsewhere
 
-    // Both the resolve and a TCP connect get HARD deadlines. The previous
-    // code trusted SO_SNDTIMEO to bound a blocking connect() — the
-    // project's own 2026-08-21 macOS measurement says it does not (75 s
-    // against a SYN-swallowing host with the option asking 8; see
-    // SocketUtil.h / DEV.md § FujiNet) — and left getaddrinfo unbounded on
-    // top. `POM2 tnfs://unreachable-host/image.po` used to sit ~75 s in
-    // this TCP pass, window frozen, before the UDP fallback even started.
+    // Both the resolve and a TCP connect get HARD deadlines: SO_SNDTIMEO does
+    // not bound a blocking connect() on macOS (measured 2026-08-21: 75 s against
+    // a SYN-swallowing host with the option asking 8; SocketUtil.h), and
+    // getaddrinfo has no bound. The user waits on this thread.
     const std::string portStr = std::to_string(port);
     addrinfo* res = nullptr;
     if (!resolveBounded(host, portStr, timeoutMs_, &res,
@@ -220,9 +210,9 @@ void TnfsClient::applySocketTimeout(int ms)
 {
     if (!isValidSocket(fd_)) return;
 #ifdef _WIN32
-    // Winsock reads a DWORD of milliseconds here, not a timeval: 5000 ms
-    // passed as one became 5 ms, and anything under a second no timeout at
-    // all (AiControlServer.cpp, applyRecvTimeout, has the same note).
+    // Winsock reads a DWORD of milliseconds here, not a timeval: 5 s passed as a
+    // timeval is 5 ms, and under a second no timeout at all (as applyRecvTimeout,
+    // AiControlServer.cpp).
     const DWORD tv = static_cast<DWORD>(ms);
 #else
     timeval tv{};
@@ -255,12 +245,9 @@ void TnfsClient::closeTransport()
 bool TnfsClient::sendRecvTcp(const uint8_t* pkt, std::size_t n,
                              std::vector<uint8_t>& raw, std::string& errOut)
 {
-    // Self-healing pre-send drain: if an earlier reply left a tail in the
-    // socket buffer (a server sending more payload than the fixed pulls
-    // below expect — STAT's optional time/uid fields, say), the next
-    // request would otherwise parse that tail as a fresh header and the
-    // session would stay desynchronised until remount. Anything readable
-    // BEFORE our request has been sent cannot be our reply, so discard it.
+    // Pre-send drain: anything readable BEFORE our request is sent is the tail of
+    // an earlier reply (STAT's optional time/uid fields, say). Parsed as a fresh
+    // header, it would desynchronise the session until remount.
     {
         char junk[512];
         std::size_t drained = 0;
@@ -277,12 +264,9 @@ bool TnfsClient::sendRecvTcp(const uint8_t* pkt, std::size_t n,
         return false;
     }
 
-    // No length prefix on the wire (see the header note). One response packet
-    // arrives per request, so a single recv() normally brings the whole thing
-    // -- but a split segment is legal TCP, so top up to the header, and for a
-    // READ to the byte count that response declares. Getting this wrong
-    // desynchronises the session on the first large block rather than
-    // failing loudly.
+    // No length prefix on the wire (TnfsClient.h): one recv() normally brings the
+    // whole reply, but a split segment is legal TCP, so top up. Getting this wrong
+    // desynchronises the session on the first large block instead of failing.
     uint8_t buf[kHeaderSize + kMaxPayload];
     std::size_t have = 0;
     auto pull = [&](std::size_t want) -> bool {
@@ -306,15 +290,10 @@ bool TnfsClient::sendRecvTcp(const uint8_t* pkt, std::size_t n,
         return false;
     }
 
-    // Per-command framing: pull each SUCCESS reply's declared payload, not
-    // only READ's. A non-READ reply split across TCP segments (legal — the
-    // header note above says so) used to come back as a runt that failed
-    // the caller's size guard AND stranded its tail in the socket buffer,
-    // desynchronising every later request. Fixed sizes per the TNFS spec +
-    // the reference fujinet tnfslib; READDIR's name is variable, so it is
-    // pulled to its NUL. STAT may carry optional trailing fields (times,
-    // uid/gid strings) beyond the 10 this client reads — the pre-send
-    // drain above mops those up on the next call.
+    // Per-command framing: pull each SUCCESS reply's payload, or its tail strands
+    // in the socket buffer. Fixed sizes per the TNFS spec + the reference fujinet
+    // tnfslib; READDIR's name is pulled to its NUL. STAT may carry optional fields
+    // (times, uid/gid strings) past the 10 read here: the pre-send drain's job.
     const uint8_t cmd      = buf[3];
     const bool    okStatus = (buf[kHeaderSize] == 0x00);
     if (buf[kHeaderSize] == kTnfsEagain && !pull(kHeaderSize + 3)) {
@@ -334,10 +313,9 @@ bool TnfsClient::sendRecvTcp(const uint8_t* pkt, std::size_t n,
     }
     // LSEEK: a server past version 1.0 follows the status with the new
     // position, u32 LE ([B] tnfs-protocol.md § LSEEK @ 5a82b42; tnfsd/
-    // tnfs_file.c:240-245 always sends it). Split off into a later segment,
-    // those 4 bytes landed after the next request's pre-send drain and were
-    // parsed as its reply's header (bug hunt 2026-12-22). Waited for a
-    // bounded while and tolerated if absent; once one byte is in, all four.
+    // tnfs_file.c:240-245 always sends it). In a later segment, those 4 bytes can
+    // land after the next pre-send drain and be parsed as a header: wait a
+    // bounded while, tolerate their absence; once one byte is in, all four.
     if (cmd == kTnfsLseek && okStatus && serverVersion_ > 0x0100) {
         constexpr std::size_t kWithPos = kHeaderSize + 5;
         const bool started = have > kHeaderSize + 1 ||
@@ -378,10 +356,8 @@ bool TnfsClient::sendRecvUdp(const uint8_t* pkt, std::size_t n,
 {
     uint8_t buf[kHeaderSize + kMaxPayload];
     for (int attempt = 0; attempt < retries_; ++attempt) {
-        // The retry ladder is the longest uninterruptible stretch in the
-        // client (retries × per-request timeout). Poll the caller's abort
-        // flag once per attempt so Ctrl+C is answered within one timeout
-        // instead of after the whole ladder.
+        // Polled per attempt: Ctrl+C is answered within one timeout, not after
+        // the whole ladder (retries × per-request timeout).
         if (stopped()) { errOut = "TNFS: cancelled"; return false; }
         if (sendNoSignal(fd_, pkt, n) != static_cast<iolen_t>(n)) {
             errOut = "TNFS send failed: " + lastSocketErrorText();
@@ -389,14 +365,10 @@ bool TnfsClient::sendRecvUdp(const uint8_t* pkt, std::size_t n,
         }
         // A reply carrying another sequence number is a straggler from an
         // earlier attempt: drop it and KEEP LISTENING on this one, without
-        // re-sending and without spending an attempt.
-        //
-        // Bounded, though. This used to be `--attempt; continue;`, which the
-        // loop's `++attempt` undid immediately: a server that answers every
-        // request with the wrong sequence byte kept the loop alive forever
-        // AND re-sent on every pass. Measured against a hostile stub: 446 000
-        // requests in 6 s on a 0.6 s budget — a hang and an outbound packet
-        // storm at once, reachable from any mounted public server.
+        // re-sending and without spending an attempt. Bounded: a server that always
+        // answers with the wrong sequence byte must not hang the client or make it
+        // storm packets (446 000 requests in 6 s measured against a hostile
+        // stub, on a 0.6 s budget).
         for (int straggler = 0; straggler < kMaxStragglers; ++straggler) {
             const iolen_t r = ::recv(fd_, reinterpret_cast<char*>(buf),
                                      static_cast<iolen_t>(sizeof buf), 0);
@@ -422,7 +394,7 @@ bool TnfsClient::transact(uint8_t command, const uint8_t* payload,
     // again once it expires ([B] tnfs-protocol.md header section @ 5a82b42).
     // Under a NEW sequence number: tnfsd replays its cached last reply for a
     // repeated one (tnfsd/datagram.c:363 @ 5a82b42), which would be the same
-    // EAGAIN. Until 2026-12-03 an EAGAIN failed the whole fetch.
+    // EAGAIN.
     for (int busy = 0; ; ++busy) {
         std::vector<uint8_t> pkt;
         pkt.reserve(kHeaderSize + n);
@@ -440,22 +412,17 @@ bool TnfsClient::transact(uint8_t command, const uint8_t* payload,
             errOut = "TNFS: runt response";
             return false;
         }
-        // The server assigns the session id in the MOUNT response HEADER, so the
-        // header is stripped here rather than in the transports -- both of them
-        // hand back the whole packet and this is the one place that knows what
-        // the header means.
+        // The transports hand back the whole packet: MOUNT's reply carries the
+        // session id in its HEADER.
         replySession_ = get16(raw.data());
         if (raw[2] != pkt[2]) {
             errOut = "TNFS: reply for another sequence";
             return false;
         }
-        // The header echoes the command and the session id, and both must match
-        // what went out. Over TCP this is not a nicety: sendRecvTcp keys its
-        // "top up to the declared count" framing on the command byte, so one reply
-        // carrying a different command leaves its tail in the socket buffer and
-        // every later request parses it as a fresh header. From then on the
-        // handles, sizes and byte counts the client acts on are read at whatever
-        // stream offset the server chose.
+        // The echoed command and session id must match what went out. sendRecvTcp
+        // keys its framing on the command byte: a reply with another one strands its
+        // tail, and every later handle, size and count is then read at a stream
+        // offset the server chose.
         if (raw[3] != command) {
             errOut = "TNFS: reply for command 0x" + hex8(raw[3]) +
                      " answering 0x" + hex8(command);
@@ -496,13 +463,11 @@ bool TnfsClient::mount(const std::string& host, uint16_t port,
     body.push_back(0x00);                 // user
     body.push_back(0x00);                 // password
 
-    // TCP first, UDP second — see the header note on why the fallback earns
-    // its keep.
+    // TCP first, UDP second: why, in TnfsClient.h.
     std::string tcpErr, udpErr;
     for (int pass = 0; pass < 2; ++pass) {
-        // Cancellation is checked BETWEEN the two passes: a Ctrl+C during the
-        // TCP attempt on an unreachable host must not then buy the caller a
-        // whole UDP retry ladder on top.
+        // Checked BETWEEN the passes: a Ctrl+C during the TCP attempt must not buy
+        // a whole UDP retry ladder on top.
         if (aborted()) {
             errOut = "TNFS mount cancelled";
             closeTransport();
@@ -530,12 +495,9 @@ bool TnfsClient::mount(const std::string& host, uint16_t port,
             }
             continue;
         }
-        // MOUNT is the one command whose answer matters in its HEADER: that
-        // is where the server puts the session id it just assigned, and every
-        // later request must echo it back. Miss this and the session stays 0,
-        // which a strict server answers with TNFS_RESULT_INVALID_HANDLE
-        // (0xFF) on the very next command — the symptom this cost a debugging
-        // round to recognise, because MOUNT itself still reports success.
+        // MOUNT's reply HEADER holds the assigned session id, which every later
+        // request must echo. Left at 0, MOUNT still reports success but a strict
+        // server answers the next command with TNFS_RESULT_INVALID_HANDLE (0xFF).
         session_ = replySession_;
         mounted_ = true;
         // Reply: status, version (2), minimum retry time (2, ms, LE). The
@@ -589,17 +551,15 @@ bool TnfsClient::listDir(const std::string& path, std::vector<DirEntry>& out,
 
     // READDIR yields one NUL-terminated name per call. Only EOF completes
     // the listing; another error or a malformed name leaves it incomplete.
-    // Bounded: every exit condition below is the SERVER's to choose, so a
-    // server that answers each READDIR with one more name never returns and
-    // grows `out` until the host runs out of memory (measured: 273 000 round
-    // trips in 5 s). No real directory of disk images comes near this.
+    // Bounded (kMaxDirEntries): a server that always answers with one more name
+    // would grow `out` until the host runs out of memory (measured: 273 000 round
+    // trips in 5 s).
     bool truncated = false;
     for (std::size_t guard = 0; ; ++guard) {
         if (guard >= kMaxDirEntries) { truncated = true; break; }
         std::vector<uint8_t> r;
-        // A transport failure is NOT the end of the directory. Telling the two
-        // apart matters: otherwise a server that drops the connection after
-        // one entry yields a one-entry listing the caller believes is whole.
+        // A transport failure is NOT the end of the directory: the caller must not
+        // believe a cut listing is whole.
         if (!transact(kTnfsReadDir, &handle, 1, r, errOut)) { truncated = true; break; }
         if (!r.empty() && r[0] == 0x21) break;  // end of directory
         if (r.empty() || r[0] != 0x00) {
@@ -668,10 +628,8 @@ bool TnfsClient::fileSize(const std::string& path, uint32_t& out,
 
     std::vector<uint8_t> reply;
     if (!transact(kTnfsStat, body.data(), body.size(), reply, errOut)) return false;
-    // The size field lives at payload offsets 7..10, so ELEVEN bytes are
-    // needed. The guard used to say 9 and a 9- or 10-byte STAT reply read off
-    // the end of the vector — and the bogus size it returned then sized the
-    // buffer that READ fills.
+    // The size field lives at payload offsets 7..10, so ELEVEN bytes are needed;
+    // it then sizes the buffer that READ fills.
     if (reply.size() < 11 || reply[0] != 0x00) {
         errOut = "STAT " + path + ": " +
                  (reply.empty() ? "empty reply" : statusText(reply[0]));
@@ -690,8 +648,7 @@ bool TnfsClient::readAt(int handle, uint32_t offset, uint8_t* dst, uint32_t n,
     if (!mounted_) { errOut = "TNFS: not mounted"; return false; }
     if (handle < 0) { errOut = "TNFS: bad handle"; return false; }
 
-    // Seek once, then read forward: the server keeps the file position, so
-    // one LSEEK per call is enough however many chunks the read takes.
+    // The server keeps the file position: one LSEEK per call is enough.
     {
         std::vector<uint8_t> body;
         body.push_back(static_cast<uint8_t>(handle));
@@ -729,11 +686,9 @@ bool TnfsClient::readAt(int handle, uint32_t offset, uint8_t* dst, uint32_t n,
             return false;
         }
         const uint16_t got = get16(reply.data() + 1);
-        // `got` is the SERVER's number and `dst` is the caller's buffer, so it
-        // is bounded by what we asked for, not merely by what arrived. Without
-        // this a public TNFS server answering a 8-byte request with 525 bytes
-        // writes 517 bytes past the end of the caller's heap block — every one
-        // of them server-chosen. Pinned by tnfs_client_hostile.
+        // `got` is the SERVER's number and `dst` the caller's buffer: bound it by
+        // what we ASKED for, not by what arrived, or the server writes past the end
+        // of the caller's heap block. Pinned by tnfs_client_hostile.
         if (got == 0 || got > chunk) {
             errOut = "READ: server declared " + std::to_string(got) +
                      " bytes for a " + std::to_string(chunk) + "-byte request";

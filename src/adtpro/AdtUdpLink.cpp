@@ -153,10 +153,10 @@ bool AdtUdpLink::pump(AdtEngine& engine, double seconds, const std::atomic<bool>
 
     // Everything the engine has is ONE reply: the protocol is request and
     // answer, and each answer is queued whole (AdtEngine::sendLocked).
-    // The time told is THIS call's, up to here, and not `seconds`, the one
-    // before's: a stall in the wait above is then in the interval that brought
-    // the datagram, instead of being charged to it one call later, as silence
-    // (AdtEngine::take). What the send below takes is not counted.
+    // The time told is THIS call's, up to here, not `seconds` (the one
+    // before's): a stall in the wait above then falls in the interval that
+    // brought the datagram, not one call later as silence (AdtEngine::take).
+    // What the send below takes is not counted.
     const double elapsed =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - entered).count();
     std::vector<uint8_t> out;

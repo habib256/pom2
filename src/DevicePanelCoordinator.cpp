@@ -85,8 +85,7 @@ DevicePanelCoordinator::captureInventory() const
     for (int slot = 1; slot < SlotBus::kSlotCount; ++slot) {
         const auto* peripheral = bus.peripheral(slot);
         if (const auto* card = dynamic_cast<const ClockCard*>(peripheral)) {
-            // Slots are visited ascending; keep overwriting to preserve the
-            // former last-plugged/highest-slot alias semantics.
+            // Slots are visited ascending: the highest slot wins.
             snapshot.clockSlot = card->getSlot();
             snapshot.clockRomFromDump = card->romFromDump();
         }
@@ -214,14 +213,14 @@ void DevicePanelCoordinator::applyChatMauve(
 
         // Latch, model and Eve switch are machine state (the CM v5 record and
         // the replay witness): a change from the panel ends a recording and
-        // closes the way back, as any change by hand does (bug hunt
-        // 2026-12-17). Video-7 text and invert-bit-7 are settings.
+        // closes the way back, as any change by hand does. Video-7 text and
+        // invert-bit-7 are settings.
         bool changedByHand = false;
         if (command.requestOverride) {
             card->overrideMode(command.overrideTo);
             changedByHand = true;
         }
-        // The panel's "power-on state": Ctrl-Reset no longer re-arms the latch.
+        // The panel's "power-on state": Ctrl-Reset does not re-arm the latch.
         if (command.requestReset) {
             card->armPowerOnLatch();
             changedByHand = true;
@@ -264,9 +263,8 @@ void DevicePanelCoordinator::applyChatMauve(
                             LeChatMauveCard::video7TextColourKey(command.video7TextTo));
     if (persistVariant) {
         // A //c-class DB-15 is the Adaptateur IIc: the model is hardware
-        // (`plugChatMauve` forces IIcAdapter and ignores this key). Writing
-        // it here made the panel's combo look applied, then a later //e
-        // session inherited the //c experiment (hunt #21).
+        // (`plugChatMauve` forces IIcAdapter and ignores this key). Written
+        // here, a later //e session would inherit the //c experiment.
         if (!pom2::profileConfig(activeProfile()).noPhysicalSlots)
             settings_.setString("chatmauve_variant",
                                 LeChatMauveCard::variantKey(command.variantTo));
@@ -336,11 +334,9 @@ DevicePanelCoordinator::applySerial(const SerialCommand& command)
             card->setCable(static_cast<SuperSerialCard::Cable>(command.cable));
     }
 
-    // stop()/start() join a worker and bind a socket. Under stateMutex that
-    // is the freeze CLAUDE.md forbids — NetworkCoordinator already moved
-    // the FujiNet equivalent off this lock; Apply now does too. SlotBus
-    // topology is UI-thread-confined, so the pointer stays valid across
-    // the join.
+    // stop()/start() join a worker and bind a socket: never under stateMutex
+    // (NetworkCoordinator does the same for FujiNet). SlotBus topology is
+    // UI-thread-confined, so the pointer stays valid across the join.
     //
     // No `callMtx_` equivalent is needed here, unlike SpOverSlipLink: the
     // CPU thread never reaches `transport_` or `port` — it touches the card

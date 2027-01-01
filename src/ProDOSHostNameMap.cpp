@@ -31,20 +31,17 @@ namespace pom2 {
 namespace {
 std::mutex registryMutex;
 // Keyed by hostNameMapKey(folder), not the raw string: "/x/f" and "/x/f/"
-// (or "/x/./f") are one folder, and a build recorded under one spelling and
-// taken under another missed its entry and leaked it (MED-5, bug hunt
-// 2026-11-01 round 2). All callers pass one string today; the key makes it
-// not matter.
+// (or "/x/./f") are one folder, and a build taken under another spelling
+// would miss its entry and leak it (MED-5).
 std::map<std::string, fs::file_time_type> scanStarts;                  // folder -> last build's start
 std::map<std::string, std::shared_ptr<const HostNameMap>> nameMaps;   // folder -> last build's names
 }  // namespace
 
 // Neither a regular file nor a directory: a FIFO, a device, a socket — or a
 // link to one. Opening one to read can block for ever. The link is FOLLOWED
-// (fs::status): `symlink_status` saw a link to a FIFO as a link, and the
-// write-back's text probe then opened the FIFO and waited for a writer inside
-// the commit every block image waits behind (bug hunt 2026-12-22). A dangling
-// link is no special file: nothing is there to open.
+// (fs::status, not `symlink_status`), or the write-back would open the FIFO
+// and wait for a writer inside the commit every block image waits behind. A
+// dangling link is no special file: nothing is there to open.
 bool hostSpecialFile(const fs::path& p)
 {
     std::error_code ec;
@@ -54,11 +51,10 @@ bool hostSpecialFile(const fs::path& p)
 
 // The guest's ProDOS access byte, carried onto the host file as its
 // read-only bit — the inverse of the build's `pf.access` (ProDOSVolume.cpp:
-// $01 when the host file is read-only). Until 2026-11-01 the write-back dropped +$1E, so a
-// guest LOCK never reached the host and an UNLOCK could not take effect
-// (`writeFileAtomic` keeps the original's mode). Write-protection is the host
-// read-only bit, the `MediaNotch.h` rule one level down: no `,attr` in the
-// host name, the state lives where every other tool sees it.
+// $01 when the host file is read-only). `writeFileAtomic` keeps the original's
+// mode, so a guest LOCK or UNLOCK reaches the host only here. It is the
+// `MediaNotch.h` rule one level down: no `,attr` in the host name,
+// the state lives where every other tool sees it.
 //
 // [B] ProDOS 8 Technical Reference Manual § B.4.2.3, Fig. B-14 (p. 172,
 // page image of the typeset edition): the access byte, directory entry +$1E —
@@ -86,9 +82,8 @@ void applyAccessByteToHost(const fs::path& dest, std::uint8_t access)
         fs::permissions(dest, kWriteBits, fs::perm_options::remove, sec);
     } else {
         // Give back only what the host's own read bits justify: a 0400 file
-        // becomes 0600, not 0666. `owner_write` alone would strip a group's
-        // write access on a shared folder, so each class gets its write bit
-        // back iff it can read.
+        // becomes 0600, not 0666, and a shared folder's group keeps its write
+        // access: each class gets its write bit back iff it can read.
         fs::perms grant = fs::perms::none;
         if ((perms & fs::perms::owner_read)  != fs::perms::none) grant |= fs::perms::owner_write;
         if ((perms & fs::perms::group_read)  != fs::perms::none) grant |= fs::perms::group_write;
@@ -155,11 +150,10 @@ void writeSynced(std::set<std::string>* sticky, const std::string& id, const Syn
 //
 // TWO ProDOS entries can want ONE host name: the decode strips trailing dots,
 // so `README` and `README.` (which the build itself mints from `README` +
-// `README!`, and the guest can create) both come out as `README`, and the
-// second write silently replaced the first. Names are therefore unique per
-// decoded directory and a clash gets a numeric suffix. `used` covers THIS
-// pass only, never what is on disk, so re-decoding an unchanged volume lands
-// on the same names instead of growing a new `.1` every time.
+// `README!`, and the guest can create) both come out as `README`, so a clash
+// gets a numeric suffix rather than replace the first file. `used` covers
+// THIS pass only, never what is on disk, so re-decoding an unchanged volume
+// lands on the same names instead of growing a new `.1` every time.
 static std::string foldHostCase(std::string s)
 {
     for (char& c : s)
@@ -169,12 +163,12 @@ static std::string foldHostCase(std::string s)
 
 // `folded` (optional) also refuses a name that differs from one already
 // reserved only in CASE. Two NEW guest files `HELLO` (TXT) and `HELLO.TXT`
-// (TXT) compose `HELLO.txt` and `HELLO.TXT`: on macOS / Windows the second
-// write landed on the first file — just stamped, so newer than the mount —
-// and went to .pom2-conflicts/ for good; on Linux the next build swapped
-// their contents (bug hunt 2026-10-23). A name going back to its OWN host
-// file is `exactOnly` (still recorded in `folded`): a case-sensitive folder
-// may hold `Foo.txt` and `FOO.TXT` as two files, each going back home.
+// (TXT) compose `HELLO.txt` and `HELLO.TXT`: one file on macOS / Windows (just
+// stamped by the first write, so newer than the mount: the second would go to
+// .pom2-conflicts/ for good), and on Linux the next build would swap their
+// contents. A name going back to its OWN host file is `exactOnly` (still
+// recorded in `folded`): a case-sensitive folder may hold `Foo.txt` and
+// `FOO.TXT` as two files, each going back home.
 std::string reserveHostName(std::unordered_set<std::string>& used,
                             const std::string& name,
                             std::unordered_set<std::string>* folded,
@@ -190,7 +184,7 @@ std::string reserveHostName(std::unordered_set<std::string>& used,
     };
     if (take(name)) return name;
     // Before the tag or the extension that carries the type: `NOTES.1.txt`,
-    // `PIC.1#062000`. After it, the copy came back as a typeless BIN.
+    // `PIC.1#062000`. After it, the copy would come back as a typeless BIN.
     std::string stem = name;
     std::uint8_t type = 0;
     std::uint16_t aux = 0;

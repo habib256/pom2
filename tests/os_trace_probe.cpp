@@ -24,8 +24,8 @@
 //
 // --disk goes in the Disk II of slot 6, --35 in unit 1 of a SmartPort card
 // in slot 5; with only --35 there is no Disk II (an empty one would hold the
-// autostart scan). TEXT takes \r for
-// Return. The screen is printed at the end, then each dump (CPU view).
+// autostart scan). TEXT takes \r for Return. The screen is printed at the
+// end, then each dump (CPU view).
 
 #include "Debugger.h"
 #include "DiskIICard.h"

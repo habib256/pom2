@@ -49,14 +49,9 @@ void MainWindow::renderKeyboardPanel()
     if (!show(pom2::PanelId::Keyboard)) {
         // A latched Open-Apple must not outlive the window that shows it as
         // down: with the panel closed there is nothing to un-latch it with,
-        // and the guest would see a key held forever.
-        //
-        // EDGE-TRIGGERED on the close, not run every frame the window is
-        // shut. `keyboardPanel` is never destroyed once built, so the
-        // unconditional form kept firing for the rest of the session — and
-        // since it wrote $C061/$C062 directly, it also stamped the host's
-        // Left/Right Alt back to false 60x/s. Dropping only THIS source and
-        // letting `pushAppleKeys()` re-OR is what keeps Alt working.
+        // and the guest would see a key held forever. EDGE-TRIGGERED on the
+        // close (`keyboardPanel` is never destroyed once built), and dropping
+        // only THIS source: pushAppleKeys() re-ORs the host's Alt.
         if (keyboardPanel && kbPanelWasOpen_) {
             keyboardPanel->releaseAll();
             appleKeys_.releasePanel();
@@ -116,13 +111,9 @@ void MainWindow::renderKeyboardPanel()
                 // ...and Ctrl+punctuation through the SAME table the host
                 // path uses ([B] Apple IIe Technical Reference Table 2-3, OCR): `2 @`
                 // -> $00, `6 ^` -> $1E, `- _` -> $1F, `[` -> $1B, `\` ->
-                // $1C, `]` -> $1D. Only A-Z was mapped here, so the panel
-                // sent the plain character for those six caps — and $00,
-                // $1E and $1F were unreachable from it at all. That matters:
-                // the panel IS the documented route when
-                // `keyboard_alt_apple_keys` is off or the host layout cannot
-                // form the chord, i.e. exactly for the users with no other
-                // way to type them.
+                // $1C, `]` -> $1D. The panel is the documented route to these
+                // when `keyboard_alt_apple_keys` is off or the host layout
+                // cannot form the chord.
                 const char one[2] = { c, '\0' };
                 const int punct = pom2::keychord::ctrlPunctCode(one, 0);
                 if (punct >= 0) code = static_cast<uint8_t>(punct);

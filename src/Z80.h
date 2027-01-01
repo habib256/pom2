@@ -14,12 +14,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Z80 — standalone Zilog Z80 CPU core (Phase 1 of the Microsoft SoftCard /
-// CP/M plan). Deliberately independent from the Apple II side: all bus
-// traffic goes through the abstract Z80Bus interface, so the core is unit-
-// testable on a flat 64 KB RAM (zexdoc/zexall harness) before it ever
-// touches Memory. SoftCardZ80 (Phase 2, shipped) implements Z80Bus with
-// the SoftCard's six-window address translation ([D] MAME a2softcard.cpp:109-176
+// Z80 — standalone Zilog Z80 CPU core. Deliberately independent from the
+// Apple II side: all bus traffic goes through the abstract Z80Bus interface,
+// so the core is unit-testable on a flat 64 KB RAM (zexdoc/zexall harness).
+// SoftCardZ80 implements Z80Bus with the SoftCard's six-window address translation ([D] MAME a2softcard.cpp:109-176
 // @ mame0289 dma_r/dma_w — NOT a plain +$1000 wrap; see SoftCardZ80.h) and
 // routes everything through Memory::memRead/memWrite.
 //
@@ -30,8 +28,7 @@
 // zexdoc + zexall exercisers. zexall checks the undocumented X/Y flags, but
 // not MEMPTR itself: its harness runs LD SP,($0111) before every test, so
 // WZ = $0112 and BIT n,(HL) must only leave X/Y at 0 (zexall.z80, msbt at
-// $0103). WZ is checked by the SingleStepTests z80/v1 sweep (DEV.md § Z80
-// core), which compares it directly.
+// $0103). WZ is checked by the SingleStepTests z80/v1 sweep (docs/dev/cpu-z80.md § Z80 core), which compares it directly.
 //
 // Scope notes:
 //  - Documented T-state totals per instruction (returned by step()/run()),
@@ -172,15 +169,15 @@ public:
         /// prefix bytes", traced on `DD DD` + LD IX,nn with NMI held. A
         /// simulation, not a measurement: the author notes the netlist
         /// (probably a Z8400) differs from original Z80s in some
-        /// undocumented behaviour. Folding a whole DD/FD run into one step()
-        /// let a prefix sea consume unbounded T-states in one call.
+        /// undocumented behaviour. Never fold a whole DD/FD run into one
+        /// step(): a prefix sea would consume unbounded T-states in one call.
         uint8_t  pendingPrefix = 0;
         /// The last step was LD A,I / LD A,R: an INT accepted on the very
         /// next step clears P/V ([B] Zilog UM008011-0816 pp. 94-95; Z80.cpp
-        /// step()). Part of the state since 2026-12-17: a slice, a session
-        /// or a rewind frame may end right after that instruction, and
-        /// setState() dropping it changed the branch a program takes (bug
-        /// hunt 2026-12-17). Misc bit 6 in the blobs (Z80StateBlob.h).
+        /// step()). Part of the state: a slice, a session or a rewind frame
+        /// may end right after that instruction, and a setState() that dropped
+        /// it would change the branch a program takes. Misc bit 6 in the blobs
+        /// (Z80StateBlob.h).
         bool     afterLdAIr = false;
         /// The last step's opcode ($CBxx / $EDxx on those pages, 0 for one
         /// that ran none), stored on every step and decoded only when an SCF /
@@ -277,11 +274,11 @@ private:
     void     wr (uint16_t a, uint8_t v) { bus.z80MemWrite(a, v); busT_ += 3; }
     uint8_t  fetchOp() { const uint8_t v = rd(st.pc++); ++busT_; ++m1_; return v; }   // M1: 4 T
     // Low byte first, as the silicon does (M2 then M3): the two reads are
-    // sequenced on purpose. Written as `rd(a) | rd(a+1) << 8` their order was
-    // unspecified, and GCC at -O2 read the high byte first. Plain RAM cannot
-    // tell, but the SoftCard II boot latch serves bytes in call order, so
-    // `LD HL,$1234` fed through it came back as $3412 (the 2026-10-31 red
-    // nightly, softcard2_card under ASan/RelWithDebInfo).
+    // sequenced on purpose. In `rd(a) | rd(a+1) << 8` the order is
+    // unspecified, and GCC at -O2 reads the high byte first. Plain RAM cannot
+    // tell, but the SoftCard II boot latch serves bytes in call order:
+    // `LD HL,$1234` through it comes back as $3412 (test softcard2_card,
+    // under ASan/RelWithDebInfo).
     uint16_t rd16(uint16_t a) { const uint8_t lo = rd(a); const uint8_t hi = rd(uint16_t(a + 1)); return uint16_t(lo | (hi << 8)); }
     void     wr16(uint16_t a, uint16_t v) { wr(a, uint8_t(v)); wr(uint16_t(a + 1), uint8_t(v >> 8)); }
     uint8_t  fetch8()  { return rd(st.pc++); }

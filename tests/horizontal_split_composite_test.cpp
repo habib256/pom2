@@ -15,14 +15,10 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Horizontal (mid-scanline, per-byte-column) beam-racing in the COMPOSITE
-// signal path. The RGBA split is pinned by horizontal_split_smoke; this pins
-// the same split in fillCompositeSignal() — the 14.318 MHz waveform the OE /
-// AppleWin demod modes consume. A frame whose lower band re-flips $C050/$C051
-// every scanline (graphics from byte column 0, text from byte column 20) must
-// produce, ON THE SAME LINE, the HGR waveform in the left 280 samples and the
-// TEXT waveform in the right 280 samples of signalBuf.
-//
-// Plan: TODO.md [Display] "Split horizontal mid-scanline", composite increment.
+// signal path: fillCompositeSignal(), the 14.318 MHz waveform the OE / AppleWin
+// demod modes consume. The RGBA split is pinned by horizontal_split_smoke.
+// A lower band that re-flips $C050/$C051 every scanline must give, ON THE SAME
+// LINE, the HGR waveform left of kSplitSample and the TEXT waveform right of it.
 
 #include "Apple2Display.h"
 #include "Memory.h"
@@ -42,9 +38,9 @@ constexpr uint16_t SET_HIRES = 0xC057;
 constexpr uint16_t SET_PAGE1 = 0xC054;
 
 constexpr int W            = 560;          // composite signal width
-// Byte column where text takes over: hpos 45 → col 22 (`hpos - 23`), one column right of PAGE2 — AppleWin GH#656 / MAME PR #15247 photos.
-// Re-anchored 2026-11-08 with the $C019 one-cycle lead (arekkusu42 BEAMPOS; Apple2Display_Beam.cpp beamColForEvent): every switch kind moved one column right.
-// (Apple2Display_Beam.cpp beamColForEvent).
+// Byte column where text takes over: hpos 45 → col 22 (`hpos - 23`), one column
+// right of PAGE2 — AppleWin GH#656 / MAME PR #15247 photos; anchored with the
+// $C019 one-cycle lead (arekkusu42 BEAMPOS). See Apple2Display_Beam.cpp beamColForEvent.
 constexpr int kSplitCol    = 22;
 constexpr int kSplitSample = kSplitCol * 14;   // 308
 constexpr int kBandTop     = 96;           // row-aligned (12 * 8)
@@ -161,7 +157,7 @@ int main()
         beam.setCycleCounter(static_cast<uint64_t>(y) * 65 + 5);   // HBL → col 0
         beam.memRead(CLR_TEXT);              // graphics from column 0
         beam.setCycleCounter(static_cast<uint64_t>(y) * 65 + 45);  // hpos 45 → TEXT from col 22 (`hpos - 23`)
-        beam.memRead(SET_TEXT);              // text from column 20
+        beam.memRead(SET_TEXT);
     }
     const auto sBeam = signalOf(beam);
 
@@ -169,7 +165,7 @@ int main()
     for (int y : {8, 40, 88})
         assert(spanEqual(sBeam, sHgr, y, 0, W) && "top band must be HGR");
 
-    // Split band: LEFT 280 samples HGR, RIGHT 280 samples TEXT — same line.
+    // Split band: HGR left of kSplitSample, TEXT right of it — same line.
     for (int y : {kBandTop, 104, 150, 191}) {
         assert(spanEqual(sBeam, sHgr, y, 0, kSplitSample)
                && "split line: left window must match the HGR signal");
@@ -184,18 +180,14 @@ int main()
     // ── The PUBLISHED frame, not the live one ────────────────────────────
     //
     // render() paints the frame Memory published. A soft switch thrown AFTER
-    // that frame closed sits in Memory's recording log — not in the published
-    // events — while the live DisplayState already carries it. Two places
-    // read the live state anyway: render() itself fell back to it whenever
-    // the published frame had no events (so a mode flip showed up a frame
-    // early, on pixels that still belonged to the old mode), and
-    // patchMixedTextBand polled it directly (so the bottom text band of a
-    // mixed frame was skipped for that frame, leaving demodulated graphics
-    // where the text should be).
+    // that frame closed sits in Memory's recording log, not in the published
+    // events, while the live DisplayState already carries it. Neither render()
+    // (even when the published frame has no events) nor patchMixedTextBand may
+    // read the live state: the first would show a mode flip a frame early, the
+    // second would leave demodulated graphics where the bottom text should be.
     //
-    // Two machines, identical up to and including a fully published mixed
-    // frame; one of them then flips to TEXT the way a guest does at the top
-    // of the next frame. The frame on screen must be the same for both.
+    // Two machines share a fully published mixed frame; one then flips to TEXT
+    // as a guest does at the top of the next frame. Both must show the same.
     {
         constexpr uint16_t SET_MIXED = 0xC053;
         auto build = [](Memory& m) {
@@ -205,8 +197,8 @@ int main()
             m.memRead(SET_PAGE1);
             m.memRead(SET_MIXED);
             // Two whole NTSC video frames: frame 0 publishes the switches
-            // above, frame 1 publishes with NO events at all — which is the
-            // case that used to fall through to the live state.
+            // above, frame 1 publishes with NO events at all — the case that
+            // tempts a fallback to the live state.
             for (int i = 0; i < 2 * 262; ++i) m.advanceCycles(65);
         };
         Memory quiet;  build(quiet);
@@ -236,13 +228,11 @@ int main()
     // ── …and a STOPPED machine still follows a poked soft switch ─────────
     //
     // The published snapshot only moves as the CPU crosses video-frame
-    // boundaries, so a machine halted at a breakpoint publishes nothing at
-    // all: the mode froze while the debugger / the AI server / the paint
-    // editor poked $C050-$C057. RAM is read live, so the screen showed the
-    // new CONTENT in the OLD MODE for as long as the machine stayed stopped
-    // (round-2 R5). One display across all three renders — the fix keys on
-    // the cycle counter not moving between two of them, which a fresh
-    // display (every other case in this file) can never observe.
+    // boundaries, so a machine halted at a breakpoint publishes nothing, while
+    // the debugger / the AI server / the paint editor may poke $C050-$C057; RAM
+    // is read live, so the trap is new CONTENT in the OLD MODE. One display
+    // across all three renders: the detection keys on the cycle counter not
+    // moving between two of them, which a fresh display can never observe.
     {
         Memory stopped;
         populate(stopped);
@@ -393,8 +383,8 @@ int main()
     // the //e video ROM stores in each pattern's MSB — the cell's background
     // ([C] 342-0265-A: set on every normal pattern, clear on every inverse
     // one, read inverted). A synthetic 4 KB set whose normal '_' ($DF) has a
-    // lit bottom row: the eighth dot stays dark. Until 2026-12-16 it was
-    // taken from the glyph's eighth row, lit here (the real ROM's '_' too).
+    // lit bottom row: the eighth dot stays dark. It must not be taken from the
+    // glyph's eighth row, lit here (the real ROM's '_' too).
     {
         constexpr int y = 47;                        // glyph row 7 of text row 5
         auto build = [&](Memory& m, bool doSwitch) {

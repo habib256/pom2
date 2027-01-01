@@ -36,7 +36,6 @@ Ten passes before the 1.3.5 release: one on the day's own corrections, the other
 ## Corrected downwards
 
 - The 5.25" drive sounds are a Chinon FZ502's, not a Disk II's ([D] MAME).
-- That RESET clears the cassette output flip-flop is [F]; the [eighth round](bug-hunt-2026-12-30-round8.md) found that it does not.
 - `$C015` on a //c is the mouse's interrupt, not the ROM switch: two comments said otherwise.
 
 ## Not changed

@@ -15,9 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // IntegerBasicListing — a tokenised Integer BASIC program as text, the
-// sibling of ApplesoftListing.h. POM2 ships an `Apple ][ Original (1977)`
-// profile whose BASIC *is* Integer BASIC, and until 2026-11-01 nothing could
-// read one: `pom2_dos33 list` refused anything but an `A` file.
+// sibling of ApplesoftListing.h (the BASIC of the `Apple ][ Original (1977)`
+// profile).
 //
 // A program is a run of lines, each one:
 //
@@ -28,7 +27,7 @@
 // Integer BASIC programs of `disks_5.4/dsk/saturn128k_software.dsk`:
 // `09 05 00 | 4D 36 B9 A8 03 | 01` is line 5, nine bytes, `CALL -936`
 // (`B9 A8 03` is the constant: the marker, then 936 as $03A8 — not a
-// `:` token, which is what a first reading of those bytes suggested).
+// `:` token).
 //
 // An item is one of:
 //   * $01        end of line;
@@ -76,10 +75,9 @@ const char* keyword(uint8_t t);
 /// the chain of length bytes walks from `start` and lands EXACTLY on
 /// `start + bytes`, every line being at least 4 bytes and ending in $01.
 ///
-/// This exists because the pointers that say where a program is are plain
-/// zero-page bytes, and on a machine that is not running Integer BASIC they
-/// hold something else entirely. Landing exactly on the end is a strong
-/// check: random bytes almost never do.
+/// Needed because the program's pointers are plain zero-page bytes, which
+/// hold something else when Integer BASIC is not running; random bytes
+/// almost never land exactly on the end.
 ///
 /// The pointers themselves, for a caller reading RAM (Woz, "Apple II Basic
 /// Structure", callapple.org, and the Apple II memory map): **PP** at

@@ -87,14 +87,13 @@ bool safeMockingboardState(const Blob& bytes, bool speech, bool megaAudio, bool 
 }
 bool safeClockState(const Blob& bytes)
 {
-    // CLK1, or CLK2 once a guest set the clock: six shift bytes, edge/mode latches, offset, three timer words,
-    // and three boolean lines — plus, since 2026-11-01, an optional 9-byte
-    // tail: a Time Set's counter hold (flag + held instant, ClockCard.cpp),
-    // and since 2026-11-07 a second one: DATA_OUT's pulse (level + cycles);
-    // since 2026-11-30 a third, only under an accelerator: the fraction of a
-    // standard-clock cycle not yet counted (ClockCard.h, an IEEE double that
-    // the canonical round trip checks). The request byte can be 2
-    // (ClockCard::appendSnapshotState).
+    // CLK1, or CLK2 once a guest set the clock: six shift bytes, edge/mode
+    // latches, offset, three timer words and three boolean lines (36 bytes;
+    // the request byte can be 2, ClockCard::appendSnapshotState). Optional
+    // tails, in order: 9 bytes, a Time Set's counter hold (flag + held instant,
+    // ClockCard.cpp); 9 bytes, DATA_OUT's pulse (level + cycles); 8 bytes, only
+    // under an accelerator, the fraction of a standard-clock cycle not yet
+    // counted (ClockCard.h, an IEEE double the canonical round trip checks).
     // The card's rewind loader accepts larger blobs and clamps invalid
     // timers; a session requires exact state.
     if ((bytes.size() != 36 && bytes.size() != 45 && bytes.size() != 54 && bytes.size() != 62) ||
@@ -127,13 +126,12 @@ bool safeClockState(const Blob& bytes)
 // cardClockMultiplier), then the sub-tick each card's slot-bus divider
 // carries (SlotBusClock.h) — machine state under an accelerator, where a CPU
 // cycle is a fraction of a bus tick, and nothing on a stock machine. A load
-// puts the multiplier back before any card takes its record (SessionClock)
-// and the carries after; left out, a restored machine started on the stock
-// clock (a Porte Parole recaptured differently, a Workstation Card refused
-// its own pacing) and a 6522, a 6840, the 68705 or the VDP ran one tick off
-// the timeline (session_catalog's accelerated pass, 2026-11-30). An optional
-// core section, written only when one of them is not the stock value: an
-// older build skips it.
+// puts the multiplier back before any card takes its record (SessionClock) and
+// the carries after. Without the multiplier a Porte Parole recaptures
+// differently and a Workstation Card refuses its own pacing; without the
+// carries a 6522, a 6840, the 68705 or the VDP runs one tick off the timeline
+// (session_catalog's accelerated pass). An optional core section, written only
+// when one of them is not the stock value: an older build skips it.
 constexpr char kBusClockSection[] = "BUSCLOCK";
 constexpr std::size_t kBusClockBytes = 8 + 8 * SlotBus::kSlotCount;
 constexpr double kMaxMultiplier = 64.0;   // the FASTChip's 16.6 MHz is 16.6x
@@ -179,7 +177,7 @@ bool readBusClock(const Blob& core, BusClock& out, std::string& error)
     // [1/64, 64] (the slowest an accelerator goes is the FASTChip's 0.2; the
     // speed menu and slow motion are no part of it), each carry in [0, 1):
     // anything else is not ours (a NaN fails every range test). A multiplier
-    // near 0 made the beam's ratio infinite, and the beam stood still.
+    // near 0 would make the beam's ratio infinite, and the beam stand still.
     bool sane = payload.size() == kBusClockBytes;
     if (sane) {
         out.multiplier = getDouble(0);
@@ -239,11 +237,9 @@ bool describe(SlotPeripheral* card, SessionArchive::Slot& out, std::string& erro
         out.kind = mb->getVariant() == MockingboardCard::Variant::SoundII ? Card::SoundII : Card::Mockingboard;
         // The MEGA Audio is kind 2 with identity {2}, its Variant value
         // (docs/session-format.md); the A/C keeps an empty identity (`{0, 1}`
-        // for a //c 4c with the held-byte readback), so every session saved
-        // before it reads the same. A Sound/Speech I is {3} + its SC-01A ROM
-        // when it runs one, {3, 0} when it runs none (2026-12-22: the phoneme
-        // lengths come from it, so the rebuilt card must run the same; {3}
-        // alone is what older builds wrote, and takes the local dump).
+        // for a //c 4c with the held-byte readback), so older sessions read the
+        // same. A Sound/Speech I is {3} + its SC-01A ROM when it runs one,
+        // {3, 0} when it runs none (why: SessionMachine.cpp, sc01aRom).
         if (mb->getVariant() == MockingboardCard::Variant::MegaAudio ||
             mb->getVariant() == MockingboardCard::Variant::SoundI)
             out.identity = {uint8_t(mb->getVariant())};
@@ -592,9 +588,8 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
     if (!configuration(memory, config, error)) return false;
     // A //c Plus archive written before its built-in accelerator was modelled
     // (2026-10-21) carries the 4-byte v1 configuration. The accelerator is
-    // soldered, so that is the same machine: compare the clock bytes only.
-    // Refusing it locked out every older //c Plus session, with an error
-    // asking for a configuration nobody can select (bug hunt 2026-10-23).
+    // soldered, so that is the same machine: compare the clock bytes only. A
+    // refusal would ask for a configuration nobody can select.
     const auto& saved = session.configuration;
     const bool sameConfig = saved == config ||
         (memory.isIIcPlus() && saved.size() == 4 && saved[0] == 1 &&

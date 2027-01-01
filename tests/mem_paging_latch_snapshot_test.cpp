@@ -14,19 +14,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Two paging latches Memory's snapshot blob and its CPU view used to get
-// wrong. Bug hunt #13 (2026-09-09).
+// Two paging latches: one in Memory's snapshot blob, one in its CPU view.
 //
-//  1. The $C800-$CFFE expansion-window OWNER (`SlotBus::activeExpansionSlot`).
-//     `intC8Rom` — the flag that says the MOTHERBOARD holds the window — has
-//     been in the MEX blob since 2026-09-06, but the slot-side half of the
-//     same decision was in no section at all. Seven cards take the window
-//     (ClockCard, GrapplerCard, LironCard, WorkstationCard, CffaCard,
-//     SmartPortCard, SuperSerialCard), so a rewind or a snapshot load whose
-//     PC sat inside a card's expansion ROM — a SmartPort/Liron driver, the
-//     SSC firmware — came back reading the FLOATING BUS across the whole
-//     2 KB window. Now carried as the tenth byte of the paging/IOU section
-//     (0 = unclaimed, 1-7 = slot), grow-at-the-end so older blobs still load.
+//  1. The $C800-$CFFE expansion-window OWNER (`SlotBus::activeExpansionSlot`),
+//     the tenth byte of the MEX blob's paging/IOU section (0 = unclaimed,
+//     1-7 = slot; grow-at-the-end, so older blobs still load). `intC8Rom`
+//     only says the MOTHERBOARD holds the window: without the slot-side half,
+//     a rewind or snapshot load whose PC sits in a card's expansion ROM
+//     (SmartPort/Liron driver, SSC firmware) reads the FLOATING BUS there.
 //
 //  2. `peekCpuWriteTarget` over $D000-$FFFF. The language card has two
 //     independent latches, and their POWER-ON combination is precisely the
@@ -34,9 +29,9 @@
 //     still mapped for reads (Sather, Understanding the Apple //e, fig. 5.13;
 //     MAME `apple2e.cpp:1227-1232` + `:1492-1497` set `m_lcwriteenable`).
 //     Reads then see Applesoft/Monitor ROM while writes land in LC RAM.
-//     `peekCpuWriteTarget` answered with the read view, so the Memory
-//     Viewer's UNDO record (DebugCoordinator.cpp) held a ROM byte and undoing
-//     an edit pushed that ROM opcode into Language-Card RAM.
+//     Answering with the read view would put a ROM byte in the Memory
+//     Viewer's UNDO record (DebugCoordinator.cpp), and undo would push that
+//     opcode into Language-Card RAM.
 //
 // Core test: no ImGui, no CPU — drives Memory directly.
 

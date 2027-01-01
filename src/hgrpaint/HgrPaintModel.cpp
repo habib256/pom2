@@ -17,10 +17,9 @@
 // Pom1 Apple 1 Emulator
 // Copyright (C) 2000-2026 Verhille Arnaud
 //
-// HGR paint model — the emulator-agnostic bit-plotting logic behind
-// HgrPaintEditor, split out so it can be unit-tested (hgr_paint_plot_smoke) with
-// no GL/ImGui/emulator dependency. Carries its own copy of the Apple II row
-// interleave (a hardware fact, identical on any host).
+// HGR paint model — see HgrPaintModel.h. No GL/ImGui/emulator dependency. Tests:
+// hgr_paint_fill_edge, hgr_paint_fill_pattern, dhgr_paint_model
+// (hgr_paint_plot_smoke is POM1's).
 
 #include "HgrPaintModel.h"
 
@@ -124,13 +123,8 @@ HgrColor colorAt(const uint8_t* page, int x, int y)
 
 bool byteHasPaletteSeam(const uint8_t* page, int byteCol, int y)
 {
-    // A "palette seam" is the boundary at which artifact-colour bleed occurs:
-    // two horizontally adjacent bytes that both have lit pixels but disagree on
-    // the shared high bit (palette select). At that seam the NTSC renderer mixes
-    // the two palettes' colours, which surprises users. We flag the LEFT byte of
-    // any such adjacent pair (byteCol .. byteCol+1).
-    //
-    // Pure + simple by design so the overlay matches a property the test pins.
+    // See HgrPaintModel.h (byteHasPaletteSeam): the LEFT byte of the pair is
+    // flagged. Kept pure and simple so the overlay matches a testable property.
     if (byteCol < 0 || byteCol > 38 || y < 0 || y > 191) return false;
     const int base = hgrByteOffset(0, y);
     const uint8_t a = page[base + byteCol];
@@ -143,11 +137,9 @@ bool byteHasPaletteSeam(const uint8_t* page, int byteCol, int y)
 
 int setBytePalette(uint8_t* page, int byteCol, int y, int msb)
 {
-    // Flip only the shared high bit (palette select) of one byte — recolours its
-    // 7 pixels (orange<->green, blue<->violet) WITHOUT lighting/clearing any
-    // pixel. msb: 0 = clear, 1 = set, anything else = toggle. Returns the changed
-    // page offset, or -1 if out of range / no change. The HGR-unique "transparent"
-    // palette-shift fadden exposes as HI_BIT_CLEAR/HI_BIT_SET patterns.
+    // See HgrPaintModel.h (setBytePalette): orange<->green, blue<->violet, no
+    // pixel lit or cleared. The HGR-unique "transparent" palette shift fadden
+    // exposes as HI_BIT_CLEAR/HI_BIT_SET patterns.
     if (byteCol < 0 || byteCol > 39 || y < 0 || y > 191) return -1;
     const int off = hgrByteOffset(0, y) + byteCol;
     const uint8_t b = page[off];
@@ -172,13 +164,13 @@ int fillRegion(uint8_t* page, int x, int y, HgrColor c, const RenderPageFn& rend
 // ── Four-ink shades (Blazing Paddles' "textured hues") ──────────────────
 // [C] Blazing Paddles (Baudville, 1984) rev. 0, seen running in POM2
 // (2026-12-16), black-box: 432 filled boxes — every colour choice, every
-// shade — dumped from $2000; no code read, no table copied. What the
-// program DOES (the manual, [B] p. 10, only says the six textured hues
-// follow each colour picked). The rule predicts every dot of the dumps but
-// those of a colour
-// MIXED WITH ITSELF at levels 3 and 6 (POM2 has one pen for "green" and
-// "green with green": it takes the program's single-colour shades) and the
-// bit 7 of black and white (DEV.md "Four-ink shades").
+// shade — dumped from $2000; no code read, no table copied. ([B] its manual
+// p. 10 only says the six textured hues follow each colour picked.)
+// The rule predicts every dot of the dumps but those of a colour MIXED WITH
+// ITSELF at levels 3 and 6 (POM2 has one pen for "green" and "green with
+// green": it takes the program's single-colour shades) and the bit 7 of
+// black and white. The rule in words:
+// docs/dev/paint-shades.md.
 namespace {
 
 // The dots of a plain colour, as a line of it lights them.
@@ -516,8 +508,8 @@ std::vector<PenMix> parsePenMixes(const std::string& text, int patternCount, siz
 }
 
 // The renderer is not read: the region comes from the page bits alone
-// (colour() below). The parameter stays so the hosts' calls still compile,
-// and a host that passes none (an empty RenderPageFn) gets the same fill.
+// (colour() below). The parameter stays so the hosts' calls compile; an empty
+// one gives the same fill.
 int fillRegionMix(uint8_t* page, int x, int y, const HgrMix& m, const RenderPageFn& /*render*/,
                   const std::function<bool(int, int)>& pattern)
 {
@@ -561,11 +553,10 @@ int fillRegionMix(uint8_t* page, int x, int y, const HgrMix& m, const RenderPage
     // colour the mix gives it: an old colour's bits cannot survive to OR with
     // the new ones into white (green $2A | violet $55 = $7F), and a chromatic
     // colour lights only its own column parity — no snap-bleed past the
-    // region edge. With the default {c, Black} this is the old "clear the
-    // region, then stamp c's parity, a pattern gap left black" byte for byte:
-    // a cleared dot never touched bit 7 and a lit hue dot set it, as here.
+    // region edge. A cleared dot leaves bit 7 alone; a lit hue dot gives the
+    // byte its own group's.
     // A hue reads the pattern once a PAIR (hgrMixCell): per dot, "V lines"
-    // lit no dot at all in green.
+    // would light no dot at all in green.
     const int whiteGroup = hgrMixWhiteGroup(m);
     for (auto& p : region) {
         HgrColor ink;

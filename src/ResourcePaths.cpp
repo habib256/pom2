@@ -145,10 +145,9 @@ fs::path selectedConfigDir;
 
 fs::path baseConfigDir()
 {
-    // Emscripten: the IDBFS mount from wasm/shell.html's preRun hook. Not a
-    // guess — the mount is a hard prerequisite, and if it failed the shell
-    // logged it and this directory behaves like any other MEMFS path (writes
-    // succeed, nothing survives the reload).
+    // Emscripten: the IDBFS mount from wasm/shell.html's preRun hook. If the
+    // mount failed the shell logged it, and this directory is then plain MEMFS
+    // (writes succeed, nothing survives the reload).
 #if defined(__EMSCRIPTEN__)
     return fs::path("/persistent");
 #else
@@ -324,23 +323,16 @@ const std::vector<fs::path>& resourceSearchDirs()
             dirs.push_back(std::move(p));
         };
 
-        // 1: per-user data dir — explicit overrides for a bundled dump
-        // package (AppImage / .deb / .dmg). Searched before the install tree
-        // so a file dropped in ~/.local/share/POM2/roms/ wins. Honours
-        // $XDG_DATA_HOME, else $HOME/.local/share (XDG basedir); on Windows
-        // also %LOCALAPPDATA%\POM2.
-        // Keep this exactly aligned with writable output. The previous
-        // duplicated XDG logic accidentally searched ~/.local/share on macOS
-        // while documentation and writes used ~/Library/Application Support;
-        // user ROM overrides therefore worked on Linux but not in a .app.
+        // 1: per-user data dir, before the install tree so a file dropped in
+        // its roms/ wins. Taken from userDataDirInfo(), never re-derived: the
+        // searched root must be the one downloads are written to.
         //
-        // ONLY when it really is a per-user directory. With no $HOME (a
-        // daemon, a locked-down service account, a container) userDataDir()
-        // falls back to `<temp>/POM2`, and /tmp is world-writable: any local
-        // user could plant `/tmp/POM2/roms/apple2e.rom` and have POM2 boot it
-        // in preference to the installed dump. The fallback stays searchable
-        // — it is where that session's own downloads land — but behind the
-        // install tree, where it can no longer override anything shipped.
+        // ONLY when it really is per-user. With no $HOME (a daemon, a service
+        // account, a container) it falls back to `<temp>/POM2`, and /tmp is
+        // world-writable: any local user could plant `/tmp/POM2/roms/
+        // apple2e.rom` and have POM2 boot it. The fallback stays searchable —
+        // that session's own downloads land there — but behind the install
+        // tree, where it cannot override anything shipped.
         const UserDataDir& udd = userDataDirInfo();
         if (udd.perUser) push(udd.path);
 

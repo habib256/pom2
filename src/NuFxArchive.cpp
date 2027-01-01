@@ -400,7 +400,7 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
             const uint8_t* h = b + threadsAt + t * kThreadHeaderBytes;
             const uint16_t cls = rd16(h), format = rd16(h + 2), kind = rd16(h + 4), crc = rd16(h + 6);
             const uint32_t eof = rd32(h + 8), compEof = rd32(h + 12);
-            // By subtraction: on a 32-bit size_t the sum wrapped past the check.
+            // By subtraction: on a 32-bit size_t the sum could wrap past the check.
             if (data > size || compEof > size - data) { error = where + ": thread data truncated"; return false; }
             const uint8_t* payload = b + data;
             data += compEof;
@@ -408,9 +408,9 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
             if (cls == kClassFilename) {
                 if (haveName) continue;
                 haveName = true;
-                // The header's own name is capped (kMaxFilename); the thread's
-                // was taken whole, and the directories its slashes imply cost
-                // memory quadratic in its depth: a 32 KB archive took 834 MB.
+                // Capped like the header's own name: the directories its slashes
+                // imply cost memory quadratic in its depth (uncapped, a 32 KB
+                // archive took 834 MB).
                 const std::size_t nameBytes = std::min<std::size_t>(eof, compEof);
                 if (nameBytes > kMaxFilename) { error = where + ": damaged file name"; return false; }
                 name.assign(reinterpret_cast<const char*>(payload), nameBytes);
@@ -432,8 +432,8 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
             seen = true;
 
             // In 64 bits whatever size_t is: on wasm32 and armhf the product
-            // and the sum wrapped, passed the limit, and reserve() threw —
-            // which ends the page in RetroArch's web build (bug hunt 2026-11-25).
+            // and the sum could wrap, pass the limit and make reserve() throw,
+            // which ends the page in RetroArch's web build.
             std::uint64_t wide = eof;
             if (kind == kKindDiskImage) {
                 rec.isDisk = true;

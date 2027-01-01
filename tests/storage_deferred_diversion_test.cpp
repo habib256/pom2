@@ -158,8 +158,7 @@ void replacementDuringSmartPortCommand(const fs::path& dir, bool samePath, int a
     dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().eject(); // discard the newcomer's deliberate test write
 }
 // A SmartPort card's 3.5" unit flushed in two phases: a diversion made by the
-// unlocked commit is reported to the unit, as on the Liron. The card had no
-// override, so the unit went on reading "saved" with no copy named.
+// unlocked commit is reported to the unit, as on the Liron, with the copy named.
 void smartPortFlushReportsTheDiversion(const fs::path& dir) {
     const auto path = dir / "sp-flush.po";
     const Bytes original(pom2::Disk35Image::kBytesPerImage, 0);
@@ -201,8 +200,8 @@ void smartPortFlushReportsTheDiversion(const fs::path& dir) {
     dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().eject();
 }
 // A drive-type change saves the outgoing disk first. When that save went to a
-// copy because another program had changed the image, the command says so, as
-// an eject does: it answered "ok" with nothing in `notice`.
+// copy because another program had changed the image, the command says so in
+// `notice`, as an eject does.
 void typeChangeTellsWhereTheDiskWent(const fs::path& dir) {
     const auto path = dir / "type-divert.po";
     Bytes external(pom2::Disk35Image::kBytesPerImage, 0);
@@ -233,7 +232,7 @@ void typeChangeTellsWhereTheDiskWent(const fs::path& dir) {
 // A 3.5" unit diverted on a SmartPort card (slot 1) and on a Liron (slot 2)
 // comes back as its copy: in a session's HOSTPATH, in the bay keys a slot
 // rebuild and a machine switch mount from, and in the keys any later write
-// of the bay's settings makes. They all named the other program's file.
+// of the bay's settings makes. None may name the other program's file.
 void divertedUnitsComeBackAsTheirCopies(const fs::path& dir) {
     const auto spPath = dir / "remount-sp.po";
     const auto lironPath = dir / "remount-liron.po";
@@ -372,11 +371,11 @@ void divertedUnitsComeBackAsTheirCopies(const fs::path& dir) {
 }
 // The //c+ on-board 3.5" drive whose image another program rewrote, saved by
 // the quit (or the browser heartbeat) within a second of the guest's last
-// write — before the background autosave ran. The quit read the drive's path
-// before its own commit diverted it, wrote the image into `disk35_path_1`,
-// and the next launch mounted the other program's file. And a diversion
-// reached no key at all until the next Apply or clean quit: the key writer
-// the host runs when `mediaDiversionEpoch` moves now names the copy.
+// write — before the background autosave ran. The quit must read the drive's
+// path AFTER its own commit, which may divert it, or `disk35_path_1` names the
+// other program's file. The key writer the host runs when
+// `mediaDiversionEpoch` moves names the copy without waiting for an Apply or
+// a clean quit.
 void onboardDriveFollowsItsCopy(const fs::path& dir) {
     const auto path = dir / "onboard.po";
     const Bytes original(pom2::Disk35Image::kBytesPerImage, 0);

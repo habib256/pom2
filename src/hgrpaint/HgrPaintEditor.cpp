@@ -53,12 +53,11 @@ using hgrpaint::HgrColor;
 
 namespace {
 
-// microSD "SD CARD OS" tagged-filename helpers. That firmware stores no header:
-// a file's type + load address live in its NAME, as "NAME#TTAAAA" (TT = type,
-// 06 = binary; AAAA = hex load address). So an HGR page saved for $2000 must be
-// named "NAME#062000" for `@L NAME` / `LOAD NAME` to place it at $2000. See
-// src/MicroSD.cpp::parseTag. `loadAddr` is the page base ($2000/$4000, or the
-// $0400/$0800 lo-res base — same convention, type still 06 = binary).
+// microSD "SD CARD OS" name tag: that firmware stores no header, so the type and
+// load address live in the NAME, "NAME#TTAAAA" (TT = type, 06 = binary; AAAA =
+// hex load address): "NAME#062000" loads at $2000 with `@L NAME` / `LOAD NAME`.
+// See src/MicroSD.cpp::parseTag. `loadAddr` is the page base ($2000/$4000, or
+// the lo-res $0400/$0800, type still 06).
 std::string sdCardTag(uint16_t loadAddr, uint8_t type = 0x06)
 {
     char t[8];
@@ -66,10 +65,9 @@ std::string sdCardTag(uint16_t loadAddr, uint8_t type = 0x06)
     return std::string(t);
 }
 
-// A trailing tag (HostFileTag.h's rule) removed: the default name of a Save takes the CURRENT
-// page's tag, not the one of the file last loaded in another mode (an 8 KB
-// HGR page saved as NAME#060400 BLOADed over the text page; bug hunt
-// 2026-12-09).
+// Strip a trailing tag (HostFileTag.h's rule): a Save's default name takes the
+// CURRENT page's tag, not that of a file loaded in another mode (an 8 KB HGR
+// page saved as NAME#060400 would BLOAD over the text page).
 std::string withoutTag(std::string base)
 {
     base.resize(base.size() - pom2::hostFileTagLength(base));
@@ -81,7 +79,6 @@ std::string withoutTag(std::string base)
 // '#'). Empty → "IMAGE". Keeps the round-trip @S/@L compatible.
 std::string sdCardDefaultName(std::string base, uint16_t loadAddr, uint8_t type = 0x06)
 {
-    // Drop a trailing ".hgr" (any case) — the tag replaces the extension.
     auto dot = base.find_last_of('.');
     if (dot != std::string::npos) {
         std::string ext = base.substr(dot + 1);
@@ -132,7 +129,7 @@ hgrpaint::HgrPaintEditor::Session hgrpaint::HgrPaintEditor::session() const
     s.pattern = patternIdx; s.patternShift = patternShift_; s.patternNone = mixNone_;
     s.patternGreys = greys_;
     // shade_, not activeShade(): on a 16-colour page no shade is active, and
-    // saving that dropped the HGR pen's shade (bug hunt 2026-12-17).
+    // saving that would drop the HGR pen's shade.
     s.patternShade = patternIdx == kPatternRows ? std::clamp(shade_, 0, kShadeLevels) : 0;
     s.recentMixes = formatPenMixes(recentMixes_);
     return s;
@@ -162,9 +159,9 @@ void hgrpaint::HgrPaintEditor::restoreSession(const Session& s)
     patternShift_ = s.patternShift ? 1 : 0; mixNone_ = s.patternNone;
     greys_ = s.patternGreys;
     shade_ = patternIdx == kPatternRows ? std::clamp(s.patternShade, 0, kShadeLevels) : 0;
-    // A shade textures Rows only. The parser does not know which pattern is
-    // Rows: an edited "…,1,0,0,0,3" (50 % with a shade) drew as 50 % in the
-    // Recent row and gave Rows shade 3 when clicked (applyPen).
+    // A shade textures Rows only, and the parser does not know which pattern is
+    // Rows: left in, an edited "…,1,0,0,0,3" (50 % with a shade) draws as 50 %
+    // in the Recent row but gives Rows shade 3 when clicked (applyPen).
     recentMixes_.clear();
     for (PenMix p : parsePenMixes(s.recentMixes, kPatternCount, kRecentMixes)) {
         if (p.pattern != kPatternRows) p.shade = 0;
@@ -187,9 +184,8 @@ void hgrpaint::HgrPaintEditor::zoomStep(int dir)
 
 void hgrpaint::HgrPaintEditor::releaseGL()
 {
-    // Destroy GPU textures via the host. Call this BEFORE the GL context is torn
-    // down at shutdown — the destructor runs after that, so deleting here (and
-    // zeroing the handles) avoids GL calls on a dead context.
+    // Zeroing the handles makes the destructor's later call a no-op: by then the
+    // GL context is dead. See HgrPaintEditor.h (releaseGL).
     if (host) {
         if (texture)          host->destroyTexture(texture);
         if (importPreviewTex) host->destroyTexture(importPreviewTex);
@@ -215,24 +211,17 @@ void hgrpaint::HgrPaintEditor::renderShadow(uint32_t* out, bool mono)
 // Painting primitives (operate on the shadow, emit writes, record undo)
 // ─────────────────────────────────────────────────────────────
 
-// beginStroke/commitStroke NEST. A plain bool here was a real defect: an
-// operation started inside an open stroke (Ctrl+C/X during a shape drag, an
-// undo replay fired mid-stroke) cleared the outer stroke's undo ops, and its
-// commit flipped the single `strokeBatching` flag off — so the OUTER commit
-// skipped its endBatch() and left PaintCardBatcher stuck at depth 1: every
-// later poke queued into a batch nobody ever committed, the canvas diverging
-// from the Apple screen for the rest of the session.
-//
-// The counter makes the pairing exact: only the outermost bracket starts a new
-// undo step and pushes it, and each level remembers (in `strokeBatchMask_`)
-// whether IT opened a host batch, so each begin/end pair matches its own.
+// beginStroke/commitStroke NEST (Ctrl+C/X during a shape drag, an undo replay
+// mid-stroke): only the outermost bracket starts and pushes an undo step, and
+// `strokeBatchMask_` records whether each level opened a host batch. A plain
+// bool would lose the outer step and its endBatch(), leaving PaintCardBatcher
+// at depth 1: later pokes queue in a batch nobody commits, and the canvas
+// diverges from the Apple screen for the rest of the session.
 void hgrpaint::HgrPaintEditor::beginStroke(bool batch)
 {
-    // The mask is the record of who opened a batch, so a level it cannot
-    // record must not open one either: `strokeNest_ >= 31` used to still call
-    // beginBatch() while commitStroke() — which reads the same mask — skipped
-    // the matching endBatch(), re-creating the very leak the counter exists to
-    // prevent, only 31 levels deeper. Beyond 31 an outer batch is open anyway.
+    // A level the mask cannot record (>= 31) must not open a batch: commitStroke
+    // reads the same mask and would skip its endBatch(). An outer batch is open
+    // by then anyway.
     const bool doBatch = batch && host && strokeNest_ < 31;
     if (strokeNest_ == 0) stroke.clear();
     if (strokeNest_ < 31) {
@@ -259,7 +248,6 @@ void hgrpaint::HgrPaintEditor::commitStroke()
     undo.push_back(std::move(stroke));
     stroke.clear();
     if (undo.size() > 64) undo.erase(undo.begin());
-    // A fresh edit invalidates any redo history.
     redo.clear();
 }
 
@@ -356,15 +344,12 @@ void hgrpaint::HgrPaintEditor::applyPlotRaw(int x, int y, HgrColor c)
 }
 
 // White on an HGR page. A lit dot alone between two dark ones is a COLOUR
-// (colorAt: orange, green, violet or blue by its column and palette), and
-// white is two lit dots side by side, so lighting the dot again changed
-// nothing: the white pen could not whiten a lone coloured dot ($2000 = $88,
-// one orange dot, stayed orange). Such a dot, lit BEFORE this stroke, gets
-// its pair partner (x ^ 1, the pair a hue occupies: applyPlotRaw) and turns
-// white. Only then — an unlit dot still takes exactly one dot, because
-// artists edit single dots, and a dot this stroke lit itself is never
-// thickened when the drag passes over it again (paintLine restamps each
-// segment's first point; the stroke's own record says it was dark).
+// (colorAt: by column and palette; $2000 = $88 is one orange dot) and white is
+// two lit dots side by side, so lighting it again changes nothing. Such a dot,
+// lit BEFORE this stroke, gets its pair partner (x ^ 1, as applyPlotRaw). An
+// unlit dot takes exactly one dot: artists edit single dots. A dot this stroke
+// lit is never thickened when the drag passes again (paintLine restamps each
+// segment's first point; the stroke's record says it was dark).
 void hgrpaint::HgrPaintEditor::applyWhiteDot(int x, int y)
 {
     const uint8_t* page = shadow.data();
@@ -393,10 +378,8 @@ void hgrpaint::HgrPaintEditor::applyPlot(int x, int y, HgrColor c, int whiteGrou
         if (white && whiteGroup >= 0) applyBytePalette(px, py, whiteGroup);
     };
     plot(x, y);
-    // Mirror symmetry: every brush/shape plot repeats about the enabled axes
-    // (all inside the same stroke, so one undo unwinds the whole set). The
-    // centre column/row plots once — the mirrored coordinate is checked for
-    // identity, not parity.
+    // Mirrors, in the same stroke (one undo unwinds the set). The centre
+    // column/row plots once: checked by identity, not parity.
     const int mx = logicalW() - 1 - x;
     const int my = kHiresHeight - 1 - y;
     if (mirrorX && mx != x)                          plot(mx, y);
@@ -457,10 +440,8 @@ void hgrpaint::HgrPaintEditor::paintEllipse(int x0, int y0, int x1, int y1, HgrC
     if (a <= 0) { paintLine(cx, y0, cx, y1, c); return; }
     if (b <= 0) { paintLine(x0, cy, x1, cy, c); return; }
 
-    // Plot the four symmetric points (outline) or two horizontal spans (fill)
-    // for ellipse coordinates (ex, ey) relative to the centre. The outline stamps
-    // the brush so it honours the thickness slider like Line/Rectangle; the fill is
-    // already solid so it plots single pixels.
+    // (ex, ey) is relative to the centre. The outline stamps the brush (the
+    // thickness slider applies, as for Line/Rectangle); the fill plots pixels.
     auto emit = [&](int ex, int ey) {
         if (filled) {
             for (int x = cx - ex; x <= cx + ex; ++x) {
@@ -514,8 +495,7 @@ void hgrpaint::HgrPaintEditor::paintEllipse(int x0, int y0, int x1, int y1, HgrC
 void hgrpaint::HgrPaintEditor::grFloodFill(int x, int y, int colorIndex)
 {
     if (x < 0 || x > 279 || y < 0 || y > 191) return;
-    // Lo-res flood in BLOCK space (40×48): replace the 4-connected region of equal
-    // block colour at the seed with colorIndex, recording per-byte undo edits.
+    // 4-connected flood in BLOCK space (40×48).
     const int sbx = x / 7, sby = y / 4;
     const int seed = hgrpaint::grBlockColorAt(shadow.data(), sbx, sby);
     // Same-colour fill is a no-op only when the fill is SOLID — a patterned
@@ -551,9 +531,8 @@ void hgrpaint::HgrPaintEditor::grFloodFill(int x, int y, int colorIndex)
 
 void hgrpaint::HgrPaintEditor::dhgrFloodFill(int x, int y, int colorIndex)
 {
-    // DHGR flood in colour-pixel space (140×192): replace the 4-connected
-    // region of equal pixel colour at the seed. No NTSC-perception pass needed —
-    // the aligned block model is a flat grid like GR, just finer.
+    // 4-connected flood in colour-pixel space (140×192). No NTSC-perception pass:
+    // the aligned block model is a flat grid like GR, only finer.
     const int seed = hgrpaint::dhgrColorAt(shadow.data(), x, y);
     if (seed < 0 || (seed == (colorIndex & 0x0F) && patternIdx == 0)) return;
     std::vector<uint8_t> seen(static_cast<size_t>(kDhgrWidth) * kHiresHeight, 0);
@@ -593,9 +572,8 @@ void hgrpaint::HgrPaintEditor::floodFill(int x, int y, HgrColor c)
     if (grMode)  { grFloodFill(x, y, (c == HgrColor::Black) ? 0 : grColor); return; }
     if (dhgrMode){ dhgrFloodFill(x, y, (c == HgrColor::Black) ? 0 : grColor); return; }
     if (dlgrMode){ dlgrFloodFill(x, y, (c == HgrColor::Black) ? 0 : grColor); return; }
-    // Identify HGR colour runs directly in the shadow page.
-    // fillRegion mutates a page buffer directly, so snapshot the shadow, run it,
-    // then diff back into per-byte edits to keep undo + the live RAM writes working.
+    // fillRegionMix mutates a page buffer directly: diff it against a snapshot
+    // to get the per-byte edits that undo and the live RAM writes need.
     std::vector<uint8_t> before = shadow;
     hgrpaint::fillRegionMix(shadow.data(), x, y, currentMix(c),
                             hgrpaint::hgrRenderPageRgb,
@@ -624,9 +602,8 @@ bool hgrpaint::HgrPaintEditor::applyOps(const std::vector<ByteEdit>& ops, bool f
         }
         expected[off] = forward ? e.newVal : e.oldVal;
     }
-    // forward = redo (write newVal, in recorded order); reverse = undo (write
-    // oldVal, in reverse order so repeated touches of the same byte unwind to
-    // the correct earliest value — see commitStroke ordering).
+    // forward = redo, in recorded order; else undo, in reverse order so repeated
+    // touches of one byte unwind to its earliest value.
     auto write = [&](const ByteEdit& e, uint8_t val) {
         const int off = shadowOffOfAddr(e.addr);
         if (off >= 0 && off < static_cast<int>(shadow.size())) shadow[off] = val;
@@ -643,9 +620,8 @@ bool hgrpaint::HgrPaintEditor::applyOps(const std::vector<ByteEdit>& ops, bool f
 }
 
 // Asked twice: the step goes through where the page still holds what it left,
-// and a byte something else has written since keeps that. Without it one Stamp
-// to page, or a program drawing, which has no undo of its own, shut off every
-// step under it for good. Nothing is written over, so nothing is lost.
+// and a byte something else has written since is kept. Otherwise one Stamp to
+// page, or a program drawing (no undo of its own), blocks every older step.
 bool hgrpaint::HgrPaintEditor::applyOpsOverChanges(const std::vector<ByteEdit>& ops, bool forward)
 {
     // A stroke can touch a byte many times: what it found, and what it left.
@@ -695,9 +671,9 @@ void hgrpaint::HgrPaintEditor::doRedo()
 void hgrpaint::HgrPaintEditor::clearPage()
 {
     beginStroke(true);
-    // Bound by pageBytes(), not shadow.size(): in GR (lo-res) mode baseAddr() is
-    // $0400 and the page is only 0x400 bytes, so iterating the full 0x2000 shadow
-    // would poke $0400-$23FF — clobbering GR page 2, user RAM, and HIRES page 1.
+    // Bound by pageBytes(), not shadow.size(): a GR page is 0x400 bytes at $0400,
+    // and the full 0x2000 shadow would poke $0400-$23FF, clobbering GR page 2,
+    // user RAM and HIRES page 1.
     const int limit = std::min(pageBytes(), static_cast<int>(shadow.size()));
     for (int off = 0; off < limit; ++off) {
         // Text pages: never touch the screen holes — peripheral firmware
@@ -758,8 +734,6 @@ void hgrpaint::HgrPaintEditor::copySelection(bool cut)
     clip.pal.clear();
     clip.idx.clear();
     if (clip.sixteen) {
-        // 16-colour modes copy indices at the logical grid (GR reads through
-        // its 7×4 canvas-px blocks, DHGR per colour pixel).
         clip.idx.assign(static_cast<size_t>(clip.w) * clip.h, 0);
         for (int y = y0; y <= y1; ++y)
             for (int x = x0; x <= x1; ++x) {
@@ -928,15 +902,11 @@ void hgrpaint::HgrPaintEditor::previewHgr(int x, int y, HgrColor ink)
 
 void hgrpaint::HgrPaintEditor::paintPaletteByte(int lx, int ly)
 {
-    // Per-byte palette bit is a 280-HGR concept — excluded on every
-    // 16-colour page, and on DLGR it is a memory-safety matter too: the
-    // code below indexes the shadow through the HGR interleave (to 0x1FF7)
-    // and the DLGR shadow is the 0x800 aux+main pair (GR and DHGR keep a
-    // buffer large enough to absorb it). The gate used to be spelled out as
-    // `grMode || dhgrMode`, which the later DLGR page slipped through:
-    // out-of-bounds read AND write, after which emitShadowEdit poked the
-    // live machine across text page 2, user RAM and HGR page 1. Gate on
-    // `sixteenMode()` — the one member that enumerates the 16-colour pages.
+    // The per-byte palette bit is a 280-HGR concept, and on DLGR the gate is
+    // memory safety: the code below indexes the shadow through the HGR
+    // interleave (to 0x1FF7) while the DLGR shadow is the 0x800 aux+main pair.
+    // Without it: an out-of-bounds read and write, then pokes across text page 2,
+    // user RAM and HGR page 1. Gate on sixteenMode(), never a list of modes.
     if (sixteenMode()) return;
     if (lx < 0 || lx > 279 || ly < 0 || ly > 191) return;
     const int byteCol = lx / 7;
@@ -981,18 +951,17 @@ void hgrpaint::HgrPaintEditor::switchPage(int mode, bool toPage2)
     // the legacy 8 KB scratch. refreshShadow refills from live RAM.
     shadow.assign(dhgrMode ? kDhgrPairSize : dlgrMode ? kDlgrPairSize
                                                       : kHiresSize, 0);
-    // The 16-colour plots treat HgrColor::Black as "erase"; make sure a fresh
-    // 16-colour session paints the chosen grColor rather than erasing if
-    // Black happened to be picked.
+    // The 16-colour plots read HgrColor::Black as "erase": a Black HGR pen must
+    // not turn the chosen grColor into an eraser.
     if (sixteenMode() && color == HgrColor::Black) color = HgrColor::White;
 }
 
 void hgrpaint::HgrPaintEditor::refreshShadow(const std::vector<uint8_t>& memory,
                                             const std::vector<uint8_t>* aux)
 {
-    // Refresh the shadow from live RAM so external program writes show, and so
-    // read-modify-write paints start from the current bytes. The DHGR shadow is
-    // the [aux 8 KB][main 8 KB] pair; a missing aux snapshot reads as zeros.
+    // From live RAM: a program's writes show, and read-modify-write paints start
+    // from the current bytes. A double mode's shadow is [aux plane][main plane];
+    // a missing aux snapshot reads as zeros.
     if (dhgrMode || dlgrMode) {
         const size_t pb = static_cast<size_t>(planeBytes());
         if (aux && aux->size() >= static_cast<size_t>(baseAddr()) + pb)
@@ -1015,10 +984,8 @@ void hgrpaint::HgrPaintEditor::refreshShadow(const std::vector<uint8_t>& memory,
 
 void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
 {
-    // Render the shadow page through the host NTSC pipeline (the same renderer the
-    // emulator screen uses) so the canvas is pixel-identical. The shadow was just
-    // refreshed from live RAM and reflects any pokes we made this frame. Upload it
-    // through the host (crisp nearest-neighbour, like the GEN2 window).
+    // Through the emulator screen's own renderer, so the canvas is pixel-identical;
+    // uploaded nearest-neighbour.
     renderShadow(canvasRgba.data(), !ntscColor);
     if (host)
         texture = host->uploadTexture(texture, canvasRgba.data(),
@@ -1041,11 +1008,10 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
     if (wantFit) { wantFit = false; fitToWindow = true; }
 
     // ── Fit: the page fills the window, and follows it ──────────────────────
-    // The scale is whatever makes the page touch the window on one axis, not
-    // the largest ladder rung below it: a rung left up to half the window
-    // empty (840 px of page in a 1100 px window), which read as "Fit did
-    // nothing". Measured on the child's own size, not on what the scrollbars
-    // of the previous zoom leave, so it cannot oscillate with them.
+    // The scale that makes the page touch the window on one axis, not the ladder
+    // rung below it (a rung can leave up to half the window empty: 840 px of page
+    // in a 1100 px window). Measured on the child's own size, not on what the
+    // previous zoom's scrollbars leave, so it cannot oscillate with them.
     if (fitToWindow) {
         const ImVec2 win = ImGui::GetWindowSize();
         scale = std::max(1.0f, std::min((win.x - 1.0f) / kHiresWidth,
@@ -1094,11 +1060,9 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
     }
 
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    // The canvas is an InvisibleButton, NOT an Image: it captures the mouse so a
-    // drag PAINTS instead of moving the editor window. ImGui moves a window when
-    // you drag its background — an Image never consumes the drag, a button does.
-    // It grabs left/right/middle so erase (RMB) and pan (MMB) also keep the window
-    // put; the window now only moves from its title bar (HGR draw bug fix).
+    // An InvisibleButton, NOT an Image: ImGui moves a window dragged by its
+    // background, and only a button consumes the drag. It grabs left, right and
+    // middle, so painting, the secondary colour and the pan all keep it put.
     ImGui::InvisibleButton("##hgrcanvasimg", imgSize,
                            ImGuiButtonFlags_MouseButtonLeft |
                            ImGuiButtonFlags_MouseButtonRight |
@@ -1109,9 +1073,8 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
         dl->AddImage(host->textureToImTexture(texture), origin,
                      ImVec2(origin.x + imgSize.x, origin.y + imgSize.y));
 
-    // ── Middle-button drag pans the canvas at any zoom. Start when pressed over
-    // the canvas, continue via per-frame delta until release — robust while the
-    // InvisibleButton owns the mouse. ───────────────────────────────────────────
+    // ── Middle-button drag pans, by per-frame delta until release: robust while
+    // the InvisibleButton owns the mouse. ───────────────────────────────────────
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) panning = true;
     if (panning && ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
         const ImVec2 d = ImGui::GetIO().MouseDelta;
@@ -1141,12 +1104,9 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
     }
 
     // ── Palette-seam overlay (HGR-07): mark adjacent lit bytes that disagree
-    // on the shared high bit — where NTSC artifact-colour bleed happens. Scan
-    // only the visible/scrolled region for perf.
-    // 280-HGR concept, and the scan reads the shadow at HGR interleave
-    // offsets — out of bounds on DLGR's 0x800 shadow, once per frame for
-    // as long as the overlay is on. Gated on sixteenMode() for the same
-    // reason as paintPaletteByte (DLGR slipped through the old spelling).
+    // on the shared high bit — where NTSC artifact-colour bleed happens. Scans
+    // only the visible region, for speed. Gated on sixteenMode() as
+    // paintPaletteByte: HGR interleave offsets overrun DLGR's 0x800 shadow.
     if (showConflicts && !sixteenMode()) {
         const float sx = ImGui::GetScrollX(), sy = ImGui::GetScrollY();
         const ImVec2 vis = ImGui::GetContentRegionAvail();
@@ -1202,11 +1162,10 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
     const bool havePoint = ImGui::IsMousePosValid(&mouse) && lo.x < hi.x && lo.y < hi.y;
     const bool drawing = dragging || rmbErase;
     const auto button = rmbErase ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
-    // Let a stationary press near the edge stay a click. Once a drag has
-    // started, the viewport keeps moving while the pointer holds at the edge.
-    // A floating paste or sprite rides the pointer with no button held, so
-    // it scrolls the same way while the pointer is over the canvas: held at
-    // the edge of a zoomed view, the clip goes on into the hidden part.
+    // Edge scroll: a stationary press near the edge stays a click; once a drag has
+    // started, the view keeps moving while the pointer holds at the edge. A
+    // floating paste or sprite rides the pointer with no button held, and scrolls
+    // the same way into the hidden part while the pointer is over the canvas.
     const bool pasteRides = pasting && hovered;
     const bool pasteScrolledLastFrame = std::exchange(pasteEdgeScrolled_, false);
     if (havePoint && !panning &&
@@ -1307,15 +1266,12 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
             pasteX -= pasteX % steps[spriteGrid_];
         }
         if (clip.blockMode) { pasteX -= pasteX % 7; pasteY -= pasteY % 4; }
-        // One rect per horizontal RUN of one colour, not per pixel: a draw
-        // list is addressed with 16-bit indices and the browser build's
-        // renderer (WebGL2) has no vertex offset, so 65536 vertices — 16384
-        // quads — is all one window gets, and a full-page clip is 53 760
-        // pixels. Runs alone do not bound it (a dithered picture changes
-        // colour every pixel or two), so past kPasteQuadBudget the preview
-        // is ONE textured quad instead; a host with no textures (headless)
-        // gets the runs that fit, under the outline that is always drawn.
-        // 0 = the page shows through (a sprite's holes).
+        // One rect per horizontal RUN of one colour, not per pixel: a draw list has
+        // 16-bit indices and the browser build (WebGL2) no vertex offset, so a
+        // window gets 65536 vertices (16384 quads) and a full-page clip is 53 760
+        // pixels. Dithered pictures defeat runs too: past kPasteQuadBudget the
+        // preview is ONE textured quad; a host with no textures (headless) gets
+        // the runs that fit, under the outline. 0 = the page shows through.
         std::vector<uint8_t> preview;
         if (!sixteenMode() && clipUsableHere()) {
             if (compareHgr_ && hovered) previewHgr(pasteX, pasteY, activeColor);
@@ -1392,8 +1348,8 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
         }
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) pasting = false;   // cancel
     } else {
-        // Right-button = secondary freehand colour for any drawing tool —
-        // no need to switch to the Eraser. Runs only when no left-button op is open.
+        // Right button = freehand in the secondary colour, for any drawing tool,
+        // only when no left-button op is open.
         if (!dragging && tool != Tool::Select && !eyedrop) {
             const HgrColor ink = sixteenMode() ? HgrColor::White : secondary_;
             if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
@@ -1408,10 +1364,9 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
                 }
             }
         }
-        // Terminate the RMB erase OUTSIDE the start guard, so holding Alt (eyedrop)
-        // or switching tool/Select mid-drag still commits the stroke to undo and
-        // clears the flag — otherwise rmbErase stranded true, losing undo and
-        // blocking left-button drawing (the `!rmbErase` guard below).
+        // Ended OUTSIDE the start guard: holding Alt (eyedrop) or switching to
+        // Select mid-drag must still commit the stroke. A stranded rmbErase loses
+        // the undo and blocks left-button drawing (the `!rmbErase` guard below).
         if (rmbErase && (ImGui::IsMouseReleased(ImGuiMouseButton_Right) ||
                          !ImGui::IsMouseDown(ImGuiMouseButton_Right))) {
             commitStroke(); rmbErase = false;
@@ -1438,10 +1393,9 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
                 lastX = lx; lastY = ly;
                 selX0 = selX1 = lx; selY0 = selY1 = ly;
             } else if (tool == Tool::Text && textToolUsable()) {
-                // Place / move the caret; glyphs are stamped from the tool panel.
-                // Grab keyboard focus into the text box next frame so typing lands
-                // there instead of leaking to the emulated Apple-1 keyboard (the
-                // host key path only yields when an ImGui text field WantTextInput).
+                // The text box takes the keyboard next frame, or typing leaks to the
+                // emulated keyboard (the host's key path only yields to an ImGui
+                // text field's WantTextInput).
                 textPlaced = true; textX = lx; textY = ly; textHomeX = lx;
                 focusTextBox();
             } else if (tool == Tool::Text) {
@@ -1451,9 +1405,8 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
                 dragging = true;
                 dragStartX = lx; dragStartY = ly;
                 lastX = lx; lastY = ly;
-                // Batch the bulk tools (shapes paint at release, fill floods many
-                // bytes at once); leave freehand pencil/eraser/palette unbatched so
-                // they keep updating the live host screen as you drag.
+                // Batch the bulk tools only: freehand pencil/eraser/palette must keep
+                // updating the live host screen as you drag.
                 const bool bulk = (tool == Tool::Line || tool == Tool::Rectangle ||
                                    tool == Tool::Ellipse || tool == Tool::Fill);
                 beginStroke(bulk);
@@ -1502,12 +1455,10 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
             lastX = lx; lastY = ly;
         }
 
-        // A drag whose release never arrives — the application lost focus
-        // mid-drag, and ImGui then clears the button without a release event —
-        // is closed here WITHOUT painting the shape. Left open, the stroke and
-        // its host batch nested every later edit: nothing reached guest
-        // memory or the undo stack again until a restart (bug hunt
-        // 2026-11-18 round 2). Same shape as the right-button erase above.
+        // A drag whose release never arrives (the application lost focus: ImGui
+        // clears the button without a release event) is closed here WITHOUT
+        // painting the shape. Left open, its stroke and host batch nest every later
+        // edit, and nothing reaches guest memory or the undo stack any more.
         if (dragging && !released && !held) {
             commitStroke();
             dragging = false;
@@ -1525,9 +1476,8 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
         }
     }
 
-    // Capture canvas scroll/view metrics so the navigator thumbnail in the left
-    // tool panel (drawn earlier this frame, from last frame's values) can map the
-    // visible viewport and recentre on click.
+    // For the navigator thumbnail, drawn earlier in the frame from last frame's
+    // values.
     canvasScrollX    = ImGui::GetScrollX();
     canvasScrollY    = ImGui::GetScrollY();
     canvasScrollMaxX = ImGui::GetScrollMaxX();
@@ -1545,9 +1495,9 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
     browserForSave = forSave;
     browserImport = importMode;
     browserSaveKind = saveKind;
-    // Fonts have a folder of their own (issue #28 review: picking a font
-    // moved the pictures' folder): the current font's, else the user's
-    // font folder, else where the pictures are.
+    // Fonts have a folder of their own, so picking one does not move the
+    // pictures' (issue #28): the current font's, else the user's font folder,
+    // else where the pictures are.
     if (!forSave && saveKind == kFontFile && fontDir.empty()) {
         std::error_code ec;
         if (!textFontPath.empty())
@@ -1581,43 +1531,35 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
         defName = base;
     }
 
-    // Prefer the host's OS-native file picker; fall back to the in-process ImGui
-    // browser below when the host has none (WASM, Linux without zenity/kdialog,
-    // or a headless/test host). Matches the MainWindow dialogs' native+fallback.
+    // The host's native file picker, else the in-process ImGui browser (WASM,
+    // Linux without zenity/kdialog, a headless/test host).
     if (host) {
         std::string title, desc, ext;
         if (!forSave && saveKind == kFontFile) {
             title = "Load font";
             desc  = "Fonts (TTF, BDF, or a picture of characters)";
-            // .otf listed: one with TrueType outlines loads, and one with
-            // PostScript outlines gets the reader's own message instead of
-            // being hidden (issue #28 review).
+            // .otf listed: one with TrueType outlines loads, one with PostScript
+            // outlines gets the reader's message instead of being hidden (issue #28).
             ext   = "ttf,ttc,otf,bdf,png,bmp,gif,tga";
         }
         else if (importMode)   { title = "Import picture";  desc = "Images (PNG, JPG, BMP)"; ext = "png,jpg,jpeg,bmp,gif,tga"; }
         else if (saveKind == 1){ title = "Export PNG";      desc = "PNG image";             ext = "png"; }
         else                   { title = forSave ? "Save HGR image" : "Load HGR image";
-                                 // No extension filter: SD CARD OS images are named
-                                 // NAME#062000 (no extension), so *.hgr would hide
-                                 // them. Empty ext = all files, and on save it also
-                                 // disables saveFile's single-extension auto-append
-                                 // so the #06 tag isn't mangled into "...#062000.hgr".
+                                 // No extension filter: *.hgr would hide NAME#062000.
+                                 // On save, an empty ext also stops saveFile's
+                                 // auto-append from making "...#062000.hgr".
                                  desc = forSave ? "HGR raw (saved as NAME#06xxxx)"
                                                 : "HGR raw / SD-card image (NAME#06xxxx)";
                                  ext  = ""; }
         std::string picked;
         if (host->pickFilePath(forSave, title, desc, ext, dirShown, defName, picked)) {
-            // Track where the user went so the next pick + the ImGui fallback
-            // start there too.
             std::error_code ec;
             std::filesystem::path pp(pom2::fsPath(picked));
             std::string dir = pom2::utf8(pp.parent_path());
             if (!dir.empty()) dirShown = dir;
-            // The OS dialog asked "replace?" about the name the user TYPED. A
-            // raw page save retargets an untagged name to NAME#06xxxx, so the
-            // file about to be replaced is one nobody confirmed: typing `PIC`
-            // silently destroyed an existing `PIC#062000`. Ask about the real
-            // target, with the same question the ImGui browser asks.
+            // The OS dialog confirmed the name the user TYPED; a raw page save
+            // retargets an untagged `PIC` to `PIC#062000`, which nobody confirmed.
+            // Ask about the real target.
             if (forSave) {
                 const std::string target = resolvedSaveTarget(picked);
                 if (target != picked && std::filesystem::exists(pom2::fsPath(target), ec)) {
@@ -1630,9 +1572,7 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
             performFileAction(forSave, saveKind, importMode, picked);
             return;
         }
-        // A native picker that returned false means the user CANCELLED (or it
-        // errored) — stay put. Only fall back to the ImGui browser when the host
-        // has no native picker at all (WASM, Linux without zenity/kdialog).
+        // A native picker that returned false was CANCELLED (or errored): stay put.
         if (host->nativeFilePickerAvailable()) return;
     }
     browserOpen = true;
@@ -1662,9 +1602,8 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
         if (!in) {
             err = "cannot open " + fullPath;
         } else {
-            // Stage and validate before touching VRAM. The old order cleared
-            // an unsaved drawing first, so an empty/truncated replacement
-            // destroyed it even though the UI reported "Load failed".
+            // Stage and validate before touching VRAM: an empty or truncated file
+            // must not destroy an unsaved drawing.
             bytes.resize(static_cast<size_t>(pageBytes()) + 1);
             in.read(reinterpret_cast<char*>(bytes.data()),
                     static_cast<std::streamsize>(bytes.size()));
@@ -1672,11 +1611,9 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
             if (bytes.empty()) err = "empty file";
             else if (dhgrMode && bytes.size() < static_cast<size_t>(pageBytes()))
                 err = "not a 16 KB DHGR (A2FC) dump: " + fullPath;
-            // A page of the wrong length is another kind of file: a short one
-            // zero-filled the rest of the picture, a long one (an A2FC in HGR
-            // mode, a PNG) was cut to its first bytes, and the undo history
-            // went either way. 8184 is the classic HGR save that stops short
-            // of the last screen hole.
+            // A wrong length is another kind of file (an A2FC in HGR mode, a PNG):
+            // refused, neither zero-filled nor cut. 8184 is the classic HGR save
+            // that stops short of the last screen hole.
             else if (bytes.size() != static_cast<size_t>(pageBytes()) &&
                      !(!dhgrMode && !grMode && !dlgrMode && bytes.size() == 8184))
                 err = "not a " + std::to_string(pageBytes()) +
@@ -1687,14 +1624,10 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
         const bool ok = err.empty();
         if (ok) {
             bytes.resize(std::min(bytes.size(), static_cast<size_t>(pageBytes())));
-            // The load is ONE undoable stroke, like "Apply to page" of an
-            // import: a mistaken Load used to be final, because it bypassed
-            // the history and then had to clear it (the older ByteEdits'
-            // `old` values described the replaced picture). Recorded against
-            // the shadow, the earlier steps stay valid underneath it — the
-            // history is a chain again. Every byte is still POKED, changed or
-            // not: the shadow is one frame old, and a running program may
-            // have written the page since.
+            // ONE undoable stroke, like an import's "Apply to page": recorded
+            // against the shadow, so the earlier steps stay valid under it. Every
+            // byte is POKED, changed or not: the shadow is one frame old, and a
+            // running program may have written the page since.
             flushOpenStroke();
             beginStroke(true);
             const int limit = std::min(pageBytes(), static_cast<int>(shadow.size()));
@@ -1734,22 +1667,15 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
         const std::string& outPath = fullPath; // already resolved before overwrite confirmation
         std::snprintf(filePath, sizeof(filePath), "%s", outPath.c_str());
 
-        // 280-HIRES only: bake the POM1HGR tag into the unused screen-hole bytes
-        // ($1FF8-$1FFF) — past the last displayed byte, so invisible. The lo-res
-        // page is just 1 KB and has no such screen hole; DHGR dumps stay pristine
-        // A2FC (both planes' screen holes belong to the picture format). Same
-        // sixteenMode() gate as the two other interleave sites: DLGR is a
-        // lo-res pair too, and its 0x800 shadow ends well before $1FF8, so
-        // the old `!grMode && !dhgrMode` spelling overran it by 8 bytes AND
-        // stamped "POM1HGR" into live RAM at $3F8/$7F8 on every DLGR save.
+        // 280-HIRES only: the POM1HGR tag goes into the last screen hole (page
+        // offsets $1FF8-$1FFF), past the last displayed byte. DHGR dumps stay
+        // pristine A2FC (the holes belong to the format); a lo-res page has no such
+        // hole, and DLGR's 0x800 shadow ends before $1FF8, so an ungated tag
+        // overruns it and lands in live RAM at $3F8/$7F8.
         //
-        // The tag has to be in RAM before the host reads the page back, so it
-        // is poked first — but it is a real edit of the user's page, and it
-        // used to be made behind the undo history's back AND kept even when
-        // the save then failed (a full disk left "POM1HGR" welded into the
-        // drawing with no way to take it out). Remember the bytes it
-        // displaces: a failed save puts them back, a successful one records
-        // the tag as an ordinary one-step edit the user can undo.
+        // The host reads the page back from RAM, so the tag is poked first: a real
+        // edit of the user's page. A failed save puts the displaced bytes back; a
+        // successful one records the tag as a one-step edit the user can undo.
         std::vector<ByteEdit> tagEdits;
         if (!sixteenMode()) {
             for (int i = 0; i < static_cast<int>(sizeof(kHgrPageTag)); ++i) {
@@ -1787,9 +1713,8 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
     return ok;
 }
 
-// The path a Save will really write: the raw-page kind appends the SD-CARD-OS
-// "#06AAAA" tag to an untagged basename for new files, so
-// an existence check on the typed name alone would miss the real target.
+// The raw-page kind tags an untagged basename, for a new file only: an existing
+// untagged file is saved under its own name.
 std::string hgrpaint::HgrPaintEditor::resolvedSaveTarget(const std::string& full) const
 {
     namespace fs = std::filesystem;
@@ -1804,14 +1729,13 @@ std::string hgrpaint::HgrPaintEditor::resolvedSaveTarget(const std::string& full
 
 void hgrpaint::HgrPaintEditor::handleShortcuts()
 {
-    // Keyboard shortcuts (HGR-02). Only act when the editor window (and its
-    // children) is focused and no text widget wants input.
+    // Keyboard shortcuts (HGR-02).
     if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
-    // THE RULE (both editors, DEV.md): a focused editor window owns its own
-    // keys — the ones it handles never also reach the guest, where Ctrl+C
-    // breaks a BASIC program and Ctrl+V pastes the host clipboard (bug hunt
-    // r5). The global chords (F11/F12, Ctrl+Alt+F/G, quick slots) still
-    // pass (keychord::routeHostKey). To type to the Apple II, click its screen.
+    // THE RULE, both editors: a focused editor window owns its own keys. They never
+    // also reach the guest, where Ctrl+C breaks a BASIC program and Ctrl+V pastes
+    // the host clipboard. The global chords (F11/F12, Ctrl+Alt+F/G, quick slots)
+    // still pass (keychord::routeHostKey).
+    // See docs/dev/ui-text-editor.md § Text editor: page, tools, files
     layout::holdKeyboard();
     // A font popup (System fonts..., Characters...) owns the keys it is open with.
     if (fontPopupShown_) return;
@@ -1834,12 +1758,10 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
     // or Super chord is nobody's here: it must not fall to the tool letters.
     if (io.KeyAlt || io.KeySuper || io.KeyCtrl) {
         if (!io.KeyCtrl || io.KeyAlt) return;
-        // Ctrl+Z = undo, Ctrl+Y or Ctrl+Shift+Z = redo, Ctrl+C/X/V = clipboard.
         if (ImGui::IsKeyPressed(ImGuiKey_Z, refusedReplay_ == 0)) { if (io.KeyShift) doRedo(); else doUndo(); }
         if (ImGui::IsKeyPressed(ImGuiKey_Y, refusedReplay_ == 0)) doRedo();
-        // Same flush as Ctrl+V below: a copy/cut fired mid-drag would nest a
-        // second stroke inside the open one (Cut opens its own batch). A
-        // Select rubber-band is NOT such a stroke — see flushOpenStroke().
+        // Flushed first: a copy/cut mid-drag would nest in the open stroke. A
+        // Select rubber-band is NOT one: see HgrPaintEditor.h (flushOpenStroke).
         if (pressed(ImGuiKey_C)) {
             flushOpenStroke();
             copySelection(false);
@@ -1857,11 +1779,10 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
         }
         return;   // don't let Ctrl combos fall through to plain-key tools
     }
-    // A drag belongs to the tool it began with: one picked during a Select
-    // painted the rest of it with no stroke open, so with no undo.
+    // A drag belongs to the tool it began with: one picked during a Select would
+    // paint the rest of it with no stroke open, so with no undo.
     if (dragging || rmbErase) return;
 
-    // Esc cancels a floating paste / clears the selection.
     if (pressed(ImGuiKey_Escape)) { pasting = false; hasSel = false; }
     // Arrow keys nudge a floating paste by 1px, or one block.
     if (pasting) {
@@ -1883,7 +1804,6 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
     if (pressed(ImGuiKey_L)) pick(Tool::Line);
     if (pressed(ImGuiKey_R)) pick(Tool::Rectangle);
     if (pressed(ImGuiKey_F)) pick(Tool::Fill);
-    // (Ellipse on O, Eyedropper on I, Select on S, Palette-shift on M.)
     if (pressed(ImGuiKey_O)) pick(Tool::Ellipse);
     if (pressed(ImGuiKey_I)) pick(Tool::Eyedropper);
     if (pressed(ImGuiKey_S)) pick(Tool::Select);
@@ -1895,9 +1815,8 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
                                  HgrColor::Green, HgrColor::Blue, HgrColor::Orange };
     const ImGuiKey numKeys[] = { ImGuiKey_1, ImGuiKey_2, ImGuiKey_3,
                                  ImGuiKey_4, ImGuiKey_5, ImGuiKey_6 };
-    // In the 16-colour modes the colour bar drives grColor; skip the HGR
-    // palette keys so '1' (Black) can't turn the pencil into an eraser (the
-    // 16-colour plots read `color` only to detect the eraser).
+    // Not in the 16-colour modes: their plots read `color` only to detect the
+    // eraser, so '1' (Black) would turn the pencil into one.
     if (!sixteenMode())
         for (int i = 0; i < 6; ++i)
             if (pressed(numKeys[i])) color = palette[i];
@@ -1908,13 +1827,11 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
         rectFilled = !rectFilled;
     if (pressed(ImGuiKey_G)) showGrid = !showGrid;
 
-    // Zoom +/- (main row and keypad).
     if (pressed(ImGuiKey_Equal) || pressed(ImGuiKey_KeypadAdd))
         zoomStep(+1);
     if (pressed(ImGuiKey_Minus) || pressed(ImGuiKey_KeypadSubtract))
         zoomStep(-1);
 
-    // Brush size [ ].
     if (pressed(ImGuiKey_LeftBracket))  brushSize = std::max(brushSize - 1, 1);
     if (pressed(ImGuiKey_RightBracket)) brushSize = std::min(brushSize + 1, 7);
 }

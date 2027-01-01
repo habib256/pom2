@@ -9,8 +9,7 @@
 // SectorOrderSniff — is a 143 360-byte image in ProDOS or DOS 3.3 sector
 // order? Its extension is a hint; its contents decide when they can. One copy
 // for everything that reads such a file: a drive (DiskImage) and the ADTPro
-// server, which took the name's word and sent a ProDOS disk called .dsk with
-// its sectors permuted (bug hunt 2026-12-12).
+// server. Trusting the name alone permutes the sectors of a ProDOS-order .dsk.
 
 #ifndef POM2_SECTOR_ORDER_SNIFF_H
 #define POM2_SECTOR_ORDER_SNIFF_H
@@ -49,8 +48,8 @@ inline bool sectorOrderIsProdos(const uint8_t* base, std::size_t n, bool byName)
     if (prodosVol != dosVol) return prodosVol;
     if (prodosVol) return byName;
 
-    // An Apple Pascal volume has its directory at block 2 too. A ProDOS-order `.dsk`
-    // reformatted by the guest as Pascal came back in DOS order (bug hunt 2026-12-30).
+    // An Apple Pascal volume has its directory at block 2 too: a ProDOS-order `.dsk`
+    // the guest reformats as Pascal must stay in ProDOS order.
     // [B] Apple II Pascal 1.3 manual p. IV-15 (page image): the 26-byte entry. [D] CiderPress2
     // DiskArc/FS/Pascal-notes.md: first block "always 0", next "always 6", type 0, a name
     // of 1-7 characters, the volume's blocks. [E] 280 of them on this medium.
@@ -65,8 +64,8 @@ inline bool sectorOrderIsProdos(const uint8_t* base, std::size_t n, bool byName)
     const bool prodosPascal = looksLikePascal(0x400), dosPascal = looksLikePascal(0xB00);
     if (prodosPascal != dosPascal) return prodosPascal;
 
-    // A DOS 3.3 disk: the vol-dir sniff says nothing about one, so a DOS 3.3
-    // master named `.po` was read ProDOS-skewed and booted to a blank screen.
+    // A DOS 3.3 disk: the vol-dir sniff says nothing about one, and a DOS 3.3
+    // master named `.po`, read ProDOS-skewed, boots to a blank screen.
     // The VTOC cannot tell the orders apart — it is track 17 sector 0, and
     // sectors 0 and 15 are fixed points of the skew — but the catalog CHAIN
     // can: sector 15 links to sector 14, which lives at $11E00 in a DOS-order

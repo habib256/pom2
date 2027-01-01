@@ -72,9 +72,7 @@ void DiskImage::writeWozFlux(int qt, int64_t start, int64_t end, int count,
     if (period <= 0 || end <= start) return;
     const int64_t origin = revolutionStart >= 0 ? revolutionStart : 0;
     // A window longer than one revolution writes the surface over itself:
-    // what stays is the LAST revolution. Clamping the duration from the
-    // front kept the first one instead, and folding every later transition
-    // onto it (modulo the period) laid revolution two on top of one.
+    // what stays is the LAST revolution, not a fold of them all.
     if (end - start > period) start = end - period;
     const int64_t begin = ((start - origin) % period + period) % period;
     const int64_t duration = end - start;
@@ -139,15 +137,15 @@ void DiskImage::writeWozFlux(int qt, int64_t start, int64_t end, int count,
 // from there the cells are counted on the WRITE's clock, eight LSS cycles
 // each, one image cell per written cell. [B] Sather, Understanding the Apple
 // II p. 9-13 (page image): "The sequencing and data transfer clock is Q3
-// falling": the controller's. [F] One image cell for each is POM2's model (DEV.md). Until 2026-12-30
-// every transition was put in the cell of its own angle: on a track played at
-// 33 two ones fell in one cell now and then, at 30 a zero crept in, and a
-// saved sector could not be read back (bug hunt 2026-12-30). A track played
-// at 32 has the same cells either way.
+// falling": the controller's. [F] One image cell for each is POM2's model
+// (docs/dev/storage-woz.md § WOZ2 `optimal_bit_timing`). Do not put each transition in the cell
+// of its own angle: on a track played at 33 two ones fall in one cell now and
+// then, at 30 a zero creeps in, and the sector cannot be read back. A track
+// played at 32 has the same cells either way.
 //
 // `writeFraming[]` carries the burst from one flush to the next, the cell a
-// flush cuts in two included: neither half may clear it alone, and until
-// 2026-12-30 no one did, so an old 1 stayed there. Fields, on a WOZ:
+// flush cuts in two included: neither half may clear it alone, the flush that
+// completes it does. Fields, on a WOZ:
 //   origin    LSS start of the cell in progress (before the first transition:
 //             of the burst)            nextCell  that cell's index on the track
 //   heldBit   it already has its transition
@@ -342,10 +340,9 @@ bool DiskImage::growWozFluxSlot(int qt, size_t bytesNeeded)
 
 // A quarter-track the image does not carry (TMAP $FF — Applesauce leaves a
 // half-used disk's empty tracks out) is unformatted surface, and real media
-// takes the write. writeFlux used to drop it: no dirty flag, no error, a
-// format verify that failed and a disk that could never be reformatted.
-// MAME writes the flux and creates the track on save. A WOZ that cannot grow
-// refuses with one warning per quarter-track, not one per flush.
+// takes the write; dropped, the disk could never be reformatted. MAME writes
+// the flux and creates the track on save. A WOZ that cannot grow refuses with
+// one warning per quarter-track, not one per flush.
 bool DiskImage::allocateWozTrack(int qt)
 {
     if (!growWozForTrack(qt)) {
@@ -439,8 +436,8 @@ bool DiskImage::growWozForTrack(int qt)
         if (infoData >= insertAt) return false;
         // An all-zero record is free only when NO other map entry names it:
         // the loader mounts a quarter-track mapped to an empty record as
-        // absent, and taking that record gave the other quarter-track this
-        // track's data at the next mount (bug hunt 2026-12-19).
+        // absent, and taking that record would give the other quarter-track
+        // this track's data at the next mount.
         std::array<bool, 160> named{};
         for (int q = 0; q < kQuarterTracks; ++q)
             if (q != qt && wozRaw[tmapData + static_cast<size_t>(q)] < 160)
@@ -603,11 +600,11 @@ bool DiskImage::applyWozFluxWriteBack()
     return true;
 }
 
-// ─── WOZ2 record bounds (bug hunt 2026-11-01 round 4) ────────────────────
+// ─── WOZ2 record bounds ──────────────────────────────────────────────────
 // [B] WOZ 2.1 reference, TRKS: the chunk opens with exactly 160 TRK records
 //     (kWoz2TrkRecords), then the bit and flux data. A TMAP or FLUX entry
-//     past them (200, say) used to land in the DATA and read 8 bytes of a
-//     track as a TRK header; the loader now calls it damage.
+//     past them (200, say) would read track DATA as a TRK header: the loader
+//     calls it damage.
 // [B] Same reference: "all track data is stored in 512-byte blocks". A
 //     record whose `block_count` runs past its region — the end of TRKS when
 //     its data starts inside it, else the end of the file — is a
@@ -616,11 +613,9 @@ bool DiskImage::applyWozFluxWriteBack()
 //     writes (count_blocks / save_tracks, :201-262) and checks no bound when
 //     it reads.
 // POM2 reads such a record when its stream (FLUX) or its bits (bit-cell) are
-// all inside the region, and caps the write capacity at the region. Before,
-// a FLUX record mounted with the whole count and every save of the track was
-// refused (capacity > file - offset), and a bit-cell one was damage —
-// unreadable, the image refused when it was the only track. A cap at the
-// file's end alone would let a save run over the FLUX chunk after TRKS.
+// all inside the region, and caps the write capacity at the region: with the
+// whole count, every save of the track would be refused; capped at the file's
+// end alone, a save could run over the FLUX chunk after TRKS.
 std::size_t DiskImage::woz2Capacity(std::size_t trksOff, std::size_t trksLen,
                                     std::size_t fileSize, std::size_t dataOff,
                                     std::size_t allocBytes, std::size_t used)
@@ -635,12 +630,11 @@ std::size_t DiskImage::woz2Capacity(std::size_t trksOff, std::size_t trksLen,
 // ─── WOZ2 records that a save would write over each other ────────────────
 // Track data laid over the TRK table, the FLUX chunk's index or another
 // record's data. It READS as it is (the loader keeps such a track), but a save
-// splices each track back at its own offset: a guest write then rewrote TRK
-// records (start block 1 or 2 puts the data at 512-1535, inside the table at
-// 256-1535) or the other track, and the file came back broken. `woz2Capacity`
-// keeps a record inside TRKS, not off the table. Same rule as the 3.5" loader
-// (Disk35Image_Bitstream.cpp, readBitstreamLayout: an offset below TRKS + 1280
-// mounts write-protected) — bug hunt 2026-12-01.
+// splices each track back at its own offset and would rewrite TRK records
+// (start block 1 or 2 puts the data at 512-1535, inside the table at 256-1535)
+// or the other track. `woz2Capacity` keeps a record inside TRKS, not off the
+// table. Same rule as the 3.5" loader (Disk35Image_Bitstream.cpp,
+// readBitstreamLayout: an offset below TRKS + 1280 mounts write-protected).
 // [B] WOZ 2.1 reference, TRKS: 160 eight-byte TRK records, THEN the bit and
 //     flux data, in 512-byte blocks.
 std::string DiskImage::woz2RecordOverlap(std::vector<WozRecordSpan> spans,
@@ -727,8 +721,8 @@ void DiskImage::refitMacBinaryEnvelope(std::vector<uint8_t>& header,
 // mame0289 still counts any run of 4+ $FF): only "FF ... FF D5" is a sync pattern —
 // every $FF of a run that the next bit-7 byte ends with $D5 is 10 cells, any
 // other $FF stays 8, and a byte with bit 7 clear (padding MAME drops; kept
-// here at 8 cells) neither ends nor joins a run. It used to give every .nib
-// byte 8 cells, so a loader counting sync slip saw none (STORAGE-010).
+// here at 8 cells) neither ends nor joins a run. A loader counting sync slip
+// needs the 10s (STORAGE-010).
 void DiskImage::computeNibSyncWidths(const uint8_t* buf, uint8_t* widths, int count)
 {
     std::fill(widths + count, widths + kNibblesPerTrack, uint8_t{0});   // no slot there
@@ -749,7 +743,7 @@ void DiskImage::computeNibSyncWidths(const uint8_t* buf, uint8_t* widths, int co
 
 // ── A .nib formatted by the guest ───────────────────────────────────────
 // The file's 6656 bytes are more than a turn holds, so a formatter that
-// measures the drive found it too slow there (ProDOS's, `DISK II DRIVE TOO
+// measures the drive finds it too slow there (ProDOS's, `DISK II DRIVE TOO
 // SLOW`; DOS 4.4's). A capture's track is left as it is: what it holds past
 // one turn is the same turn again, and cutting it would be a guess. But once a
 // program has written for a whole revolution, the physical track IS what it
@@ -769,8 +763,8 @@ int DiskImage::nibTrackNibbles(int track) const
         while (n > 0 && t[static_cast<std::size_t>(n - 1)] == 0) --n;
         // Only cutToOneTurn makes a shorter track, and of one length. Any
         // other run of $00 at the end is a surface being written: taken for the
-        // track's end, it made the formatter of a zeroed .nib wrap over its own
-        // beginning (2026-12-14).
+        // track's end, it would make the formatter of a zeroed .nib wrap over
+        // its own beginning.
         if (n != kSectorTrackNibbles) n = kNibblesPerTrack;
     }
     return n;
@@ -885,7 +879,7 @@ bool DiskImage::loadWriteFraming(const uint8_t* data, std::size_t len)
 // `$D7` at the same point of the latch window on every revolution, and its
 // loader (which needs that `$D7` read twice) never passes. POM2 failed it 706
 // times in 150 s. MAME gets there after 85 tries, by its non-integer cell.
-// See docs/audits/protected-woz-three-way-2026-11-23.md.
+// See docs/archive/protected-woz-three-way-2026-11-23.md.
 //
 // So a WOZ track's flux events are offset by a smooth drift. Knots every 4096
 // LSS cycles (2 ms) of absolute time take an offset in [-8, +8] LSS cycles
@@ -918,17 +912,13 @@ int64_t DiskImage::getNextTransition(int qt, int64_t fromLssCycle,
     if (!wozFormat || !speedDrift_)
         return nextTransitionRaw(qt, fromLssCycle, revolutionStart, rev, index, angle);
     constexpr int64_t kKnot = 4096, kAmp = 8;
-    // A function of ABSOLUTE time, knots every 2 ms of the drive's clock.
-    // It used to be one curve per (revolution, angle), the revolution read
-    // off the anchor DiskIICard re-bases every turn: where that number turned
-    // over was not angle 0, so mid-revolution the offset jumped from one
-    // random curve to another, up to 16 LSS cycles (8 µs, two bit cells) at
-    // once, and one byte a turn read wrong. On the woz-a-day corpus that was
-    // 13 of the 15 titles POM2 failed and MAME or AppleWin booted (The Royal
-    // Rules and its loader family, Raster Blaster, Robot Rascals, Microzine
-    // 29...: 2026-11-24). Continuous in time, the drift cannot jump; and as a
-    // revolution is not a whole number of knots, the same angle still meets a
-    // different offset on every turn, which is what Glutton needs.
+    // A function of ABSOLUTE time, so it cannot jump. Do not draw one curve per
+    // (revolution, angle): the revolution read off the anchor DiskIICard
+    // re-bases does not turn over at angle 0, the offset jumps by up to 16 LSS
+    // cycles (8 µs, two bit cells) mid-turn and one byte a turn reads wrong. That
+    // was 13 of the 15 woz-a-day titles POM2 failed and MAME or AppleWin booted
+    // (The Royal Rules and its loader family, Raster Blaster,
+    // Robot Rascals, Microzine 29...: 2026-11-24).
     auto knotOffset = [&](int64_t k) -> int64_t {
         return static_cast<int64_t>(driftHash(0, k) % (2 * kAmp + 1)) - kAmp;
     };
@@ -946,8 +936,8 @@ int64_t DiskImage::getNextTransition(int qt, int64_t fromLssCycle,
         // A weak zone's fake bits do NOT drift with the surface: they are the
         // read amplifier's noise, not flux, and served undrifted they land a
         // few cycles either side of the 3rd zero, as noise would. Drifted
-        // with the surface (2026-11-24, briefly) they sat on the cell grid,
-        // and Fighter Command's loader hung where it boots this way.
+        // with the surface they sit exactly on ITS cells, and Fighter Command's
+        // loader hangs (measured 2026-11-24).
         const int64_t t = index < 0 ? at : at + drift(at);
         if (t >= fromLssCycle) return t;
         from = at + 1;

@@ -90,7 +90,7 @@ int main()
         // II+: a $C01x read clears the strobe and returns the FLOATING
         // BUS, not the key latch (MAME `apple2.cpp:362-372`, AppleWin
         // IORead_C01x GH#1261). With every video byte = $AA, whatever the
-        // scanner fetches is $AA; the old answer was the key, $41.
+        // scanner fetches is $AA; the key would read $41.
         for (uint32_t a = 0; a < 0xC000; ++a)
             mem.memWrite(static_cast<uint16_t>(a), 0xAA);
         for (uint16_t addr : {uint16_t(0xC010), uint16_t(0xC019), uint16_t(0xC01F)}) {
@@ -139,8 +139,8 @@ int main()
 
     // ── Case 3: an accelerator does not shorten the frame. The video
     //    counters run off the crystal; at 4x the 6502 spends 4 x 17030
-    //    cycles in one frame. $C019 and the frame publication used to run
-    //    on CPU cycles, so a TransWarp / Zip / //c+ saw 240 VBLs a second.
+    //    cycles in one frame. On CPU cycles, a TransWarp / Zip / //c+ would
+    //    see 240 VBLs a second in $C019 and the frame publication.
     {
         Memory mem;
         mem.setIIEMode(true);
@@ -164,8 +164,8 @@ int main()
     }
 
     // ── Case 4: the beam's clock survives a snapshot. Re-derived from the
-    //    CPU counter on restore, an accelerated machine came back on another
-    //    scanline.
+    //    CPU counter on restore, an accelerated machine would come back on
+    //    another scanline.
     {
         Memory a;
         a.setIIEMode(true);

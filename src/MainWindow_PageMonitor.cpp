@@ -63,11 +63,9 @@ void MainWindow::renderPageMonitorWindow()
     ImGui::End();
 }
 
-// Its own keys, none of the Paint editor's: the editor's Monitor and Split
-// boxes were never saved (1.2.7), so there is nothing of theirs to carry
-// over. Absent keys give the owner's defaults — split, the page on screen
-// beside the page not displayed (hgrpaint::kDefault*); a user who unticks
-// Split keeps it unticked.
+// Its own keys, none of the Paint editor's. Absent keys give the owner's
+// defaults — split, the page on screen beside the page not displayed
+// (hgrpaint::kDefault*); a user who unticks Split keeps it unticked.
 void MainWindow::restorePageMonitorSettings()
 {
     hgrpaint::PageMonitorView::Session s;

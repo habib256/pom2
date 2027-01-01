@@ -234,16 +234,15 @@ void testPalDecoder()
     const int normal = firstLine(d, 41, [](const LineColour& c) { return c.gain >= 0.5f && c.v > 0.5f; });
     std::printf("  1-state run to 40: negated until %d (photo 44.3), normal from %d (photo 56.2)\n",
                 off, normal);
-    // The identification's recharge (BurstMonitor.h, 2026-12-04): the flip-
-    // flop toggles at its end, so the grey lasts — a correction at the low
-    // crossing gave normal colour from 51. The negated colour fades out
-    // (kCutLines, 2026-12-05): gone at 44, where the photographs hold it to
-    // 44.3; it ended at once, at 41, before.
-    // 43, not 41: an instant cut (41, the model before the fade) must fail.
+    // The identification's recharge (BurstMonitor.h): the flip-flop toggles at
+    // its end, so the grey lasts — a correction at the low crossing would give
+    // normal colour from 51. The negated colour fades out (kCutLines): gone at
+    // 44, where the photographs hold it to 44.3. The lower bound is 43 so that
+    // an instant cut (41) fails.
     assert(off >= 43 && off <= 46 && normal >= 54 && normal <= 58);
-    // And once the colour has gone, no negated colour comes back before the
-    // normal one: the recharge is muted. The first version of the day showed
-    // eight lines of it (47-54), which no photograph has.
+    // Once the colour has gone, no negated colour comes back before the normal
+    // one: the recharge is muted (unmuted, it shows eight lines of it, 47-54,
+    // which no photograph has).
     {
         bool gone = false;
         for (int y = 41; y < 192; ++y) {
@@ -299,7 +298,7 @@ void testPalDecoder()
     }
     // [F] The model's prediction for a run of N burst-less lines (TEXT over
     // the whole window, no CLRGATE' fall) between full bursts — BurstMonitor.cpp
-    // and DEV.md § Colour burst per scanline say it: N = 1 is held, every
+    // and docs/dev/video-colour-burst.md § Colour burst per scanline: the Apple's side and the pipelines say it: N = 1 is held, every
     // even N is back in step, every odd N from 3 on is an identification
     // error with a grey band after the run. Pinned so the sentence stays
     // true of the code; no photograph covers N > 2.
@@ -377,8 +376,7 @@ void testUnsettledWalk()
 // A cut shorter than the fade (a 2-state run of twelve lines in the middle of
 // the picture): the colour fades while the killer acts and, the bursts back,
 // climbs again from where the fade stood — it does not go on down to grey
-// under full bursts (the morning's rule: grey for some lines, a few lines
-// after the cut; before it: grey at once).
+// under full bursts.
 void testShortCut()
 {
     std::array<LineChroma, 192> out{};
@@ -398,9 +396,9 @@ void testShortCut()
 }
 
 // A frame the monitor settles on only at its fourth or fifth pass is a
-// settled frame: the same picture on every frame, none showing an early state
-// (the walk used to wait for the state after the third pass to come back, and
-// showed it once every 64 frames).
+// settled frame: the same picture on every frame, none showing an early state.
+// Trap: a walk that waits for the state after the third pass to come back
+// shows that state once every 64 frames.
 void testLateSettling()
 {
     int tried = 0;

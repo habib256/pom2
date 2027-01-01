@@ -1,14 +1,12 @@
 // DOS 3.3 INIT smoke test — can POM2 format a disk?
 //
-// Bug hunt #7 found that with the shipped `roms/diskii_p6.rom` (the
-// released emulator's default) `INIT HELLO,D2` answered I/O ERROR on every
-// image: the revolution anchor a burst is reduced against was last set at
-// motor-on, tens of revolutions back, and a non-WOZ track's period is its
-// PADDED cell count, which every sync run written moves. The data field of
-// sector 0 therefore landed ~42 nibbles before the address field it had
-// just written, format verify failed, and RWTS retried track 0 forever. The
-// legacy 32-cycle gate (no P6 ROM) formatted fine, which is why no boot or
-// SAVE test saw it: nothing writes a whole track but INIT.
+// The trap, on the bit-level LSS (`roms/diskii_p6.rom`): a non-WOZ track's
+// period is its PADDED cell count, which every sync run written moves. A
+// burst reduced against a revolution anchor set at motor-on, tens of
+// revolutions back, puts sector 0's data field ~42 nibbles before the address
+// field just written, and RWTS retries track 0 forever. The legacy
+// 32-cycle gate (no P6 ROM) does not show it. Only INIT writes a whole track,
+// so no boot or SAVE test covers this.
 //
 // Boots the DOS 3.3 master in drive 1, INITs a blank image in drive 2, then
 // CATALOGs it and round-trips a SAVE / LOAD through the freshly formatted
@@ -16,9 +14,9 @@
 // master image.
 //
 // `woz` (STORAGE-012): the blank is a WOZ2 that carries track 0 only, every
-// other TMAP entry $FF — how Applesauce images a half-used disk. The WOZ
-// write path used to drop writes to an absent track without a word, so the
-// format's verify failed on track 1 and the disk could never be INITed.
+// other TMAP entry $FF — how Applesauce images a half-used disk. A write to
+// an absent track must not be dropped, or the format's verify fails on
+// track 1 and the disk can never be INITed.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"

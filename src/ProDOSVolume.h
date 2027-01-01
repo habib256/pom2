@@ -92,10 +92,8 @@ struct ProDOSDecodeResult {
     /// after the mount — are NOT counted here.
     ///
     /// Non-zero makes the decode FAIL (`ok == false`, `error` naming the
-    /// entries). It used to return success: the guest's save reported "5
-    /// file(s) written", the sixth was gone, and the block stayed clean so
-    /// nothing ever retried. A save that did not save everything is a failed
-    /// save, and the user has to be able to see which file needs attention.
+    /// entries): a save that did not save everything is a failed save. On a
+    /// success the block would stay clean and nothing would ever retry.
     std::size_t filesUnsaved  = 0;
     /// Host changed since mount: guest copy stored under .pom2-conflicts.
     std::size_t filesConflicted = 0;
@@ -110,41 +108,37 @@ struct ProDOSDecodeResult {
     /// limit. The decode reports failure with an error message. Files
     /// already written during the walk stay on the host.
     bool        aborted       = false;
-    /// An instant at or after every file this decode wrote. It is what the
-    /// caller must adopt as the volume's new mount stamp: the files the
-    /// write-back just created are NEWER than the old stamp, so on the next
-    /// flush `preserveNewerThan` would classify POM2's own output as a
-    /// host-side edit and preserve the guest's SECOND round of changes away.
-    /// Taken as max(clock now, newest mtime actually written) so a server
-    /// clock ahead of ours cannot defeat it.
+    /// An instant at or after every file this decode wrote; the caller must
+    /// adopt it as the volume's new mount stamp. Otherwise the next flush's
+    /// `preserveNewerThan` takes POM2's own output for a host-side edit and
+    /// sets aside the guest's SECOND round of changes. It is max(clock now, newest
+    /// mtime actually written), so a server clock ahead of ours cannot defeat it.
     std::filesystem::file_time_type completedAt{};
-    /// True once the walk ran, so `completedAt` is real. A decode that stops
-    /// before writing anything (folder gone, not creatable) leaves it false:
-    /// comparing `completedAt` against a default value is no signal, since
-    /// what a default file_clock time means differs between libc++ and
-    /// libstdc++ (the 2026-10-21 guard did not hold on Linux).
+    /// True once the walk ran, so `completedAt` is real; false for a decode
+    /// that stops before writing anything (folder gone, not creatable). Test
+    /// this, not `completedAt` against a default value: what a default
+    /// file_clock time means differs between libc++ and libstdc++.
     bool completedAtValid = false;
 };
 
 /// Reverse of `buildVolumeFromFolder`: walk the volume directory's chain from
 /// block 2, recursing into subdirectories, and write every seedling/sapling/
 /// tree file into `hostFolder` under the host name `hostNameForType` composes
-/// (an extension when it carries the type and aux, else the `#TTAAAA` tag). Files in the
-/// folder that are *absent* from the volume are LEFT UNTOUCHED — never
-/// deleted. Existing files whose bytes already match the volume are skipped
-/// (no write, no mtime bump). Seedling, sapling AND tree files are decoded —
-/// both directions support all three storage types, including guest-grown
-/// files. `hostFolder` is created if missing.
+/// (an extension when it carries the type and aux, else the `#TTAAAA` tag).
+/// Files in the folder that are *absent* from the volume are LEFT UNTOUCHED —
+/// never deleted. Existing files whose bytes already match the volume are
+/// skipped (no write, no mtime bump). Guest-grown files decode too.
+/// `hostFolder` is created if missing.
 /// A sapling or tree with an out-of-range block pointer is skipped before
 /// writing any of its bytes. Zero pointers still represent sparse holes.
 ///
 /// The image is guest-writable RAM, so its directory graph is untrusted: a
-/// subdir entry's key_pointer may alias an ancestor block and turn the walk
-/// into a cycle whose fan-out (13 entries × 256 chained blocks per level)
-/// makes even a depth-bounded traversal unbounded in visits — every one of
-/// which creates a host directory. The walk therefore keeps a per-call set
-/// of expanded directory blocks (each is walked at most once) and a global
-/// directory budget; both report through `dirsSkipped` / `aborted`.
+/// subdir entry's key_pointer may alias an ancestor block, and the cycle's
+/// fan-out (13 entries × 256 chained blocks per level) defeats a depth bound
+/// alone, each visit creating a host directory. The walk therefore expands
+/// each directory block at most once per call and has a global directory
+/// budget; both report through `dirsSkipped` / `aborted`.
+///
 /// `preserveNewerThan` (optional): the volume snapshot's mount time. A host
 /// file whose mtime is LATER was edited on the host while the volume was
 /// mounted. The host file is preserved; a differing volume copy is stored in
@@ -155,11 +149,10 @@ struct ProDOSDecodeResult {
 /// `stickyPreserved` (optional): host files already preserved earlier in the
 /// same mount. They stay preserved whatever their mtime, and every file this
 /// pass preserves is added. Without it the caller's restamp (see
-/// `completedAt`) moved past the user's edit, and the NEXT flush reverted it
-/// to the mount-time copy (bug hunt 2026-09-17). With `mountNames` it also
-/// carries, under NUL-led keys, what each served entry last synced (bytes
-/// hash, lock): bytes or a lock the guest has not changed since never
-/// overrule the host file (bug hunt 2026-11-07).
+/// `completedAt`) moves past the user's edit, and the NEXT flush reverts it
+/// to the mount-time copy. With `mountNames` it also carries, under NUL-led
+/// keys, what each served entry last synced (bytes hash, lock): bytes or a
+/// lock the guest has not changed since never overrule the host file.
 ProDOSDecodeResult decodeVolumeToFolder(
     const std::vector<std::uint8_t>& image,
     const std::string& hostFolder,
@@ -169,10 +162,9 @@ ProDOSDecodeResult decodeVolumeToFolder(
     const HostNameMap* mountNames = nullptr);
 
 /// True iff `name` (a directory-entry name decoded from an untrusted volume
-/// image) is safe to use as a single host path component. The image is
-/// guest-writable RAM, so a hostile/corrupt entry can carry path separators,
-/// NUL, "." / ".." — which `decodeVolumeToFolder` would otherwise join to the
-/// host folder and escape the jail. Accepted: a name `isProDOSLegalName`
+/// image) is safe to use as a single host path component: a hostile/corrupt
+/// entry can carry path separators, NUL, "." / "..", and would escape the
+/// served folder. Accepted: a name `isProDOSLegalName`
 /// takes (1..15 chars of [A-Za-z0-9.], never "." or "..") that does not
 /// start with a period and whose stem is no DOS device (CON, PRN, AUX, NUL,
 /// COM1-COM9, LPT1-LPT9, any case); anything else is rejected.
@@ -181,16 +173,15 @@ bool isHostSafeProDOSName(const std::string& name);
 /// True iff `name` is one a well-formed ProDOS directory entry can hold:
 /// 1..15 characters of [A-Za-z0-9.], never "." or "..".
 ///
-/// The line between "a file the guest really has" and "bytes no ProDOS ever
-/// wrote". `isHostSafeProDOSName` is strictly narrower — it additionally
-/// refuses what the HOST cannot take (a DOS device name, a leading dot) — and
-/// the write-back uses the gap between the two. A legal name that starts with
-/// a period is written under an escaped host spelling and comes back intact
-/// (`.PROFILE` ⇄ `%2ePROFILE#040000`, the CiderPress escape — A2osX owns such
-/// a file). A legal name the host refuses outright (a device name) is lost
-/// user data and fails the save (`ProDOSDecodeResult::filesUnsaved`), while
-/// an illegal one is a crafted or corrupt entry that is merely skipped.
-/// Failing on the latter would let one hostile image jam every future save.
+/// `isHostSafeProDOSName` is strictly narrower (it also refuses a DOS device
+/// name and a leading dot), and the write-back uses the gap between the two:
+///   * legal, leading period: written under an escaped host spelling and comes
+///     back intact (`.PROFILE` ⇄ `%2ePROFILE#040000`, the CiderPress escape —
+///     A2osX owns such a file);
+///   * legal, refused by the host (a device name): lost user data, fails the
+///     save (`ProDOSDecodeResult::filesUnsaved`);
+///   * illegal: a crafted or corrupt entry, merely skipped. Failing on it
+///     would let one hostile image jam every future save.
 bool isProDOSLegalName(const std::string& name);
 
 } // namespace pom2

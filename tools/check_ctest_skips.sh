@@ -48,24 +48,20 @@ ALLOW=$(printf '%s\n' \
   $'served_media_mount\tcross-process refusal is skipped' \
   $'tomharte_6502\tSKIP (skiplist)' \
   $'tomharte_65c02\tSKIP (skiplist)' )
-# Since 2026-12-09 the scan also reads "skipped" anywhere in a line and
-# "name: SKIP" (bug hunt 2026-12-09: "A (P6): roms/diskii_p6.rom absent,
-# skipped" and "(//c $C060 fence SKIPPED — no //c ROM)" passed). The lines
-# just above are the ones that wording now catches and that are no missing
-# fixture: a host without IPv6 loopback, symlinks or file modes (Windows), a
-# runner as root (a folder that stays writable, a file that stays
-# readable), the browser build's missing sockets, the sandbox of
-# rom_fetch_archive_down, three success messages that use the word, and Tom
-# Harte's own skip list of opcodes no 6502 defines.
-# Since 2026-12-20: a host that refuses unprivileged ICMP (slirp's padding
-# case) or has no lock folder (served_media_mount) — host facts, not fixtures.
-# Since 2026-11-01 the test-media archive (pom2_media_20261119_1827 today) carries every disk and
+# Some entries are no missing fixture but a host fact or a word: a host without
+# IPv6 loopback, symlinks or file modes (Windows), one that refuses
+# unprivileged ICMP (slirp's padding case) or has no lock folder
+# (served_media_mount), a runner as root (a folder that stays writable, a file
+# that stays readable), the browser build's missing sockets, the sandbox of
+# rom_fetch_archive_down, success messages that use the word, and Tom Harte's
+# own skip list of opcodes no 6502 defines.
+# The test-media archive (pom2_media_20261119_1827 today) carries every disk and
 # ROM the suite opens — the SoftCard II's CP/M 2.28B, the Applicard's boot
 # disk and ROM, the UltraTerm's ROMs, the Premium SoftCard's CP/M 2.25 and
 # 2.26, the a2audit and mb-audit disks, Saturn's software disk — so
 # softcard2_card, applicard_card, videx_ultraterm, premium_softcard, a2audit,
-# mb_audit and saturn_card may not skip any more. A new medium goes into the
-# archive AND tools/test_media.sha256, not into this list.
+# mb_audit and saturn_card may not skip. A new medium goes into the archive AND
+# tools/test_media.sha256, not into this list.
 # arekkusu_disks runs arekkusu42's FLOATBUS / VIDMODES disks, which are
 # optional local references (disks_5.4/arekkusu/, not in the test-media
 # archive), so its skip is allowed in both shapes (`*`). The ROMs it also
@@ -77,29 +73,24 @@ ALLOW=$(printf '%s\n' \
 # videx_videoterm_bus / _render / _snapshot, which use synthetic ROMs.
 # card_snapshot_contract's Videoterm+ROM entry skips for the same reason; its
 # bare VidexVideoterm entry still runs every contract phase.
-# Since 2026-12-23 CI also reads POM2's ROM archive for the dumps
-# tools/test_firmware.sha256 lists (SC-01A, SSI-263A, UniDisk 3.5, SCSI Rev C),
-# so ssi263_native, host_pacing_law and rom_fetch_archive_down may not skip
-# their second halves any more.
+# CI also reads POM2's ROM archive for the dumps tools/test_firmware.sha256
+# lists (SC-01A, SSI-263A, UniDisk 3.5, SCSI Rev C), so ssi263_native,
+# host_pacing_law and rom_fetch_archive_down may not skip their second halves.
 # The four GL tests (the three CRT ones + voxel3d_targets) depend on an
 # OpenGL context (the main Linux leg has none; the `gl-software` job gives
-# them one and requires that they run). The main
-# Linux job installs libslirp, so slirp_loopback_fence may not skip.
-# Since 2026-11-02 it also installs ghostscript and the fr_FR.UTF-8 locale,
-# so postscript_render's bounded-raster jobs and imagewriter_pdf's
-# decimal-comma case may not skip either.
+# them one and requires that they run). The main Linux job installs libslirp,
+# ghostscript and the fr_FR.UTF-8 locale, so slirp_loopback_fence,
+# postscript_render's bounded-raster jobs and imagewriter_pdf's decimal-comma
+# case may not skip.
 
 scan() {  # scan <LastTest.log> → "test<TAB>line" for every printed skip
-    # ANYWHERE in the line and case-insensitively, not `^SKIP`. Two
-    # independent audits (2026-11-01) found ~33 sites in 24 files that skip a
-    # SUB-CASE, print a word this detector could not see and exit 0 — so the
-    # one guard built to catch "a missing fixture must not read as a pass" was
-    # blind to all of them. The spellings in the tree: `[SKIP]` (first char is
-    # `[`), lowercase `skip:`, `WARN`, `NOTE: … skipped`, `(skipped: …)` and
-    # `[ OK ] … (SKIP the comparison…)`. The worst case was
-    # `diskii_lss_smoke`, where 7 of 11 cases — including the two the project
-    # pins its Disk II data-separator fixes with — `return true` on a missing
-    # `roms/diskii_p6.rom` under a green "diskii_lss_smoke OK".
+    # ANYWHERE in the line and case-insensitively, not `^SKIP`: many tests skip
+    # a SUB-CASE and still exit 0 (audits of 2026-11-01: ~33 sites in 24 files,
+    # 7 of diskii_lss_smoke's 11 cases without `roms/diskii_p6.rom`, the two
+    # that pin the Disk II data separator among them), and a missing fixture must
+    # not read as a pass. The spellings: `[SKIP]`, lowercase `skip:`,
+    # `name: SKIP`, `WARN`, `NOTE: … skipped`, `(skipped: …)`,
+    # `… absent, skipped` and `[ OK ] … (SKIP the comparison…)`.
     #
     # `ctest` is excluded because its own progress lines carry the word
     # ("***Skipped" is scanConsole's job, and `N/M Test #K: name ... Skipped`

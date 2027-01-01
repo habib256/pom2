@@ -40,7 +40,7 @@
 // holds one in a name) comes back as the three bytes fsPath reads back to
 // it, not as U+FFFD: [B] Microsoft Learn, WideCharToMultiByte — without
 // WC_ERR_INVALID_CHARS it "replaces illegal sequences with U+FFFD", which
-// named another file. One mechanism for every executable, manifest or not, MSVC or
+// names another file. One mechanism for every executable, manifest or not, MSVC or
 // MinGW. On POSIX the arguments already are the bytes the OS gave: nothing
 // changes.
 #ifndef POM2_UTF8_ARGS_H

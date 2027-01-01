@@ -128,13 +128,11 @@ int main()
 
     // ── `chatmauve_variant` follows the LIVE machine, not a persisted key ──
     // On a //c-class machine the Chat Mauve model is hardware (the rear DB-15
-    // is the Adaptateur IIc), so the key must not be written there. The guard
-    // used to re-parse the PERSISTED `system_profile`, which the restore
-    // paths deliberately never write — and `profileFromKey("")` answers a
-    // ][+, i.e. "has slots". So on exactly the launches that take a restore
-    // (a package carrying only the //c firmware; a saved profile reapplied)
-    // the //c guard inverted, the key was written, and a later //e session
-    // inherited the //c experiment (hunt #21).
+    // is the Adaptateur IIc), so the key must not be written there, or a later
+    // //e session inherits it. The guard must not parse the PERSISTED
+    // `system_profile`: the restore paths (a package carrying only the //c
+    // firmware; a saved profile reapplied) deliberately never write it, and
+    // `profileFromKey("")` answers a ][+, i.e. "has slots" (#21).
     {
         pom2::Settings s;
         pom2::DevicePanelCoordinator c(controller, s);
@@ -173,11 +171,11 @@ int main()
     }
     std::printf("  ok: chatmauve_variant follows the live profile\n");
 
-    // ── The RVB Graph is a slot-7 card (2026-11-29) ──
+    // ── The RVB Graph is a slot-7 card ──
     // Its registers are $C0F0 / $C70F-$C73F and SYNC + COLOR REF reach slot 7
     // only ([B] its manual, ch. I / V). A panel request for it on a card in
-    // another slot is refused and NOT persisted: before, the card switched
-    // and `chatmauve_variant=rvb` was saved, to come back on every plug.
+    // another slot is refused and NOT persisted: a saved
+    // `chatmauve_variant=rvb` would come back on every plug.
     {
         pom2::Settings s;
         pom2::DevicePanelCoordinator c(controller, s);
@@ -213,8 +211,8 @@ int main()
 
     // ── A panel change to the card's state is a change by hand ──
     // The latch, the model and the Eve switches are in the CM record and the
-    // replay witness: a recording cannot reproduce them, so it ends there
-    // (bug hunt 2026-12-17). A setting (invert bit 7) leaves it running.
+    // replay witness: a recording cannot reproduce them, so it ends there.
+    // A setting (invert bit 7) leaves it running.
     {
         pom2::Settings s;
         pom2::DevicePanelCoordinator c(controller, s);
@@ -264,10 +262,10 @@ int main()
     // ── The //c's "Mockingboard 4c: YM-style readback" menu tick ──
     // It switches the AY part the guest reads (R1/R3/R5: a whole byte or the
     // low nibble), and a session carries it: like the panel changes above it
-    // must be a change by hand, or a recording replays the other part (bug
-    // hunt 2026-12-22). The tick lives in an ImGui menu no headless frame
-    // reaches, so its source is read: every setAyChip there is followed by
-    // the barrier before its block closes.
+    // must be a change by hand, or a recording replays the other part. The
+    // tick lives in an ImGui menu no headless frame reaches, so its source is
+    // read: every setAyChip there is followed by the barrier before its block
+    // closes.
     {
         std::string here = __FILE__;
         const auto cut = here.rfind("tests/");

@@ -25,9 +25,8 @@ namespace pom2 {
 
 namespace {
 
-// Motor LED — solid red dot when the drive is spinning. Same widget as
-// `DiskController_ImGui` (Disk II), kept private to this TU so the two
-// panels don't drift visually.
+// Motor LED. A private copy of `DiskController_ImGui`'s (Disk II): keep the
+// two alike.
 void drawMotorLed(bool motorOn)
 {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -42,8 +41,7 @@ void drawMotorLed(bool motorOn)
     ImGui::Dummy(ImVec2(radius * 2 + 12, radius * 2 + 4));
 }
 
-// One drive block — motor LED + status text + Mount / Eject / write-back
-// row. Returns nothing; user actions are written straight to `r`.
+// One drive block; user actions are written straight to `r`.
 void renderDriveBlock(int                                       driveIdx,
                       const char*                               driveName,
                       const Disk35Controller_ImGui::DriveSnapshot& drv,
@@ -207,9 +205,8 @@ Disk35Controller_ImGui::FrameResult Disk35Controller_ImGui::render(
 
     // ─── Library ────────────────────────────────────────────────────────
     // Same UX as the Disk II library: left-click = mount + cold-boot into
-    // drive 1, right-click opens a context menu offering "Mount only" on
-    // either drive. Currently-inserted images are prefixed with `* ` so a
-    // re-click is recognisable.
+    // drive 1, right-click = the other choices. Inserted images are prefixed
+    // with `* `, whichever drive holds them.
     ImGui::TextUnformatted("Library:");
     ImGui::SameLine();
     ImGui::TextDisabled("(left-click: mount drive 1 + boot — "
@@ -218,9 +215,7 @@ Disk35Controller_ImGui::FrameResult Disk35Controller_ImGui::render(
     if (snap.library.empty()) {
         ImGui::TextDisabled("  (drop .po / .2mg / .woz / .moof files into disks_3.5/ to populate)");
     } else {
-        // Match the Disk II library height — same panel layout, same
-        // breathing room for one-click access without scrolling unless
-        // the collection is unusually large.
+        // 540: the Disk II library's height.
         ImGui::BeginChild("##disk35_lib", ImVec2(0, 540), true,
                           ImGuiWindowFlags_HorizontalScrollbar);
         for (const auto& entry : snap.library) {
@@ -228,15 +223,10 @@ Disk35Controller_ImGui::FrameResult Disk35Controller_ImGui::render(
             const bool currentDrv1 = (entry.fullPath == snap.drives[1].diskPath);
             const bool current = currentDrv0 || currentDrv1 ||
                 entry.fullPath == snap.drives[2].diskPath;
-            // Visual marker for currently-inserted images. We don't try
-            // to distinguish drive 1 vs drive 2 in the prefix — the
-            // context menu makes that explicit if the user needs to act
-            // on a specific drive.
             const std::string label = (current ? "* " : "  ") + entry.displayName;
 
             ImGui::PushID(entry.fullPath.c_str());
             if (ImGui::Selectable(label.c_str(), current)) {
-                // Left-click default: mount into drive 1 + cold-boot.
                 r.requestInsertAndBoot = entry.fullPath;
                 r.insertAndBootDrive   = 0;
             }

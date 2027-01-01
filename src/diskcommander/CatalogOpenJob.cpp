@@ -34,9 +34,9 @@ CatalogOpenJob::Result CatalogOpenJob::openNow(const std::string& file, const st
 {
     Result r;
     r.path = file;
-    // The stamp first, as the pane took it before (MediaAutosave.h): a file
-    // up to the catalog's 64 MiB is hashed, so an edit made by another
-    // program between this open and a commit is seen at the commit.
+    // The stamp BEFORE the open (MediaAutosave.h), hashed up to the catalog's
+    // 64 MiB: an edit by another program between this open and a commit is
+    // seen at the commit.
     r.stamp = stampMediaFile(file, false);
     if (r.stamp.known && r.stamp.size <= (std::uintmax_t{64} << 20)) r.stamp = stampMediaFile(file, true);
     r.opened = r.catalog.open(file, r.error, cancelled);
@@ -50,9 +50,8 @@ void CatalogOpenJob::start(const std::string& file)
     auto job = std::make_unique<Job>();
     job->path = file;
 #ifndef __EMSCRIPTEN__
-    // Through the barrier every thread wears (ThreadGuard.h); `done` is set
-    // by a guard, so a body that threw still finishes and is reaped. When
-    // the system has no thread to give, std::thread throws: that is this
+    // `done` is set by a guard object, so a body that threw is still reaped.
+    // When the system has no thread to give, std::thread throws: that is this
     // open's error, not one for the frame that called.
     try {
         job->worker = pom2::guardedThread("DiskCommander", [j = job.get()] {

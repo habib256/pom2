@@ -16,15 +16,13 @@
 
 // DevicePanelCoordinator — the frontend's immutable view of slot devices.
 //
-// MainWindow used to cache non-owning card pointers and let menu/panel code
-// dereference them directly.  That made profile/slot rebuilds a lifetime trap
-// and spread stateMutex ownership across unrelated ImGui functions.  This
-// coordinator resolves cards from SlotBus while holding lockState(), copies
-// the state needed by one frame, and applies cheap mutations in a short
-// critical section. Start/stop of the SSC telnet worker joins a thread
-// and binds a socket, so those run after the lock is released — the same
-// shape NetworkCoordinator uses for FujiNet. ImGui panels therefore know
-// only Snapshot/FrameResult.
+// It resolves cards from SlotBus while holding lockState(), copies the state
+// needed by one frame, and applies cheap mutations in a short critical
+// section. Panels know only Snapshot/FrameResult: a card pointer cached across
+// frames would dangle at the next profile/slot rebuild.
+// Start/stop of the SSC telnet worker joins a thread and binds a socket, so
+// those run after the lock is released — the same shape NetworkCoordinator
+// uses for FujiNet.
 
 #ifndef POM2_DEVICE_PANEL_COORDINATOR_H
 #define POM2_DEVICE_PANEL_COORDINATOR_H
@@ -163,14 +161,12 @@ public:
     /// must not be written there — a later //e session would inherit the //c
     /// experiment (hunt #21).
     ///
-    /// It used to re-parse the PERSISTED `system_profile` key, which is a
-    /// different question: the restore paths (`restoringSavedProfile_`, and
-    /// the first launch of a package that carries only the //c firmware)
-    /// deliberately never write it, and `profileFromKey("")` answers
-    /// `AppleIIPlus` — so on exactly those launches the //c guard inverted and
-    /// the key was written after all. MainWindow installs the provider; with
-    /// none installed the old key-reading behaviour stands, which is only
-    /// reachable before MainWindow wires it.
+    /// The PERSISTED `system_profile` key does not answer this: the restore
+    /// paths (`restoringSavedProfile_`, and the first launch of a package that
+    /// carries only the //c firmware) deliberately never write it, and
+    /// `profileFromKey("")` answers `AppleIIPlus`, so reading it would invert
+    /// the //c guard on exactly those launches. MainWindow installs the
+    /// provider; the key is read only until it does.
     using ProfileProvider = std::function<SystemProfile()>;
     void setProfileProvider(ProfileProvider p) { liveProfile_ = std::move(p); }
 

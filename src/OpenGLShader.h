@@ -14,10 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Minimal GLSL shader compile/link helper. Used by NtscPostProcessor to
-// build the OpenEmulator-style composite-video shader pass without
-// dragging in a full shader framework. Header-only API; the cpp owns the
-// platform GL include and the diagnostic strings.
+// Minimal GLSL shader compile/link helper, used by NtscPostProcessor for the
+// OpenEmulator-style composite-video pass. The .cpp owns the platform GL
+// include and the diagnostic strings.
 
 #ifndef POM2_OPENGL_SHADER_H
 #define POM2_OPENGL_SHADER_H

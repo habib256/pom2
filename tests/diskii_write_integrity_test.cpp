@@ -15,21 +15,22 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // A DOS 3.3 SAVE must land intact whatever the HOST does while it writes,
-// and must not land at all on a notched disk. Three defects of the bug
-// hunt of 2026-09-16, each of which corrupted or silently dropped a SAVE:
+// and must not land at all on a notched disk:
 //
-//   A. `commitInFlightWrite` reset `writeLineActive`. The burst continues
-//      after the commit, so the next edge was taken for a transition that
-//      never happened and one bit of the sector came out inverted. A flush
-//      mid-SAVE (StorageCoordinator's flushAll, the WASM heartbeat) broke it.
-//   B. `installPreparedLocked` / `takeEjectWriteBack` reset controller-wide
-//      state — sequencer address, data register, write latch, the burst — on
-//      ANY media change. Mounting or ejecting DRIVE 2 while DOS wrote DRIVE 1
-//      cleared the WRITE bit with writeMode still on; the rest of the burst
-//      ran read states, and write-back then committed the damage.
-//   C. With no roms/diskii_p6.rom, the legacy gate answered the write-protect
-//      sense's second read ($C0nE with Q6 high) with 0 — "never protected".
-//      A SAVE onto a notched disk reported success and wrote nothing.
+//   A. `commitInFlightWrite` must keep `writeLineActive`. The burst continues
+//      after the commit; a reset line makes the next edge a transition that
+//      never happened and inverts one bit of the sector. Reached by a flush
+//      mid-SAVE (StorageCoordinator's flushAll, the WASM heartbeat).
+//   B. `installPreparedLocked` / `takeEjectWriteBack` must not reset
+//      controller-wide state — sequencer address, data register, write latch,
+//      the burst — for a media change on the OTHER drive. Mounting or ejecting
+//      DRIVE 2 while DOS writes DRIVE 1 would clear the WRITE bit with
+//      writeMode still on: the rest of the burst runs read states, and
+//      write-back commits the damage.
+//   C. With no roms/diskii_p6.rom, the legacy gate must answer the
+//      write-protect sense's second read ($C0nE with Q6 high). A constant 0
+//      is "never protected": a SAVE onto a notched disk reports success and
+//      writes nothing.
 //
 // Each disturbance runs on BOTH read gates, on a machine wired the way
 // SlotCardFactory wires one with slots (no //c IWM hooks). The check is the

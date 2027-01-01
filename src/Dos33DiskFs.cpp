@@ -182,18 +182,15 @@ bool Dos33Disk::openUnusual(std::vector<uint8_t> image, SectorOrder order)
 
 void Dos33Disk::settleOrder()
 {
-    // The extension is only a hint: DOS 3.3 masters named `.po` exist, and
-    // the VTOC cannot tell the orders apart (track 17 sector 0; sectors 0
-    // and 15 are fixed points of the skew), so it passes either way and the
-    // wrong order then WRITES to the wrong sectors. The catalog chain can
-    // tell: INIT links each catalog sector to the one below it on the same
-    // track ([B] Beneath Apple DOS ch. 4), so the second link of the chain
-    // read in the right order steps down by one, and in the wrong order
-    // lands on another sector (for INIT's 17/15 → 17/14 → 17/13, the wrong
-    // order reads DOS sector 1, which ends the chain). The same rule as
-    // DiskImage's sniff (DiskImage.cpp, "a DOS 3.3 disk under the wrong
-    // extension"). A chain that says nothing (one sector, or not
-    // descending in either order) keeps the extension's order.
+    // The extension is only a hint: DOS 3.3 masters named `.po` exist. The
+    // VTOC cannot tell the orders apart (sectors 0 and 15 are fixed points of
+    // the skew), and the wrong order WRITES to the wrong sectors. The catalog
+    // chain can: [B] Beneath Apple DOS ch. 4 — INIT links each catalog sector
+    // to the one below it on the same track, so only the right order steps
+    // down by one (the wrong one reads 17/14 as DOS sector 1, which ends the
+    // chain). Same rule as DiskImage.cpp, "a DOS 3.3 disk under the wrong
+    // extension". A chain that says nothing (one sector, or descending in
+    // neither order) keeps the extension's order.
     const auto descends = [&](SectorOrder o) {
         const SectorOrder saved = order_;
         order_ = o;
@@ -272,12 +269,11 @@ std::vector<FileInfo> Dos33Disk::list(std::string* error) const
 
 bool Dos33Disk::findEntry(const std::string& name, Entry& at) const
 {
-    // The catalog's names are compared right-trimmed (entryName), so the
-    // asked-for one is too: "FOO " must find FOO, not miss it and let
-    // writeFile create a second FOO that DOS never sees.
+    // Right-trimmed like entryName: "FOO " must find FOO, or writeFile would
+    // create a second FOO that DOS never sees.
     // The exact name first; else one that differs by case only, and then only
     // when the disk has a single such spelling: GAME and Game are two files
-    // for DOS, and taking the first deleted, replaced or extracted the other.
+    // for DOS.
     const std::string exact = rtrim(name), want = upper(exact);
     const uint8_t* v = sector(kVtocTrack, 0);
     int t = v[0x01], s = v[0x02];
@@ -394,20 +390,18 @@ std::vector<uint8_t> Dos33Disk::payload(uint8_t type, const std::vector<uint8_t>
             // A sequential file ends at its first $00. A RANDOM-ACCESS one
             // is fixed-length records whose unused bytes are $00 (and whose
             // never-written sectors are 0/0 holes), so text follows that
-            // first $00 ([B] Beneath Apple DOS ch. 4/6). Cutting there kept
-            // record 0 only; keep up to the last non-zero byte instead —
-            // DOS stores no record length, so the zeros are the layout.
+            // first $00 ([B] Beneath Apple DOS ch. 4/6). Keep up to the last
+            // non-zero byte: DOS stores no record length, so the zeros are
+            // the layout.
             const auto z = std::find(raw.begin(), raw.end(), uint8_t(0));
             const auto last = std::find_if(raw.rbegin(), raw.rend(),
                                            [](uint8_t b) { return b != 0; }).base();
             return { raw.begin(), last > z ? last : z };
         }
         case 0x01: case 0x02: {
-            // `begin() + 2` is only defined for 2 <= size(): a T/S list whose
-            // 122 pairs are all (0,0) leaves `raw` EMPTY, and the resulting
-            // iterator is UB — harmless in a release build, an abort under
-            // _LIBCPP_HARDENING_MODE / _GLIBCXX_ASSERTIONS / UBSan, which is
-            // what the nightly sanitizer job runs. `n` was already 0 here.
+            // A T/S list whose 122 pairs are all (0,0) leaves `raw` EMPTY, and
+            // `begin() + 2` is then UB: an abort under the nightly sanitizer
+            // job (_LIBCPP_HARDENING_MODE / _GLIBCXX_ASSERTIONS / UBSan).
             if (raw.size() < 2) return {};
             const std::size_t n = std::min(word(0), raw.size() - 2);
             return { raw.begin() + 2, raw.begin() + 2 + std::ptrdiff_t(n) };
@@ -497,10 +491,8 @@ bool Dos33Disk::writeFile(const std::string& name, FileType type,
     // Space-padded on disk: a trailing blank is padding, not the name.
     const std::string up = rtrim(upper(name));
     // Printable ASCII only. The catalog keeps 7 bits per character (high bit
-    // set) and findEntry compares on those 7 bits, so a UTF-8 "CAFé" was
-    // stored as "CAFC)": a second put of the same name added a SECOND entry
-    // DOS never reaches, and get/rm by the typed name said "not found" (bug
-    // hunt 2026-11-17).
+    // set) and findEntry compares on those: a UTF-8 "CAFé" would be stored as
+    // "CAFC)", never found again under its typed name, and put twice.
     const bool printable = std::all_of(up.begin(), up.end(), [](char c) {
         const auto u = static_cast<unsigned char>(c);
         return u >= 0x20 && u < 0x7F;
@@ -547,8 +539,8 @@ bool Dos33Disk::writeFile(const std::string& name, FileType type,
     // What the catalog says is in use, whatever the bitmap says. DOS's own
     // allocator trusts the bitmap; this tool promises not to damage a file,
     // and a VTOC out of step with the catalog (a program that wrote without
-    // updating it, or an rm of one of two cross-linked files) handed a
-    // catalogued file's sectors to the new one (bug hunt 2026-12-09).
+    // updating it, or an rm of one of two cross-linked files) would hand a
+    // catalogued file's sectors to the new one.
     std::array<bool, kTracks * kSectors> taken{};
     taken[kVtocTrack * kSectors] = true;
     // [C] DOS 3.3, run on such a disk: CATALOG stops at the first entry whose

@@ -1,60 +1,20 @@
 # Le Chat Mauve, at the silicon — what the cards do, what POM2 does, and the plan
 
-*2026-09-01. Research pass over every primary source that could be found on
+*Research pass of 2026-09-01 over every primary source that could be found on
 the public Internet (manuals, the Video-7 patent, the Eve's PLA dump, the
 measurements AppleWin's contributors made on real cards), read against
 POM2's `LeChatMauveCard` and the Chat Mauve render paths in
 `Apple2Display`. The point of this document is precision: each rule below
 carries where it comes from, and each gap says what would close it.*
 
-> **Status (checked against the code 2026-11-28).** P0, P1, P2 shipped;
-> P3 done 2026-12-24 (the Eve's PLA read as the colour decoder, § 3.5.1);
-> P4 done 2026-10-20 (the RVB Graph from its
-> manual); P6 first rung (the mode latch beam-races) plus
-> the live switch/CPREG panel; P7 done. Arlequin's seven screens and
-> Extasie's mixed-DHGR title page are pinned by `chatmauve_feline_screens`
-> (2026-10-24). Open: P5, the rest of P6 (dot-level `$C0Bx`), the DIX / PoP
-> goldens, and the questions of § 6. Changed in the code on 2026-11-28 from
-> this verification: the latch's power-on per variant and no re-arm on
-> Ctrl-Reset; the Eve takes the latch at HR 000 while ENHRCPREG is off; the
-> Video-7's DIP-switch text colour and black-and-white inverse text; and
-> (bug hunt, same day) the panel's force-mode / re-arm and a model change
-> now reach beam-raced frames (the latch ring), and a DIP-switch change
-> repaints a paused text screen. § 0 and § 2.2 describe the model as it
-> was *before* the plan.
->
-> **Verified against the sources 2026-11-28**, each re-read for this pass:
-> the Video-7 patent, the Féline / Eve / RVB Graph manuals, the *Manuel
-> Arlequin* as Extasie Reloaded quotes it, the Apple IIe and IIc Technical
-> Reference Manuals, Purplesoft's own code, AppleWin (v1.29.15.0 `98b72658`
-> and master `7fd7fd7c`) with fenarinarsa's issues and articles, and MAME
-> `apple2video.cpp` @ e1479b7a. Corrected here: "80COL must have been
-> written" (an AppleWin heuristic, withdrawn in 1.29.16.0 — never
-> measured); the latch's power-on state (the patent's is 560 mono); the
-> quadruplet rule (the Reloaded author's deduction, not the Arlequin
-> manual's); the family (three cards and an adapter, slot 3 + aux, the
-> signals each one sees); the TTL header (a 4-bit colour number, not
-> RGBI); table IX-1's BW560 and CP280 rows. Every hardware claim now carries its grade
-> (CLAUDE.md § Conventions). The living description is
-> [`DEV.md` § Le Chat Mauve](../DEV.md#le-chat-mauve-lechatmauvecard) and
+> **Status.** P0-P4 and P7 are done; P6 has its first rung (the mode latch
+> beam-races) and the live switch/CPREG panel. **Open:** P5, the rest of P6
+> (dot-level `$C0Bx`), the DIX / PoP goldens, and the questions of § 6.
+> Sources re-read for the 2026-11-28 check: AppleWin v1.29.15.0 `98b72658`
+> and master `7fd7fd7c`, MAME `apple2video.cpp` @ e1479b7a, and the
+> documents of § 7. The model as built:
+> [docs/dev/display-chat-mauve.md § Le Chat Mauve and the other RGB cards (`LeChatMauveCard`)](dev/display-chat-mauve.md#le-chat-mauve-and-the-other-rgb-cards-lechatmauvecard) and
 > the header of `src/LeChatMauveCard.h`.
-
-## 0. Initial model, before the plan (2026-09-01)
-
-At the initial assessment, POM2 modelled **one** Chat Mauve: a Féline-class 2-bit mode latch with
-the four Video-7 DHGR interpretations (560 mono / 140 colour / mixed /
-160 chunky), a Video-7-style fg/bg colour TEXT, two "Eve" toggles at
-`$C0B8-$C0BB`, and the palette AppleWin captured off a Féline. That is a
-good Féline / //c-adapter at the **byte** level, and a wrong Eve: the Eve
-has **eight switches at the sixteen addresses `$C0B0-$C0BF`, a data register (CPREG)
-that the card writes into auxiliary memory behind the CPU's back, ten
-graphics modes selected by AN3 + three switches, colour text whose nibbles
-are the other way round from Video-7's, and a colour decoder that is a
-PLS100 PLA whose fuse map is public** — and none of that is modelled.
-The plan below takes the Féline to dot-level exactness first (it is what
-Extasie and DIX need), then builds the Eve from its manual and its PLA,
-then the RVB Graph and the //c adapter's quirks, on a dot-clock video tap
-that all of them share.
 
 ## 1. The family, and what each card can do
 
@@ -133,21 +93,16 @@ Two hardware facts that matter for a model:
 
 ## 2. What POM2 models today, and where it departs
 
-*Status 2026-09-01 evening: P0, P1 and P2 landed (see § 5 for what each
-delivered and § 2.1 for the table as it stands now). The table below is the
-one the plan was written against — kept as the record of where the model
-started.*
-
-### 2.1 After P0-P2 (2026-09-01)
+### 2.1 The model
 
 `LeChatMauveCard` carries a **variant** — Féline, Adaptateur //c, Eve,
-Video-7, and the RVB Graph (§ 3.6, P4 — complete since 2026-10-20) — and answers three questions for the renderers: `dhgrMode()`,
+Video-7, and the RVB Graph (§ 3.6) — and answers three questions for the renderers: `dhgrMode()`,
 `hgrMode(an3On)`, `textMode(eightyCol, an3On)`. The card owns the latch, the
 Eve's switch byte and CPREG; the pixel rules live in `Apple2Display`.
 
 | Area | POM2 now | Pinned by |
 |---|---|---|
-| Mode latch | patent shift register, 80COL sampled on every `$C05E→$C05F` edge (MAME numbering); power-on per variant — Video-7 **560 mono** ([B] patent), Féline / //c adapter COL140 ([B] Féline manual), Eve and RVB Graph COL140 ([F]); **Ctrl-Reset leaves it alone** ([B] no reset input; [A] nicolho, #633), the ROM's reset `$C05F` clocking it once with 80COL off (since 2026-11-28 when AN3 was low; since 2026-12-22 whatever AN3 was, RESET' driving AN3 low — [B] Sather, *Understanding the Apple IIe* p. 7-3 note 1 and Table 7.1 p. 7-5, page images; until 2026-11-28 POM2 re-armed COL140 as [D] AppleWin does); Féline / //c fold 160 → COL140, the Video-7 keeps all four; **the Eve takes it at HR 000 while ENHRCPREG is off** (§ 6) | `le_chat_mauve_smoke` §§ 1, 16, `chatmauve_dot_rules` § 4, `chatmauve_latch_split` |
+| Mode latch | patent shift register, 80COL sampled on every `$C05E→$C05F` edge (MAME numbering); power-on per variant — Video-7 **560 mono** ([B] patent), Féline / //c adapter COL140 ([B] Féline manual), Eve and RVB Graph COL140 ([F]); **Ctrl-Reset leaves it alone** ([B] no reset input; [A] nicolho, #633), the ROM's reset `$C05F` clocking it once with 80COL off whatever AN3 was, RESET' driving AN3 low ([B] Sather, *Understanding the Apple IIe* p. 7-3 note 1 and Table 7.1 p. 7-5, page images; [D] AppleWin re-arms COL140 instead); Féline / //c fold 160 → COL140, the Video-7 keeps all four; **the Eve takes it at HR 000 while ENHRCPREG is off** (§ 6) | `le_chat_mauve_smoke` §§ 1, 16, `chatmauve_dot_rules` § 4, `chatmauve_latch_split` |
 | DHGR mixed | per-byte 560/140 mux over a free-running 4-dot cell latch — colour cell **cut** into a BW byte, last BW dot **repeated** into a colour byte ([A] //c adapter, fenarinarsa, PR #837); == [D] AppleWin `UpdateDHiResCellRGB` @ 98b72658 over 3×32×192 random rows | `chatmauve_dot_rules` § 2, golden `cm/feline/dhgr-mixed-boundary`, `chatmauve_feline_screens` (Extasie's title) |
 | HGR with the card | LCM rule (2-bit cell, 3-bit window, bank = the dot's own byte) == [D] AppleWin `UpdateHiResRGBCell` @ 7fd7fd7c over 64×192 rows; the latch does NOT touch single HGR ([D] AppleWin never consults it there); the Video-7 has its own rule (§ 3.1.2); AN3 off → Féline / //c **mono** ([B] Féline manual p. 38), Video-7 **F/B** ([B] AAL 1986-08), Eve keeps decoding ([F]) | `chatmauve_dot_rules` § 1, smoke § 3 / § 11 |
 | Eve switches | the eight switches at the sixteen addresses `$C0B0-$C0BF`; a write sets one and loads CPREG ([B] manual p. 117); POM2 also decodes reads ([F]); all off at power-on ([B] p. 117); LOCKRES vs Ctrl-Reset ([B] p. 119); slot-3 collision guard over the whole window | smoke § 6 |
@@ -160,28 +115,7 @@ Eve's switch byte and CPREG; the pixel rules live in `Apple2Display`.
 | Variant selection | one catalog key; `chatmauve_variant` setting (`feline` \| `iic` \| `eve` \| `video7` \| `rvb` — `variantFromKey`, `LeChatMauveCard.cpp`). Chosen in **Slot Configuration** (a "model" combo under the card's row, staged + applied with the slots) or live in the Chat Mauve panel; //c-class connectors are hardware-fixed to the Adaptateur IIc at plug time | — |
 | Snapshot | blob v3 = latch + switch byte + CPREG; v2's two toggles map onto TXT16 / TXTGREEN. **v5** carries the RVB Graph's control byte, CT and eight colour registers (a v4 blob's old mode strobe restores power-on registers) | smoke § 12, § 13 |
 
-The mode latch now beam-races (P6 first rung); the RVB Graph is complete
-from its manual (P4); the Eve's pixel rules are its PLA's (P3).
 Purplesoft's screens are frozen by `purplesoft_eve_screens`.
-Still open: dot-level `$C0Bx`, P5, the DIX / PoP
-goldens, and the questions of § 6.
-
-### 2.2 As found, 2026-09-01 morning
-
-`LeChatMauveCard` (161 + 107 lines) + `Apple2Display::renderDhgr /
-renderHiResChatMauve80 / renderHgrDuochrome / renderTextChatMauveFgBg`.
-
-| Area | POM2 today | Hardware | Verdict |
-|---|---|---|---|
-| Mode latch | 2-bit FIFO, shifts 80COL on the `$C05E→$C05F` edge, resets to `11` (COL140), `an3Prev` starts high | Patent: 2-bit shift register, clock AN3, data **/80COL**, power-on **set** (F1=F2=1). No precondition on MIXED/HIRES (measured). | Correct up to the data polarity convention (POM2 clocks 80COL and numbers its enum accordingly; AppleWin clocks /80COL). Keep, document. *2026-11-28: not quite — the patent's F1=F2=1 is **560 mono**, not COL140 (§ 3.1).* |
-| DHGR interpretations | MAME `dhgr_update` port for COL140 and BW560; Mixed (per **source byte** MSB); Chunky160 by the patent's geometry since 2026-12-04 | Féline/IIc: no 160 mode — falls back to COL140. Mixed: 4-dot grid, byte-boundary rules (§ 3.3). | 160 must fall back on Féline; mixed boundary rules are the byte-level approximation, not the measured dot rules. |
-| HGR with the card | 280-wide LCM path (`renderHiResChatMauve80`) — check against § 3.4 | 2-bit cell colour + 3-bit window: only `010` / `101` are coloured | Verify pixel-for-pixel; AN3 off → HGR **mono** on Féline/IIc (`POKE -16290,0`). |
-| TEXT colour | Video-7 F/B: aux byte **hi = fg, lo = bg**, enabled when AN3 **off** + 80COL off; "Eve" toggle `$C0B8/9` | Eve TXT16: aux byte **hi = background, lo = foreground** (manual IV-2.2, III-2: `POKE -16199,16*F+C`), needs 80COL **off**, `$C0B9` on / `$C0B8` off, and CPREG auto-writes the aux byte | Nibble order is inverted for the Eve; CPREG mechanism absent. |
-| `$C0BA/$C0BB` | "HGR Duochrome" toggle | **TXTGREEN**: green monochrome text 40/80 (`POKE -16197,0` on, `-16198` off) | Mislabelled; the fg/bg HGR the code renders is the Eve's **CP280** (AN3 off, HR1+HR2+HR3 on, 80COL on), selected elsewhere. |
-| `$C0B0-$C0B7`, `$C0BC-$C0BF` | not decoded | ENHRCPREG, HR1, HR2, HR3, LOCKCPREG, LOCKRES; every write also loads **CPREG** | Missing entirely. |
-| Reset | `onReset` re-arms the latch | Eve: Ctrl-Reset clears all sixteen switches unless LOCKRES; latch set at power-on | Add. |
-| Palette | AppleWin `PaletteRGB_Feline` (two distinct greys) | Féline capture, white-balanced; Eve rev B "same as NTSC but grey1/grey2 differ"; rev A wrong DHGR colours | Féline: its resistors since 2026-12-25 (§ 3.7); Eve untested; TTL vs analog output not modelled. |
-| Beam racing | per-frame mode | the card is combinational on the dot stream; switches take effect at the dot | Mid-line switches (DIX) need the dot-level tap (§ 4). |
 
 ## 3. The hardware, rule by rule
 
@@ -203,7 +137,7 @@ colour, and AppleWin re-arms it on Ctrl-Reset (`CtrlReset` →
 `VideoResetState` → `RGB_ResetState`, Utilities.cpp @ 7fd7fd7c). [A]
 nicolho, //c adapter (AppleWin #631, 2019-04-27; quoted in #633): Renegade's title «in
 color after a cold start … after one reboot or more, it always shows up in
-B&W» — the adapter's latch survives a reboot. Since 2026-11-28 POM2 powers the latch up per variant (Video-7 560 mono, the other models COL140, [F] for the Eve and the RVB Graph) and leaves it alone on Ctrl-Reset, where the ROM's reset `$C05F` clocks it once with 80COL off — always since 2026-12-22, RESET' leaving AN3 low ([B] Sather IIe p. 7-3, Table 7.1 p. 7-5) (`LeChatMauveCard::armPowerOnLatch`, `onReset`); until then it re-armed COL140 at power-on and on every Ctrl-Reset, as [D] AppleWin does — § 6.
+B&W» — the adapter's latch survives a reboot. POM2 powers the latch up per variant (Video-7 560 mono, the other models COL140, [F] for the Eve and the RVB Graph) and leaves it alone on Ctrl-Reset, where the ROM's reset `$C05F` clocks it once with 80COL off, RESET' leaving AN3 low ([B] Sather IIe p. 7-3, Table 7.1 p. 7-5) (`LeChatMauveCard::armPowerOnLatch`, `onReset`) — § 6.
 
 **What clocks it.** [A] fenarinarsa, //c adapter (AppleWin #850,
 2020-10-27): `$C05E → $C05F` *mostly* shifts the current `~80COL` into F1
@@ -301,13 +235,13 @@ Apple II DeskTop's black-and-white DHGR with HIRES off (GH#631); DIGIDREAM
 falling into F/B HGR by accident on an SL7 (AppleWin help,
 `Troubleshooting.html`).
 
-### 3.1.2 The Video-7's plain HGR — MAME's rule, since 2026-12-25
+### 3.1.2 The Video-7's plain HGR — MAME's rule
 
 POM2 draws it with [D] MAME's rule (`renderHiResVideo7`, `HgrMode::ArtifactRuns`):
 the composite stream, bit 7's half-dot delay included, through
-`artifact_color_lut[1]`, on this variant only. Until then it borrowed the
-Féline's rule (§ 3.2), where a lone lit dot is two 560-dots wide. [A] On a real
-card it is about four: "Applecolor Monitor 100 |
+`artifact_color_lut[1]`, on this variant only. Under the Féline's rule
+(§ 3.2) a lone lit dot is two 560-dots wide; [A] on a real card it is about
+four: "Applecolor Monitor 100 |
 8BitBites" (youtu.be/4lDRv2MudvI, about 12:00; the owner calls it "the Video 7
 card"), the policemen of *Where in the World is Carmen Sandiego?*. The dots of
 the raised baton touch, as a checkerboard; the Féline's rule leaves gaps.
@@ -452,7 +386,7 @@ fonctionnement») is [F].
 | `$C0B4` | `$C0B5` | **HR2** | see table |
 | `$C0B6` | `$C0B7` | **HR3** | see table |
 | `$C0B8` | `$C0B9` | **TXT16** | on + 80COL off: 40-col text is colour text, each char's aux byte = its colours (**hi nibble = background, lo = foreground**). With LOCKCPREG off, CPREG is written to aux on every character sent to the text page. |
-| `$C0BA` | `$C0BB` | **TXTGREEN** | white → green monochrome text, 40 and 80 col. |
+| `$C0BA` | `$C0BB` | **TXTGREEN** | white → green monochrome text, 40 and 80 col. (`POKE -16197,0` on, `-16198` off). |
 | `$C0BC` | `$C0BD` | **LOCKCPREG** | on: CPREG frozen (no auto-write, text or CP280). |
 | `$C0BE` | `$C0BF` | **LOCKRES** | off: Ctrl-Reset clears the eight switches; on: the card survives Ctrl-Reset. |
 
@@ -541,9 +475,7 @@ Mode semantics (manual IV-2, IV-3, VI-3):
   HRBW is 280×192 black and white [B] IV-3.1.
 - **CP280** ("coloriage foreground-background par série de sept points"):
   main byte = 7 dots (LSB leftmost), aux byte at the same address = colours,
-  **high nibble background, low nibble foreground** — POM2's `CP280`
-  since 2026-09-01 (the old "HGR Duochrome" label and its swapped nibbles
-  are gone).
+  **high nibble background, low nibble foreground** — POM2's `CP280`.
 - **COL280A/B**: 280 dots, 2 bits per dot ("point par point"), 16 K, two
   fixed palettes — the 560-dot stream in 2-dot cells, aux byte then main
   byte ([C] Purplesoft's `& PLOT` bytes, § 6).
@@ -780,8 +712,7 @@ where they agree it is [B]:
 - **Bit 7 between two bytes** *(2026-12-25)*: chip 8 latches the bank (ST) on
   a dot edge only and nothing else holds it. So a run keeps its first dot's
   bank to its end, S2 included, and a filled 0 takes the bank of its OWN byte
-  with the left dot's column. POM2 used each dot's own bank in an S2 run and
-  the left dot's bank in the fill. The manual does not treat the case. A
+  with the left dot's column. The manual does not treat the case. A
   cycle model of Figs. 2 and 4 gives the same colour as POM2's rule on every
   dot of 32,000 random 8-byte lines, S = 0-3.
 - **Hard-wired colours** with U = 0 (74LS158, Fig. 4): isolated dots 3
@@ -855,13 +786,12 @@ BW560 from the latch). Implementation: `LeChatMauveCard::deviceSelectRead
   red, blue, green, intensity ([A] M. Orlandi, 2005, scope on an AppleColor
   card: DB-15 pins 5, 9, 2, 10). An IBM RGBI monitor accepts them but shows
   five codes in other colours ([B] Checkmate MultiRam RGB manual pp. 41-42, a
-  compatible card). An Apple-type monitor's colours are the monitor's, not known [F] — the "TTL-RGBI palette" this plan used to list is
-  withdrawn. *Since 2026-09-04 the two connectors do differ on screen*: `NtscParams::rgbBandwidthMHz` (CRT Settings → Cable
+  compatible card). An Apple-type monitor's colours are the monitor's, not known [F], so a "TTL-RGBI palette" is not to be added. The two connectors differ on screen: `NtscParams::rgbBandwidthMHz` (CRT Settings → Cable
   bandwidth) low-passes the RGB on its own sample grid — 0 = the TTL header,
   ~5-6 MHz = the Péritel cable, which softens a true 560-dot DHGR/COL280
   picture and leaves 280-dot HGR nearly alone. The three trim pots are not
   modelled yet; per-channel gain would sit in the same pre-pass.
-  → [DEV § CRT effect stack](../DEV.md#universal-crt-effect-stack-crteffectstack)
+  → [DEV § CRT effect stack](dev/display-crt-glass.md#crt-glass-pass-crteffectstack)
 - PAL 50 Hz: the //c PAL and //e PAL profiles already run 312 lines; a
   Chat Mauve plugged on an NTSC profile should keep the machine's timing
   (the card re-drives the machine's SYNC; its timing is the motherboard's)
@@ -906,80 +836,23 @@ path (`onReset` clears the switches unless locked).
 
 ## 5. The plan
 
-Estimates are for one person; each phase ends green with its own pinned
-tests and a CHANGELOG entry, in the repo's usual form.
+**P0, P1, P2 — done** (corpus and harness; the Féline and the //c adapter,
+dot-exact; the Eve's switches and CPREG). What each pinned is in § 2.1 and
+`docs/test_corpus.md` § 5. `POM2_GOLDEN_DUMP=<entry>:<line>` makes
+`display_golden_hash` print a scanline as hex RGB. Left from them:
 
-**P0 — Corpus and harness (½ d). ✅ 2026-09-01** — `docs/test_corpus.md` § 5;
-`display_golden_hash` grew a per-variant `cm/<variant>/…` block (24 entries
-today) and `POM2_GOLDEN_DUMP=<entry>:<line>` prints a scanline as hex RGB.
-Arlequin's screens and Extasie's title are pinned since 2026-10-24
-(`chatmauve_feline_screens`); the Chat Mauve demo sides and Eve Leonard are
-still to fetch.
+- **Eve Leonard** is still to fetch ([DISPLAY-011](backlog/display.md#display-011));
+- the **DIX** Chat Mauve screens and **PoP** title (both adapter behaviours)
+  have no golden: a missing reference comparison, not a claim that POM2
+  cannot boot those disks headlessly;
+- **Extasie's slideshow images** have no golden either; only its title page is
+  pinned (`chatmauve_feline_screens`).
 
-*As planned:* Register the material in
-`docs/test_corpus.md`: the two Chat Mauve demo sides (Pascal
-`EDITEUR`, ProDOS `ARLEQUIN` with `GLI16.2` and the `*.CHAR` fonts),
-Purplesoft DOS 3.3 (Juillet 83, Rev. B Octobre 83 — `DEMO GR16K`, `TEXT
-DEMO`), Purple Pascal 1.1, Arlequin boot + editor, **Extasie** (program,
-slideshow, `DSP.IMG` viewer with the `$F2` images), `Eve Leonard`. Extend
-the golden-hash harness with a "card variant" axis and a per-dot RGB dump
-(`--dump-rgb-line`), so every rule below is pinned by an image, not a
-sentence.
+**P3 — done**: the Eve's pixel rules, from its PLA (§ 3.5.1). POM2 keeps
+rules per mode rather than evaluating the PLA per dot.
 
-**P1 — The Féline and the //c adapter, dot-exact (1½ d). ✅ 2026-09-01** —
-`chatmauve_dot_rules` (AppleWin oracle ports, boundary cases spelled out),
-160 → 140 fallback, AN3-off mono, the MAME byte-level mixed rule retired.
-The "80COL must have been written" detail was NOT added — rightly: it was
-an AppleWin heuristic, withdrawn in 1.29.16.0, never a measurement (§ 3.1).
-DIX / PoP goldens remain open (Extasie's title: `chatmauve_feline_screens`). This is a missing reference/golden comparison, not a
-claim that POM2 cannot boot those disks headlessly. Purplesoft's Eve demo
-screens already have their own headless boot/hash test.
-
-*As planned:* The mode latch
-as the patent draws it (already there; add the "80COL must have been
-written" detail and the 160 → 140 fallback). The mixed mode as a per-byte
-560/140 mux over a free-running 4-dot cell latch, pinned on Extasie's
-slideshow and on three synthetic boundary cases (colour→BW cut, BW→colour
-repeat, aligned). The LCM HGR rule (2-bit cell, 3-bit window) checked
-pixel-for-pixel against `UpdateHiResRGBCell`; AN3-off HGR mono
-(`POKE -16290,0`). Retire the byte-level MAME mixed rule for this card.
-Golden hashes: Extasie slides, DIX's Chat Mauve screens, PoP title (both
-adapter behaviours).
-
-**P2 — The Eve's switches and CPREG (1½ d). ✅ 2026-09-01** — everything
-listed, the variant as a card setting rather than four catalog keys (see
-`LeChatMauveCard.h`), table IX-1 corrected from Purplesoft's tables.
-Purplesoft `DEMO GR16K` / `DEMO TEXTE` run through `purplesoft_eve_probe`,
-and their stable screens are frozen by `purplesoft_eve_screens` (6 + 7
-ordered switch-state + frame-hash pairs).
-
-*As planned:* Full `$C0B0-$C0BF` decode,
-CPREG latch on every write, the auto-write hook in `Memory`, TXT16 with
-the Eve nibble order, TXTGREEN (drop the "HGR Duochrome" label — the mode
-it renders is CP280 and is selected by table IX-1), LOCKCPREG, ENHRCPREG,
-LOCKRES on Ctrl-Reset, all switches off at power-on. Table IX-1 wired to
-the existing renderers where they already exist (COL140, BW560, CP280 =
-today's fg/bg HGR with nibbles swapped) and stubs that blank correctly
-for the rest. Card **variant** in the catalog / Slot Config: *Féline*,
-*Eve rev B*, *Adaptateur //c*, *RVB Graph* — the variant decides which
-registers exist and which modes fall back. Snapshot v3. Pinned by
-`Purplesoft DEMO GR16K` and `TEXT DEMO` goldens and a register test
-driven from BASIC POKEs.
-
-**P3 — The Eve's pixel rules, from the PLA. ✓ Done 2026-12-24** (§ 3.5.1):
-the PLS100 is the colour decoder, and its terms give SPEC1/2, DASH, HRBW,
-the COL280 palettes and the black rows. The pin roles are inferred and the
-wiring partly traced on the board photos. Pinned by `chatmauve_dot_rules`
-§ 5. POM2 keeps rules per mode rather than evaluating the PLA per dot.
-
-**P4 — RVB Graph. ✓ Done 2026-10-20**, from its manual (§ 3.6). The
-2026-09-02 version modelled four `$C0F0-$C0F3` "mode strobes" taken from a
-forum thread that turned out to describe another card; the manual shows
-those four addresses are the S values of one control register. Now
-modelled: the control register (S, U, K, text colour CT), the eight colour
-registers, dotted lines, the four-colour system, the K lock and its RESET
-rule. Pinned by `le_chat_mauve_smoke` § 13, which replays the manual's
-own POKEs.
+**P4 — done**: the RVB Graph, from its manual and patent (§ 3.6).
+`le_chat_mauve_smoke` § 13 replays the manual's own POKEs.
 
 **P5 — //c adapter quirk (½-1 d, optional). Not started** (the
 `IIcAdapter` variant still behaves as the Féline, the variant list in `LeChatMauveCard.h`).
@@ -1003,7 +876,7 @@ to behave alike ([F] until a //c capture):
 
 *The hypothesis this supports* ([F], not modelled): the adapter cannot see
 AN3 at all with 80COL off unless the picture holds bytes with bit 7 set.
-It does see LDPS in blanking (this page said the opposite until 2026-12-25),
+It does see LDPS in blanking,
 and the maker's routine clocks the latch there (§ 3.1), 80COL always set
 while AN3 is low — when LDPS shows it. Its latch input would then depend on the
 picture's content and on the ORDER of the switches — which is what the
@@ -1013,8 +886,8 @@ loop, fenarinarsa's non-reproducible pattern sheets (AppleWin's withdrawn
 thing — a level the adapter only learns from a doubled LDPS). Coding it now would be a guess at the adapter's
 circuit with nothing to check it against. **Settled by:** the adapter's
 schematic (forum.silicium.org clone thread, § 6), or PoP's attract loop on a
-real //c adapter compared frame by frame with a candidate model. *The
-instrument exists (2026-12-16)*: the //c calibration disk
+real //c adapter compared frame by frame with a candidate model. The
+instrument exists: the //c calibration disk
 ([calibration_disk_iic.md](calibration_disk_iic.md)) shows the adapter's
 latch at power-on (M1), after each two-edge sequence (M2-M5), changed
 mid-frame (M17), and runs 24 one-shot sequences under one condition each
@@ -1022,35 +895,23 @@ mid-frame (M17), and runs 24 one-shot sequences under one condition each
 timing, Prince of Persia's order, edges a line or a frame apart), with
 POM2's answer for each in its ctest. Not yet run on a real adapter.
 
-**P6 — Video tap (1-2 d). ◔ First rung landed 2026-09-02**: the mode LATCH
-now beam-races — `forEachBeamSegment` walks it in parallel with
+**P6 — Video tap (1-2 d). First rung done**: the mode LATCH
+beam-races — `forEachBeamSegment` walks it in parallel with
 DisplayState from the same event log (a Dhgr ON→OFF event = the AN3 rising
 edge clocking the logged 80COL level), seeded by the card's timestamped
 edge ring (`latchBefore`), and each band paints with the latch of its own
 moment. Pinned by `chatmauve_latch_split` (COL140/BW560 split both ways in
-one frame). Still per-frame: the Eve's `$C0Bx` switches (no video events),
-the exact in-cell dot position, and the DIX / PoP goldens. Since then: the Chat Mauve panel shows the eight Eve switch
-pairs and CPREG live (`LeChatMauve_ImGui.cpp`, "Eve registers"), and the
-analog Péritel connector got its bandwidth stage (`NtscParams::
-rgbBandwidthMHz`, CHANGELOG 2026-09-04). (The TTL-RGBI palette once
-listed here is withdrawn: the TTL header carries a colour number, § 3.7.)
+one frame). The Chat Mauve panel shows the eight Eve switch pairs and CPREG
+live (`LeChatMauve_ImGui.cpp`, "Eve registers"); the Péritel connector has
+its bandwidth stage (§ 3.7).
 
-*As planned:* Move the Chat Mauve renderers onto the
-per-dot tap driven by the existing soft-switch event log, so mid-scanline
-mode changes (DIX) and per-line register changes land at the dot; PAL
-convenience; TTL-RGBI palette option next to the capture; UI panel shows
-the sixteen Eve switches and CPREG live.
+Still per-frame, hence open: the Eve's `$C0Bx` switches (no video events),
+the exact in-cell dot position, and the DIX / PoP goldens. The way there:
+move the Chat Mauve renderers onto the per-dot tap of § 4, driven by the
+soft-switch event log, so mid-scanline mode changes (DIX) and per-line
+register changes land at the dot. Also left: the PAL convenience of § 3.7.
 
-**P7 — Docs. ✅** — `DEV.md` § Le Chat Mauve, the `docs/lle_vs_hle.md`
-row at L1, the `CLAUDE.md` subsystem row and the CHANGELOG entries all
-exist.
-
-*As planned:* `DEV.md` § Le Chat Mauve rewritten from this document,
-`docs/lle_vs_hle.md` row moved from "H1 + machine-level lie" to the level
-each variant actually reaches, `CLAUDE.md` subsystem row, CHANGELOG.
-
-Total: ~8-10 days, P1 + P2 (≈3 d) delivering what Extasie, Arlequin and
-Purplesoft need.
+**P7 — done**: the docs (docs/dev/display-chat-mauve.md § Le Chat Mauve and the other RGB cards (`LeChatMauveCard`), `docs/lle_vs_hle.md`).
 
 ## 6. Open questions, and what closes each
 
@@ -1059,22 +920,18 @@ Purplesoft need.
 | ~~COL280A/B bit order~~ **Closed 2026-09-01, from Purplesoft's `& PLOT` run in POM2** (`tests/purplesoft_eve_probe.cpp COL280`): `& COLOR= 9` writes (main `$2A`, aux `$55`), `12` writes (`$55`, `$2A`), `15` writes (`$7F`, `$7F`) — i.e. COL280 is the **560-dot stream in 2-dot cells** (aux byte then main byte, bit 0 first; code = dot + 2 × next dot), NOT one bit from each bank per dot. Codes 1/2/3 = orange/green/white (A), light blue/pink/yellow (B) — the manual's lists in code order. | — |
 | ~~The latch at power-on and Ctrl-Reset~~ **Done 2026-11-28**: Video-7 560 mono [B], Féline / adapter COL140 [B], Eve / RVB Graph COL140 [F]; Ctrl-Reset keeps it [A], the ROM's `$C05F` clocking it once | a Féline owner, for the Féline's own reset |
 | **Does the Eve take the patent latch?** ([B] its decoder gives no support: § 3.5.1) [A] second-hand #764 (the AppleColor demo, every Eve switch off): latch 00 → BW560. [C] Purplesoft clocks the latch with 80COL off (`STA $C000,Y` at `$E053`, at each `& GR 1` after a `& GR 6`; in POM2 the latch is 00 at its prompt) and expects COL140 at `& GR 6`, with ENHRCPREG on. POM2 since 2026-11-28 takes both at face value: **the latch rules HR 000 while ENHRCPREG is off; table IX-1 when it is on** [F] | an owner: Purplesoft `& GR 6` after `& GR 6: & GR 1` twice (a second `& GR 1` alone clocks nothing: AN3 is already on), then with `POKE -16208,0` (ENHRCPREG off) |
-| ~~HR3 alone (001) and HR1+HR3 (101) with AN3 off~~ **Closed 2026-12-24**: black, from the PLA ([B] roles inferred, § 3.5.1) | — |
 | Does an Eve switch decode on a READ? (the manual has them set by writes) [F] | a `LDA $C0B9` on a real Eve |
 | Double lo-res on the Eve: not in its manual, [E] reported unsupported (fenarinarsa ?p=1370, 2022-06-05); POM2 renders it [F] | an Eve owner's capture of a DGR screen |
 | ~~SPEC1 / SPEC2 / DASH exact rules~~ **Closed 2026-12-24** by the PLA ([B] roles inferred, wiring partly traced, § 3.5.1) | a photograph of `& GR 4` with `HCOLOR=1` would confirm it |
 | PLA: HR3 → I5, the path after F0 (HRBW and bit 7) and what feeds I14 on the graphics side [F] — the rest is § 3.5.1; the dump is a rev B's | a continuity check on a board |
 | Eve palette (any revision) [F] | a capture from an owner (system-cfg, WDA forums) |
 | 40 against 80 columns on one screen: the Video-7 starts the 80 columns 7 dots left, as composite does ([A] photo, `noteDoubleResRows`); the Chat Mauve cards taken alike [F] | a photo of HGR MIXED over 80-column text through a Chat Mauve |
-| ~~RVB Graph HGR colour registers~~ **Closed 2026-10-20**: its manual (§ 3.6) | — |
-| ~~RVB Graph: `$C740-$C7FF`, a read of `$C0Fx`, the fill, the video stream~~ **Closed 2026-11-28 by its patent FR 2 509 560** (§ 3.6) | — |
-| RVB Graph: the 74LS258A input order [F]; ~~a 3-tick dot at a bit-7 byte boundary; R/W truly absent~~ closed 2026-12-25 (§ 3.6) | a real card's RGB output |
+| RVB Graph: the 74LS258A input order [F] (§ 3.6) | a real card's RGB output |
 | RVB Graph in DHGR on a //e: POM2 shows COL140 / BW560 from the latch [F] — the manual is a ][ / ][+ one | an RVB Graph in a //e |
 | //c adapter internals — how it turns the LDPS\* cadence (P5 table, measured on a //e) into AN3 and 80COL, having neither line ([B] IIc TRM Table 11-17) | a schematic said to exist in a clone thread on forum.silicium.org (not found 2026-11-28); or PoP's attract loop on a real adapter; or the //c calibration disk's reel (M19) filmed on one (calibration_disk_iic.md) |
 | Which byte a Féline/Eve applies a new latch value to, after the AN3 edge (the edge itself is measured: 0.8 us into the access cycle, `test_p_line88`) | a capture of the card's RGB output around a mid-line `$C05E→$C05F`; POM2 keeps the column checked by eye on DIX; for the //c adapter, the //c calibration disk's M17 |
 | Mixed-mode boundary: [A] "cut / repeat" (//c adapter) vs [C] the Reloaded author's "quadruplet" deduction. POM2 implements cut / repeat only (the AppleWin oracle); the Féline is untested [F] | a Féline capture of Extasie's *Elephant* |
 | The Video-7's plain HGR dot by dot, bit 7 changes above all: POM2 follows MAME [D]; a photo of the later Enhancer IIe contradicts it (§ 3.1.2) [F] | a sharp photo of an AppleColor Monitor 100 with bytes 00-FF, alone and in pairs |
-| ~~The Video-7's DIP-switch text colour and inverse-text rule~~ **Done 2026-11-28** (§ 3.1.1) | — |
 
 ## 7. Sources
 
@@ -1131,7 +988,7 @@ Purplesoft need.
   22 pp. scan (retronik.silicium.org, uploaded 2024): https://retronik.silicium.org/DOCUMENTS/Info/Apple_II/Le%20Chat%20Mauve%20RVB%20Graph%20Manuel%20de%20R%C3%A9f%C3%A9rence%20pour%20Apple%20II%20plus%20%28Le%20Chat%20Mauve%29.pdf
 - forum.system-cfg.com t=9395 — a three-TTL-chip RGB card (Sonotec?),
   schematic reverse-engineered from its PCB artwork (2018); **not** a Le
-  Chat Mauve card, despite what § 3.6 used to say.
+  Chat Mauve card.
 - [B] *Carte couleur I.S.T.C. R.V.B.*, 33-page manual (same mirror, *Interface
   Cards / Video / ISTC Carte couleur RVB*): another French slot-7 card, also
   programmed at `$C0F0` but with ONE byte, `POKE −16144, 16 × background +

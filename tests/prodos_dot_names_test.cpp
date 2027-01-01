@@ -54,11 +54,9 @@ fs::path makeTempDir(const std::string& tag)
 // ── A guest file whose name starts with a period ────────────────────────
 //
 // A2osX keeps `/ROOT/.PROFILE` (its 0.95 release image has it: the one entry
-// of 238 that does not begin with a letter). The decode refused the name —
-// rightly, as a host component — and counted the file as lost, so EVERY save
-// of a folder holding one failed, naming a file the user could not rename.
-// It now leaves under the CiderPress escape, `%2ePROFILE#040000`, and comes
-// back as `.PROFILE`.
+// of 238 that does not begin with a letter). The name is refused as a host
+// component, but the save must not fail for it: the file leaves under the
+// CiderPress escape, `%2ePROFILE#040000`, and comes back as `.PROFILE`.
 void testLeadingDotNamesRoundTripEscaped()
 {
     const fs::path src = makeTempDir("dot_src");

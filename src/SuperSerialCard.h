@@ -35,10 +35,6 @@
 //   $C0nC-$C0nF   $FF on an SSC (A2 deselects the 6551); a //c port
 //                 mirrors the ACIA there
 //
-// This block described another card until 2026-11-05: DIP switches "at
-// $C0nA-$C0nB", an "ACIA reset / status mirror" at $C0nC-$C0nD, TDRE "always
-// 1", DSR "1 when client connected". None of it was the code any more.
-//
 // A DELIBERATE DEPARTURE FROM THE SILICON — the receiver. The 6551
 // "single-buffers data transfers" (manual p. 47): one byte in RDR, and a
 // second arriving before the first is read sets OVERRUN and is lost
@@ -161,9 +157,8 @@ public:
     ///         $50 unused (reads high)
     /// The interrupt switch (SW2:6) is not in either bank — see
     /// `setIrqDipEnabled`. Nothing in POM2 reads these but the guest.
-    /// Bit 0 of DSW2 is not a switch: it is the CTS pin, read live at
-    /// $C0n2 (SSC manual, Table A-7: "true when 0"). Whatever is passed
-    /// there is dropped, so a saved `ssc_dsw2` cannot pin the line.
+    /// A bit 0 passed in `dsw2` is dropped (CTS: SSC manual, Table A-7,
+    /// "true when 0"), so a saved `ssc_dsw2` cannot pin the line.
     void setDipSwitches(uint8_t dsw1, uint8_t dsw2)
     {
         lastDip1 = dsw1;
@@ -177,7 +172,7 @@ public:
     /// status register, active low; an inactive CTS parks the transmitter
     /// and masks TDRE, `:286-289 @ mame0289`):
     ///
-    ///   Auto            POM2's historical model: DCD+DSR active while a
+    ///   Auto            POM2's own model: DCD+DSR active while a
     ///                   telnet peer is connected or the printer tap is armed
     ///                   (then following the printer's DTR, setPrinterDtr)
     ///                   (or `setModemLinesTied`), CTS always active.
@@ -257,7 +252,7 @@ public:
     /// Ctrl-C at a running program. `takeBack` is told each byte taken from
     /// the card after it was typed. [B] SSC manual 1981 p. 55 Table A-9 (page
     /// image): the firmware's input is "from ACIA or keyboard", so a byte left
-    /// in both was read twice (2026-12-30: `PRINT` came in as `PPRRIINNTT`).
+    /// in both is read twice (`PRINT` comes in as `PPRRIINNTT`).
     /// Both are called on the CPU thread, without the card's lock.
     void setKeyboardSink(std::function<void(uint8_t)> sink,
                          std::function<void(uint8_t)> takeBack = {})
@@ -278,9 +273,8 @@ public:
     /// The user's listener as the settings keep it: running, or asked for and
     /// refused by the host (its port taken — by a second POM2, say). A telnet
     /// listener only: a Hayes modem or the ADTPro server that failed to start
-    /// is not wanted. Written
-    /// as `isListening()` until 2026-12-17, a launch that lost the port to
-    /// another program turned the user's listener off for every launch after.
+    /// is not wanted. Save this, never `isListening()`: a launch that lost the
+    /// port would turn the user's listener off for every launch after.
     bool listenWanted()     const { return listening || listenRefused_; }
     bool clientConnected()  const { return connected;  }
     bool vsDriveActive() const;
@@ -313,16 +307,14 @@ public:
     /// sees NO CARRIER when the far end hangs up. On a //c's built-in port
     /// DTR alone is enough; a slot's card also needs IRD clear, so there a
     /// polling driver at `$0B` is never interrupted
-    /// (`lineEdgeInterruptsLocked`; sources at
-    /// `connectionEdgeSourcesLocked`). A
-    /// null-modem or USB-serial cable has those pins strapped active (or
+    /// (`lineEdgeInterruptsLocked`; sources at `connectionEdgeSourcesLocked`).
+    /// A null-modem or USB-serial cable has those pins strapped active (or
     /// not wired), so a VDrive / VSDrive host going away is only silence:
-    /// the driver's read times out and reports an I/O error. With the
-    /// lines tied, a peer edge changes no status bit and raises no IRQ —
-    /// which matters, because a block driver that owns no interrupt
-    /// handler dies of ProDOS's "RESTART SYSTEM - $01" (unclaimed
-    /// interrupt) the moment the peer closes. Host configuration, like
-    /// raw mode; not machine state.
+    /// the driver's read times out and reports an I/O error. With the lines
+    /// tied, a peer edge changes no status bit and raises no IRQ: a
+    /// block driver that owns no interrupt handler would otherwise die of
+    /// ProDOS's "RESTART SYSTEM - $01" (unclaimed interrupt) the moment the
+    /// peer closes. Host configuration, like raw mode; not machine state.
     void setModemLinesTied(bool tied) { modemLinesTied_ = tied; }
     bool modemLinesTied() const       { return modemLinesTied_; }
 
@@ -334,13 +326,10 @@ public:
     void deliverRxBytes(const uint8_t* data, size_t n);
 
     // ── Transport hooks ──────────────────────────────────────────────────
-    // The three calls a host transport makes into the card. They exchange
-    // BYTES and connection edges only: the transport owns its socket and its
-    // thread, the card owns the rings, the telnet parser and the pacing.
-    //
-    // Everything a transport needs is here, which is the test that the split
-    // is in the right place — a transport that opens no socket at all (a
-    // fake, driving the card directly) needs nothing else.
+    // The calls a host transport makes into the card, and all it needs. They
+    // exchange BYTES and connection edges only: the transport owns its socket
+    // and its thread, the card owns the rings, the telnet parser and the pacing.
+    // A transport with no socket at all (a fake driving the card) needs no more.
 
     /// Text-mode inbound filtering: strip telnet IAC negotiation, then
     /// normalise line endings. Returns the surviving byte count, in place.
@@ -431,11 +420,9 @@ public:
     /// Public + static so it is unit-testable in isolation; the RX worker
     /// calls it on every non-raw inbound chunk. Mutates `data` in place,
     /// returns the new length. RFC 854: a bare CR arrives as CR NUL.
-    /// `prevCR` is the persistent saw-a-CR state — the CALLER owns it so a
-    /// CR LF pair split across two recv() chunks still collapses (the RX
-    /// worker passes telnetPrevCR_; a per-call local reset the state at
-    /// every ≤256-byte chunk and a split \r|\n delivered CR CR — one
-    /// spurious ENTER per straddled line ending).
+    /// `prevCR` is the persistent saw-a-CR state — the CALLER owns it (the RX
+    /// worker passes telnetPrevCR_) so a CR LF pair split across two recv()
+    /// chunks (≤256 bytes) still collapses instead of giving a spurious ENTER.
     static size_t normalizeLineEndings(uint8_t* data, size_t n, bool& prevCR);
 
     /// Telnet IAC filter — a PERSISTENT state machine (member state) so an
@@ -535,8 +522,8 @@ public:
     uint8_t deviceSelectRead (uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
     uint8_t slotRomRead(uint8_t low8) override;
-    // Side-effect-free view for the debugger (bug hunt 2026-11-18: without
-    // it the stepper read $00 here and F8 over a call into this ROM ran away).
+    // Side-effect-free view for the debugger: without it the stepper reads
+    // $00 here and F8 over a call into this ROM runs away.
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override
     {
         out = firmwareLoaded_ ? firmware_[0x700u + low8] : rom[low8];
@@ -587,12 +574,11 @@ public:
     /// cycles at the MACHINE clock (setMachineCpuClock, which follows this
     /// one in the controller's fan-out): the speed menu's pacing scales the
     /// whole universe, so the guest's line runs at its programmed baud in
-    /// the guest's own time. Until 2026-11-30 it counted the PACED clock and
-    /// at x2 a 9600-baud line ticked at 4800 in the guest's time. The bytes
-    /// that leave over the socket keep their wall-clock pace
-    /// (drainTransportTx): the far end is the real world. A peer that is
-    /// part of the machine (VSDrive, attachMachinePeer) runs on these
-    /// MACHINE cycles both ways, since 2026-11-30.
+    /// the guest's own time (on the PACED clock, x2 would tick a 9600-baud
+    /// line at 4800). The bytes that leave over the socket keep their
+    /// wall-clock pace (drainTransportTx): the far end is the real world. A
+    /// peer that is part of the machine (VSDrive, attachMachinePeer) runs on
+    /// these MACHINE cycles both ways.
     void    setCpuClock(double hz) override;
     void    setMachineCpuClock(double hz) override { setCpuClock(hz); }
 
@@ -600,9 +586,8 @@ public:
     /// register state (command/control decode + sticky status errors).
     /// The TCP connection, ring buffers and printer spool are host-side
     /// and deliberately NOT serialized — a rewind cannot un-send bytes
-    /// that already left over the socket. Without this the guest's
-    /// restored firmware saw whatever baud/DTR/IRQ config the LIVE card
-    /// had drifted to.
+    /// that already left over the socket. Without the blob the restored
+    /// firmware would run on the LIVE card's baud/DTR/IRQ configuration.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
     /// A replay's check (SlotPeripheral.h): the 6551's command and control
@@ -671,13 +656,10 @@ private:
     /// The WILL/WONT/DO/DONT byte whose option byte has not arrived yet —
     /// persistent because a recv() chunk can end between the two.
     uint8_t telnetCommand_ = 0;
-    /// RFC 856 BINARY, agreed per DIRECTION. Answering WILL/DO BINARY and
-    /// then still applying RFC 854's NVT translation is the one combination
-    /// that is always wrong: the peer stops escaping because we said it
-    /// could, and we went on eating its NULs and rewriting its LFs — a
-    /// regression the 2026-09-07 "answer option requests" change introduced,
-    /// and one that hits exactly the 8-bit transfers (XMODEM, ADTPro) the
-    /// clean TDR path exists for.
+    /// RFC 856 BINARY, agreed per DIRECTION. Once agreed, RFC 854's NVT
+    /// translation must stop in that direction: the peer no longer escapes, so
+    /// eating its NULs and rewriting its LFs would corrupt 8-bit transfers
+    /// (XMODEM, ADTPro).
     bool telnetBinaryRx_ = false;   ///< peer→guest is 8-bit clean
     bool telnetBinaryTx_ = false;   ///< guest→peer is 8-bit clean
     bool telnetSgaRx_ = false;      ///< negotiated SGA, peer→guest
@@ -687,10 +669,6 @@ private:
     /// must not be; drained ahead of it, under `bufferMtx`.
     std::vector<uint8_t> telnetReply_;
 
-    // Atomic so the UI/dtor thread can shutdown() these to wake the worker
-    // out of accept()/recv() without a torn read, and so close() happens
-    // exactly once (the worker is the sole closer of clientFd). See
-    // stopListening()/closeClient().
     // 6551 status-register bit layout ([D] MAME `mos6551.h:67-75 @ mame0289`).
     static constexpr uint8_t SR_PARITY_ERROR  = 0x01;
     static constexpr uint8_t SR_FRAMING_ERROR = 0x02;
@@ -729,16 +707,10 @@ private:
     // Table 4-5) present at $C0n1 / $C0n2, 1 = switch OFF. [B] SSC manual 1981
     // Table A-7 p. 54 (page image); schematic 050-0045-A (page image) wires 3B
     // the same way. [D] MAME `a2ssc.cpp` INPUT_PORTS @ mame0289: the same.
-    //
-    //   DSW1  $F0 baud rate (SW1:4,3,2,1)   $03 mode (SW1:6,5)   $0C unused
-    //   DSW2  $80 stop bits (SW2:1)  $20 data bits (SW2:2)
-    //         $0C parity (SW2:4,3)   $02 end of line (SW2:5)   $50 unused
-    //
-    // DSW1 was 0xA8: under that layout its baud nibble is $A0, which is 2400,
-    // not the 19200 the comment claimed. $F0 is 19200 (the top of the 50-19200
-    // ladder). [B] 050-0045-A (page image): neither LS365 drives DSW1 $0C or
-    // DSW2 $50, and 3.3 kOhm pull-ups on the card's bus make them read 1. DSW2 keeps SW2-2 (data bits) where the hardware has it — see
-    // `irqSwitchOn_` for what used to sit on that bit.
+    // Bit by bit: setDipSwitches. [B] 050-0045-A (page image): neither LS365
+    // drives DSW1 $0C or DSW2 $50, and 3.3 kOhm pull-ups on the card's bus
+    // make them read 1. DSW2 $20 is SW2-2, never the interrupt switch
+    // (`irqSwitchOn_`).
     uint8_t lastDip1   = 0xFC;     // 19200, communications mode
     uint8_t lastDip2   = kDip2Communications;
     static constexpr uint8_t kDip2Communications = 0x52;  // 8N1, no LF after CR
@@ -754,11 +726,10 @@ private:
     /// the ACIA to the Apple II", and is not connected to the LS365s; schematic
     /// 050-0045-A: in series from the 6551's pin 26 to slot pin 30.
     ///
-    /// NOT A BIT OF DSW2, and that is the correction: MAME puts this switch in
-    /// a THIRD port, `DSWX` ($04, SW2:6), read only by the IRQ gate and never
-    /// exposed at $C0n2 — the memory-mapped DSW2's bit 5 is Data Bits (SW2:2).
-    /// POM2 spent bit 5 on the interrupt switch, so toggling interrupts in the
-    /// panel rewrote the word length a driver reads back from the card.
+    /// NOT A BIT OF DSW2: MAME puts this switch in a THIRD port, `DSWX` ($04,
+    /// SW2:6), read only by the IRQ gate and never exposed at $C0n2 — the
+    /// memory-mapped DSW2's bit 5 is Data Bits (SW2:2), which a driver reads
+    /// back.
     bool irqSwitchOn_ = true;      // shipped default: SW2-6 on
 
     // Decoded command-register state (mirrors MAME `mos6551.cpp::write_command`).
@@ -780,10 +751,8 @@ private:
     // W65C51N's always-1 TDRE, a WDC erratum — the SSC carries an SY6551.
     bool txIrqEnable_ = false;
     bool echoMode_    = false;
-    // Raw mode: bypass telnet IAC strip + LF/CR normalisation on RX.
-    // For 8-bit binary protocols (XMODEM / Kermit / ADTPro). Persisted
-    // as `ssc_raw_mode`. Atomic so the TCP worker thread can read it
-    // without holding bufferMtx.
+    // See setRawMode. Atomic so the TCP worker thread can read it without
+    // holding bufferMtx.
     std::atomic<bool> rawMode_{false};
 
     // Decoded control-register state: the baud-rate index, word length and
@@ -797,7 +766,7 @@ private:
     /// occur at the same rate as previously, except no data is transmitted",
     /// and the caption — "interrupts continue at character rate, even though
     /// no data is transmitted". This wakes a driver whose queue ran dry.
-    /// `docs/audits/parite-mos6551-2026-11-01.md`, constat 2.
+    /// `docs/archive/parite-mos6551-2026-11-01.md`, constat 2.
     double   cpuClockHz_     = 1022727.0;
     double   txIdleAcc_      = 0.0;     ///< cycles since the last idle TDRE
     // The machine peer (attachMachinePeer), under bufferMtx; the flag is the

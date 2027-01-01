@@ -5,20 +5,18 @@
 // AudioWarmup — wide at start-up, then adjusted: the device buffer and the
 // speaker's replay lead while POM2 starts, and when they come down.
 //
-// Start-up is when POM2 is least able to keep audio fed and most likely to
-// be heard: the window compiles its shaders, uploads its textures, mounts
+// At start-up the window compiles its shaders, uploads its textures, mounts
 // and reads the boot disk while the machine beeps and the drive spins. Two
-// things scratch then. The CPU worker stalls for longer than the speaker's
-// lead (SpeakerDevice::setRealtimeLead), so the audio cursor overtakes its
-// toggles and they are purged; and the host's audio thread misses a period
-// of a device buffer opened at its smallest (AudioBufferPolicy: 256 frames,
-// 16 ms on a desktop), an underrun. Neither was in the steady state — both
-// were the first seconds.
+// things scratch then, and only then. The CPU worker stalls for longer than
+// the speaker's lead (SpeakerDevice::setRealtimeLead), so the audio cursor
+// overtakes its toggles and they are purged; and the host's audio thread
+// misses a period of a device buffer opened at its smallest
+// (AudioBufferPolicy: 256 frames, 16 ms on a desktop), an underrun.
 //
 // So the first seconds run WIDE: a 0.30 s speaker lead, and the device one
 // rung up from at least 1024 frames (64 ms at 48 kHz). The late callbacks of
-// that phase teach the ladder nothing (AudioCoordinator holds it) — a
-// start-up hiccup used to climb a rung and leave it learned for good. Once
+// that phase teach the ladder nothing (AudioCoordinator holds it), or a
+// start-up hiccup would climb a rung and leave it learned for good. Once
 // the machine has run STEADY for kSteadySec — no UI frame over
 // kSlowFrameSec, no late callback — the lead comes down to its 0.10 s at
 // once (the speaker applies it at the next silence, so nothing is heard)

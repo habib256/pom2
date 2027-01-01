@@ -15,14 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // On a //c, a read from the internal 5.25" right after a write to the
-// SmartPort must still find the drive.
-//
-// Reported by a2filecmd (2026-09-16): a BASIC program on the `iic` preset
-// copied a text file from the internal drive to an HDV on the SmartPort,
-// both files open, READ and WRITE alternating. It stopped after 496 bytes
-// with NO DEVICE CONNECTED ($28) — the moment BASIC.SYSTEM needed the
-// floppy's second block, i.e. the first floppy read after a SmartPort
-// write. The same program on a //e with an HDV card copied all 4 960.
+// SmartPort must still find the drive. The case (reported by a2filecmd): a
+// BASIC program copies a text file from the internal drive to an HDV on the
+// SmartPort, both files open, READ and WRITE alternating. The failure is NO
+// DEVICE CONNECTED ($28) after 496 bytes, when BASIC.SYSTEM needs the floppy's
+// second block; a //e with an HDV card copies all 4 960.
 //
 // The mechanism is two ordinary facts meeting:
 //   * the //c's SmartPort firmware talks to the rear port as DRIVE 2 of the
@@ -31,12 +28,11 @@
 //   * ProDOS's Disk II driver turns the motor on BEFORE it re-selects drive
 //     1 ($D05F, then $D065).
 // So the motor comes on over drive 2, which on this machine holds nothing.
-// `DiskIICard` ran its sequencer reset (`lssStart`) on motor-on only when
-// the selected drive had MEDIA; MAME runs it whenever the selected drive
-// EXISTS (`wozfdc.cpp` case 0x9, `if(floppy) lss_start();`). Skipped, drive
-// 1 then spun on a sequencer state that should have been cleared and
-// ProDOS's presence check said the drive was not there. A disk in drive 2
-// hid it completely, which is why it needed this exact machine to show.
+// `DiskIICard` must run its sequencer reset (`lssStart`) on motor-on whenever
+// the selected drive EXISTS, as MAME does (`wozfdc.cpp` case 0x9, `if(floppy)
+// lss_start();`), not only when it has MEDIA: otherwise drive 1 spins on a
+// stale sequencer state and ProDOS's presence check says it is not there. A
+// disk in drive 2 hides the defect completely.
 //
 // What this pins, on the real //c firmware and ProDOS 2.4.3 + BASIC.SYSTEM:
 //   1. the SmartPort is really in play — ProDOS lists slot 5 (without that
@@ -46,11 +42,10 @@
 //      that happens to match.
 // Drive 2 stays EMPTY throughout: that is the trigger.
 //
-// Then two media changes in the middle of a SmartPort WRITE (bug hunt
-// 2026-09-16). The bus used to abort the transaction on ANY change of which
-// bays held media, which broke the handshake: the firmware's receive loop
-// (`$CA02: LDA $C08C,X / BPL`) waited for a byte that never came and the //c
-// hung for good. Now:
+// Then two media changes in the middle of a SmartPort WRITE. The bus must not
+// abort the transaction on a change of which bays hold media: that breaks the
+// handshake, and the firmware's receive loop (`$CA02: LDA $C08C,X / BPL`)
+// waits for ever for a byte that never comes.
 //   4. a disk going into the OTHER bay leaves the write alone — the copy
 //      completes, byte for byte;
 //   5. ejecting the disk BEING written answers the guest with an error it can
@@ -458,8 +453,8 @@ int runScenario(Scenario sc, const std::string& rom, const std::string& po)
 
 // The rear port is DRIVE 2. A 5.25" program on the internal drive that
 // energises PH1 + PH3 with the motor on — opposing magnets, which some
-// protection code does — was taken for the SmartPort addressing pattern, and
-// its reads were answered by the bus responder (bug hunt 2026-09-16).
+// protection code does — must not be taken for the SmartPort addressing
+// pattern and have its reads answered by the bus responder.
 int portClaimsOnlyDrive2()
 {
     namespace fs = std::filesystem;

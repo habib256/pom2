@@ -1,9 +1,8 @@
 // POM2 — GPL-3.0-or-later
-// StorageCoordinator_Chains.cpp — the storage chains grown on 2026-09-11:
-// the length of a chain the user sizes (the Liron's 2/4/6/8 units on its
-// SmartPort bus), and the ProDOS HD card's drive 2. Own translation unit for
-// the file-size ratchet: StorageCoordinator.cpp is a god-object already, and
-// what it keeps of these is one call per site.
+// StorageCoordinator_Chains.cpp — the length of a chain the user sizes (the
+// Liron's units on its SmartPort bus; choices: `bayCountChoices`), and the
+// ProDOS HD card's drive 2. Own translation unit for the file-size ratchet:
+// StorageCoordinator.cpp keeps one call per site.
 
 #include "StorageCoordinator.h"
 
@@ -127,7 +126,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::connectExternalSony35
         second = controller.externalSony35Connected(2);
         // The guest sees the chain change: a recording of host input cannot
         // replay it, and ends here, as it does for a disk change
-        // (invalidateRewindForMediaChange; bug hunt 2026-12-17).
+        // (invalidateRewindForMediaChange).
         if (first != firstBefore || second != secondBefore)
             controller.endInputJournalLocked("a 3.5\" drive was connected or disconnected");
     }

@@ -38,11 +38,9 @@
 #include <iomanip>
 
 namespace {
-// `POM2_TRACE_IIE_REBOOT=1` enables verbose tracing of IIe paging soft-
-// switch writes ($C001-$C00F), the auto-INTCXROM flip-flop, and (in
-// M6502.cpp) the PC-landing-on-$FA62 reset-entry hook. The three sites
-// share the same env var so a single export captures the entire reboot
-// path. Resolved once at startup via static init.
+// `POM2_TRACE_IIE_REBOOT=1` traces the IIe paging soft-switch writes
+// ($C001-$C00F), the auto-INTCXROM flip-flop, and (in M6502.cpp) the
+// PC-landing-on-$FA62 reset-entry hook: one export, the whole reboot path.
 bool iieRebootTraceEnabled()
 {
     static const bool e = []() {
@@ -57,7 +55,7 @@ Memory::Memory()
 {
     mem.fill(0);
     writable.fill(true);
-    clearRam();   // power-on RAM is never zero: Joust froze on it (CHANGELOG 2026-10-31)
+    clearRam();   // power-on RAM is never zero: Joust freezes on zeroes
     // ROM mirror. Language Card RAM is separate and selected by the paging
     // latches; $D000-$FFFF starts ROM-protected here. The slot ROM range
     // $C100-$C7FF is NOT marked as ROM here: SlotBus owns that window and
@@ -80,12 +78,10 @@ Memory::Memory()
     slots.setKeyStrobeRef(&keyboard_.strobeCount());
     slots.setAuxRamRef(aux.data());   // VidHD's SHR source; stable (RamWorks memcpys INTO aux)
 
-    // Default reset vector points at $F800 (Monitor cold start) so a
-    // fresh boot without ROM loaded still runs *something* (BRK loop)
-    // instead of jumping into uninitialised memory.
+    // Reset, IRQ/BRK and NMI vectors all point at $F800, so a boot without a
+    // ROM runs a BRK loop instead of jumping into uninitialised memory.
     mem[0xFFFC] = 0x00;
     mem[0xFFFD] = 0xF8;
-    // IRQ/BRK and NMI both land at $F800 by default.
     mem[0xFFFE] = 0x00;
     mem[0xFFFF] = 0xF8;
     mem[0xFFFA] = 0x00;
@@ -134,11 +130,9 @@ void Memory::checkBankRead(uint16_t addr, bool fromAux, uint8_t v)
 void Memory::setCpu(M6502* c)
 {
     cpu = c;
-    // Re-install the SlotBus IRQ router whenever the CPU is rewired. The
-    // closure captures the CPU pointer by value so a later swap doesn't
-    // dangle — re-issuing setCpu() re-installs against the new pointer.
-    // An empty function on `c == nullptr` disconnects stray assertIrq()
-    // calls from cards that haven't been unplugged yet.
+    // The routers capture the CPU pointer by value: every CPU swap must come
+    // through here or they dangle. Empty functions on `c == nullptr`
+    // disconnect stray assertIrq() calls from cards still plugged.
     if (c) {
         slots.setIrqRouter([c](int slot, bool asserted) { c->setIrqLine(slot, asserted); });
         slots.setNmiRouter([c](int cyclesAgo) { c->setNMI(cyclesAgo); });   // /NMI: on the line's falling edge only
@@ -161,11 +155,10 @@ std::string Memory::busStateSummary() const
 void Memory::markRomRegion(uint16_t lo, uint16_t hi)
 {
     for (int a = lo; a <= hi; ++a) writable[a] = false;
-    // A watched address inside the range is already forced non-writable, so
-    // the loop above changed nothing for it — but its SHADOW still claims the
-    // old permission, and the shadow is what memWriteSlow honours. Update it,
-    // or a ROM region marked while a watchpoint is armed (a profile switch
-    // reloading ROMs) would leave that one address writable.
+    // A watched address is already forced non-writable; its SHADOW holds the
+    // real permission, and memWriteSlow honours that one. Update it too, or a
+    // ROM region marked while a watchpoint is armed (a profile switch
+    // reloading ROMs) leaves that address writable.
     if (writeWatch_.empty()) return;
     for (int a = lo; a <= hi; ++a)
         writeWatch_[a] = static_cast<uint8_t>(writeWatch_[a] & ~kWatchWasWritable);
@@ -192,10 +185,10 @@ int Memory::loadAppleIIRom(const char* filename, bool pickLower16KFor32K)
 namespace {
 // The sizes a motherboard ROM image comes in: whole 2 KB chips stacked up to
 // $FFFF (2-16 KB), the 20 KB ][+ pack and the 32 KB two-bank dumps. Anything
-// else is a truncated or foreign file: the old "fit it under $FFFF" branch
-// took a half-copied 20000-byte apple2e.rom at $B1E0 — ROM bytes in user RAM,
-// no $C100-$CFFF split, and a load reported as a success — and a 64 KB dump
-// over the whole address space (bug hunt 2026-11-18 round 2).
+// else is a truncated or foreign file and must be refused: fitted under $FFFF,
+// a half-copied 20000-byte apple2e.rom would land at $B1E0 — ROM bytes in user
+// RAM, no $C100-$CFFF split — and report success, and a 64 KB dump would cover
+// the whole address space.
 bool plausibleMainRomSize(std::size_t n)
 {
     if (n == 20 * 1024 || n == 32 * 1024) return true;
@@ -270,11 +263,7 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
         // Some Apple II+ dumps prepend 4 KB to the real 16 KB $C000-$FFFF
         // image. [C] roms/apple2p.rom: that 4 KB is a second copy of the
         // $C000 page block, zeros but for the Disk II PROM (disk2.rom) at
-        // $C600. The high 16 KB is what every Apple II+
-        // expects at $C000 onwards. Skip the first 4 KB so the loader
-        // doesn't poke ROM bytes into user RAM at $B000-$BFFF (the old
-        // "best effort" branch landed loadAddr there, which clobbered
-        // the user-RAM region with whatever pad bytes the file carried).
+        // $C600. Skip it, or its bytes land in user RAM at $B000-$BFFF.
         loadAddr  = 0xC000;
         skipBytes = 0x1000;
     } else if (size == 32 * 1024) {
@@ -289,11 +278,8 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
         return 0;
     }
 
-    // Slice out the firmware payload — for 32 KB dumps this drops the
-    // unused half (upper for //c-style, lower for //e-style). After
-    // this, `payload` is a 16 KB block that covers $C000-$FFFF (or
-    // 12 KB for II+, or whatever the user gave us in the best-effort
-    // branch).
+    // Slice out the firmware payload: 16 KB covering $C000-$FFFF (12 KB for a
+    // II+, or a shorter stack of chips). A 32 KB dump keeps one half.
     const uint8_t* payload      = buf.data() + skipBytes;
     size_t         payloadSize  = size - skipBytes;
     const uint8_t* altBankSrc   = nullptr;   // //c 32 KB bank 1, else null
@@ -323,10 +309,9 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
             payload, payloadSize, altBankSrc,
             iwmDevice, smartPortHub, iwmAuthoritative);
         iicProfile_->setExternalSmartPort(externalSmartPort_);
-            // //c boots with INTCXROM forced on. applyProfile calls
-        // resetSoftSwitches BEFORE loadAppleIIRom, so its MF_INTCXROM
-        // hook (now gated on iicProfile_) doesn't catch the just-detected
-        // class — set it here too.
+        // //c boots with INTCXROM forced on. applyProfile calls
+        // resetSoftSwitches BEFORE loadAppleIIRom, when iicProfile_ is not
+        // set yet, so its MF_INTCXROM hook misses this case: set it here too.
         iieMemMode |= MF_INTCXROM;
     } else {
         iicProfile_.reset();
@@ -379,8 +364,7 @@ int Memory::loadCharRom(const char* filename, int bank)
 }
 
 // The file read alone, no Memory state touched: the charset switch calls it
-// with the state lock RELEASED, then hands the bytes over under the lock
-// (bug hunt 2026-12-09: the open + read ran under stateMutex).
+// with the state lock RELEASED, then hands the bytes over under the lock.
 bool Memory::readCharRomFile(const char* filename, std::vector<uint8_t>& bytes,
                              std::string& error)
 {
@@ -408,11 +392,9 @@ int Memory::loadCharRom(const std::vector<uint8_t>& bytes, const char* filename,
     // both banks with the same 4K dump (342-0265-a.chr at offset 0 AND 0x1000);
     // the French apple2eefr ships one 8K part, 342-0274-a.e9, whose low bank is
     // the French set and whose high bank is the US set — verified by CRC against
-    // POM2's own 4K apple2e_char_frca.rom / apple2e_char.rom. So an 8K dump is
-    // handled by selecting `bank` and running the ordinary 4K path on it, which
-    // keeps one normalization routine rather than two. Anything else is
-    // rejected rather than stored raw (the renderer gates on size >= 2048 and
-    // would happily draw garbage).
+    // POM2's own 4K apple2e_char_frca.rom / apple2e_char.rom. So `bank` picks a
+    // half and the ordinary 4K path runs on it. Any other size is rejected: the
+    // renderer gates on size >= 2048 only and would draw garbage.
     if (size != 2048 && size != 4096 && size != 8192) {
         lastError = "Char ROM must be 2K, 4K or 8K, got " + std::to_string(size);
         return 0;
@@ -443,8 +425,6 @@ int Memory::loadCharRom(const std::vector<uint8_t>& bytes, const char* filename,
         return 1;
     }
     if (size == 8192) {
-        // Collapse to the selected 4K bank, then fall through to the ordinary
-        // 4K normalization.
         const size_t off = (bank == 1) ? 4096u : 0u;
         characterRom.erase(characterRom.begin() + static_cast<long>(off) + 4096,
                            characterRom.end());
@@ -455,9 +435,8 @@ int Memory::loadCharRom(const std::vector<uint8_t>& bytes, const char* filename,
             std::string("Char ROM: 8K international dump, bank ") +
             std::to_string(bank == 1 ? 1 : 0) + " of " + filename);
     }
-    // Convention normalisation + the lowercase question both live in
-    // CharRomDump: they are facts about the DUMP, not about the memory
-    // map, and two dumps of the same size can need opposite treatment.
+    // Bit conventions and lowercase are facts about the DUMP (CharRomDump):
+    // two dumps of the same size can need opposite treatment.
     const pom2::CharRomFacts facts =
         pom2::normaliseCharRom(characterRom.data(), size);
     charRomLowercase_ = facts.hasLowercase;
@@ -491,41 +470,24 @@ void Memory::advanceCyclesVideo()
         static_cast<uint64_t>(pom2VideoTiming(
             videoStandard_.load(std::memory_order_relaxed)).scanlinesPerFrame);
     constexpr uint64_t kVisibleScanlines  = 192;
-    // Track the start-of-frame cycle incrementally instead of deriving the
-    // scanline with `(cycleCounter / 65) % scanlinesPerFrame` every time.
+    // The start-of-frame cycle is tracked incrementally: a modulo by the
+    // runtime line count is a true hardware division, and without the
+    // vblNextEventCycle_ gate this runs once per emulated instruction (15 % of
+    // the core, Callgrind + wall-clock, 2026-07-30; docs/PERFORMANCE.md).
     //
-    // This ran once per EMULATED INSTRUCTION before the vblNextEventCycle_ gate (~4 M times per 10 emulated
-    // seconds), and `% kScanlinesPerFrame` is a true hardware division: the
-    // divisor is a runtime value, so unlike `/ 65` — a compile-time constant the
-    // compiler turns into a multiply-shift — it cannot be strength-reduced.
-    // Removing it measured **15 % off the emulation core** (Callgrind +
-    // wall-clock, 2026-07-30). Note Callgrind *understates* it: a `div` is one
-    // instruction but 20-40 cycles.
+    // The subtraction below is deliberately unsigned: setCycleCounter() moves
+    // the counter backwards too (snapshot restore, rewind). The difference then
+    // wraps to a huge value, fails the `< 2 * frameCycles` test and resyncs in
+    // one division. Never walk the base forward in a loop instead: a rewind
+    // with a large counter would spin for millions of iterations.
     //
-    // The subtraction below is deliberately unsigned. `cycleCounter` does not
-    // only march forward — `setCycleCounter()` moves it arbitrarily on a
-    // snapshot restore or a rewind, backwards included. A backwards jump wraps
-    // the difference to a huge value, which fails the `< 2 * frameCycles` test
-    // and lands in the resync branch, so the base self-heals in one division on
-    // the next call. (An earlier draft reset the base to 0 and let the `while`
-    // loop walk forward instead — that would have spun for millions of
-    // iterations on any rewind with a large cycle counter.)
-    //
-    // The base is only meaningful for the frame period it was aligned to; the
-    // invariant the incremental scheme rests on is
-    // `vblFrameBase_ % frameCycles == 0`. The period is a LIVE input:
-    // `setVideoStandard()` flips NTSC↔PAL on an already-running machine
-    // (profile switch), and the rollover test below can never notice, because
-    // the two periods sit within a factor of two of each other (17030 vs
-    // 20280) — `sinceBase` always lands in the ordinary-rollover branch, which
-    // carries the stale residue forward forever. A boot-in-NTSC then
-    // switch-to-//c-PAL put the VBL edge on scanline 252 instead of 192, out
-    // of step with `$C019`, `pushVideoEventLocked` and
-    // `Apple2Display::frameCycleToPos` (all of which take a true modulo). So
-    // re-derive the base whenever the period moves, comparing the DERIVED
-    // `frameCycles` rather than the video standard: any future input feeding
-    // into the period re-aligns the base automatically instead of silently
-    // reintroducing the phase error.
+    // Invariant: `vblFrameBase_ % frameCycles == 0`. setVideoStandard() flips
+    // NTSC↔PAL on a running machine, and the rollover test cannot notice (17030
+    // and 20280 are within a factor of two): the stale residue would put the
+    // VBL edge on the wrong scanline (252 instead of 192 after an NTSC boot then
+    // a switch to //c PAL), out of step with `$C019`, `pushVideoEventLocked` and
+    // `Apple2Display::frameCycleToPos` (true modulos). So
+    // re-derive the base whenever the DERIVED period moves.
     const uint64_t frameCycles = kCyclesPerScanline * kScanlinesPerFrame;
     if (frameCycles != vblFrameCycles_) {
         vblFrameCycles_ = frameCycles;
@@ -540,52 +502,32 @@ void Memory::advanceCyclesVideo()
     const uint64_t scanline = (vnow - vblFrameBase_) / kCyclesPerScanline;
     const bool nowActive = scanline < kVisibleScanlines;
 
-    // Line-boundary edge, same as the $C019 read path (see the long note
-    // there: an intra-line phase was tried both ways against MAD EFFECT and
-    // measured to be wrong). This path drives the //c-class VBLINT *latch*
-    // and is evaluated per tick rather than per cycle, so it would be coarse
-    // regardless.
-
-    // Edge: active video → VBL. `$C05B` (EnVBL) arms the per-frame VBL
-    // interrupt. The old blanket "never assert the CPU IRQ line" existed
-    // because POM2 did not model IOUDIS: with IOUDIS disabled the same
-    // address is the AN1 annunciator (legacy II/II+ behaviour), and the
-    // many programs that poke $C05B for paddle / annunciator reasons
-    // would have raised an IRQ with no handler installed (ProDOS crash).
+    // Line-boundary edge, as on the $C019 read path (no intra-line phase: the
+    // note there). This path drives the //c-class VBLINT *latch* and is
+    // evaluated per tick, not per cycle.
     //
-    // POM2 models IOUDIS now (2026-07-30), and $C05A/$C05B only reach
-    // the VBL mask on a //c-class machine with IOUDIS clear — the real
-    // mouse/VBL switch decode, gated in softSwitchAccess. So on //c-class
-    // the arm is unambiguous and the line CAN be driven, which is what a
-    // //c PAL demo (Le Chat Mauve / French Touch target) uses as its
-    // 50 Hz frame sync: without it such a demo either spins on its
-    // "wait for frame" flag forever or free-runs and tears. MAME raises
-    // IRQ_VBL behind the same mask ([D] apple2e.cpp:1369-1375 @ mame0289).
-    //
-    // IIe keeps the polling-only behaviour: there $C05A/$C05B really are
-    // plain annunciators (POM2 overlays the mask for the vbl_smoke_test
-    // contract), so asserting would resurrect the original crash.
+    // `$C05B` (EnVBL) arms the per-frame VBL interrupt on a //c-class machine
+    // with IOUDIS clear only (decode in softSwitchAccess); a //c PAL demo uses
+    // it as its 50 Hz frame sync. [D] MAME raises IRQ_VBL behind the same mask
+    // (apple2e.cpp:1369-1375 @ mame0289). Never raise it on a IIe: $C05A/$C05B
+    // are plain annunciators there (POM2 overlays the mask for the
+    // vbl_smoke_test contract), many programs poke them, and ProDOS would
+    // crash on an IRQ with no handler.
     if (vblWasActive && !nowActive) latchVblEdge();   // MemoryVideoLog.cpp, with its sources
     vblWasActive = nowActive;
 
     // ── Per-video-frame publication of the beam-racing event log ────────
     // The recording frame closes at each video-frame boundary (65 × 262/312
     // cycles) and becomes the published frame the UI renders from. Decoupled
-    // from both the worker's tick (one frame at x1, any length under the host's
-    // pacing)
-    // and the UI's vsync: a 60 Hz UI over 50 Hz PAL content re-renders the
-    // same published frame instead of stealing a half-recorded one — the
-    // old tick-bracket model dropped every event recorded between the UI's
-    // take and the next tick (~1 empty take in 6 under PAL → mid-scanline
-    // effects like French Touch *Mad Effect* flickered at ~10 Hz). Legacy
-    // mode: tests bracket synchronously via beginVideoEventFrame().
-    // The frame boundary is `vblFrameBase_` moving — it IS
-    // `videoNow() - videoNow() % frameCycles`, maintained incrementally
-    // above, so compare it rather than divide again: `cycleCounter /
-    // frameCycles` here was a second runtime-divisor 64-bit division per
-    // emulated instruction (the first one was removed in 2026-07; this one
-    // arrived with the per-video-frame publication and measured ~2 % of the
-    // core on an M1, more on a Cortex-A72 where `udiv` is slower).
+    // from both the worker's tick (any length under the host's pacing) and the
+    // UI's vsync: a 60 Hz UI over 50 Hz PAL content re-renders the same
+    // published frame instead of stealing a half-recorded one (that loses
+    // ~1 take in 6 under PAL: mid-scanline effects like French Touch *Mad
+    // Effect* flicker at ~10 Hz). Legacy mode: tests bracket synchronously via
+    // beginVideoEventFrame().
+    // The boundary is `vblFrameBase_` moving: compare it, never divide by
+    // `frameCycles` again (~2 % of the core on an M1, more on a Cortex-A72, whose
+    // `udiv` is slower).
     if (!legacyEventBracket_ && vblFrameBase_ != lastVideoFrameStart_) {
         onVideoFramePublished(lastVideoFrameStart_, !videoEvents_.empty());
         lastVideoFrameStart_ = vblFrameBase_;
@@ -595,11 +537,10 @@ void Memory::advanceCyclesVideo()
         // An instruction can straddle the frame boundary: its soft-switch
         // event is stamped `cycleCounter + currentInstructionCycles`, which
         // may land PAST the boundary (rawLine wrapped to ~0) while
-        // publication only runs here, after the instruction. Publishing
-        // such an event into the closing frame applied the switch one
-        // frame early across all of frame N. Stamps are non-decreasing, so
-        // boundary-crossers form the tail of the log — carry them into the
-        // new recording frame instead.
+        // publication only runs here, after the instruction. Published into
+        // the closing frame it would apply one frame early. Stamps are
+        // non-decreasing, so boundary-crossers form the tail of the log:
+        // carry them into the new recording frame.
         auto firstNew = videoEvents_.begin();
         while (firstNew != videoEvents_.end() &&
                firstNew->emuCycle < newFrameStart)
@@ -653,9 +594,6 @@ void Memory::recordVideoEvent(VideoEventKind kind, bool value)
 void Memory::pushVideoEventLocked(VideoEventKind kind, bool value)
 {
     if (!videoEventFrameOpen_) return;
-    // PAL frames are 312 scanlines (vs 262 NTSC); the horizontal 65-cycle line
-    // and 192 visible lines are the same. Using the active standard's geometry
-    // keeps mid-frame soft-switch edges on the right scanline for beam-racing.
     const VideoTiming& t = pom2VideoTiming(videoStandard_.load());
     const uint64_t kCyclesPerScanline = static_cast<uint64_t>(t.cyclesPerScanline);
     const uint64_t kScanlinesPerFrame = static_cast<uint64_t>(t.scanlinesPerFrame);
@@ -668,8 +606,8 @@ void Memory::pushVideoEventLocked(VideoEventKind kind, bool value)
     // tear-free idiom). Stamp it as scanline 192 — Apple2Display's replay
     // loops only consume scanlines 0..191, so the event sorts after every
     // visible position and is skipped; its effect reaches the NEXT frame
-    // through displayAtFrameStart_. (Clamping to 191, as previously done,
-    // painted a spurious post-switch split on the last visible line.)
+    // through displayAtFrameStart_. (Clamping to 191 would paint a spurious
+    // split on the last visible line.)
     const uint16_t scanline = static_cast<uint16_t>(
         rawLine < kVisibleScanlines ? rawLine : kVisibleScanlines);
 
@@ -691,11 +629,9 @@ void Memory::resetSoftSwitchesWarm()
     // Fig. S-10, B10's only asynchronous input is the $C01X decode from F13.
     // The byte lives in the keyboard's encoder (MM5740 / AY-5-3600), which
     // the RESET switch does not touch. [D] MAME's `keyb_reset_w` agrees;
-    // AppleWin's `KeybReset` clears both and cites nothing. The //e branch
-    // below already kept it ("except KEYSTROBE", Sather IIe 7-3); this
-    // branch called Keyboard::reset() and dropped strobe AND byte, so a
-    // ][ (1977) coming back to its Monitor lost the key that was waiting.
-    // Not measured on hardware. `docs/audits/parite-apple2-2026-11-01.md`.
+    // AppleWin's `KeybReset` clears both and cites nothing. The //e keeps it
+    // too ("except KEYSTROBE", Sather IIe 7-3). Not measured on hardware.
+    // `docs/archive/parite-apple2-2026-11-01.md`.
     // IIe/IIc/IIc+ reset_w ([D] MAME apple2e.cpp:1404-1474 @ mame0289) runs the full MMU/IOU/LC
     // list — our cold reset, keyboard aside.
     if (iieMode) { resetSoftSwitches(/*warm=*/true); return; }
@@ -706,9 +642,8 @@ void Memory::resetSoftSwitchesWarm()
     // configuration to the default configuration" — so a reset does reset
     // it. [D] MAME reset_w -> accel_reset, apple2e.cpp:1412-1413 @ mame0289.
     if (accel_) accel_->onReset(cycleCounter);
-    // NB: cnxx-slot tracker analogue lives in SlotBus, which the caller
-    // (EmulationController::softReset) drives via slotBus().reset();
-    // nothing else needs touching here on II/II+.
+    // The slot side is the caller's: EmulationController::softReset runs
+    // slotBus().reset().
 }
 
 bool Memory::chatMauveBlockedBySlot3() const
@@ -754,13 +689,10 @@ void Memory::resetSoftSwitches(bool warm)
     lcPrewrite    = false;
     iieMemMode    = 0;   // ALTCHAR too: [A] a real //e, Applefritter node/33564; [B] Sather Table 7.1 p. 7-5
     intC8Rom      = false;   // //e expansion-window auto-INTCXROM flip-flop
-    // VBL interrupt: disarm AND drop the line. Without this a //c that had
-    // enabled it ($C05B) kept re-asserting IRQ_SRC_VBL on the very next
-    // frame edge into a freshly reset machine with no handler — and the
-    // guest could no longer turn it off, because $C05A (DisVBL) only
-    // decodes while IOUDIS is CLEAR and the reset below forces it back
-    // TRUE. The setIrqLine below is what drops the line: M6502's resets
-    // leave the source mask to the devices since CPU-2 (2026-11-06).
+    // VBL interrupt: disarm AND drop the line (M6502's resets leave the source
+    // mask to the devices). Left armed, a //c would take IRQ_SRC_VBL on the
+    // next frame edge with no handler, and could not turn it off: $C05A
+    // (DisVBL) decodes only while IOUDIS is CLEAR, and it is set below.
     vblIrqMask    = false;
     vblIrqPending = false;
     if (cpu) cpu->setIrqLine(M6502::IRQ_SRC_VBL, false);
@@ -768,10 +700,8 @@ void Memory::resetSoftSwitches(bool warm)
     if (warm && isIIcClass() && !isIIcPlus()) slots.iwmReset(); // [B] 050-0093-A sheets 5, 3: J9-29 → UD2-23
     if (accel_) accel_->onReset(cycleCounter);  // Zip: MAME reset_w → accel_reset
     // //c boots with INTCXROM forced on ([D] MAME `apple2e.cpp:1275-1283 @ mame0289`,
-    // `apple2e.cpp:1423-1431 @ mame0289`). Gate on `isIIcClass` so BOTH 16 KB
-    // rev-255 //c dumps and 32 KB rev-0/3/4 + //c+ dumps re-force the
-    // bit on every reset. (Pre-Theme-6 this was gated on iicHasAltBank
-    // and missed the 16 KB case — D-1-1/D-3-1.) The internal ROM stays
+    // `apple2e.cpp:1423-1431 @ mame0289`). Gate on the //c class, not on the
+    // alt bank: 16 KB rev-255 //c dumps need it too. The internal ROM stays
     // mapped either way (see the isIIcClass gate in memRead); $C015 does not show
     // the bit there: it is the mouse's X interrupt ([B] IIc TRM 2nd ed. p. 462).
     if (iicProfile_ && iicProfile_->forcesIntCxRom()) iieMemMode |= MF_INTCXROM;
@@ -803,12 +733,11 @@ void Memory::resetSoftSwitches(bool warm)
     // Annunciators AN0-AN2. On a //e they are IOU soft switches, OFF after
     // RESET' ([B] Sather UtA IIe Table 7.1 p. 7-5, p. 7-3 note 1, page images);
     // a ][ / ][+'s 74LS259 is not cleared by RESET, and its warm path
-    // (resetSoftSwitchesWarm) keeps them. AN3 lives in `display` and was already
-    // cleared by the `display = DisplayState{}` above; these three were not,
-    // and AN2 is not decorative: on a custom 8 KB character generator POM2 wires it to the ROM's
-    // A12, so a stale AN2 left a freshly-reset machine rendering the second 4 KB font
-    // (`charRomBankOffset`). Same reason they are in the snapshot trailer.
-    an1 = false;   // (AN0 and AN2 are in `display`, cleared above)
+    // (resetSoftSwitchesWarm) keeps them. AN2 is not decorative: on a custom
+    // 8 KB character generator POM2 wires it to the ROM's A12, so a stale AN2
+    // would render the second 4 KB font (`charRomBankOffset`). Same reason
+    // they are in the snapshot trailer.
+    an1 = false;   // (AN0, AN2 and AN3 are in `display`, cleared above)
     // reset_w keeps the latch, so the //c Plus ROM sees Esc held through
     // Ctrl-Reset ($FD82); power-on re-strobes a key held (Keyboard::powerOn).
     if (warm) keyboard_.cancelPaste(); else keyboard_.powerOn();
@@ -817,10 +746,9 @@ void Memory::resetSoftSwitches(bool warm)
 void Memory::clearRam()
 {
     iicExpansionAwake_ = false;   // power-on: the 4c sleeps; Ctrl-Reset does not ([F], Memory.h)
-    // Power-on also drops a No-Slot Clock transfer caught half-way: nothing
-    // else called its reset, so a cold boot in the middle of a 64-bit
-    // readout left the next driver's recognition key counted as DATA and
-    // committed as a time set. The offset the user set is kept.
+    // Power-on also drops a No-Slot Clock transfer caught half-way, or the
+    // next driver's recognition key is counted as DATA and committed as a time
+    // set. The offset the user set is kept.
     // [B] DS1216E data sheet (Dallas 1992 Data Book p. 5-23, page image): power-up
     //     aborts an access, pointer back to bit 0, registers kept. [D] AppleWin
     //     (CNoSlotClock::Reset) resets it the same way.
@@ -838,8 +766,7 @@ void Memory::clearRam()
     //     with Micron 4264s, scattered values with Sharp 2164s (vcfed 78978, 2020).
     // [F] Any one machine's pattern. Settled by: a RAM dump taken before the
     //     cold start runs.
-    // The Language Card is RAM too, so a power-cycle clears it even though
-    // its window overlaps motherboard ROM. Pre-Theme-11 POM2 zero-filled.
+    // The Language Card is RAM too: a power-cycle refills it as well.
     auto fill00FF = [](auto& span, size_t bytes) {
         for (size_t i = 0; i < bytes; i += 2) {
             span[i]     = 0x00;
@@ -856,9 +783,8 @@ void Memory::clearRam()
     fill00FF(auxLcBank2, auxLcBank2.size());
     fill00FF(auxLcHigh,  auxLcHigh.size());
     if (iieMode) {
-        // RamWorks III backing — wipe every bank slot, snap back to
-        // bank 0 (MAME `device_reset`-equivalent, plus a cold RAM
-        // wipe which `device_reset` itself doesn't do).
+        // RamWorks III: refill every bank slot, back to bank 0 (MAME's
+        // `device_reset` does only the latter).
         if (ramWorksBanks_ > 1) {
             fill00FF(ramWorksBacking_, ramWorksBacking_.size());
             ramWorksBank_ = 0;
@@ -901,8 +827,7 @@ void Memory::ramWorksSwapToBank(uint8_t newBank)
 {
     if (ramWorksBanks_ <= 1 || auxPort_) return;   // aux slot taken: setAuxSlotPort
     // A bank number with no chips behind it selects NOTHING: it is not an
-    // alias of an installed bank (POM2 wrapped modulo the count until
-    // 2026-11-18, on an uncited claim about the decoder).
+    // alias of an installed bank.
     // [B] RamWorks III and RamWorks basic User's Manual v1.4.1 (Applied
     //     Engineering), ch. 6 Table 6-1: each bank number belongs to one
     //     block of chips ($00-$03 block A … $0C-$0F block D, $10-$17 the
@@ -922,15 +847,14 @@ void Memory::ramWorksSwapToBank(uint8_t newBank)
     //     reads back (the scratch below) — on the card it would not. A
     //     snapshot, a rewind frame or a session does not carry the scratch
     //     (a restore refills it with $FF), so that read-back does not survive
-    //     a restore either (bug hunt 2026-12-17, left as it is: both halves
-    //     are this [F] guess). Settled by: reading an unpopulated bank on a
+    //     a restore either (left as it is: both halves are this [F] guess).
+    //     Settled by: reading an unpopulated bank on a
     //     real RamWorks III.
     // The installed banks are numbered as Table 6-1 numbers them
     // (ramWorksSlotForBank), 256K chips fitted: $00..count-1 for 256K / 512K / 1 MB, and for
     // the 3 MB card — the 1 MB board with a 2 Meg expander — $00-$17,
     // $30-$37, $50-$57, $70-$77, the "48 valid banks" of ch. 7; [B] the same in
-    // AE's RamWorks 2 MEG Plus guide V1.1 pp. 3-4 (page image of p. 4). POM2 had
-    // them at $00-$2F until 2026-11-18.
+    // AE's RamWorks 2 MEG Plus guide V1.1 pp. 3-4 (page image of p. 4).
     // $0400-$07FF is the selected bank's own. [B] US 4,601,018 col. 4 (page image,
     // an earlier design); [B] RamWorks III manual p. 45 (page image): bank 0, the 80-column text,
     // "must be active whenever the program updates the display screen"; [C] Bredon's RAM.DRV.
@@ -983,10 +907,8 @@ void Memory::restoreMainRam(const uint8_t* data, size_t n)
 {
     const size_t lim = (n < mem.size()) ? n : mem.size();
     for (size_t i = 0; i < lim; ++i) {
-        // ramWritable(), not writable[]: an address diverted by a write
-        // watchpoint reads as non-writable there, and a snapshot or rewind
-        // restore would silently skip that one byte for as long as the watch
-        // stayed armed.
+        // ramWritable(), not writable[]: an armed write watchpoint clears the
+        // latter, and a restore would silently skip that byte.
         if (ramWritable(static_cast<uint16_t>(i))) mem[i] = data[i];
     }
 }
@@ -996,12 +918,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // Soft-switch byte is in $C000-$C07F. Many switches respond to either
     // a read OR a write (both edges work as toggles). The keyboard reads the
     // latch's lock-free mirror (Keyboard::latchMirror); no lock is taken here.
-    // Only the keyboard addresses ($C000-$C01F: latch, strobe, the //e
-    // status reads) consume the latch — every other soft switch in this page
-    // (speaker $C030, display $C050-$C05F, paddles $C06x/$C070) used to take
-    // the lock too, for nothing. A speaker-driven tune toggles $C030 tens of
-    // thousands of times a second, so the uncontended lock/unlock pair was
-    // ~5 % of a banner profile on its own.
+    // Keep it so: a tune toggles $C030 tens of thousands of times a second, and
+    // an uncontended lock/unlock pair here costs ~5 % of a banner profile.
     const uint8_t low = static_cast<uint8_t>(addr & 0xFF);
     const uint8_t kbLatch =
         (low < 0x20) ? keyboard_.latchMirror() : uint8_t{0};
@@ -1089,16 +1007,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         return static_cast<uint8_t>((on ? 0x80 : 0x00) | low7);
     }
 
-    // (The IIe paging dispatch for $C001-$C00F now lives inside the
-    // `low <= 0x0F` block above — gated on `isWrite` so reads of those
-    // addresses don't accidentally flip paging bits.)
-
-    // IIe status reads at $C013-$C018 + $C01E-$C01F (high bit reflects
-    // the matching MF_* / DisplayState bit). Out-of-band "handled" flag:
-    // an in-band sentinel byte is unusable here because every status
-    // value `0x80 | transchar` is legitimate — with lastKey = $7E ('~')
-    // an ON switch reads back exactly $FE, and a sentinel collision sent
-    // RDRAMRD-class polls to the floating bus (reporting OFF while ON).
+    // IIe status reads. The "handled" flag is out of band because every
+    // status byte `0x80 | last key` is legitimate: no value can be a sentinel.
     if (iieMode && low >= 0x13 && low <= 0x1F) {
         uint8_t s = 0;
         if (iieReadStatus(addr, s)) return s;
@@ -1131,13 +1041,9 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         const uint64_t kScanlinesPerFrame =
             static_cast<uint64_t>(pom2VideoTiming(videoStandard_.load()).scanlinesPerFrame);
         constexpr uint64_t kVisibleScanlines  = 192;
-        // Sample at the ACTUAL data-fetch cycle: cycleCounter only
-        // advances at end-of-instruction, so a bare read placed the beam
-        // up to 7 cycles early and could report the wrong side of a
-        // scanline/VBL boundary. floatingBus() and pushVideoEventLocked
-        // already add the in-flight instruction progress — this is the
-        // same stamp, and it matters for beam-racing code that polls
-        // $C019 to find the VBL edge.
+        // Sample at the ACTUAL data-fetch cycle (the stamp of floatingBus()
+        // and pushVideoEventLocked): cycleCounter only advances at the end of
+        // the instruction, so alone it puts the beam up to 7 cycles early.
         // ONE cycle ahead (PHASE 0 read, counters advanced): [A] arekkusu42's
         // BEAMPOS, //e and //c (DEV § Beam-racing (mid-scanline soft switches); beamColForEvent).
         const uint64_t now = videoAccessCycle() + 1;
@@ -1147,21 +1053,14 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // French Touch's MAD EFFECT (//e PAL + Mockingboard, GPLv3 sources
         // in disks_5.4/demo/madef/) syncs its whole frame off this edge and
         // its `Sources/main.a` says "DISPLAY detected from cycle #52 of last
-        // line (#311) of VBL", which reads like a 13-cycle lead. Two
-        // different anchorings of that sentence into POM2's beam coordinates
-        // were implemented and BOTH were falsified by replaying the real
-        // disk: a +13 lead and a -12 lead each moved the demo's 192
-        // per-scanline lit-run starts FURTHER outside the visible window,
-        // and the -12 variant also broke `pal_timing` / `vbl_smoke` (which
-        // require line 192 to read VBL from its first cycle).
-        //
-        // The sentence pins a relation, not a position: it cannot say where
-        // the demo's "cycle 0" sits relative to POM2's line boundary — one
-        // equation, two unknowns. Sweeping all 65 phases against the real
-        // disk shows the lit-run starts land wholly inside the 40-column
-        // window for offsets 21..24 with NO shift here, i.e. within 1-4
-        // cycles of `frameCycleToPos`'s existing 25. Any shift on this edge
-        // moves it away. Pinned by `vbl_edge_phase`; see CHANGELOG.
+        // line (#311) of VBL", which reads like a 13-cycle lead. But it does
+        // not say where the demo's "cycle 0" sits on POM2's line, and replaying
+        // the real disk falsified both readings: a +13 and a -12 lead each move
+        // the demo's 192 lit-run starts further outside the visible window (-12
+        // also breaks `pal_timing` / `vbl_smoke`, which want VBL from line
+        // 192's first cycle). Over all 65 phases, the starts land wholly inside
+        // the 40 columns for offsets 21..24 with NO shift here, within 1-4
+        // cycles of `frameCycleToPos`'s 25. Pinned by `vbl_edge_phase`.
         const uint64_t scanline = (now / kCyclesPerScanline) % kScanlinesPerFrame;
         const bool nowActive = scanline < kVisibleScanlines;
         return static_cast<uint8_t>((nowActive ? 0x80 : 0x00) | low7);
@@ -1182,10 +1081,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // switches, NOT annunciators and NOT DHGR. [D] MAME apple2e.cpp do_io (:1802
     // @ mame0289; the `(m_isiic || m_isace500) && !m_ioudis` branch, :1811-1850):
     // 58/59 DisXY/EnbXY, 5A/5B DisVBL/EnVBL, 5C-5F X0/Y0 edge selects —
-    // and it RETURNS without touching AN0-AN3 or an3_w (DHGR). POM2
-    // tracked `ioudis` (writable at $C07E/F, readable at $C07E) but never
-    // gated anything on it, so a //c guest driving the mouse firmware's
-    // switch protocol wrongly flipped AN3/DHGR and the display.
+    // and it RETURNS without touching AN0-AN3 or an3_w (DHGR): the mouse
+    // firmware's switch protocol must not flip the display.
     if (low >= 0x58 && low <= 0x5F && iicProfile_ && !ioudis) {
         latchVblEdgeInFlight();         // the edge first, with the mask it saw
         if (low == 0x5A) {              // DisVBL
@@ -1261,14 +1158,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
 
     // RDVBLMSK ($C041) — //c-class ONLY: bit 7 = 1 when armed, bits 0-6 float.
     // [A] (by report) real //c, SWITCHES and PDLTEST photos (iic_ioudis_dhgr_test.cpp).
-    // The plain-//e `c000_r` has no case for it and drops out to the
-    // floating bus, which is what POM2 returned on EVERY machine: a //c
-    // program that arms its 50/60 Hz frame interrupt with $C05B and then
-    // reads $C041 back to confirm got bit 7 of the video scanner byte — a
-    // coin flip, and one that reads "disarmed" on any scanner byte below
-    // $80. POM2 already tracks the mask (`vblIrqMask`, set by the real IOU
-    // decode above and already in the snapshot), so answering costs no new
-    // state. $C040/$C042/$C043 (RDXYMSK / RDX0EDGE / RDY0EDGE) are the
+    // A plain //e floats there (MAME's `c000_r` has no case for it).
+    // $C040/$C042/$C043 (RDXYMSK / RDX0EDGE / RDY0EDGE) are the
     // other three of MAME's quad. The native IOU intercepts them above;
     // with an explicit AppleWin HLE substitute they stay on the floating bus.
     if (low == 0x41 && !isWrite && iicProfile_) {
@@ -1297,8 +1188,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     //     the motherboard video data from PHASE 1 video scanning".
     // [D] MAME apple2e.cpp:2046 / apple2.cpp:405 @ mame0289 `read_floatingbus();
     //     // video side-effects latch after reading` (PR #14590, 67b96bf9). AppleWin
-    //     Video.cpp reads it after NTSC_SetVideoMode, like POM2 used to.
-    // Audit: docs/audits/parite-apple2video-2026-11-01.md, Rapport 2.
+    //     Video.cpp reads it after NTSC_SetVideoMode: not followed.
+    // Audit: docs/archive/parite-apple2video-2026-11-01.md, Rapport 2.
     // [C] Applesoft HGR/HGR2 ($F3E2/$F3D8) read these switches to
     // select the page, mixed/full screen, high resolution and graphics.
     if (low >= 0x50 && low <= 0x57) {
@@ -1344,10 +1235,6 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         }
         return bus;
     }
-
-    // (The II/II+ 80COL / Le Chat Mauve FIFO hook for $C00C/$C00D lives
-    // in the `low <= 0x0F` block at the top of this function — that block
-    // returns unconditionally, so no $C00x can reach this point.)
 
     // AN3 annunciator ($C05E off / $C05F on). Used as the FIFO clock by
     // Le Chat Mauve — every $C05E→$C05F rising edge pushes the current
@@ -1420,7 +1307,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // The low 7 bits float here too: [B] Sather UtA IIe p. 5-40 (page image),
     // "$C06X Serial inputs (D0-D6 only)".
     // $C060-$C06F are read-only (MAME apple2.cpp:640 @ mame0289 `.nopw()`, apple2e.cpp:2005-2006, 2038-2040 @ mame0289):
-    // a store ran readTapeInput(), which starts an armed PLAY (hunt 2026-11-01).
+    // a store must not reach readTapeInput(), which starts an armed PLAY.
     // A VidHD latches the stores to $C068 and $C06E (its manual p. 6) — the motherboard ignores them.
     if (isWrite && low >= 0x60 && low <= 0x6F) { if (low == 0x68 || low == 0x6E) slots.broadcastVideoSwitchWrite(addr, writeVal); return 0; }
     if (low == 0x60) {
@@ -1433,7 +1320,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         //     $C060 is "reserved" there — so bit 7 reads 0 on a //c Plus
         //     whatever the setting says ([B] Fig. 11-58 sheet 3 p. 414, page
         //     image: UF4 pin 4, input I0, is grounded; [D] MAME @ mame0289).
-        // It must never reach the deck: a read used to start an armed PLAY.
+        // It must never reach the deck: a read there starts an armed PLAY.
         const bool forty = iic40ColSwitch_ && iicProfile_ && !iicProfile_->isIIcPlus();
         const uint8_t bit7 = iicProfile_ ? (forty ? uint8_t{0x80} : uint8_t{0})
             : cassette ? static_cast<uint8_t>(cassette->readTapeInput() & 0x80)
@@ -1487,10 +1374,10 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // "Read or write to $C07n also resets the VBL interrupt". Pairs
         // with the latched $C019 VBLINT read above: poll $C019, then
         // strobe $C070 to re-arm for the next frame (Tech Note #9).
-        // NOT gated on vblIrqPending: MAME's (apple2e.cpp:2008-2018 @ mame0289) is not,
-        // and gating it meant any state where the line was asserted while
-        // the latch read false (a restored snapshot, a reset race) could
-        // never be acknowledged — the //c would spin in its IRQ vector.
+        // NOT gated on vblIrqPending (nor is MAME's, apple2e.cpp:2008-2018
+        // @ mame0289): a line asserted while the latch reads false (a restored
+        // snapshot, a reset race) could never be acknowledged, and the //c
+        // would spin in its IRQ vector.
         if (iicProfile_) {
             latchVblEdgeInFlight();     // an ack after the edge clears THAT flag
             vblIrqPending = false;
@@ -1539,8 +1426,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
             return static_cast<uint8_t>((ioudis ? 0x80 : 0x00) |
                                         (floatingBus() & 0x7F));
         }
-        // RDDHIRES. POM2 used to answer the raw floating bus here, so
-        // `LDA $C07F / BMI` decided on the video scanner's byte.
+        // RDDHIRES, polarity above.
         if (!isWrite && iicProfile_ && low >= 0x79 && (low & 1) == 1) {
             bool dh;
             {
@@ -1556,11 +1442,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         return isWrite ? 0 : floatingBus();
     }
 
-    // Unknown soft switch — Apple II hardware floats the bus. For reads,
-    // return whatever the video DMA is currently fetching (matches real
-    // hardware so software that uses $C0xx as a poor RNG, or that BMI/BPL
-    // on a status read's low 7 bits, behaves correctly). Writes don't
-    // care about the return value.
+    // Unknown soft switch: the bus floats (programs use it as a poor RNG).
     return isWrite ? 0 : floatingBus();
 }
 
@@ -1619,12 +1501,9 @@ void Memory::iieHandleSoftSwitch(uint16_t addr)
         if (flag == MF_ALTCHAR)
             pushVideoEventLocked(VideoEventKind::AltChar, on);
     }
-    // Le Chat Mauve / Video-7 RGB FIFO clocking — for the 80COL pair
-    // ($C00C/D) we need to forward the data-bit edge to plugged video
-    // cards even in IIe mode. AN3 ($C05E/F) takes a separate path
-    // outside this handler. Without this broadcast, software that uses
-    // 80COL toggles on a IIe to drive the Le Chat Mauve mode FIFO
-    // would silently stop clocking.
+    // Le Chat Mauve / Video-7 RGB FIFO: $C00C/D is its data bit, so the edge
+    // goes to plugged video cards in IIe mode too. AN3 ($C05E/F), its clock,
+    // takes a separate path (setDhiresSwitch).
     if (flag == MF_80COL) {
         slots.broadcastVideoSwitch(addr);
     }
@@ -1728,17 +1607,12 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
     // using this as an RNG seed (Beagle Bros copy protection, some
     // demos) needs bit-exact replication of the scanner counter.
     //
-    // The earlier POM2 implementation built the address from a
-    // text/HGR row-interleave formula; that gave the same byte during
-    // active video but diverged during HBL (MAME's `addend0=0x0D
-    // + h-carries` sum, and the $1000 that only a ][ adds there) and on
-    // page-2 HGR (m_hgr2 base differs).
-    // Scanner geometry follows the active video standard: 262 lines NTSC,
-    // 312 lines PAL (same 65-cycle line). A vapor-locking demo polls this
-    // until the beam reaches its marker, so under PAL the scanner MUST sweep
-    // a 312-line / 20280-cycle frame — a hardcoded 262 would make the lock
-    // recur every 17030 cycles instead, drifting the per-frame sync of French
-    // Touch / DIX. (cyclesPerScanline=65 both; only the line count differs.)
+    // Do not replace it with a text/HGR row-interleave formula: that gives the
+    // same byte in active video but diverges during HBL (the `addend0=0x0D
+    // + h-carries` sum, and the $1000 that only a ][ adds there) and on page-2
+    // HGR (another base).
+    // The line count follows the video standard: under PAL a vapor-lock must
+    // recur every 20280 cycles, or French Touch / DIX lose their frame sync.
     constexpr uint64_t kCyclesPerLine  = 65;
     const uint64_t kLinesPerFrame =
         static_cast<uint64_t>(pom2VideoTiming(videoStandard_.load()).scanlinesPerFrame);
@@ -1809,9 +1683,6 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
         address |= static_cast<uint16_t>(v_A << 10);
         address |= static_cast<uint16_t>(v_B << 11);
         address |= static_cast<uint16_t>(v_C << 12);
-        // HGR page base: $2000 (page 1) or $4000 (page 2). MAME's
-        // `m_hgr2` is the page-2 base for IIe; on II/II+ it's the
-        // same $4000.
         address |= static_cast<uint16_t>(Page2 ? 0x4000 : 0x2000);
     } else {
         // Text base, +$1000 during HBL on the ][/][+ only: [B] Sather, UtA II p. 5-11
@@ -1892,15 +1763,11 @@ uint8_t Memory::memReadSlow(uint16_t addr)
     if (diverted) noteDivertedRead(addr, v, bank);   // read watches + heatmap, MemoryWatch.cpp
     return v;
 }
-// memReadSlow's body, unchanged from before the fast-path split: any path
-// that reaches it behaves exactly as it always did.
 inline uint8_t Memory::memReadSlowBody(uint16_t addr)
 {
     // Flat test RAM, or a card CPU's own bus. → Memory.h ForeignBus
     if (flatBus_ && flatMap()) return foreignBus_ ? foreignBus_->read(addr) : mem[addr];
 
-    // Fast path: RAM below $C000. In IIe mode the read may route to aux RAM
-    // (RAMRD / ALTZP / 80STORE+PAGE2). In II+ mode, plain main bank.
     if (addr < 0xC000) {
         return iieMode ? iieMemRead(addr) : mem[addr];
     }
@@ -1928,9 +1795,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
     if (addr <= 0xC0FF) noteIoRead(addr);
 
     // //c-class: any $C0xx access outside slot 5's device select closes the
-    // punched card's $C800 window (see iicCardWindow_). The internal firmware
-    // hits the soft switches all the time, the SmartPort stub never — that is
-    // what tells them apart.
+    // punched card's $C800 window (why: the $C800-$CFFF punch below).
     if (iicCardWindow_ && addr <= 0xC0FF &&
         (addr < 0xC0D0 || addr > 0xC0DF))
         iicCardWindow_ = false;
@@ -2013,9 +1878,8 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
         // effect on what executes from $CnXX ([B] IIc Technical Reference 2nd ed.
         // p. 461, page image: both "reserved"). The //c reset routine at $FA62 soon does
         // `JSR $CE4D` ([C] 3420033a.256 $FA69; ROM 255: `JSR $C41C`) — without this override
-        // those addresses would fall through to slot bus (empty → $FF),
-        // and the //c never boots. Pre-Theme-6 this was gated on
-        // `iicHasAltBank`, missing the 16 KB rev-255 //c case (D-1-1).
+        // those addresses would fall through to the slot bus and the //c never
+        // boots. Gate on the class, not the alt bank: 16 KB rev-255 needs it.
         if ((iieMemMode & MF_INTCXROM) ||
             (iicProfile_ && iicProfile_->forcesIntCxRom())) {
             if (addr == 0xCFFF) {
@@ -2039,8 +1903,8 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
             // fall through to internalIORom. See IIcClassProfile.
             // The CPU-socket Mockingboard 4c comes first, in either ROM bank
             // ([D] MAME apple2e.cpp:3045-3072 @ mame0289 tests m_mockingboard4c first),
-            // and only once a write woke it: awake from power-on it hid the
-            // ROM 0 mouse firmware and the //c never said "Check Disk Drive".
+            // and only once a write woke it: awake from power-on it would hide the
+            // ROM 0 mouse firmware and the //c never says "Check Disk Drive".
             if (iicExpansionAwake_ && addr >= 0xC100 && addr <= 0xC7FF)
                 if (SlotPeripheral* p = slots.peripheralForIicRomPage((addr >> 8) & 7))
                     return p->slotRomRead(static_cast<uint8_t>(addr & 0xFF));
@@ -2070,12 +1934,12 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
             // //c-class $C800-$CFFF: the punched card's EXPANSION bank. The
             // $C500 stub's driver jumps to $CD00/$CE00 (the real Liron does
             // LDA $CFFF + JMP $CBE1, [C] liron.rom $C51B); without this the
-            // //c ran its internal ROM as the SmartPort handler and the HDV
-            // boot looped, block 0 never read (2026-08-30).
+            // //c runs its internal ROM as the SmartPort handler and the HDV
+            // boot loops, block 0 never read.
             // The fine guard is iicCardWindow_: on a real //c this region is
             // ALWAYS internal (the reset does JSR $CE4D without touching
             // $C3xx), so the SlotBus owner is not enough — after a driver call
-            // it stayed slot 5 and the monitor's JSR $CE0A ([C] $FB4F) ran
+            // it stays slot 5 and the monitor's JSR $CE0A ([C] $FB4F) would run
             // the card bank. The window opens only on a fetch in the stub's
             // $C5xx page and closes on the first $C0xx access outside the
             // slot's device select (the firmware hits soft switches all the
@@ -2150,7 +2014,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
         }
         // $CFFF without intC8Rom set falls through to
         // SlotBus::expansionRomRead, which reads the owner's byte and then
-        // releases it (MAME `c800_r`). Releasing here first starved the
+        // releases it (MAME `c800_r`): releasing here first would starve the
         // card of the access.
     }
     if (addr <= 0xC7FF) {
@@ -2183,7 +2047,6 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         noteUnlockWrite(addr);   // a Zip unlock under way
     }
 
-    // Fast path: writable RAM and Language Card overlay for $D000-$FFFF.
     if (addr < 0xC000) {
         if (!ramWritable(addr)) return;
         if (writeThrough_ && inScreenRam(addr)) noteSlowBusCycle();   // TransWarp
@@ -2191,9 +2054,8 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         // Diagnostic: writes to $0400 while the IIe reboot trace is armed — an
         // 'M' landing there after Choplifter's title screen.
         if (addr == 0x0400 && value == 0xCD && iieRebootTraceEnabled()) {
-            // The 'M' write to $0400 is the smoking gun. Dump 16 bytes
-            // around the writing PC plus the M6502 PC trace ring buffer
-            // so we can see how control got here.
+            // Dump 16 bytes around the writing PC and the M6502 PC trace
+            // ring: how control got here.
             const uint16_t pc = cpu ? cpu->getProgramCounter() : 0;
             std::ostringstream oss;
             oss << std::hex << std::uppercase << std::setfill('0');
@@ -2236,9 +2098,8 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         // DS1216E No-Slot Clock, WRITE cycles: AppleWin's
         // `CNoSlotClock::Write(address)` drives the SAME state machine
         // as reads (the key bit rides on A0 of the ADDRESS; R/W is
-        // irrelevant to the matcher) — some NSC drivers feed the 64-bit
-        // key with STA and never unlocked the clock with only the read
-        // hook wired. Same gating as the read site (II+ Monitor-ROM
+        // irrelevant to the matcher), and some NSC drivers feed the 64-bit
+        // key with STA. Same gating as the read site (II+ Monitor-ROM
         // window, LC ROM mapped).
         // INH removes the ROM socket's chip-select for the writes the card
         // takes: [B] a RAM card pulls INH' on a write only while
@@ -2255,7 +2116,7 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
     // //c-class: as on the read side (memReadSlowBody), any $C0xx access
     // outside slot 5's device select closes the punched card's $C800 window.
     // BEFORE the soft-switch early return: the firmware WRITES them too (STA
-    // $C00D, [C] 3420033a.256 $CEAD); left open, JSR $CExx ran the card bank.
+    // $C00D, [C] 3420033a.256 $CEAD); left open, JSR $CExx runs the card bank.
     if (slots.busSnooper()) noteSlowBusCycle();   // as on the read side
     if (iicCardWindow_ && addr <= 0xC0FF &&
         (addr < 0xC0D0 || addr > 0xC0DF))
@@ -2314,14 +2175,11 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
              (addr >= 0xC800 && addr <= 0xC8FF))) {
             noSlotClock_->interceptWrite(addr);
         }
-        // INTC8ROM latches on ANY $C3xx ACCESS while SLOTC3ROM=off, and the
-        // write half of that access has to latch it too: the flip-flop is
-        // clocked by the address decode, not by R/W ([B] UTAIIe 5-28; the read
-        // side says the same and does it). This branch used to return
-        // before reaching the $C3xx case below, so `STA $C3xx` with INTCXROM
-        // on left INTC8ROM clear — and a later CLRCXROM + JMP into
-        // $C800-$CFFF then executed the slot bus instead of the internal
-        // 80-column firmware (bug hunt #8).
+        // INTC8ROM latches on ANY $C3xx ACCESS while SLOTC3ROM=off, writes
+        // included: the flip-flop is clocked by the address decode, not by R/W
+        // ([B] UTAIIe 5-28). Missed here, `STA $C3xx` with INTCXROM on, then
+        // CLRCXROM + JMP into $C800-$CFFF, runs the slot bus instead of the
+        // internal 80-column firmware.
         if (addr >= 0xC300 && addr <= 0xC3FF &&
             !(iieMemMode & MF_SLOTC3ROM)) {
             intC8Rom = true;

@@ -110,7 +110,7 @@ bool convertDiskCopy(const std::string& fileName, const std::vector<uint8_t>& by
     // volume on it would be laid out 2:1, sony35::formatFor). That byte goes
     // with the blocks, in a 2IMG of POM2's own (TwoImgHeader.h). $12 and $22
     // say nothing the volume does not ($22 is used "even for some" Apple II
-    // disks): those stay a plain .po, as before.
+    // disks): those stay a plain .po.
     if (diskcopy42::formatByte(bytes) == 0x24 && blocks.size() == 819200) {
         images.push_back({hostLeaf(stemOf(fileName)) + ".2mg", twoImgOfDiskCopy(bytes, blocks, note)});
         return true;

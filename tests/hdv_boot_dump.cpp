@@ -163,9 +163,7 @@ int main(int argc, char** argv)
     cpu.hardReset();
     mem.slotBus().reset();
 
-    // Watch for the BRK trap by sampling PC every short slice. When the CPU
-    // jumps into the IIe ROM BRK handler ($FA40-ish), we capture the
-    // pre-jump state from the stack.
+    // Watch for the BRK trap by sampling PC after every step.
     constexpr int kStepCycles = 1;       // single-step
     const int kBudget = budgetSec * 1'022'727;
     int total = 0;
@@ -192,11 +190,9 @@ int main(int argc, char** argv)
         pcRing[ringIdx] = pcBefore;
         cycRing[ringIdx] = static_cast<uint8_t>(slice);
         ringIdx = (ringIdx + 1) % kRing;
-        // Apple //e ROM BRK handler entry is around $FA40-$FA60. The
-        // hardware vector is at $FFFE/$FFFF; we want to catch the moment
-        // we first land in the handler region. Reset vector $FA62 also
-        // sits in this range, so guard against the very first execution
-        // by requiring the cycle budget to have made progress.
+        // Catch the first landing in the //e ROM BRK handler, entered around
+        // $FA40-$FA60 through $FFFE/$FFFF. The reset entry $FA62 sits in this
+        // range too, hence the minimum cycle count.
         if (total > 200'000 && pc >= 0xFA40 && pc <= 0xFA70 && lastPC < 0xFA40) {
             brkSeen = true;
             // BRK pushed PCH, PCL, P. SP is now (pre-BRK SP) - 3.
@@ -224,19 +220,13 @@ int main(int argc, char** argv)
             lastSec = sec;
             if (!shotDir.empty())
                 writePpm(disp, mem, shotDir + "/f" + std::to_string(sec) + ".ppm");
-            // Feed the key script ONE key per input-responsive moment: when
-            // the recent reads include $C000 (the game is polling the
-            // keyboard) and a minimum gap has elapsed since the last key, so
-            // each key lands on its own prompt (title → slot → moves → enter).
             (void)keysFed; (void)keysAtSec;
-            // Key feeding. The first two keys (Return on the title, '1' at the
-            // slot prompt) are STATIC menu screens: feed only when $C000 is the
-            // top read AND there is NO $C019/VBL (i.e. NOT the animated title —
-            // feeding during the title animation gets the key dropped). The
-            // remaining keys (↑ ↑ E) act on the OVERWORLD, which animates (VBL
-            // present), so just require $C000 to be the top read. 3 s gap so
-            // each key lands on its own prompt. pasteRawKeys uses the proven
-            // FIFO+strobe path.
+            // Feed ONE key at a time, 3 s apart, so each lands on its own
+            // prompt (title → slot → moves → enter), and only while $C000 is
+            // the top read (the game polls the keyboard). The first two keys
+            // (Return on the title, '1' at the slot prompt) also need NO
+            // $C019/VBL read: a key fed during the title animation is dropped.
+            // The later ones (↑ ↑ E) act on the overworld, which animates.
             const bool c000top  = (tally.rfind("$C000", 0) == 0);
             const bool noVbl    = (tally.find("$C019") == std::string::npos);
             const bool menuKey  = (keyIdx < 2);
@@ -302,8 +292,7 @@ int main(int argc, char** argv)
                         0x100 + ((brkS + i - 1) & 0xFF), ret);
         }
 
-        // Dump a few key memory regions to help reverse-engineer the
-        // dispatch that led PC into zero RAM.
+        // Key memory regions, to trace the dispatch that led PC into zero RAM.
         std::printf("\n  $D030..$D04F (as the CPU sees it at BRK time):\n");
         for (int i = 0; i < 32; i += 8) {
             std::printf("    $%04X:", 0xD030 + i);
@@ -327,9 +316,7 @@ int main(int argc, char** argv)
         probe("LC bank 1 read", 0xC088);
 
         // What does the CPU *actually* read at $CAE2, where the trace
-        // shows uniform +3 advancement? Force INTCXROM via $C007 hit, then
-        // memRead.
-        // First check internalIORom directly via the public accessor.
+        // shows uniform +3 advancement? internalIORom first, then memRead.
         const uint8_t* iorom = mem.internalIORomData();
         std::printf("\n  internalIORom[$0AE2..$0AF0]:");
         for (int k = 0; k < 14; ++k) std::printf(" %02X", iorom[0x0AE2 + k]);

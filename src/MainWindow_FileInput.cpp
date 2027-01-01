@@ -65,20 +65,12 @@ void MainWindow::pasteFromClipboard()
             if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
         }
     }
-    // Say when the clipboard did not fit. pasteText caps at kPasteMaxChars
-    // and the count alone does not read as a truncation — the file-paste path
-    // has said "(file truncated)" all along, and a half-pasted BASIC listing
-    // that stops mid-line with no word about why is a bug report waiting to
-    // happen.
-    // Asked of the paste itself (lastPasteFull), not by comparing counts: CR
-    // LF and multi-byte characters make fewer characters than bytes.
-    // Measured AFTER the push, against the FREE ROOM rather than the cap:
-    // `Keyboard::pushChars` caps on the LIVE queue
-    // (`kPasteMaxChars - (queue + keyReady)`), so while a long paste is still
-    // draining — 4000 bytes in flight is ordinary for a BASIC listing at the
-    // ROM's poll rate — a second Ctrl-V dropped most of its characters and
-    // still reported "N chars queued" with no truncation note. The dropping
-    // is the documented DoS guard; only the message was wrong.
+    // Say when the clipboard did not fit: the count alone does not read as a
+    // truncation. Asked of the paste itself (lastPasteFull) AFTER the push,
+    // never by comparing counts: CR LF and multi-byte characters make fewer
+    // characters than bytes, and `Keyboard::pushChars` caps on the LIVE queue
+    // (`kPasteMaxChars - (queue + keyReady)`, a DoS guard), so a second Ctrl-V
+    // while a long paste still drains can be cut well below the cap.
     const size_t queued = controller->memory().pasteText(
         nationalPaste(text, pom2::nationalkeys::setFor(charRomLocale, activeProfile)));
     const bool truncated = controller->memory().lastPasteFull();
@@ -103,9 +95,9 @@ void MainWindow::pasteFromFile(const std::string& path)
     text.resize(static_cast<size_t>(f.gcount()));
     const bool truncated = f.peek() != std::char_traits<char>::eof();
     // The cap can cut a multi-byte UTF-8 character in half, and pasteText
-    // judges well-formedness for the whole buffer: one cut sequence turned
-    // every "é" of a 4 KB file into Apple high-ASCII, "C)" (bug hunt
-    // 2026-10-23). Back off to the last character boundary.
+    // judges well-formedness for the whole buffer: one cut sequence turns
+    // every "é" of the file into Apple high-ASCII, "C)". Back off to the last
+    // character boundary.
     if (truncated) pom2::trimUtf8Tail(text);
     if (pasteAutoUppercase) {
         for (char& c : text) {
@@ -178,8 +170,8 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
         driveRackDropPosition_ = ImVec2(static_cast<float>(x), static_cast<float>(y));
         // The drive hits are gated on ImGui's hover, and ImGui learns the
         // pointer only from GLFW's cursor events — which an OS drag into an
-        // unfocused window does not send. With a stale position no drive was
-        // "hovered", the drop fell through to insert-AND-BOOT and rebooted
+        // unfocused window does not send. With a stale position no drive is
+        // "hovered" and the drop falls through to insert-AND-BOOT, rebooting
         // the machine. Feed the drop point, as the cursor callback would.
         ImGui::GetIO().AddMousePosEvent(driveRackDropPosition_.x,
                                         driveRackDropPosition_.y);
@@ -213,9 +205,8 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
     // the state lock itself and must run on the UI thread — the GLFW drop
     // callback fires inside glfwPollEvents(), which the render loop drives,
     // so we are on that thread here.
-    // The first archive that would not open, and why: a .gz that failed its
-    // CRC used to fall through to the ROM import and be refused as "not a
-    // disk image ... or one inside a .zip or a .gz", the reason lost.
+    // The first archive that would not open, and why, kept for the refusal: a
+    // .gz that fails its CRC falls through to the ROM import below.
     std::string archivePath, archiveError;
     for (int i = 0; i < count; ++i) {
         if (!paths[i]) continue;

@@ -24,9 +24,8 @@ namespace pom2 {
 // d554cbb377aa77e0c8d289bbc7e53cae1855a13b).
 // [F] FocusDrive and CFFA: no image of a real card tried yet.
 //
-// Each partition is one entry of a catalog (PartitionedDisk),
-// opened like a disk image inside another; none is kept in memory, so the size
-// of the whole disk does not matter.
+// Each partition is one entry of a catalog (PartitionedDisk), opened like a
+// disk image inside another; none is kept in memory, whatever the disk's size.
 struct PartitionTable {
     /// `bytes` at `offset` from the start of the disk.
     using Reader = std::function<bool(uint64_t offset, std::size_t bytes, uint8_t* out)>;

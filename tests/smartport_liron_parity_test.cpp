@@ -219,8 +219,8 @@ int main()
 
     // The real firmware, two units, a disk in unit 1.
     //
-    // A Liron bay with no disk is NO drive at the INIT scan (2026-12-02,
-    // LironCard.h `ImageUnit::joinsChainAtInit`), so the Liron's "drive with
+    // A Liron bay with no disk is NO drive at the INIT scan (LironCard.h
+    // `ImageUnit::joinsChainAtInit`), so the Liron's "drive with
     // no disk" is made the way a real one is: a disk in bay 1 when the
     // firmware numbers the chain, ejected after. It keeps its number and
     // answers offline until the next bus reset — the HLE card's empty
@@ -302,7 +302,7 @@ int main()
         { "command $0A unit 0",          0x0A, {3, 0, lo, hi, 0x00}, 0 },
         { "CONTROL unit 1 code 5",       0x04, {3, 1, clo, chi, 0x05}, 0 },
         { "CONTROL unit 1 code 7",       0x04, {3, 1, clo, chi, 0x07}, 0 },
-        // Unit 0 with a wrong parameter count (bug hunt 2026-12-09).
+        // Unit 0 with a wrong parameter count.
         { "STATUS unit 0 pcount 2",      0x00, {2, 0, lo, hi, 0x00}, 8 },
         { "READ unit 0 pcount 2",        0x01, {2, 0, lo, hi, 2, 0, 0}, 0 },
         { "INIT unit 0 pcount 3",        0x05, {3, 0}, 0 },
@@ -469,7 +469,7 @@ int main()
 
     // A call made in DECIMAL mode from a return address whose +3 differs in
     // BCD ($0307 + 3): both firmwares CLD before the ADC (the Liron at
-    // $CBE6) and give the caller's D back (bug hunt 2026-12-09).
+    // $CBE6) and give the caller's D back.
     {
         const Call dec{ "STATUS unit 1 code 0 (D set)", 0x00, {3, 1, lo, hi, 0x00}, 4 };
         const Result h = spCall(hle, dec, 0x2C, 0x0305);
@@ -485,11 +485,10 @@ int main()
     // state — a unit number inside `unitCount_` whose bay holds no unit object
     // at all — is the fresh-install one: a SmartPortCard comes up with 8 bays
     // and `units_` all null, so a //e with one image mounted has units 2..8 in
-    // range and empty. STATUS, READ, WRITE and FORMAT all answered $28 NO
-    // DEVICE there; CONTROL answered $00 SUCCESS, so a chain enumerator
-    // probing with CONTROL code $00 — the cheapest presence probe, and one
-    // that needs no status buffer — was told those units exist and then got
-    // $28 the moment it asked them anything.
+    // range and empty. CONTROL must answer $28 NO DEVICE there, as STATUS,
+    // READ, WRITE and FORMAT do: CONTROL code $00 is the cheapest presence
+    // probe a chain enumerator has (it needs no status buffer), and a $00 SUCCESS
+    // would tell it the unit exists.
     {
         Machine bare;
         if (!loadIIe(bare, rom)) { std::printf("FAIL: //e ROM\n"); return 1; }
@@ -518,16 +517,14 @@ int main()
                         "(it reports the unit exists)\n");
             ++g_failures;
         }
-        // Unit 1, which DOES have a bay, still succeeds — the fix must not
-        // turn the whole command off.
+        // Unit 1, which DOES have a bay, still succeeds.
         const Call control1{ "CONTROL unit 1 code 0", 0x04, {3, 1, clo, chi, 0x00}, 0 };
         const Result r1 = spCall(bare, control1);
         if (!(r1.returned && !r1.carry && r1.a == 0x00)) {
             std::printf("FAIL: CONTROL on a mounted unit stopped succeeding\n");
             ++g_failures;
         }
-        // …and the controller does not count it: STATUS unit 0 said 2
-        // devices, then unit 2 answered "no device" (bug hunt 2026-11-07).
+        // …and the controller (STATUS unit 0) does not count the bayless unit.
         const Call status0{ "STATUS unit 0 (one drive)", 0x00, {3, 0, lo, hi, 0x00}, 8 };
         const Result r0 = spCall(bare, status0);
         if (!(r0.returned && !r0.carry && !r0.bytes.empty() && r0.bytes[0] == 1)) {
@@ -536,10 +533,9 @@ int main()
             ++g_failures;
         }
 
-        // The Liron's bay with no disk is the same "no drive" (2026-12-02):
-        // the real firmware's INIT finds one device, and unit 2 is refused
-        // by the firmware's own count check ($CCD1) exactly as the HLE card
-        // refuses its bayless unit.
+        // The Liron's bay with no disk is the same "no drive": the real
+        // firmware's INIT finds one device, and unit 2 is refused by its own
+        // count check ($CCD1) exactly as the HLE card refuses its bayless unit.
         Machine bareReal;
         if (!loadIIe(bareReal, rom)) { std::printf("FAIL: //e ROM\n"); return 1; }
         auto liron2 = std::make_unique<pom2::LironCard>(kSlot);
@@ -561,13 +557,12 @@ int main()
         }
     }
 
-    // Ctrl-Reset keeps the Liron's chain numbers (2026-12-03). A disk in bay
-    // 5 is unit 1; a disk put into bay 0 afterwards waits for the next scan.
-    // RESET then: the firmware sends no INIT (it keeps its count), only the
-    // READ for the unit 1 it holds — which must still reach bay 5. The reset
-    // used to clear the numbers, the "count from 1 over the bays with a
-    // disk" fallback then named bay 0, and a resident ProDOS read and wrote
-    // the other disk.
+    // Ctrl-Reset keeps the Liron's chain numbers. A disk in bay 5 is unit 1; a
+    // disk put into bay 0 afterwards waits for the next scan. RESET then: the
+    // firmware sends no INIT (it keeps its count), only the READ for the unit 1
+    // it holds — which must still reach bay 5. With the numbers cleared, the
+    // "count from 1 over the bays with a disk" fallback would name bay 0, and
+    // a resident ProDOS would read and write the other disk.
     for (const bool rescan : {false, true}) {
         const std::string other = pom2test::tempPath(rescan ? "smartport_liron_parity_init.po"
                                                             : "smartport_liron_parity_other.po");
@@ -863,7 +858,7 @@ int main()
             }
             // Past the firmware's count once it has rescanned (4 > 2; the HLE
             // card's number 4 is a bay with no drive, drives left): $28 on
-            // both, at once, for OPEN too — the HLE card used to answer $01.
+            // both, at once, for OPEN too (not $01).
             const Result r4 = spCall(fw, read4);
             const Result h4 = spCall(hl, read4);
             const Result ro = spCall(fw, open4);

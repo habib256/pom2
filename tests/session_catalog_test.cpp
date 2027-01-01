@@ -5,25 +5,22 @@
 // (and with whatever a //c holds), it rebuilds the right machine, and it
 // keeps only what the cards need.
 //
-// The walk is DERIVED, not listed: every key of the slot catalog
-// (`kCardTypes`, SlotCardCatalog.h) on every profile of `allProfiles()`.
-// A card added to the catalog tomorrow is walked with no edit here. Each
-// machine is built the way the application builds it — the profile's slot
-// plan through `SlotConfigurationCoordinator::resolve` (the single-instance
-// policy, the //c built-ins, the cards a profile drops), every card through
-// `SlotCardFactory::create` with its configuration from the settings, the
-// media restored by `StorageCoordinator::restoreMediaFromSettings` inside
-// `buildResolvedPlan`, the clocks fanned out by the same call. Then: run a
-// few frames, capture, encode, decode, rebuild into a FRESH machine of a
-// different profile, recapture — byte-identical — and run the original and
-// the restored machine side by side; they must stay byte-identical.
+// The walk is DERIVED: every key of the slot catalog (`kCardTypes`,
+// SlotCardCatalog.h) on every profile of `allProfiles()`, so a new card is
+// walked with no edit here. Each machine is built as the application builds
+// it: `SlotConfigurationCoordinator::resolve` (single-instance policy, //c
+// built-ins, cards a profile drops), `SlotCardFactory::create` configured
+// from the settings, media (`StorageCoordinator::restoreMediaFromSettings`)
+// and clocks through `buildResolvedPlan`. Then: run a few frames, capture,
+// encode, decode, rebuild into a FRESH machine of a different profile,
+// recapture, and run both side by side; everything must stay byte-identical.
 //
-// The only tolerated outcome besides success: the catalog itself says the
-// card cannot exist on that profile (resolve() drops it — the Videoterm on a
-// //e, the VidHD off a //e, every slot card on a //c), or a ROM-gated card
-// has no dump in the "no dumps" pass (the factory never plugs one). A
-// capture or a load that refuses FAILS, naming the key and the refusal; so
-// does a key the factory cannot build and a key never exercised anywhere.
+// The only tolerated outcomes besides success: the catalog says the card
+// cannot exist on that profile (resolve() drops it — the Videoterm on a //e,
+// the VidHD off a //e, every slot card on a //c), or a ROM-gated card has no
+// dump in the "no dumps" pass (the factory never plugs one). A capture or a
+// load that refuses FAILS, naming the key and the refusal; so does a key the
+// factory cannot build and a key never exercised anywhere.
 //
 // ROMs: a ResourceLocator hands the factory the real dump when roms/ has it
 // and a deterministic pattern otherwise, so nothing is ever skipped; a
@@ -31,24 +28,21 @@
 // builds the Disk II, the SmartPort card, the Grappler+, the SSC, the CCS
 // 7710, the DAN ][ and the TransWarp.
 //
-// Media are synthetic, in a temporary folder; nothing tracked is opened.
-// ctest runs it under the suite's protected media default, like every test.
-// The media-carrying cards are then walked under BOTH policies in this one
-// process — the product's writable default through the test seam
-// `ScopedMediaWriteDefault` (MediaWritePolicy.h), safe because the only
-// media mounted are the walk's own — each with every bay's write-back opt-in
-// at that default and flipped away from it (the Liron bug of 2026-11-29 was
-// exactly that difference).
+// Media are synthetic, in a temporary folder; nothing tracked is opened. The
+// media cards are walked under BOTH write policies, the process's own
+// (protected under ctest, writable by hand) and the other one through the test
+// seam `ScopedMediaWriteDefault` (MediaWritePolicy.h), safe because only
+// the walk's own media are mounted, each with every bay's write-back opt-in
+// at that default and flipped away from it: a Liron record can fail on that
+// difference alone.
 //
-// Accelerators (2026-11-30): the ThunderClock+ with its TP interrupt armed
-// under each of them, and every media-less card once more on an accelerated
-// //e (Zip Chip) and ][+ (TransWarp), the capture asserted to be taken fast.
-// That pass found a session restored with its cards on the stock clock until
-// the first chunk, and the slot-bus dividers' carries left out of the file.
-// Each of those cards is then saved fast and loaded IN PLACE into the same
-// machine running slow, and the other way round: the load put the cards on
-// the running machine's clock until 2026-11-30 (inPlaceWalk); host pacing and
-// a refused load's clock are checked by inPlacePacingAndRefusal.
+// Accelerators: the ThunderClock+ with its TP interrupt armed under each, and
+// every media-less card on an accelerated //e (Zip Chip) and ][+ (TransWarp),
+// the capture asserted to be taken fast. It guards against cards restored on
+// the stock clock until the first chunk, and slot-bus divider carries missing
+// from the file. Each of those cards is also saved fast and loaded IN PLACE
+// into the machine running slow, and the other way round (inPlaceWalk); host
+// pacing and a refused load's clock are checked by inPlacePacingAndRefusal.
 
 #include "SessionCatalogSupport.h"
 #include "EchoPlusCard.h"
@@ -124,9 +118,9 @@ Outcome walk(const std::string& entry, SystemProfile profile, const Settings& se
     }
     auto& original = *built.machine;
     run(original, kFramesBefore);
-    // The Porte Parole is the card whose PAL record its own loader refused
-    // (2026-11-30): it must be caught mid-word, its MEA8000 running, or the
-    // walk proves nothing about its resonators and interpolation.
+    // The Porte Parole must be caught mid-word, its MEA8000 running, or the
+    // walk proves nothing about its resonators and interpolation, nor that
+    // its loader accepts a record made on a PAL machine.
     {
         auto st = original.lockState();
         for (int s = 1; s <= 7; ++s)
@@ -200,10 +194,10 @@ Outcome walk(const std::string& entry, SystemProfile profile, const Settings& se
 
 
 // A session saved at one clock — the accelerator fast or slow — loaded IN
-// PLACE into the machine that saved it, once that machine runs at the other
-// (2026-11-30). The cards must take their records on the SAVED clock: the
-// recapture is the saved file, byte for byte, the load really was in place,
-// and the machine then runs on in step with one rebuilt from the same file.
+// PLACE into the machine that saved it, once that machine runs at the other.
+// The cards must take their records on the SAVED clock: the recapture is the
+// saved file, byte for byte, the load really was in place, and the machine
+// then runs on in step with one rebuilt from the same file.
 Outcome inPlaceWalk(const std::string& entry, SystemProfile profile, const Settings& settings, Workspace& ws,
                     const Options& opt, const std::string& wantKey, int wantSlot, bool savedFast)
 {
@@ -274,10 +268,10 @@ Outcome inPlaceWalk(const std::string& entry, SystemProfile profile, const Setti
     return Outcome::Pass;
 }
 
-// The host's pacing is the user's, not the session's (2026-11-30). On a
-// machine holding every speech chip — the Porte Parole's MEA8000, the SSI263s
-// of a Sound II, an Echo and a Phasor, the Echo+'s TMS5220 — whose time bases
-// count the machine's clock and never the menu's: the speed menu x2, slow
+// The host's pacing is the user's, not the session's. On a machine holding
+// every speech chip — the Porte Parole's MEA8000, the SSI263s of a Sound II,
+// an Echo and a Phasor, the Echo+'s TMS5220 — whose time bases count the
+// machine's clock and never the menu's: the speed menu x2, slow
 // motion 50 % and 0.1 % and MAX survive an in-place load, the recapture is the
 // saved file byte for byte at every pacing, and the cards end on the saved
 // accelerator. A load that REBUILDS the machine keeps the pacing too, as the
@@ -725,10 +719,9 @@ int main()
 
     // ── 6. The ThunderClock+ under every accelerator ────────────────────
     // Its TP interrupt armed, the capture taken while the accelerator runs
-    // the machine fast (the slow Zip is the control). A session saved this
-    // way used to be refused by its own loader: the record held a TP
-    // half-period counted in accelerated cycles, which the detached
-    // validator, built at the standard clock, never reproduced.
+    // the machine fast (the slow Zip is the control). The trap: a TP
+    // half-period recorded in accelerated cycles is refused by the detached
+    // validator, which is built at the standard clock.
     std::puts("clock card x accelerators");
     for (SystemProfile profile : {SystemProfile::AppleIIe, SystemProfile::AppleIIePAL,
                                   SystemProfile::AppleIIPlus}) {

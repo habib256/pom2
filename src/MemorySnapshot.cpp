@@ -3,11 +3,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Memory's extended state on the wire — the machine snapshot / rewind /
-// session trailer: `appendSnapshotState` writes it, `loadSnapshotState`
-// applies it. Lifted out of Memory.cpp (ARCH-004, the seam
-// tools/file_size_budget.txt named): the paging core and the wire format
-// are two concerns. The preflight that validates a trailer before it is
-// applied lives beside it in MemorySnapshotValidation.cpp.
+// session trailer (ARCH-004): `appendSnapshotState` writes it,
+// `loadSnapshotState` applies it, MemorySnapshotValidation.cpp validates it
+// first.
+// Back-compat: the version stays 1. Trailers are appended at the end: first
+// one bare byte (the SmartPort gate), then sections, each length-prefixed (so
+// one can be skipped) and growing at ITS end. An older blob stops early and
+// the loader keeps the live value of whatever it does not carry, unless noted.
 #include "Memory.h"
 
 #include "CharRomDump.h"
@@ -75,7 +77,7 @@ void Memory::appendSnapshotState(std::vector<uint8_t>& out)
     putU32(ramWorksBanks_);
     // Bit 7: the register names a bank that is not installed (the visible
     // arrays are scratch and are NOT the bank's contents). Bank numbers stop
-    // at $7F, so the bit was always 0 before 2026-11-18.
+    // at $7F; the bit is always 0 in blobs from before 2026-11-18.
     putU8(static_cast<uint8_t>(ramWorksBank_ | (ramWorksBanks_ > 1 && ramWorksAbsent_ ? 0x80 : 0)));
     if (ramWorksBanks_ <= 1) {
         // Stock aux — serialize the visible aux + aux-LC arrays directly.
@@ -99,27 +101,17 @@ void Memory::appendSnapshotState(std::vector<uint8_t>& out)
         putBytes(ramWorksBacking_.data(), ramWorksBacking_.size());
     }
 
-    // Trailer (appended, version stays 1 — older blobs simply lack it and
-    // the loader falls back to the field's default): the //c-class on-board
-    // SmartPort ROM-exposure gate. Without it, a rewind-ring entry captured
-    // after a //c HDV/3.5" boot restored with armed=false, flipping
-    // $C500-$C5FF back to the real //c firmware under a live ProDOS whose
-    // device vector points into the stub — the next MLI call executed
-    // unrelated ROM bytes.
+    // First trailer: the //c-class on-board SmartPort ROM-exposure gate.
+    // After a //c HDV/3.5" boot ProDOS's device vector points into the $C500
+    // stub; restored disarmed, the next MLI call runs the real firmware's bytes.
     putU8(iicSmartPortArmed_ ? 1 : 0);
 
     // Second trailer: //c-class on-board device state, each section
-    // self-identifying by magic so a blob may carry neither, either or
-    // both. Both were previously absent, and both are cycle-sensitive:
-    //   * IWMDevice holds eight absolute emuCycles stamps. A rewind rolls
-    //     `cycleCounter` back while the IWM kept a larger `lastSync_`, so
-    //     `sync()`'s walker stopped advancing and the controller froze
-    //     until emulated time caught up to its pre-rewind position.
-    //   * The //c+ MIG gate array's 2 KB RAM + page pointer came back
-    //     zeroed, so the alt firmware read something other than what it
-    //     had written.
-    // Length-prefixed: the loader must be able to skip a section it does
-    // not understand without losing the rest of the trailer.
+    // self-identifying by magic so a blob may carry neither, either or both.
+    // IWMDevice holds eight absolute emuCycles stamps: left behind by a
+    // rewind, a `lastSync_` ahead of `cycleCounter` freezes `sync()`'s walker
+    // until emulated time catches up. Then the //c-class profile: the //c+ alt
+    // firmware must read back what it wrote to the MIG's 2 KB RAM and page.
     {
         std::vector<uint8_t> sect;
         if (iwmDevice) iwmDevice->appendSnapshotState(sect);
@@ -132,53 +124,38 @@ void Memory::appendSnapshotState(std::vector<uint8_t>& out)
         putU32(static_cast<uint32_t>(sect.size()));
         putBytes(sect.data(), sect.size());
     }
-    // Third section: paging/IOU flip-flops that were previously invisible
-    // to snapshot/rewind — INTC8ROM (latched by $C3xx access, cleared by
-    // $CFFF; a restored PC inside $C800-$CFFF slot firmware read the
-    // wrong ROM without it), IOUDIS, and the //c VBL mask + pending
-    // latch. Same length-prefixed convention: absent in older blobs →
-    // live values kept.
+    // Third section: paging/IOU flip-flops — INTC8ROM (latched by $C3xx
+    // access, cleared by $CFFF; a restored PC inside $C800-$CFFF slot
+    // firmware needs it), IOUDIS, the //c VBL mask + pending latch. Each
+    // dated group below was appended then: an older blob stops before it.
     {
         std::vector<uint8_t> sect;
         sect.push_back(intC8Rom      ? 1 : 0);
         sect.push_back(ioudis        ? 1 : 0);
         sect.push_back(vblIrqMask    ? 1 : 0);
         sect.push_back(vblIrqPending ? 1 : 0);
-        // Annunciators AN0-AN2, appended 2026-09-06. AN3 already travels
-        // inside DisplayState; these three did not travel at all, and AN2
-        // drives A12 of a custom 8 KB character generator (POM2's model)
-        // (`charRomBankOffset`) — so a snapshot restore or a rewind of a
-        // French Touch "Block ASCII" screen came back rendering the other
-        // 4 KB font. The section is length-prefixed and grew at the END, so
-        // a 4-byte blob from an older build still loads (the loader keeps
-        // the live values for anything the section does not carry).
+        // 2026-09-06: annunciators AN0-AN2 (AN3 is in the nine display bytes
+        // of the head). AN2 drives A12 of a custom 8 KB character generator
+        // (POM2's model, `charRomBankOffset`): a French Touch "Block ASCII"
+        // screen needs it to come back in the right 4 KB font.
         sect.push_back(display.an0 ? 1 : 0);
         sect.push_back(an1 ? 1 : 0);
         sect.push_back(display.an2 ? 1 : 0);
-        // Appended 2026-09-06, same grow-at-the-end rule:
-        //  * `vblWasActive` is the EDGE detector behind the //c VBL IRQ.
-        //    It defaults to true, so a restore taken while the beam was
-        //    already inside the blanking interval re-armed the edge and
-        //    fired one spurious VBL IRQ on the next boundary — the frame
-        //    sync a //c PAL French Touch demo races against.
+        // 2026-09-06 too:
+        //  * `vblWasActive` is the EDGE detector behind the //c VBL IRQ; at
+        //    its default (true) a restore inside the blanking interval would
+        //    fire one spurious VBL IRQ.
         //  * `iicCardWindow_` is the partner latch of `iicSmartPortArmed_`
-        //    (already in the first trailer): it says whether the punched
-        //    $C500 page has its $C800 window open. Restoring one without
-        //    the other left the pair inconsistent.
+        //    (first trailer): whether the punched $C500 page has its $C800
+        //    window open. Restore both or neither.
         sect.push_back(vblWasActive   ? 1 : 0);
         sect.push_back(iicCardWindow_ ? 1 : 0);
-        // Appended 2026-09-09, same grow-at-the-end rule: the $C800-$CFFE
-        // expansion-window OWNER (`SlotBus::activeExpansionSlot`). It is the
-        // slot-side partner of `intC8Rom` five bytes up — that flag says the
-        // MOTHERBOARD holds the window, this byte says WHICH CARD holds it
-        // otherwise. Which classes take it: `grep takesC800`, not a
-        // list here. No
-        // section carried it, so a restore whose PC sat inside a card's
-        // expansion ROM — a SmartPort/Liron driver, the SSC firmware — fetched
-        // the FLOATING BUS for the whole 2 KB window instead of the card's
-        // ROM. Encoded 0 = unclaimed, 1-7 = slot (the latch is never anything
-        // else). Older blobs stop before this byte and keep the live owner,
-        // exactly as they keep the live IOUDIS.
+        // 2026-09-09: the $C800-$CFFE expansion-window OWNER
+        // (`SlotBus::activeExpansionSlot`), 0 = unclaimed, 1-7 = slot.
+        // `intC8Rom` says the MOTHERBOARD holds the window, this byte WHICH
+        // CARD holds it otherwise (which classes can: `grep takesC800`).
+        // Without it a PC restored inside a card's expansion ROM fetches the
+        // FLOATING BUS.
         {
             const int owner = slots.getActiveExpansionSlot();
             sect.push_back(static_cast<uint8_t>(owner >= 1 && owner <= 7 ? owner : 0));
@@ -209,18 +186,16 @@ void Memory::appendSnapshotState(std::vector<uint8_t>& out)
             if (irqWindowStack_[i]) owed |= static_cast<uint8_t>(1u << i);
         sect.push_back(irqWindowDepth_);
         sect.push_back(owed);
-        // Optional suffix, only while two measured cards conflict (C800Driver). The older
-        // single-owner state stays byte-identical and loads with no peer.
+        // Optional suffix, only while two measured cards conflict
+        // (C800Driver). A single-owner state has none and loads with no peer.
         if (slots.otherExpansionSlot() >= 1)
             sect.push_back(static_cast<uint8_t>(slots.otherExpansionSlot()));
         putU32(static_cast<uint32_t>(sect.size()));
         putBytes(sect.data(), sect.size());
     }
-    // Fourth section: the No-Slot Clock. It uses no slot, so it gets no
-    // SLOTn section — but it is a bit-serial state machine walked over many
-    // reads (see NoSlotClock.h), and it lives behind a Memory pointer, so
-    // Memory's trailer is its home. Same length-prefixed, absent-tolerant
-    // convention: a machine with no NSC writes a zero length.
+    // Fourth section: the No-Slot Clock, a bit-serial state machine walked
+    // over many reads (NoSlotClock.h). It uses no slot, so it has no SLOTn
+    // section. No NSC: a zero length.
     {
         std::vector<uint8_t> sect;
         if (noSlotClock_) noSlotClock_->appendSnapshotState(sect);
@@ -260,8 +235,8 @@ void Memory::appendSnapshotState(std::vector<uint8_t>& out)
         putBytes(sect.data(), sect.size());
     }
     {   // The beam's clock (Memory.h videoCycleAt): under an accelerator it
-        // is not the CPU counter, and re-deriving it from that counter on a
-        // restore moved the beam to another line. Empty on a stock machine.
+        // is not the CPU counter, and re-deriving it from that counter would
+        // move the beam to another line. Empty on a stock machine.
         std::vector<uint8_t> sect;
         if (vRatio_ != 1.0 || vAnchorCpu_ != vAnchorVideo_) {
             uint64_t bits = 0;
@@ -294,11 +269,9 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
     if (savedRamWorksBanks) *savedRamWorksBanks = 1;
     size_t pos = 0;
     // `k <= n - pos`, NOT `pos + k <= n`: k comes straight out of the blob as
-    // a uint32_t (the RamWorks backing size, among others), and on a 32-bit
-    // size_t — the wasm32 target is one — `pos + 0xFFFFFFFF` wraps to
-    // `pos - 1` and sails through, after which the memcpys below read tens of
-    // megabytes past the payload. The subtraction form cannot overflow,
-    // because pos <= n holds throughout.
+    // a uint32_t, and on a 32-bit size_t (wasm32) `pos + 0xFFFFFFFF` wraps to
+    // `pos - 1` and passes. The subtraction cannot overflow: pos <= n holds
+    // throughout.
     auto need  = [&](size_t k) { return pos <= n && k <= n - pos; };
     auto getU8 = [&]() -> uint8_t { return data[pos++]; };
     auto getU16 = [&]() -> uint16_t {
@@ -343,18 +316,13 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
         ds.an0 = display.an0;
         ds.an2 = display.an2;
         display = ds;
-        // The restored clock invalidates the beam-racing event log:
-        // events stamped with pre-restore (possibly FUTURE, on rewind)
-        // emuCycles break the non-decreasing-stamp invariant the
-        // publication carry loop in advanceCycles() relies on. After a
-        // rewind every stale event sat past the new frame start, so
-        // publishedEvents_ came out empty on every publication for the
-        // whole rewound span (beam-raced effects froze at the frame-start
-        // state) while videoEvents_ carried the stale tail forever and
-        // grew without bound. Start the log fresh from the restored
-        // display state and clock.
-        // (Unless the caller has just re-executed up to this very clock:
-        // Memory::setKeepVideoLogOnRestore.)
+        // The restored clock invalidates the beam-racing event log: events
+        // stamped before the restore (possibly in the FUTURE, on a rewind)
+        // break the non-decreasing-stamp invariant the publication carry loop
+        // in advanceCycles() relies on — nothing published, and a stale tail
+        // that grows without bound. Start fresh from the restored state,
+        // unless the caller has just re-executed up to this very clock
+        // (Memory::setKeepVideoLogOnRestore).
         if (!keepVideoLogOnRestore_) {
             displayAtFrameStart_ = ds;
             publishedFrameStart_ = ds;
@@ -373,10 +341,10 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
     const uint8_t  savedBank  = savedBankByte & 0x7F;
     const bool     savedAbsent = (savedBankByte & 0x80) != 0;
     ramWorksAbsent_ = false;
-    // Tell the caller what aux geometry this blob was captured with. The
-    // mismatch branch below keeps only the saved CURRENT bank — up to 8 MB
-    // of guest RAM dropped without a word — and snapshotMachineId hashes the
-    // profile key alone, so nothing upstream could see it coming.
+    // Tell the caller what aux geometry this blob was captured with: the
+    // mismatch branch below keeps only the saved CURRENT bank (up to 8 MB of
+    // guest RAM dropped), and snapshotMachineId hashes the profile key alone,
+    // so nothing upstream can see it coming.
     if (savedRamWorksBanks) *savedRamWorksBanks = savedBanks ? savedBanks : 1u;
 
     if (savedBanks <= 1) {
@@ -447,7 +415,7 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
         return true;
     };
     // The IWM stays in restore mode until the MIG section below has re-pointed
-    // the hub, whose push otherwise re-anchored the restored 3.5" revolution.
+    // the hub, whose push would otherwise re-anchor the restored 3.5" revolution.
     struct IwmRestore { pom2::IWMDevice* d; ~IwmRestore() { if (d) d->setRestoring(false); } };
     const IwmRestore iwmRestore{iwmDevice}; if (iwmDevice) iwmDevice->setRestoring(true);
     if (!readSection([&](const uint8_t* p, size_t k) {
@@ -456,40 +424,31 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
     if (!readSection([&](const uint8_t* p, size_t k) {
             return !iicProfile_ || iicProfile_->loadSnapshotState(p, k) != 0;
         })) return false;
-    // Paging/IOU flip-flops (see appendSnapshotState). Older blobs end
-    // before this section and keep the live values — the documented
-    // back-compat convention for this trailer.
+    // Paging/IOU flip-flops, field by field as in appendSnapshotState.
     if (!readSection([&](const uint8_t* p, size_t k) {
             if (k < 4) return false;
             intC8Rom      = p[0] != 0;
             ioudis        = p[1] != 0;
             vblIrqMask    = p[2] != 0;
             vblIrqPending = p[3] != 0;
-            // Re-drive the LINE to match the restored latch. A rewind that
-            // lands `pending = false` while IRQ_SRC_VBL is still asserted
-            // used to wedge the machine permanently: the $C070 ack is
-            // gated on the latch, so it would be skipped forever and the
-            // //c would spin in its IRQ vector.
+            // Re-drive the LINE to match the restored latch: the $C070 ack is
+            // gated on the latch, so a line left asserted with `pending`
+            // false would spin the //c in its IRQ vector for ever.
             if (iicProfile_ && cpu)
                 cpu->setIrqLine(M6502::IRQ_SRC_VBL, vblIrqPending);
-            // Annunciators, appended after the four above. A blob written
-            // before 2026-09-06 stops at k == 4 and keeps the live values,
-            // which is the same back-compat rule the whole trailer follows.
             if (k >= 7) {
                 std::lock_guard<std::mutex> lk(stateMutex);   // AN0 is in DisplayState:
                 display.an0 = displayAtFrameStart_.an0 = publishedFrameStart_.an0 = p[4] != 0;
                 an1 = p[5] != 0;
                 display.an2 = displayAtFrameStart_.an2 = publishedFrameStart_.an2 = p[6] != 0;
             }
-            // VBL edge detector + the //c $C800 window latch (see
-            // appendSnapshotState). Older blobs stop before these.
             if (k >= 9) {
                 vblWasActive   = p[7] != 0;
                 iicCardWindow_ = p[8] != 0;
             }
-            // The $C800 expansion-window owner (see appendSnapshotState).
-            // Validated inside SlotBus: a blob naming an empty slot or a
-            // card that does not drive /IOSTB restores as unclaimed.
+            // The $C800 window's owner is validated inside SlotBus: a blob
+            // naming an empty slot or a card that does not drive /IOSTB
+            // restores as unclaimed.
             if (k >= 10) slots.restoreExpansionOwner(p[9], k >= 86 ? int(p[85]) : -1);
             iicExpansionAwake_ = k >= 11 ? (iicProfile_ && p[10] != 0)  // older: 4c always awake
                 : (iicProfile_ && slots.peripheralForIicRomPage(4) != nullptr);
@@ -519,12 +478,11 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
                 irqWindowStack_[i] = haveIrqWindows && ((p[84] >> i) & 1) != 0;
             return true;
         })) return false;
-    // No-Slot Clock (see appendSnapshotState). A blob written by a build
-    // without it, or by a machine with the chip disabled, ends here.
+    // No-Slot Clock.
     if (!readSection([&](const uint8_t* p, size_t k) {
             return !noSlotClock_ || noSlotClock_->loadSnapshotState(p, k);
         })) return false;
-    // On-board Sony 3.5" mechanisms (see appendSnapshotState).
+    // On-board Sony 3.5" mechanisms.
     for (int which = 0; which < 2; ++which) {
         if (!readSection([&](const uint8_t* p, size_t k) {
                 pom2::Sony35Drive* d = smartPortHub
@@ -559,12 +517,10 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
                 for (int i = 0; i < 8; ++i) v[j] |= static_cast<uint64_t>(p[8 * j + i]) << (8 * i);
             double r = 1.0;
             std::memcpy(&r, &v[2], sizeof r);
-            // A capture always holds a finite ratio > 0 and a CPU anchor at
-            // or before the blob's cycle counter, with (cycle − anchor) ×
-            // ratio below 2^63; a 0, NaN or inf ratio, or an anchor ahead of
-            // the counter (the unsigned difference wraps), would reach a
-            // float→uint64 cast (undefined) in videoCycleAt.
-            // (validateSnapshotState refuses it first; kept beside the use.)
+            // A ratio of 0, NaN or inf, or an anchor ahead of the counter (the
+            // unsigned difference wraps), would reach an undefined
+            // float→uint64 cast in videoCycleAt. validateSnapshotState refuses
+            // it first (beamAnchorFits); kept beside the use.
             if (!std::isfinite(r) || r < 1.0 / 64.0 || r > 64.0 || v[0] > cycleCounter ||
                 !(static_cast<double>(cycleCounter - v[0]) * r < 0x1p63)) return false;
             vAnchorCpu_ = v[0]; vAnchorVideo_ = v[1]; vRatio_ = r;   // vAnchorFrac_: the paging section

@@ -27,10 +27,9 @@
 
 void MainWindow::loadAppearanceSettings()
 {
-    // Interface appearance. Only stored here — the theme is applied by
-    // `setDpiScale()`, which main() calls right after construction with
-    // the monitor's content scale (unknown at this point). Clamped so a
-    // hand-edited state.cfg can't leave the UI unusably small or huge.
+    // Only stored here: the theme is applied by `setDpiScale()`, which main()
+    // calls right after construction with the monitor's content scale (unknown
+    // at this point). Clamped against a hand-edited state.cfg.
     uiAccent_ = pom2::accentFromKey(
         settings->getString("ui_accent",
                             pom2::accentKey(uiAccent_)).c_str());
@@ -84,13 +83,11 @@ void MainWindow::renderAppearanceMenu()
         }
 
         pom2::menuHeading("Zoom");
-        // Percent rather than a raw multiplier — "125 %" is the unit
-        // every other desktop app uses for this control.
-        //
-        // The scale is applied when the slider is LET GO, not while it
-        // moves: applying it resizes this menu and the slider with it, so
-        // the grab slid out from under the pointer and the value ran
-        // away. While held, the slider shows the value it will apply.
+        // In percent, the unit other desktop apps use for this control.
+        // Applied when the slider is LET GO, not while it moves: applying it
+        // resizes this menu and the slider with it, so the grab would slide
+        // out from under the pointer and the value run away. While held, the
+        // slider shows the value it will apply.
         static int heldPct = 0;   // 0 = not held (UI thread only)
         int pct = heldPct ? heldPct
                           : static_cast<int>(uiScale_ * 100.0f + 0.5f);

@@ -20,10 +20,7 @@
 // Pins the same Disk II write-pipeline regression: if the LSS pacing
 // drifts and the data field's running-XOR is off by one nibble, ProDOS
 // would report DISK I/O ERROR or an UNABLE TO WRITE FILE on the SAVE.
-//
-// The first run is exploratory — we don't know exactly what ProDOS 2.4.3
-// runs at startup (BITSY BYE? a custom launcher?). The test is written
-// to fail loudly with a screen dump so the maintainer can adapt it.
+// A failure dumps the screen.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"
@@ -100,8 +97,7 @@ int main() {
         "../roms/apple2.rom", "roms/apple2.rom", "../../roms/apple2.rom" });
     const std::string promPath = findFirst({
         "../roms/disk2.rom", "roms/disk2.rom", "../../roms/disk2.rom" });
-    // Sector images moved to disks_5.4/dsk/ in 2026; the bare roots stay as
-    // a fallback for older trees.
+    // The bare disks_5.4/ roots are a fallback for older trees.
     const std::string masterPath = findFirst({
         "../disks_5.4/dsk/ProDOS_2_4_3.po", "disks_5.4/dsk/ProDOS_2_4_3.po",
         "../../disks_5.4/dsk/ProDOS_2_4_3.po",

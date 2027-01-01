@@ -20,8 +20,8 @@
 // automatic mode on the fresh-install machine, no window. Diagnostic, not a
 // pinned test (VALIDATION-002 evidence, 2026-10-23).
 //
-// The machine is the fresh-install one (CLAUDE.md § Fresh-install
-// defaults): //e Enhanced PAL, Grappler+ in 1, Mockingboard A/C in 2, the
+// The machine is the fresh-install one (CLAUDE.md § System profiles):
+// //e Enhanced PAL, Grappler+ in 1, Mockingboard A/C in 2, the
 // AppleWin-HLE mouse in 4, the SmartPort card in 5 holding DIX, Le Chat
 // Mauve (Féline) in 7. The Disk II in 6 is left out: nothing is in it.
 //

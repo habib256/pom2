@@ -16,12 +16,11 @@
 
 // DIX menu raster probe — diagnostic, not a pinned test.
 //
-// TODO.md "Next up" §2: on the DIX menu (the TV set), the moving colour
-// rasters are GR windows cut into the HIRES frame by Mockingboard-T2-synced
-// code (MENU/main.a RASTER1/2: STA $C056 … WAIT55 … STA $C057, plus a
-// $C054/$C055 page swap in RASTER1/3). The symptom is the horizontal
-// placement of those mid-line switches: the hidden span widens by about one
-// character cell on each side.
+// On the DIX menu (the TV set), the moving colour rasters are GR windows cut
+// into the HIRES frame by Mockingboard-T2-synced code (MENU/main.a RASTER1/2:
+// STA $C056 … WAIT55 … STA $C057, plus a $C054/$C055 page swap in RASTER1/3).
+// What it checks is the horizontal placement of those mid-line switches: the
+// symptom to look for is a hidden span about one character cell wider on each side.
 //
 // This probe boots DIX (800K .po, //e PAL + Mockingboard slot 4 + SmartPort
 // slot 5), sits on the menu, and for a handful of frames dumps (a) the
@@ -164,8 +163,7 @@ int main(int argc, char** argv)
 
     // .po → SmartPort slot 5 (DIX); .dsk → Disk II slot 6 (TRIBU & friends).
     // Case-INSENSITIVE: half the 13-sector corpus is shouted (DOS13SEC.DSK),
-    // and a case-sensitive compare quietly sent those to the SmartPort branch,
-    // where an 800K unit rejects a 5.25" image.
+    // and the SmartPort branch's 800K unit rejects a 5.25" image.
     if (hasExtension(po, ".dsk")) {
         const std::string boot = firstExisting({"roms/disk2.rom"});
         auto d2 = std::make_unique<DiskIICard>();

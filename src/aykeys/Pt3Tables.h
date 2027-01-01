@@ -19,10 +19,11 @@
 // A PT3 note is an index 0-95 into one of five tone-period tables, chosen by
 // the header byte at $63 (0 ProTracker, 1 Sound Tracker, 2 ASM, 3 "real",
 // 4 Vortex Tracker's NATURAL); three of them exist in a 3.3 and a 3.4+
-// variant that differ by one in a few entries. The periods are AY tone periods for the clock the module
-// was written for — a Spectrum AY, not the Mockingboard's (Pt3Player.h,
-// "the clock"). A channel's 4-bit amplitude is then scaled by its 4-bit
-// volume through one of two 16x16 tables, again by version.
+// variant that differ by one in a few entries. The periods are AY tone
+// periods for the clock the module was written for — a Spectrum AY, not the
+// Mockingboard's (Pt3Player.h, "the clock"). A channel's 4-bit amplitude is
+// then scaled by its 4-bit volume through one of two 16x16 tables, again by
+// version.
 //
 // Data and provenance in Pt3Tables.cpp.
 

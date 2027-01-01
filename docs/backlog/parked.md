@@ -2,14 +2,7 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-Reorganised 2026-10-05. Priorities are inherited from the original TODO;
-older reports are **To verify**, not confirmed defects on current main.
-Before implementation, reproduce the described behavior on current main and
-record the result. If already resolved, remove the active entry and link its
-resolution in the changelog. Frozen work requires a named software need or
-an explicit request before scheduling.
-
-<a id="historical-findings"></a>
+States, the recheck before acting and the rule for frozen work: [README.md](README.md#task-lifecycle).
 
 ## Task index
 
@@ -24,9 +17,7 @@ an explicit request before scheduling.
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1582). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1582).
 
 - 🔵 **The MAME `a2bus` backlog — what is worth porting, and why.** *(survey,
   not a task)* <a id="a2bus-backlog"></a>The Workstation Card cost what it did
@@ -37,56 +28,36 @@ an explicit request before scheduling.
 
   **The four that earn their keep.**
 
-  - ✅ **Videx VideoTerm** (`a2videoterm`) — **done 2026-09-29**, catalog
-    key `videoterm` (][ / ][+, slot 3, ROM-gated on RetroBIOS's
-    `a2vidtrm.zip`): `VidexVideotermCard` + `Hd6845Crtc`, its 720 × 216
-    picture shown while TEXT + AN0, `PR#3` pinned on the real firmware by
-    `videx_videoterm_boot` → [DEV § Videx Videoterm](../../DEV.md#videx-videoterm-videxvideotermcard).
-    Left: the other MAME character sets (APL, Epson, French, German,
-    Katakana…) as a setting, and the cousin `suprterminal`, which the
-    `CardVideoSource` seam was shaped to take (`a2ultraterm` shipped
-    2026-10-31 as catalog `ultraterm`, `VidexUltratermCard`).
-    *(Was: the clearest functional hole — a II/II+ had no 80 columns at
-    all; the card that made word processors and CP/M usable on a II+.)*
+  - ✅ **Videx VideoTerm** (`a2videoterm`) — done, catalog key `videoterm`
+    → [DEV § Videx Videoterm](../dev/card-videx-videoterm.md#videx-videoterm-videxvideotermcard-and-the-card-monitor).
+    Left: the other MAME character sets as a setting
+    ([DISPLAY-013](display.md#display-013)), and the cousin `suprterminal`, which
+    the `CardVideoSource` seam was shaped to take (`a2ultraterm` shipped as
+    catalog `ultraterm`).
   - ✅ **Mountain Computer Music System** (`a2mcms`) — **done 2026-12-28**,
     catalog keys `mcms1` and `mcms2` in consecutive slots, from the card's
-    manual where MAME differs → [DEV § MusicSystem](../../DEV.md#mountain-computer-musicsystem-mountainmusicsystem-musicsystemaudio).
+    manual where MAME differs → [DEV § MusicSystem](../dev/card-mountain-musicsystem.md#mountain-computer-musicsystem).
     Left: the light pen, and the alphaSyntauri keyboard card that would make
     its software playable.
-  - **E-Z Color Graphics Interface** (`ezcgi`) — a **TMS9918 in an Apple II
-    slot**: hardware sprites on a machine that has none. Re-ranked after
-    looking at POM1: the expensive part is already written there, and better
-    than MAME's, with 31 k lines of original software behind it. **Done
-    2026-10-31** as catalog `ezcolor` → [§ E-Z Color](parked.md#parked-002).
-  - ~~**Applied Engineering TransWarp** (`transwarp`)~~ **done** —
-    `TranswarpCard`, pinned by `transwarp_card`. The estimate held (the
-    `cyclesPerFrame` plumbing did the work) but the shape was wrong twice:
-    there are no "cache semantics" to model — the board has no cache, it has
-    a bus watcher that drops to 1 MHz around slot and paddle accesses (and its
-    own RAM, modelled since 2027-01-01: `TranswarpCard.h` § The 1 MHz cycles) — and
-    it is not a speed latch in a slot, because it decodes nothing
-    slot-relative at all. `$C072`/`$C074` are global, so it needed a bus
-    snoop hook rather than a device-select handler.
+  - ✅ **E-Z Color Graphics Interface** (`ezcgi`) — done, catalog `ezcolor`
+    → [PARKED-002](#parked-002).
+  - ✅ **Applied Engineering TransWarp** (`transwarp`) — done, `TranswarpCard`,
+    pinned by `transwarp_card`. It has no cache but a bus watcher that drops to
+    1 MHz around slot and paddle accesses, and its own RAM (`TranswarpCard.h`
+    § The 1 MHz cycles); it decodes nothing slot-relative: `$C072`/`$C074` are
+    global, hence a bus snoop hook rather than a device-select handler.
 
   **Quick wins, a few hours each.**
 
-  - ~~**4play** (`4play`)~~ **done** — `FourPlayCard`, pinned by
-    `fourplay_card`. It was not a shift register: `read_c0nx` returns one
-    byte per player and `device_start()` is empty. **SNES MAX** (`snesmax`)
-    is done too (2026-10-17, `SnesMaxCard`) — the larger of the two: its
-    controller is serial, so the card clocks a latch/shift protocol rather
-    than exposing four ports.
-    Both are modern homebrew, so their value is the current Apple II scene
-    (and `pom2adventure`), not a period catalogue.
+  - ✅ **4play** (`FourPlayCard`, pinned `fourplay_card`: one byte per player, no
+    shift register) and **SNES MAX** (`SnesMaxCard`: a serial controller, so the
+    card clocks a latch/shift protocol). Both are modern homebrew: their value is
+    the current Apple II scene (and `pom2adventure`), not a period catalogue.
   - **TimeMaster H.O.** (`timemasterho`) — the other common clock beside the
     ThunderClock+ POM2 already has.
-  - ~~**Apple Parallel Interface Card** (`a2pic`)~~ **done 2026-09-26** —
-    `AppleParallelCard`, catalog key `pic` (ROM-gated), shipped together with
-    the 1981 Grappler (`grappler1`, `GrapplerClassicCard`), both driving a
-    shared `CentronicsPrinter`; pinned by `parallel_cards`
-    (CHANGELOG 2026-09-26, "Same day — printer detection, for A2 File Cmd").
-    *(Was: the third printer lineage beside the Grappler+ and the synthetic
-    card.)*
+  - ✅ **Apple Parallel Interface Card** (`a2pic`) — done, `AppleParallelCard`,
+    catalog key `pic` (ROM-gated), with the 1981 Grappler (`grappler1`); pinned by
+    `parallel_cards`.
   - **Memory Expansion Card / RamFactor** (`a2memexp`) — the Memory
     Expansion Card is done (catalog `slinky`, CARDS-009); **RamFactor** is
     what is left: same register model, no ROM shipped.
@@ -118,7 +89,7 @@ an explicit request before scheduling.
 
 ## PARKED-002 — E-Z Color / TMS9918 card
 
-**State:** Done 2026-10-31 as catalog `ezcolor` → [DEV § E-Z Color](../../DEV.md#e-z-color-graphics-interface-ezcolorcard). Left out: the V9938 / V9958 variants. The VDP is a copy of POM1's, so a silicon fix is owed in both trees and nothing flags the omission.
+**State:** Done 2026-10-31 as catalog `ezcolor` → [DEV § E-Z Color](../dev/card-ezcolor.md#e-z-color-graphics-interface-tms9918a). Left out: the V9938 / V9958 variants. The VDP is a copy of POM1's, so a silicon fix is owed in both trees and nothing flags the omission.
 
 <a id="parked-003"></a>
 

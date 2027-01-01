@@ -95,10 +95,9 @@ bool AdtHost::launch(const AdtServer::Config& config, std::unique_ptr<AdtLink> l
         log_.clear();
     }
     // The volumes are claimed HERE, on the caller's thread (the UI thread,
-    // for the window), before Start returns: a mount the user makes the
-    // next frame already finds the file served and is refused, and a volume
-    // POM2 already uses is refused now, not a moment later on the thread
-    // (AdtServer::claim). serve() keeps the claim and drops it when it ends.
+    // for the window), before Start returns: a mount made the next frame
+    // already finds the file served, and a volume POM2 already uses is refused
+    // now (AdtServer::claim). serve() keeps the claim and drops it at its end.
     {
         std::string refusal;
         if (!server_->claim(config_, refusal)) {
@@ -109,9 +108,8 @@ bool AdtHost::launch(const AdtServer::Config& config, std::unique_ptr<AdtLink> l
         }
     }
     state_.store(State::Serving);
-    // A long-lived thread: behind the exception barrier (ThreadGuard.h). If
-    // the body throws, the barrier logs it and the state is left Serving —
-    // so it is settled here, in a scope guard of sorts, whatever the exit.
+    // If the body throws, the exception barrier (ThreadGuard.h) only logs it
+    // and would leave the state Serving: Settle sets it, whatever the exit.
     const bool started = startGuardedThread(thread_, "ADT", [this] {
         struct Settle {
             AdtHost& host; bool ok = false; std::string error = "the server stopped unexpectedly";

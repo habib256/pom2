@@ -26,7 +26,7 @@ bool sessionWriteSpanSafe(int count, int64_t start, uint64_t end)
 // A write window still open with no transition in it (Q7 high, nothing laid
 // yet): its start says how much surface the next splice covers. A live one
 // opened 8.7 minutes ago is no machine anyone saves; a file that claims more
-// is not trusted with the allocation (bug hunt 2026-12-04).
+// is not trusted with the allocation.
 constexpr uint64_t kMaxOpenWindow = uint64_t{1} << 30;   // LSS cycles
 bool openWindowSafe(bool writeMode, bool spinning, int64_t start, uint64_t now)
 {
@@ -97,9 +97,9 @@ namespace {
 // v1.1.0 to v1.3.2 built them, slots 1 to 7, the 16-sector page then the
 // 13-sector one (v1.2.3 to v1.3.2). A state those releases saved carries
 // that page in its identity, and v1.3.3 rewrote both: without this list every
-// libretro-v1.3.2 state of a //c, a //c+ or a machine with no disk2.rom was
-// refused (bug hunt 2026-12-16, pass 3). When a page changes, the outgoing
-// one's hashes go here; pom2_core_api pins the current slot-6 pages.
+// libretro-v1.3.2 state of a //c, a //c+ or a machine with no disk2.rom is
+// refused. When a page changes, the outgoing one's hashes go here;
+// pom2_core_api pins the current slot-6 pages.
 constexpr uint64_t kEarlierPom2BootPages[] = {
     0x0f23bdc4605867c7ull, 0x945f99b2d23c1808ull, 0x1a17d7bf0c735dd5ull, 0x06f537c85524270eull,
     0x56c735e9f524f6cbull, 0xe2db2677030bd63cull, 0xd900ef77f0efe539ull,
@@ -123,9 +123,7 @@ bool DiskIICard::sessionIdentityAccepts(const std::vector<uint8_t>& saved) const
     // POM2's own page, of this build (for this slot) or of an earlier
     // release. Asked of BOTH pages: once a state of an earlier release has
     // been loaded, the card runs that page, and a state of this release
-    // must still load (two save slots, one from each). Until the fourth
-    // pass of 2026-12-16 only the card's page was asked, and only against
-    // this build's: going back was refused.
+    // must still load (two save slots, one from each).
     const auto ownPage = [this](const uint8_t* bytes, std::size_t size, bool thirteen) {
         const auto& now = thirteen ? pom2::buildDiskIIBootRom13(slot_).rom
                                    : pom2::buildDiskIIBootRom(slot_).rom;
@@ -133,8 +131,8 @@ bool DiskIICard::sessionIdentityAccepts(const std::vector<uint8_t>& saved) const
         // THIS slot's earlier page only: POM2's page is built for its slot
         // (`$C0nC`, `LDX #$n0`), and an SDK state does not record where its
         // Disk II sat, so a slot-5 page installed at $C600 would poll slot
-        // 5's switches (bug hunt pass 9, 2026-12-17; the list's order was
-        // checked against v1.3.2's builders).
+        // 5's switches. The list's order was checked against v1.3.2's
+        // builders.
         if (slot_ < 1 || slot_ > 7) return false;
         return pageHash(bytes, size) == kEarlierPom2BootPages[(thirteen ? 7 : 0) + (slot_ - 1)];
     };
@@ -191,18 +189,17 @@ bool DiskIICard::appendSessionState(std::vector<uint8_t>& out, std::string& erro
         setSnapshotPath(runtime, pos, "(session disk)");
         // The per-track "owed to the file" flags are this host's
         // bookkeeping (when it last saved, whether it restored since):
-        // out of a state two machines compare. A restore works them out
-        // again against its own file (bindSnapshotBacking), and a
-        // session's media are detached (bug hunt 2026-11-25: a netplay
-        // mismatch once a game had written to its disk).
+        // out of a state two machines compare (netplay, once a game has
+        // written to its disk). A restore works them out again against its
+        // own file (bindSnapshotBacking); a session's media are detached.
         const std::size_t flags = pos + 8 + DiskImage::kMediaSnapshotBytes - DiskImage::kTracks;
         std::fill(runtime.begin() + static_cast<std::ptrdiff_t>(flags),
                   runtime.begin() + static_cast<std::ptrdiff_t>(flags + DiskImage::kTracks), std::uint8_t{0});
         // The surface is the rewind's copy of the tracks — what a rewind
         // rolls a nibble write back with. A session's media record (below)
         // carries the very same tracks, so the session keeps it once: flag
-        // 2 and the identity, no surface (2026-11-30: 234 KB a mounted
-        // writable floppy, beyond DEFLATE's window from its twin).
+        // 2 and the identity, no surface (234 KB a mounted writable floppy,
+        // beyond DEFLATE's window from its twin).
         const std::size_t end = pos + 8 + (compactSurfaces ? 0 : DiskImage::kMediaSnapshotBytes);
         session.push_back(compactSurfaces ? 2 : 1);
         session.insert(session.end(), runtime.begin() + std::ptrdiff_t(pos), runtime.begin() + std::ptrdiff_t(end));
@@ -271,8 +268,8 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
 {
     // No refusal on a write in progress here: this card may be one a rebuild
     // already restored from this very session, and a session saved mid-sector
-    // carries Q7 high — refused on its second pass, the load left the running
-    // machine half replaced. The live machine's write ends with the load, as
+    // carries Q7 high — refused on its second pass, the load would leave the
+    // running machine half replaced. The live machine's write ends with the load, as
     // at any change of disk; only a disk with unsaved changes holds it back,
     // and that is said before anything is touched (SessionMachine.cpp,
     // diskWriteFinished) — short of the save made for this load, which holds
@@ -341,7 +338,7 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
         valid = valid && (validator->lssCycle >= target || target - validator->lssCycle <= 400000);
     }
     // A stopped angle is inside one revolution (rememberStoppedPosition): a
-    // negative or huge one overflowed the anchor arithmetic at motor-on.
+    // negative or huge one would overflow the anchor arithmetic at motor-on.
     for (int d = 0; d < kDriveCount; ++d)
         valid = valid && validator->stoppedPosition[d] >= 0 &&
                 validator->stoppedPosition[d] <= INT32_MAX;

@@ -23,11 +23,11 @@ shows the first two bytes at $C800. Compare the diagonal entries for slots
 | Both, in either order | `20 8A` |
 
 The result matches `9B AND EE = 8A`. [SlotBus](../../../src/SlotBus.cpp)
-now keeps both cards selected for this pair and combines the bytes on
+keeps both cards selected for this pair and combines the bytes on
 each read. [D] Other pairs retain the first claimant, following MAME
 `apple2e.cpp` at `mame0289`. Other intersections on the same screen show
 one card’s value. The matrix gives no general rule for all pairs.
-(Later, 2026-12-30: its nine other pairs follow one rank, SSC or Liron, Grappler+,
+(Reading of 2026-12-30: its nine other pairs follow one rank, SSC or Liron, Grappler+,
 Grappler, Videoterm; POM2 follows it.)
 
 The [regression](../../../tests/c800_release_test.cpp) loads both ROMs,
@@ -157,7 +157,7 @@ and [C-213](https://files.support.epson.com/pdf/general/escp2ref.pdf#page=220)
 apply `ESC =` and `ESC >` to incoming data, including bit images.
 The [FX-80 manual, printed p. 77](https://www.bitsavers.org/pdf/epson/printer/P8294014-0_FX80_Users_Manual_1983.pdf#page=108)
 confirms that the FX still recognises escape codes with bit 7 forced on.
-[ImageWriter](../../../src/ImageWriter.cpp) now applies the selected
+[ImageWriter](../../../src/ImageWriter.cpp) applies the selected
 state to binary parameters, both length bytes and the graphics columns
 on the FX-80 and MX-80 Graftrax-Plus. `ESC #` restores normal handling.
 
@@ -189,7 +189,7 @@ graphics. Its speed ratio cannot settle Graftrax-Plus timing.
 Scrapling 0.5.4 added **83 PDFs, 22 images and seven Applefritter text
 snapshots** containing 118 posts. At the end of this pass the [manifest](sources.tsv) held
 219 files, including 148 PDFs and 548 posts across 23 forum snapshots.
-The previous 107 entries are intact. SHA-256 distinguishes files, while
+SHA-256 distinguishes files, while
 different editions may overlap. Two AY-3-8913 downloads produced identical
 renderings on all ten pages and only one was retained.
 
@@ -200,8 +200,8 @@ index covers titles, forum posts, embedded text and selected OCR pages.
 Use the [catalogue instructions](README.md#using-the-catalogue) to verify or
 restore the files. Scans, snapshots and search data stay outside Git.
 
-All **25 targeted CTest cases passed** after the model changes. The SSC
-and Liron firmware, mouse ROMs and Disk II P6 PROM were present. The
+All **25 targeted CTest cases** (command below) passed after the model changes,
+with the SSC and Liron firmware, mouse ROMs and Disk II P6 PROM present. The
 [SmartPort test](../../../tests/smartport_hub_warm_reset_test.cpp) checks
 the last enabled and first disabled cycles at the Sony drive for both
 IWM delays. The tests exercise POM2. Only observations on physical

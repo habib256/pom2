@@ -41,24 +41,22 @@
 //
 // What is pinned, and why each one is worth a test:
 //
-//   1. A datagram that does not fit the RX ring is DROPPED WHOLE. It used
-//      to be read into a buffer sized from the ring's remaining room,
-//      which on POSIX returns a TRUNCATED datagram with no error at all
-//      (recvfrom discards the rest), so the in-band length stamped into
-//      the ring described a datagram the guest never received. On Winsock
-//      the same call fails with WSAEMSGSIZE, which the error arm read as
-//      "socket is dead". Either the whole datagram lands with a correct
-//      length, or nothing does — and the socket survives either way.
+//   1. A datagram that does not fit the RX ring is DROPPED WHOLE. The trap
+//      is a read buffer sized from the ring's remaining room: POSIX returns
+//      a TRUNCATED datagram with no error at all (recvfrom discards the
+//      rest), so the in-band length stamped into the ring describes a
+//      datagram the guest never received; Winsock fails with WSAEMSGSIZE,
+//      which is not "socket is dead". Either the whole datagram lands with
+//      a correct length, or nothing does — and the socket survives.
 //   2. A datagram that DOES fit still lands whole, with the 8-byte header
 //      the datasheet specifies. (Regression guard for rule 1.)
-//   3. A ZERO-LENGTH datagram is a datagram, not a peer close. recvfrom
-//      returning 0 on a datagram socket used to take the "connection
-//      closed" arm and destroy the guest's socket; an empty keepalive
-//      from any peer was enough.
-//   4. Reads through the $8000 mirror decode like the low copy. Writes
-//      masked the address first and reads did not, so $8403 read plain
-//      memory (always 0) instead of S0's status, and $8426 never pulled
-//      a packet in.
+//   3. A ZERO-LENGTH datagram (an empty keepalive) is a datagram: recvfrom
+//      returning 0 on a datagram socket is not a peer close.
+//   4. Reads through the $8000 mirror decode like the low copy, as writes
+//      do: $8403 is S0's status, and $8426 pulls a packet in.
+//
+// The device builds no host sockets itself: whoever plugs it injects them.
+// Every test injects the production factory, the path the emulator uses.
 
 #include "SocketCompat.h"
 #include "W5100Device.h"
@@ -224,7 +222,7 @@ void openUdpSocket(W5100Device& dev, LocalPeer& peer, uint8_t rmsr)
 /// reading it is ALSO what pulls a datagram off the host socket (it is polled,
 /// there is no RX interrupt). So the two byte reads are not a snapshot: a
 /// datagram arriving between them yields a torn value — the old hi with the
-/// new lo — which read a 1408-byte datagram back as 128 about once in 40 runs.
+/// new lo (a 1408-byte datagram read as 128, about once in 40 runs).
 /// A real W5100 driver reads RSR until two consecutive reads agree (datasheet
 /// §5.2.2); this does the same. The inner loop is bounded because after the
 /// single datagram these tests send is staged, rxSize stops moving.
@@ -275,9 +273,6 @@ void testOversizedDatagramIsDropped()
 {
     LocalPeer peer;
     W5100Device dev;
-    // The device no longer builds its own host sockets — whoever
-    // plugs it injects them. Inject the production factory so this
-    // test exercises the same path the emulator does.
     dev.setSocketFactory(pom2::makeHostW5100SocketFactory());
     dev.setAllowLoopback(true);
     openUdpSocket(dev, peer, 0x00);
@@ -288,9 +283,8 @@ void testOversizedDatagramIsDropped()
 
     const uint16_t pending = pollForData(dev, 500);
 
-    // The ring cannot hold 1472 + 8, so nothing may be staged. What must
-    // NEVER happen is a partial datagram carrying a length that does not
-    // describe it: that is what a ring-sized read buffer produced.
+    // The ring cannot hold 1472 + 8, so nothing may be staged — above all
+    // not a partial datagram under a length that does not describe it.
     if (pending != 0) {
         const auto staged = drainRing(dev, pending);
         const uint16_t stamped = static_cast<uint16_t>((staged[6] << 8) | staged[7]);
@@ -312,9 +306,6 @@ void testFittingDatagramLandsWhole()
 {
     LocalPeer peer;
     W5100Device dev;
-    // The device no longer builds its own host sockets — whoever
-    // plugs it injects them. Inject the production factory so this
-    // test exercises the same path the emulator does.
     dev.setSocketFactory(pom2::makeHostW5100SocketFactory());
     dev.setAllowLoopback(true);
     openUdpSocket(dev, peer, 0x02);           // 4 KB ring for socket 0
@@ -343,9 +334,6 @@ void testZeroLengthDatagramKeepsSocket()
 {
     LocalPeer peer;
     W5100Device dev;
-    // The device no longer builds its own host sockets — whoever
-    // plugs it injects them. Inject the production factory so this
-    // test exercises the same path the emulator does.
     dev.setSocketFactory(pom2::makeHostW5100SocketFactory());
     dev.setAllowLoopback(true);
     openUdpSocket(dev, peer, 0x02);
@@ -367,23 +355,19 @@ void testZeroLengthDatagramKeepsSocket()
 
 // ─── 5: a full ring loses the next datagram, exactly as the chip does ─
 //
-// This pins a DELIBERATE loss, which is unusual enough to be worth stating.
-// A real W5100 has nowhere to put a frame that does not fit its RX ring: it
-// is lost on the wire. A guest streaming MTU-sized datagrams into the 2 KB
-// power-on carve therefore loses them on real hardware too, and POM2 matches.
+// This pins a DELIBERATE loss. A real W5100 has nowhere to put a frame that
+// does not fit its RX ring: it is lost on the wire. A guest streaming
+// MTU-sized datagrams into the 2 KB power-on carve therefore loses them on
+// real hardware too, and POM2 matches.
 //
-// The alternative — peek at the host socket and leave the datagram there
-// until the guest drains the ring — was tried on 2026-08-22 and reverted: it
+// Do not "fix" it by peeking at the host socket and leaving the datagram
+// there until the guest drains the ring (tried 2026-08-22, reverted): that
 // emulates a buffer the chip does not have, and holding datagrams across
-// socket teardown made this very file flaky (20/20 -> 17/20 runs). The test
-// exists so the next person to "fix" this reads that first.
+// socket teardown made this very file flaky (20/20 -> 17/20 runs).
 void testFullRingLosesTheNextDatagram()
 {
     LocalPeer peer;
     W5100Device dev;
-    // The device no longer builds its own host sockets — whoever
-    // plugs it injects them. Inject the production factory so this
-    // test exercises the same path the emulator does.
     dev.setSocketFactory(pom2::makeHostW5100SocketFactory());
     dev.setAllowLoopback(true);
     openUdpSocket(dev, peer, 0x01);           // 2 KB ring: one datagram fits
@@ -422,9 +406,6 @@ void testHighMirrorReads()
 {
     LocalPeer peer;
     W5100Device dev;
-    // The device no longer builds its own host sockets — whoever
-    // plugs it injects them. Inject the production factory so this
-    // test exercises the same path the emulator does.
     dev.setSocketFactory(pom2::makeHostW5100SocketFactory());
     dev.setAllowLoopback(true);
     openUdpSocket(dev, peer, 0x02);
@@ -432,7 +413,7 @@ void testHighMirrorReads()
     constexpr uint16_t kMirror = static_cast<uint16_t>(kS0 + 0x8000);
 
     // Status through the mirror is the socket's status, not the (always
-    // zero) byte of plain memory the unmasked range test fell through to.
+    // zero) byte of plain memory an unmasked range test falls through to.
     assert(dev.readValueAt(static_cast<uint16_t>(kMirror + kW5100SnSr)) ==
            kW5100SnSrUdp);
     assert(dev.peekValueAt(static_cast<uint16_t>(kMirror + kW5100SnSr)) ==
@@ -450,13 +431,11 @@ void testHighMirrorReads()
 // ─── 6: Sn_PORT is claimed on the host socket ─────────────────────────
 //
 // The guest writes Sn_PORT and then OPEN, and the chip listens on THAT port
-// (datasheet §5.2.1: Sn_PORT is set before OPEN). The host socket was never
-// bound, so the kernel gave it an ephemeral port instead and the guest's
-// choice meant nothing: every UNSOLICITED datagram — a DHCP OFFER to port 68,
-// an NTP or TFTP reply, anything a peer sends without being spoken to first —
-// arrived at a port nobody was reading, and the guest timed out with no error
-// anywhere to point at. Outbound request/response worked, which is exactly
-// why this survived: the socket looked fine.
+// (datasheet §5.2.1: Sn_PORT is set before OPEN). Without a bind on the host
+// socket the kernel picks an ephemeral port, and every UNSOLICITED datagram —
+// a DHCP OFFER to port 68, an NTP or TFTP reply, anything a peer sends without
+// being spoken to first — arrives at a port nobody reads: the guest times out
+// with no error, while outbound request/response still works.
 void testLocalPortIsBound()
 {
     // Learn a port nothing is using by taking one and giving it straight
@@ -520,10 +499,10 @@ void testLocalPortIsBound()
 // SEND_MAC ($21) is SEND with the ARP step skipped — the chip is told to use
 // the MAC already in Sn_DHAR instead of resolving one (datasheet §5.1
 // "Sn_CR"). POM2 runs UDP over a host socket, which does its own address
-// resolution, so it is the same transmission SEND performs. It used to fall
-// to `default: break`, so a driver that uses SEND_MAC once it has cached the
-// peer's MAC — the WIZnet UDP example does exactly that — lost EVERY datagram
-// while its TX ring filled up behind it and Sn_TX_FSR went to zero for good.
+// resolution, so it is the same transmission SEND performs. Ignored, a driver
+// that uses SEND_MAC once it has cached the peer's MAC — the WIZnet UDP
+// example does exactly that — loses EVERY datagram while its TX ring fills up
+// and Sn_TX_FSR goes to zero for good.
 void testSendMacTransmits()
 {
     LocalPeer   peer;

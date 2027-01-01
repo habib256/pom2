@@ -106,8 +106,8 @@ def main():
     # THIRD-PARTY.md has relative links, so it is the copy
     # packaging/package_docs.cmake writes, links absolute on this revision —
     # the same rewrite the desktop packagers take.
-    # The folder goes whatever happens: a failed cmake or a missing file
-    # used to leave it behind in the temporary directory.
+    # The folder goes whatever happens, a failed cmake or a missing file
+    # included.
     with tempfile.TemporaryDirectory(prefix="pom2_libretro_notices_") as tmp:
         notices = Path(tmp)
         subprocess.run(["cmake", f"-DPOM2_DOC_REF={revision}", f"-DPOM2_DOC_OUT={notices}",

@@ -64,9 +64,9 @@ public:
         bool        writeBackNewValue      = false;
     };
 
-    /// Draw the panel. Called every frame from MainWindow::render().
-    /// Returns user actions for the host to apply (mount dialog goes
-    /// through MainWindow so the file path widget is in one place).
+    /// Called every frame from MainWindow::render(). Returns the user's
+    /// actions for the host to apply (the mount dialog goes through
+    /// MainWindow so the file path widget is in one place).
     FrameResult render(const char*          title,
                        bool&                open,
                        const DriveSnapshot& snap);

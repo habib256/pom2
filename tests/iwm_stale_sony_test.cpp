@@ -18,11 +18,10 @@
 //
 // MAME's `recalc_active_device` ends with an unconditional
 // `set_floppy(m_cur_floppy)`, nullptr included. POM2 splits the two form
-// factors across `setFloppy` / `setSony35`, and the hub only ever SET a Sony
-// on the 3.5" branch — so after the MIG routed to a 5.25" drive (or to
-// nothing) `IWMDevice::sony_` still pointed at the last Sony and `flushWrite`
-// spliced the next burst into that disk's cell stream (bug hunt #6). The hub
-// now calls `releaseSony35()`. Two runs of the same burst: one with the
+// factors across `setFloppy` / `setSony35`, so when the MIG routes to a 5.25"
+// drive (or to nothing) the hub must call `releaseSony35()`: otherwise
+// `IWMDevice::sony_` still points at the last Sony and `flushWrite` splices
+// the next burst into that disk's cells. Two runs of the same burst: one with the
 // internal drive still selected (cells must change — the detector works),
 // one after the reroute (no Sony attached, cells byte-identical).
 
@@ -100,10 +99,10 @@ size_t burst(bool reroute, bool& sonyAttachedAtFlush)
     return d;
 }
 
-// SP-1 (bug hunt 2026-11-01 round 2): a selected 3.5" connector with no
-// drive on it — the //c+'s second external one is null by default — made the
-// hub call setSony35(nullptr), which also cleared the 5.25" disk DiskIICard
-// had bound to the shared IWM. It is "no 3.5" drive" now: releaseSony35().
+// SP-1: a selected 3.5" connector with no drive on it (the //c+'s second
+// external one is null by default) is "no 3.5" drive", releaseSony35().
+// setSony35(nullptr) would also clear the 5.25" disk DiskIICard bound to the
+// shared IWM.
 void emptyConnectorKeepsThe525()
 {
     pom2::Sony35Drive di;

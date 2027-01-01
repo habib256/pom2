@@ -16,20 +16,13 @@
 
 // MouseCard X/Y axis-parity integration test.
 //
-// Boots the REAL Apple Mouse Card firmware (MCU 341-0269 + slot ROM
-// 341-0270-c) on a full M6502 + Memory + SlotBus, drives the ProDOS
-// mouse firmware (InitMouse / SetMouse / ReadMouse) from a tiny 6502
-// stub poked into RAM, and feeds an IDENTICAL host-motion ramp into the
-// X and Y axes. After the ramp it reads the Apple cursor position back
-// from the standard ProDOS screen holes and asserts X tracked the host
-// to the SAME extent as Y (parity).
-//
-// This pins the symptom "[MouseCard] X stuck at ~8 px while Y covers the
-// full range" against a regression: a faithful card must move both axes
-// equally for equal host motion. The 8-bit host coordinate wraps every
-// 256 px, so the ramp deliberately runs past 256 to exercise the
-// updateAxis() wrap-correction (MAME mouse.cpp update_axis<> lines
-// 366-370) on BOTH axes.
+// Runs the REAL Apple Mouse Card firmware (MCU 341-0269 + slot ROM 341-0270-c)
+// on a full M6502 + Memory + SlotBus, calls InitMouse / SetMouse / ReadMouse
+// from a 6502 stub, feeds an IDENTICAL host-motion ramp to both axes and reads
+// the cursor back from the screen holes: X must track the host as far as Y.
+// Guards "X stuck at ~8 px while Y covers the full range". The 8-bit host
+// coordinate wraps every 256 px, so the ramp runs past 256 to exercise
+// updateAxis()'s wrap correction (MAME mouse.cpp update_axis<> lines 366-370).
 //
 // ProDOS mouse firmware calling convention (Apple II Mouse Tech Note):
 //   on entry X = $Cn, Y = $n0 (n = slot), interrupts disabled.
@@ -38,7 +31,7 @@
 //   ProDOS Mouse screen holes (slot s) — note X/Y are INTERLEAVED low/high:
 //     Xlo=$0478+s  Ylo=$04F8+s  Xhi=$0578+s  Yhi=$05F8+s
 //
-// Skips cleanly (exit 0) if the user-provided ROMs are absent.
+// Skips (exit 77) if the user-provided ROMs are absent.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -120,7 +113,6 @@ int main()
     auto poke = [&](uint16_t a, std::initializer_list<uint8_t> bytes) {
         for (uint8_t b : bytes) mem.memWrite(a++, b);
     };
-    // $0300 init
     poke(0x0300, {
         0x78,                          // SEI
         0xA2, kXreg, 0xA0, kYreg,      // LDX #$C4 ; LDY #$40
@@ -130,7 +122,6 @@ int main()
         0x20, kSetMouse, kXreg,        // JSR $C4B3  SetMouse
         0x4C, 0x12, 0x03,              // JMP $0312  (spin landmark)
     });
-    // $0320 read
     poke(0x0320, {
         0x78,                          // SEI
         0xA2, kXreg, 0xA0, kYreg,      // LDX #$C4 ; LDY #$40
@@ -138,7 +129,6 @@ int main()
         0x58,                          // CLI
         0x4C, 0x29, 0x03,              // JMP $0329  (spin landmark)
     });
-    // $0340 pure spin
     poke(0x0340, { 0x4C, 0x40, 0x03 });    // JMP $0340
 
     auto runUntil = [&](uint16_t pc, uint16_t landmark, long budget) -> bool {
@@ -157,8 +147,6 @@ int main()
         while (c < cycles) { cpu.step(); c += cpu.getCurrentInstructionCycles(); }
     };
     auto readMouse = [&]() { runUntil(0x0320, 0x0329, 2'000'000); };
-    // ProDOS holes interleave low/high: X = Xlo($0478+s) | Xhi($0578+s)<<8,
-    // Y = Ylo($04F8+s) | Yhi($05F8+s)<<8.
     auto holeX = [&]() {
         return int(mem.memRead(uint16_t(0x0478 + kSlot))) |
               (int(mem.memRead(uint16_t(0x0578 + kSlot))) << 8);
@@ -168,7 +156,6 @@ int main()
               (int(mem.memRead(uint16_t(0x05F8 + kSlot))) << 8);
     };
 
-    // ── Initialise the mouse firmware ───────────────────────────────────
     if (!runUntil(0x0300, 0x0312, 4'000'000)) {
         std::printf("FAIL: mouse init stub did not reach landmark "
                     "(PC=$%04X) — firmware not executing at $C4xx?\n",
@@ -203,10 +190,8 @@ int main()
                 hostTotal, finalX, finalY);
 
     // ── Parity assertions ───────────────────────────────────────────────
-    // Equal host motion must yield equal Apple motion on both axes. Y is
-    // the known-good reference; X must track it. Require both axes to have
-    // tracked most of the +800 ramp, and to agree within a tiny slack
-    // (quadrature draining can leave at most a couple of px of lag).
+    // Y is the known-good reference. Quadrature draining can leave a couple of
+    // px of lag, hence the slack.
     constexpr int kTrackMin = 700;     // of the +800 ramp
     constexpr int kSlack    = 16;      // max tolerated X-vs-Y divergence
     const int diff = finalX > finalY ? finalX - finalY : finalY - finalX;

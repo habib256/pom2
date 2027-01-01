@@ -278,10 +278,10 @@ int main()
     // ── What the Apple sends while POM2 still plays is not a request ────
     {
         // From a line at rest: the summary above is heard and POM2's last
-        // ACK has played out (this section once began while that ACK was
-        // still in its turnaround, took THAT for the answer below, and so
-        // sent its second request over nothing — a test bug, which passed
-        // or failed with the time the save's fsync took).
+        // ACK has played out. Begun during that ACK's turnaround, this
+        // section takes it for the answer below and sends its second
+        // request over nothing; the result then depends on how long the
+        // save's fsync takes.
         const uint64_t heard = link.status().packetsIn;
         CHECK(runUntil([&] { return !apple->sending() && !link.status().playing; }, 10.0));
         CHECK(!runUntil([] { return false; }, 0.5));
@@ -319,8 +319,7 @@ int main()
     }
 
     // ── Cancel while an ANSWER plays: the answer plays out whole, and the
-    //    file queued behind it never plays (bug hunt 2026-12-09: the answer
-    //    was cut and the file played in full after it) ────────────────────
+    //    file queued behind it never plays ───────────────────────────────
     {
         CHECK(runUntil([&] { return !apple->sending() && !link.status().playing; }, 10.0));
         haveAnswer = false;
@@ -348,9 +347,8 @@ int main()
     }
 
     // ── The output stalls while a file plays: the link ends with an error
-    //    instead of "playing" for ever (bug hunt 2026-12-22: a driver that
-    //    stopped calling back without a "stopped" notice left the cassette
-    //    link playing, deaf to the Apple) ────────────────────────────────
+    //    instead of "playing" for ever, deaf to the Apple (a driver can stop
+    //    calling back without a "stopped" notice) ────────────────────────
     {
         CHECK(link.sendFile(pattern(700, 8), 3000));
         CHECK(runUntil([&] { return link.status().playing; }, 5.0));

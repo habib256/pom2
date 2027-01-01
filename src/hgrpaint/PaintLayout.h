@@ -19,12 +19,10 @@
 // width an item will take before it is drawn, and a text that ELIDES its
 // middle (full text in a tooltip) instead of being cut by the window.
 //
-// Why they exist (2026-11-28): every row of the editor was a run of
-// SameLine() items with pixel sizes fixed for a 1.0 UI scale. At a narrower
-// window or a 1.5 zoom the page row, the side panel's button rows, the
-// status line and the dialogs' buttons ran past their window and were
-// clipped. tests/paint_ui_probe.cpp measures it. Same idea as the Memory
-// Heatmap's ButtonFlow (MemoryHeatmap_ImGui_Panel.cpp).
+// A plain run of SameLine() items with pixel sizes fixed for a 1.0 UI scale
+// is clipped in a narrower window or at a 1.5 zoom;
+// tests/paint_ui_probe.cpp measures it. Same idea as the Memory Heatmap's
+// ButtonFlow (MemoryHeatmap_ImGui_Panel.cpp).
 //
 // Portable (shared with POM1): ImGui only, header-only.
 

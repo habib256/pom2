@@ -111,9 +111,9 @@ SuperSerialCard::InputLines SuperSerialCard::inputLinesLocked() const
         // ACTIVE. So with NOTHING plugged the card believes a ready device
         // is there, and the Apple firmware's $CAF5 wait falls through.
         // [D] MAME plugs an empty rs232_port (lines inactive) and AppleWin
-        // reports DCD/DSR inactive with no TCP client; POM2 copied that and
-        // hung PR#n in communications mode. A real SSC prints into the
-        // void and returns. `docs/audits/parite-a2ssc-2026-11-01.md`, 1.
+        // reports DCD/DSR inactive with no TCP client; done here, it would
+        // hang PR#n in communications mode. A real SSC prints into the void
+        // and returns. `docs/archive/parite-a2ssc-2026-11-01.md`, 1.
         case Cable::Nothing:        return { true,  true,  true  };
         case Cable::PrinterReady:   return { printerDtr_, printerDtr_, true };  // setPrinterDtr
         case Cable::PrinterOffline: return { false, false, true  };

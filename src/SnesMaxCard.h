@@ -16,8 +16,8 @@ namespace pom2 {
 // nowhere, so each function answers at all sixteen offsets.
 // The first button is there on the next cycle. The designer's Mario Bros
 // routine (STA $C0C0 / LDY #8 / LDA $C0C0) reads it 6 cycles after the latch.
-// [D] MAME bus/a2bus/snesmax.cpp:26-82 @ mame0289 holds LATCH for 7 ticks:
-// POM2's rule until 2026-12-25, which gave that routine the button before.
+// [D] MAME bus/a2bus/snesmax.cpp:26-82 @ mame0289 holds LATCH for 7 ticks,
+// which gives that routine the button before: not followed.
 // [D] bus/snes_ctrl/joypad.cpp:80-119 @ mame0289 supplies the serial button
 // protocol (16 bits, then ones: `m_latch = temp | 0xffff0000`).
 // Reference implementations: BSD-3-Clause, Vas Crabb and Fabio Priuli.
@@ -58,8 +58,8 @@ private:
     std::array<std::atomic<uint16_t>, 2> buttons_{};
     std::array<uint32_t, 2> shift_{};
     uint8_t data_ = 0xFF;
-    // Always 0 now. A record of 1.3.3 or before can hold what was left of the
-    // seven-tick pulse: kept as read, and the latch ends at the next cycle.
+    // Always 0, except from a snapshot of 1.3.3 or before, which can hold the
+    // rest of a seven-tick pulse: kept as read, the latch ends next cycle.
     double latchRemaining_ = 0.0;
 };
 }

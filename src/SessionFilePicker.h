@@ -26,8 +26,8 @@ public:
     std::optional<SessionFileSelection> render();
     void complete(bool ok, const std::string& error, bool nameTaken = false);
     /// The three ticks (disk paths, reopen the disks, session breakpoints
-/// replace mine), as File > Session options items — the
-    /// native file dialog has no room for them — and in this window.
+    /// replace mine), as File > Session options items — the native file
+    /// dialog has no room for them — and in this window.
     void renderMenuOptions();
     /// The privacy tick, for every save a person makes (quick slots too).
     bool recordPaths() const { return recordPaths_; }

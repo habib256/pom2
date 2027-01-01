@@ -250,13 +250,11 @@ void testTrunkMacroBanners()
 // return, by "back" or by "done" is opened afresh the next time it is named.
 //
 // A return is looked up in an index (where each file sits among the open
-// inputs) instead of by walking them. Nothing here measures that work: with
-// the walk put back, the largest report the bounds allow converts in
-// seconds, inside the test's time limit. So the deep case below is an
-// equivalence check only — the index must answer as the walk did where the
-// two could part: 4096 inputs open, a return to a file in the middle of the
-// macro stack, a return to the file at its bottom, a file left and named
-// again.
+// inputs). The deep case checks that the index answers as a walk of the open
+// inputs would, where the two could part: 4096 inputs open, a return to a
+// file in the middle of the macro stack, a return to the file at its bottom,
+// a file left and named again. It does not measure speed: a walk would also
+// pass, in seconds, inside the test's time limit.
 void testSourceReturns()
 {
     std::string r = "\n; ******** Source: main.a\n";
@@ -436,8 +434,9 @@ void testEdges()
     assert(load(m, r));
     assert(m.c.skipped == 1 && m.c.entries == 1 && m.line(0x0000) == 0 && m.line(0x0800) == 2);
 
-    // The last 32-bit address: skipped, and the loop over its bytes ends
-    // (with a 32-bit `unsigned long`, MSVC and wasm32, it never did).
+    // The last 32-bit address: skipped, and the loop over its bytes ends.
+    // The trap is a 32-bit `unsigned long` counter (MSVC, wasm32), which wraps
+    // and never ends it.
     r = "\n; ******** Source: a.a\n";
     r += row(1, "ffffffff", "ea", "\tnop");
     r += row(2, "fffffff8", "0102030405060708...", "\t!fill 12, 1");
@@ -548,10 +547,9 @@ void testRefusals()
         hostile += row(i + 1, "fff0", "ea", "y");
     }
     assert(acme::toSourceMap(hostile, c, error));
-    // A row of `* * * …` ending in a long run of blanks: every `*` used to
-    // trim the rest of the line, the blanks at its end included — the square
-    // of the line's length, hours for this report; the test's time limit is
-    // what would catch that coming back.
+    // A row of `* * * …` ending in a long run of blanks: trimming the rest of
+    // the line at every `*` costs the square of the line's length, hours for
+    // this report. The test's time limit is what catches it.
     std::string stars = head + "     1" + std::string(26, ' ');
     for (int i = 0; i < 200000; ++i) stars += "* ";
     stars += std::string(1000000, ' ') + "\n" + row(2, "0800", "ea", "\tnop");
@@ -560,8 +558,8 @@ void testRefusals()
 
 // ACME's `-l` symbol list, loaded in Symbols before the report: it also
 // holds constants that are no address (a negative one as $fffffffe, one above
-// 16 bits, a float). They are skipped and counted and the labels around them
-// load; one such line used to refuse the whole file.
+// 16 bits, a float). They are skipped and counted, and the labels around them
+// load: one such line must not refuse the whole file.
 void testLabelFileConstants()
 {
     pom2::DebuggerSymbols symbols;

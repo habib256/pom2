@@ -53,8 +53,7 @@ bool commitConfigProfileStage(const std::filesystem::path& stage,
 
 // ── The built-in profiles ───────────────────────────────────────────────
 //
-// Two machines ready to use, for beginners (owner, 2026-12-24; one profile
-// with the fresh-install machine from 2026-12-16 to then):
+// Two machines ready to use, for beginners (owner, 2026-12-24):
 //   * "Basic //e": //e Enhanced, 128 KB, NTSC, composite; Mockingboard,
 //     3.5" drives in slot 5, 5.25" in slot 6, hard disk in slot 7.
 //   * "Basic //c": //c PAL with the Mockingboard 4c, a hard disk and a 3.5"

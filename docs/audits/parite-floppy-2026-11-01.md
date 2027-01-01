@@ -43,10 +43,7 @@ Les positions réelles à `mame0287`, pour mémoire : `m_dir(0)` 268,
 ### 1. Le disque se téléporte à la position angulaire zéro à chaque démarrage moteur
 
 ```
-Fichier      : src/DiskIICard.cpp:1186-1191 (lssStart : « anchor its
-               revolution_start_time to "now" so the disk's angular position
-               reads as zero immediately after spin-up »)
-               src/DiskIICard.h:672-690 (le contrat, per-drive)
+Fichier      : src/DiskIICard.cpp (lssStart), src/DiskIICard.h (le contrat, per-drive)
 Amont        : floppy.cpp @ bc9aec5a (2026-10-03), « Resume the disk at its
                stopped angular position when the motor restarts » — ajoute
                m_stopped_position, sauvegardé, remis à 0 au device_reset et au
@@ -57,49 +54,21 @@ Confiance    : divergence CONFIRMÉE (lue dans les deux sources) ; portée
 ```
 
 **Divergence.** Jusqu'au 2026-10-03 l'amont re-ancrait la révolution sur
-l'instant du démarrage moteur, et POM2 l'a porté fidèlement — le commentaire
-de `lssStart` le dit mot pour mot. Depuis `bc9aec5a`, l'amont mémorise la
-position angulaire à l'arrêt (`m_stopped_position`) et y reprend.
+l'instant du démarrage moteur ; depuis `bc9aec5a` il mémorise la position
+angulaire à l'arrêt (`m_stopped_position`) et y reprend.
 
 **Silicium.** Un plateau qui s'arrête ne revient pas à zéro : il repart d'où il
-s'est arrêté. C'est le sens même du commit amont, et il n'a pas besoin d'être
-arbitré — POM2 synchronise le disque sur le moteur, ce qu'aucune mécanique ne
-fait.
+s'est arrêté. C'est le sens même du commit amont.
 
-**Scénario.** Un programme coupe le moteur (`$C0E8`), attend, le relance
-(`$C0E9`) et lit le premier champ d'adresse qui passe. Sur le matériel, le
-secteur rencontré dépend du temps écoulé ; dans POM2 c'est **toujours** celui
-de la position zéro. Deux conséquences : POM2 est déterministe là où le
-matériel ne l'est pas, et une protection qui mesure la rotation à travers un
-arrêt moteur voit une valeur impossible. Je n'ai pas identifié de titre du
-corpus qui le fasse — d'où la gravité MINEURE et la portée PLAUSIBLE.
+**Portée.** Un programme qui relance le moteur (`$C0E8`, attente, `$C0E9`) lit
+un premier secteur qui dépend du temps écoulé, non toujours celui de l'index.
+Aucun titre du corpus identifié qui mesure la rotation à travers un arrêt moteur.
 
-**Corrigé le même jour** (`stoppedPosition[d]`, capturé à l'arrêt du moteur
-dans `DiskIICard_Cycles.cpp`, consommé par `lssStart` / `selectDrive`, remis à
-zéro au reset comme `device_reset` amont, sauvegardé dans l'instantané D2S1).
-Épinglé par `diskii_motor_coast` § 7b, vérifié par mutation : le modèle à
-l'index donne ~200 cycles LSS après redémarrage, le modèle corrigé donne
-l'angle d'arrêt + 200.
-
-**Ce que le portage a appris en chemin — deux choses, aucune n'était le
-constat.**
-
-1. *Le test `iic_printer_port` a cassé, et ce n'était pas le //c.* Son
-   critère « PC gelé » comparait le PC à deux instants fixes ; une machine
-   inactive est dans la boucle clavier (`$FD20`) aux deux, et le décalage de
-   quelques cycles du planning DOS après `PR#1` a suffi à faire coïncider les
-   deux échantillons — pendant que `HI` arrivait bien à l'imprimante. Le
-   boot //c n'a jamais été en cause. L'heuristique est remplacée par
-   l'observable (le spool), et le rapport précédent de ce fichier, qui parlait
-   d'une « dépendance à l'alignement sur l'index », était faux : il décrivait
-   un artefact de test.
-2. *`DiskIICard_Session.cpp` portait `size_t pos = 83;`* — la taille de
-   l'en-tête fixe D2S1 recopiée en littéral. Ajouter 16 octets d'état a fait
-   pointer ce décalage au milieu du corps et refusé toute restauration de
-   session (« invalid or unsupported session Disk II state »). La taille est
-   maintenant `DiskIICard::kSnapFixedBytes`, dérivée de la même somme que le
-   lecteur. C'est un bug latent indépendant du constat : n'importe quel champ
-   ajouté l'aurait déclenché.
+**Corrigé** : `stoppedPosition[d]`, capturé à l'arrêt du moteur
+(`DiskIICard_Cycles.cpp`), consommé par `lssStart` / `selectDrive`, remis à
+zéro au reset comme `device_reset` amont, sauvegardé dans l'instantané D2S1.
+Épinglé par `diskii_motor_coast` § 7b, vérifié par mutation. Récit du portage :
+`docs/archive/CHANGELOG-pre-1.3.0.md`, 2026-11-01, « The platter resumes where it stopped ».
 
 ## Piste ouverte, non instruite
 

@@ -18,8 +18,8 @@
 // writer made (bsdtar / libarchive, tests/SevenZipFixtures.h):
 //
 //  1. LZMA, LZMA2 and PPMd: every member, byte for byte, names in UTF-8
-//  2. BZip2: every member refused as UNSUPPORTED — the second one too (the
-//     SDK's block cache used to turn it into a CRC failure)
+//  2. BZip2: every member refused as UNSUPPORTED — the second one too (not
+//     a CRC failure out of the SDK's block cache)
 //  3. the ceilings: a block larger than allowed, too many names, a member
 //     larger than the caller takes
 //  4. damage: every single byte of an archive flipped in turn, and every
@@ -141,11 +141,11 @@ int main()
         CHECK(err.find("more than") != std::string::npos);
         CHECK(z.entries().empty());
         // A 716-byte archive whose (LZMA-packed) header names 32 000 000
-        // empty files: the SDK sized four arrays by that count — about
-        // 530 MB — before open() could refuse it as "too many files". The
-        // directory's allocations now share a budget, so it runs out of
-        // memory allowance instead (bug hunt 2026-12-08; written by
-        // hand from 7zFormat.txt's header layout).
+        // empty files: the SDK sizes four arrays by that count — about
+        // 530 MB — before open() can refuse it as "too many files". The
+        // directory's allocations share a budget, so it runs out of memory
+        // allowance instead. Written by hand from 7zFormat.txt's header
+        // layout.
         {
             const std::vector<std::uint8_t> manyFiles = {
             0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0x00, 0x04, 0xAE, 0x81, 0x02, 0xA4, 0x8E, 0x02, 0x00, 0x00,
@@ -316,10 +316,10 @@ int main()
     }
 
     // 6. Damage inside one block. A member whose own CRC fails is refused
-    //    and leaves its block decoded: the block passed its decode, and
-    //    dropping it made each later member of that block decode it again —
-    //    counted, and so refused past the ceiling. A block that fails to
-    //    decode fails again: refused without being decoded and counted twice.
+    //    and leaves its block decoded: dropping it would make each later
+    //    member of that block decode it again — counted, and so refused past
+    //    the ceiling. A block that fails to decode fails again: refused
+    //    without being decoded and counted twice.
     {
         constexpr std::uint64_t kMiB = 1u << 20;
         const std::vector<std::uint8_t> g1(3000, 0x11), bad(2000, 0x22), g2(1000, 0x33), o(500, 0x44);

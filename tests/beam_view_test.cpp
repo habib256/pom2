@@ -17,7 +17,7 @@
 // Pins the beam view (Memory.h § Beam view, MemoryBeamView.cpp): with it on,
 // the display paints the tube at THIS cycle — the frame in progress above the
 // beam, the previous frame from the beam down — for soft switches and for
-// video RAM alike; with it off, the last completed frame, as before.
+// video RAM alike; with it off, the last completed frame.
 
 #include "TestTempPath.h"
 #include "Apple2Display.h"

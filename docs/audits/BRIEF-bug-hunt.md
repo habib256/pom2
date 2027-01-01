@@ -9,10 +9,8 @@ To launch a hunt:
 
 > Read `docs/audits/BRIEF-bug-hunt.md` and hunt in **<scope>**.
 
-It was written on 2026-12-03, after a hunt on the core where the brief given
-to the reviewers had to be completed four times while they were running. A
-reviewer told late does the work twice, or reports before the message arrives.
-Everything below is therefore in the brief from the first line.
+Give a reviewer the whole brief from the first line: one told late does the
+work twice, or reports before the message arrives.
 
 ---
 

@@ -24,9 +24,8 @@
 //      bank at $C800, A1/A2 = IRQ disable/enable; status = IRQ|BUSY|PE|
 //      SELECT|ACK with the host printer on-line ($53 idle: the S1
 //      printer-type DIP defaults to Apple Dot Matrix, bits 6-4 = 101).
-//      (The previous decode spooled offset 1 — the real card's BANK
-//      SELECT — so genuine firmware printed into the void and read $FF
-//      status = busy + paper out.)
+//      Trap: offset 1 is the BANK SELECT, not the data port; a $FF status
+//      reads as busy + paper out.
 //   3. ROM gate — `isRomLoaded()` is false until `loadRom()` succeeds; a
 //      wrong-size dump is rejected and the stub stays in place; $CnXX
 //      reads AND writes reset the expansion bank (MAME read_cnxx
@@ -65,9 +64,9 @@ void testStubRom()
     assert(card.slotRomRead(0x07) == 0x18);
     assert(card.slotRomRead(0x0B) == 0x01);
     assert(card.slotRomRead(0x0C) == 0x10);
-    // The entry table the signature promises (bug hunt 2026-09-29: it was
-    // NOP fill, so PINIT ran a sled at $CnEA off the page): PINIT $Cn40,
-    // PREAD $Cn43, PWRITE $Cn48, PSTATUS $Cn4E.
+    // The entry table the signature promises (left as NOP fill, PINIT would
+    // run a sled at $CnEA off the page): PINIT $Cn40, PREAD $Cn43,
+    // PWRITE $Cn48, PSTATUS $Cn4E.
     assert(card.slotRomRead(0x0D) == 0x40 && card.slotRomRead(0x0E) == 0x43 &&
            card.slotRomRead(0x0F) == 0x48 && card.slotRomRead(0x10) == 0x4E);
     assert(card.slotRomRead(0x40) == 0xA2 && card.slotRomRead(0x41) == 0x00 &&
@@ -154,9 +153,9 @@ void testRomLoadGate()
     GrapplerCard card(1);
 
     // Missing file is rejected, stub stays in place. A ROM-less card
-    // serves $FF on $C800-$CFFF, so it must not claim the /IOSTB window
-    // either — claiming first-one-wins with nothing to serve starved the
-    // card that does have an expansion ROM (bug hunt #9).
+    // serves $FF on $C800-$CFFF, so it must not claim the /IOSTB window:
+    // the claim is first-one-wins, and it would starve the card that does
+    // have an expansion ROM.
     assert(!card.loadRom("/this/path/does/not/exist.bin"));
     assert(!card.isRomLoaded());
     assert(!card.takesC800() && "a ROM-less Grappler+ must not latch $C800");
@@ -208,7 +207,7 @@ void testRomLoadGate()
     // Reset does NOT reset the ROM bank: the U2D flip-flop is not wired
     // to bus RESET — MAME `reset_from_bus` (grappler.cpp:536-539 @ mame0289) and
     // `device_reset` (grappler.cpp:777-787 @ mame0289) touch only the ACK latch and
-    // the IRQ flip-flop. (An earlier POM2 revision cleared the bank here.)
+    // the IRQ flip-flop.
     card.deviceSelectWrite(0x1, 0x00);          // bank high
     card.onReset();
     assert(card.expansionRomRead(0x000) == 0x08);   // still high bank
@@ -216,8 +215,7 @@ void testRomLoadGate()
     assert(card.expansionRomRead(0x000) == 0x00);
 
     // Snapshot round-trip: bank / ACK latch / IRQ-enable are guest-visible
-    // state and must survive a rewind (they were absent from the snapshot
-    // when the card first gained them).
+    // state and must survive a rewind.
     card.deviceSelectWrite(0x5, 0x00);          // bank high + IRQ enable
     assert((card.deviceSelectRead(0) & 0x80) != 0);
     std::vector<uint8_t> blob;

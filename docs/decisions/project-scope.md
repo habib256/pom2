@@ -75,7 +75,7 @@ not blanket physical-display or UI coverage)* · Cassette · Mockingboard Sound 
 Phasor *(cycle-stamped playback landed 2026-09-09)* ·
 Echo+ TMS5220C (`echoplus_tms`) *(reopened and implemented 2026-10-18:
 VIA, two AY8913s and LPC speech; physical pin timing and analog calibration
-remain open; see [DEV](../../DEV.md#echoplustms5220card))* ·
+remain open; see [DEV](../dev/card-echoplus-tms5220.md#street-electronics-echo-echoplustms5220card-catalog-echoplus_tms))* ·
 Floppy mechanical sounds · Disk II drive 2, `.d13`, `.nib`/`.nib2`,
 2MG, MacBinary, skew sniffing · CFFA 2.0 *(**CHD closed as won't-do**)* ·
 CFFA3000 synthetic SmartPort and SuperDrive block service *(supported
@@ -120,7 +120,7 @@ registry, theme, docking, palette · WASM build · Packaging.
 | 🧊 **Apple II Workstation Card** | Steps 2 and 3 are ❌ with no network on the other end; it buys an alternative transport for PostScript the SSC already carries, and doubles emulation cost while plugged. **Close items 2 and 3** |
 | 🧊 **Zilog Z8530 SCC** | Its only consumer is the card above; SDLC is datasheet-derived with no MAME oracle. `scc8530_smoke` stays as a build guard |
 | 🧊 **Uthernet I + libslirp backend** | The built-in NAT serves the card on every desktop since 2026-11-05, so libslirp needs no further packaging; no transport on WASM. Uthernet II covers the need with no dependency |
-| 🧊 **Le Chat Mauve `rvb` variant + the //c-adapter quirk (P4, P5)** | `rvb` (P4) is modelled from its manual since 2026-10-20 (`3c091891`: `$C0F0+S+U+K` control register, `$C70F/$C71F/$C72F/$C73F − Bn` colour registers) and is unverified on hardware — frozen as *no further work*, not as unmodelled. The //c-adapter quirk (P5) stays frozen: its only source sits behind a proof-of-work wall `WebFetch` cannot pass. Triage: [2026-10-28](../audits/backlog-triage-2026-10-28.md) |
+| 🧊 **Le Chat Mauve `rvb` variant + the //c-adapter quirk (P4, P5)** | `rvb` (P4) is modelled from its manual since 2026-10-20 (`3c091891`: `$C0F0+S+U+K` control register, `$C70F/$C71F/$C72F/$C73F − Bn` colour registers) and is unverified on hardware — frozen as *no further work*, not as unmodelled. The //c-adapter quirk (P5) stays frozen: its only source sits behind a proof-of-work wall `WebFetch` cannot pass. Triage: [2026-10-28](../archive/backlog-triage-2026-10-28.md) |
 | 🧊 **3D voxel view** | A framebuffer effect with a math test and no other pin, no corpus, no reports. 431 lines that work (513 in `Voxel3DRenderer.cpp` on 2026-10-06). Close the heightfield-mesh option |
 | 🧊 **HGR/DHGR paint + sprite editors** | No proactive work; features asked for by name are taken (patterns, fonts and the text tool all shipped that way). The code is shared with POM1, so a fix here is owed there too, and nothing flags the omission. Fill, patterns, fonts and sprites have ctests (`hgr_paint_*`, `paint_font`, `hgr_sprite_*`); the wider `EditorTestAccess` seam waits for a report |
 | 🧊 **Floppy Emu** | 4 of 6 modes; the two missing were already "out of scope for v1" |
@@ -137,17 +137,15 @@ Decisions, not work. Reopened by new evidence or by the owner.
 - **R0 · Do not grow the god-objects.** A new card gets its panel in its own
   `*_ImGui.cpp` and **zero** business logic in `MainWindow.cpp`. `cmake` fails
   if any `src/MainWindow*.cpp` passes 2 000 lines; `tools/check_file_sizes.sh`
-  fails if any first-party file passes its recorded ceiling. The rule went from
-  5 590 to 11 511 lines while it was only written down — that is why it is wired
-  to a mechanism. *(The 2026-08-28 decomposition is done and the family is under the cap.)*
+  fails if any first-party file passes its recorded ceiling. Written down only, the rule did not hold (5 590 to 11 511
+  lines), which is why it is wired to a mechanism.
 - **R1 · Write-protect: one rule per card.** Two bays of the *same* SmartPort
-  card answer "can I write?" differently. Either rule is defensible; one card
-  doing both is not. Physically write-protect belongs to the medium; the
+  card may not answer "can I write?" differently: either rule is defensible, one
+  card doing both is not. Physically write-protect belongs to the medium; the
   counter-argument is that accepting a write with write-back off loses it
   silently. **Settled 2026-09-07**: inside a SmartPort card the rule is the
   card's — physically write-protected *or* write-back disabled, as the 3.5"
-  unit and the Disk II already answered; `SmartPortHdvUnit` was aligned. The
-  HDV-class *cards* keep their in-session-writable policy, and DEV.md states
+  unit and the Disk II answer. The HDV-class *cards* keep their in-session-writable policy, and DEV.md states
   the divergence. Pinned by `media_contract`.
   **Current default (2026-09-08 onward):** media mount writable; there is no
   per-card write-back opt-in in the UI. The visible protection control changes
@@ -157,9 +155,8 @@ Decisions, not work. Reopened by new evidence or by the owner.
   ProDOS host-folder synchronization retains its separate opt-in. See the
   [user guide](../USER-GUIDE.md#your-disks-and-saves) and
   [session contract](../session-format.md).
-- **R2 · Echo+ TMS5220: ship or hide.** The former silent scaffold was hidden.
-  The 2026-10-18 explicit implementation request reopened it; the actual
-  VIA/two-AY/TMS5220C audio implementation now ships in the catalog. Physical
+- **R2 · Echo+ TMS5220: ship or hide.** It ships (owner's request,
+  2026-10-18): VIA, two AYs and TMS5220C audio, in the catalog. Physical
   pin timing and independent analog board calibration remain open.
 - **R3 · One `Config`** (env → CLI → Settings → defaults), consistent `pom2::`
   namespace. Hygiene for the second
@@ -254,9 +251,9 @@ Things we will not do unless explicitly requested + clear ROI.
 
   **Update 2026-10-18:** The [CS8900A datasheet](https://www.futurlec.com/Datasheet/Others/CS8900A.pdf)
   §4.4.6 and §5.2.5 supplies the missing oracle for `RxCFG.Skip_1`: it
-  discards a committed *receive* frame. The model and regression test now
-  follow that specification; the earlier MAME-parity exception for this bit
-  is superseded.
+  discards a committed *receive* frame. The model and its regression test
+  follow that specification; the MAME-parity exception above no longer covers
+  this bit.
 
 - 🟢 **SSI263 / Echo+ placement is a guess beyond MAME.** MAME centres
   the Mockingboard's speech chip and gives the Echo+ TMS5220 a

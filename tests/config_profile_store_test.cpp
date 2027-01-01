@@ -14,8 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// ConfigProfileStore — the configuration profiles' files, without a window
-// (2026-12-16).
+// ConfigProfileStore — the configuration profiles' files, without a window.
 //
 //   1. Save over an existing profile (once the dialog has asked): the staged
 //      files replace the old ones, the rest of the directory (a running

@@ -25,10 +25,8 @@
 SpeakerDevice::SpeakerDevice()
 {
     buildSincKernel();
-    // One up-front allocation for the audio thread's per-buffer toggle
-    // window (~2048 toggles = a 6 ms buffer at 340 kHz, far past what any
-    // real click loop produces). Growth beyond it is still legal, just
-    // rare enough not to be a per-tick cost.
+    // Up front, so the audio thread does not allocate: 2048 toggles is a 6 ms
+    // buffer at 340 kHz, far past any real click loop. Growth stays legal.
     windowEvents_.reserve(2048);
 }
 
@@ -56,8 +54,8 @@ void SpeakerDevice::appendSdkState(std::vector<uint8_t>& out) const
     for (double value : composedVolume) putDouble(value);
     putU32(out, static_cast<uint32_t>(events.size()));
     for (size_t i = 0; i < events.size(); ++i) putU64(out, events.at(i));
-    // The amplifier's state, absent until the speaker has been driven. A
-    // state written before 2026-12-25 has none: a fresh hold.
+    // The amplifier's state, absent until the speaker has been driven (and
+    // from states written before 2026-12-25): a fresh hold.
     if (driveAge_ > 0.0) { putDouble(driveAge_); putDouble(lowTime_); }
 }
 
@@ -168,10 +166,8 @@ void SpeakerDevice::recordToggle(uint64_t rawCycle)
     const uint64_t cpuCycle = stampIdentity_ ? rawCycle
         : static_cast<uint64_t>(toStockLocked(rawCycle) + 0.5);
     events.push_back(cpuCycle);
-    // The speaker is a 1-bit flip-flop: each event is a parity flip, not an
-    // absolute level. Dropping a single toggle on overflow would invert the
-    // reconstructed level of every later sample, so drop in PAIRS (round the
-    // excess up to an even count) to keep the surviving stream's parity.
+    // Each event is a parity flip, not an absolute level: dropping an odd
+    // count would invert every later sample, so drop in PAIRS.
     if (events.size() > kMaxEvents) {
         size_t excess = events.size() - kMaxEvents;
         if (excess & 1u) ++excess;
@@ -182,17 +178,14 @@ void SpeakerDevice::recordToggle(uint64_t rawCycle)
 
 void SpeakerDevice::reset()
 {
-    // Only touch shared state under eventMutex (events deque). The
-    // integrator fields (audioCpuCursor, subSampleAccum, currentLevel,
-    // composedVolume, …) belong to the audio thread; writing them here
-    // would race fillAudioBuffer (caught by TSan). Defer their wipe to
-    // the audio thread via resetPending_.
+    // Only the shared queue, under eventMutex. The integrator fields
+    // (audioCpuCursor, composedVolume, …) belong to the audio thread: their
+    // wipe is deferred to it through resetPending_.
     {
         std::lock_guard<std::mutex> lk(eventMutex);
         events.clear();
-        // Bump the generation so a fillAudioBuffer that is between its
-        // drain lock and its push-back lock right now discards its
-        // leftovers instead of re-filling the queue we just emptied.
+        // A fillAudioBuffer between its drain lock and its push-back lock
+        // must discard its leftovers, not refill the queue.
         ++queueGen_;
         latestEventCycle.store(0, std::memory_order_relaxed);
         producerNow_.store(0, std::memory_order_relaxed);
@@ -204,8 +197,7 @@ void SpeakerDevice::setSampleRate(uint32_t hz)
 {
     if (hz == 0) hz = kAudioSampleRate;
     outputSampleRate.store(hz, std::memory_order_relaxed);
-    // Kernel is sample-rate-independent (FILTER_STEP only depends on
-    // RATE_MULTIPLIER) — no rebuild needed.
+    // The kernel depends on kRateMultiplier only: no rebuild.
 }
 
 void SpeakerDevice::setCpuClock(double hz)
@@ -222,11 +214,10 @@ void SpeakerDevice::setCpuClock(double hz)
 
 void SpeakerDevice::rebaseStamps(uint64_t cycle)
 {
-    // The mapping's base was only moved by a clock change. After an
-    // accelerator had run, a restore to a LOWER counter mapped every toggle
-    // below zero, clamped to stamp 0: the speaker played a garbled 1/16th of
-    // the tone until the counter climbed back — half an hour after ten
-    // minutes at 4x (bug hunt 2026-11-18).
+    // Without this, a restore to a LOWER counter after an accelerator had run
+    // maps every toggle below zero, clamped to stamp 0: a garbled 1/16th of
+    // the tone until the counter climbs back (half an hour after ten minutes
+    // at 4x).
     std::lock_guard<std::mutex> lk(eventMutex);
     stampBaseCycle_ = cycle;
     stampBaseStock_ = static_cast<double>(cycle);
@@ -291,8 +282,8 @@ void SpeakerDevice::flipLevel()
 {
     currentLevel = !currentLevel;
     // The base current is exp(-age / RC); a low half recharges the capacitor through
-    // the same RC. Scaling the age itself (until 2026-12-30) gave a short low half next
-    // to nothing back, and a narrow-pulse tone was 30 dB down in one polarity of two.
+    // the same RC. Do not scale the age itself: a short low half would get next to
+    // nothing back, a narrow-pulse tone 30 dB down in one polarity of two.
     if (currentLevel)
         driveAge_ = -kRecoverCycles * std::log1p(-(1.0 - std::exp(-driveAge_ / kRecoverCycles))
                                                  * std::exp(-lowTime_ / kRecoverCycles));
@@ -323,8 +314,7 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
 {
     if (frameCount <= 0) return;
 
-    // Apply a deferred reset() request from the CPU/UI thread. Done here
-    // (audio thread) so the integrator fields stay single-writer.
+    // A deferred reset(): the integrator fields stay single-writer.
     if (resetPending_.exchange(false, std::memory_order_acquire)) {
         audioCpuCursor = 0;
         lastToggleCycle_ = 0;
@@ -339,15 +329,13 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
     const uint32_t sr = outputSampleRate.load(std::memory_order_relaxed);
     if (sr == 0) { std::fill_n(output, frameCount, 0.0f); return; }
 
-    // Emulated CPU clock — NTSC nominal by default, PAL (1.0156 MHz) when a
-    // PAL profile has retuned it. Using the WRONG standard here starves the
-    // reconstructor (audio consumes more cycles/sec of toggles than the CPU
-    // produces) → periodic snap-forward glitches on continuous speaker music.
+    // Emulated CPU clock, NTSC or PAL (1.0156 MHz): the WRONG standard starves
+    // the reconstructor (audio consumes more cycles/sec of toggles than the
+    // CPU produces): periodic snap-forward glitches on continuous music.
     const double cpuClockHz = cpuClockHz_.load(std::memory_order_relaxed);
 
-    // CPU cycles per sub-sample (= per intermediate sample). At 1.0227 MHz
-    // and 48 kHz output that's ~5.33 cycles/sub. Tracked as `double` so
-    // the fractional drift never accumulates over long buffers.
+    // ~5.33 CPU cycles per sub-sample at 1.0227 MHz and 48 kHz. `double`, so
+    // no fractional drift accumulates.
     const double cyclesPerSubSample =
         cpuClockHz /
         (static_cast<double>(sr) * static_cast<double>(kRateMultiplier));
@@ -357,27 +345,21 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
     const bool     realtime   = realtimeLead_.load(std::memory_order_relaxed);
     const uint64_t leadCycles = static_cast<uint64_t>(leadSecs * cpuClockHz);
 
-    // Catch-up: snap forward if the producer ran ahead. Avoids 5 s of
-    // buffered toggles playing at full speed after a pause+resume. The
-    // threshold is the lead plus a margin of at least as much again: with
-    // the default lead, the same 2 x 0.10 s as ever; with a real-time host
-    // at least 0.25 s more, so lowering the lead does not purge a sound
-    // that is playing with the old, larger one (it is trimmed at the next
-    // silence instead, below).
+    // Catch-up: snap forward if the producer ran ahead, rather than play a
+    // backlog after a pause+resume. The threshold is the lead plus at least as
+    // much again (2 x 0.10 s by default); with a real-time host at least
+    // 0.25 s more, so lowering the lead does not purge a sound playing with
+    // the old, larger one (it is trimmed at the next silence, below).
     const uint64_t latest = latestEventCycle.load(std::memory_order_relaxed);
-    // (The default form is the former expression, rounded once, exactly.)
+    // (The default form stays one expression, rounded once.)
     const uint64_t catchUpCycles = realtime
         ? leadCycles + static_cast<uint64_t>(std::max(leadSecs, kSnapMarginSecs) * cpuClockHz)
         : static_cast<uint64_t>(2.0 * leadSecs * cpuClockHz);
     if (latest > audioCpuCursor + catchUpCycles) {
         const uint64_t snapTo = latest - leadCycles;
         std::lock_guard<std::mutex> lk(eventMutex);
-        // Each toggle is a parity flip, not an absolute level —
-        // recordToggle's overflow trim preserves parity by dropping in
-        // PAIRS (see above). Mirror the invariant here: when this purge
-        // skips an odd number of toggles, flip currentLevel so the
-        // reconstructed level of every surviving toggle stays correct
-        // (an odd silent drop would invert all later samples).
+        // Parity rule (recordToggle): an odd count dropped flips the level, or
+        // every later sample is inverted. The same in the two purges below.
         size_t dropped = 0;
         while (!events.empty() && events.front() < snapTo) {
             events.pop_front();
@@ -390,12 +372,8 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         subSampleAccum = 0.0;
     }
 
-    // Snapshot events that could fire inside this buffer's window.
-    // MEMBER, not a local: this is the realtime audio callback, and a local
-    // vector allocated once per buffer (up to kMaxEvents entries on a busy
-    // speaker) and freed at the end of it is a malloc/free pair per tick —
-    // the canonical source of underruns. Cleared here, so the capacity from
-    // the busiest previous buffer is reused. Audio thread only.
+    // Events that could fire inside this buffer's window. A MEMBER, not a
+    // local: the realtime callback must not malloc/free per buffer.
     std::vector<uint64_t>& windowEvents = windowEvents_;
     windowEvents.clear();
     uint32_t genAtDrain = 0;
@@ -403,16 +381,13 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         std::lock_guard<std::mutex> lk(eventMutex);
         genAtDrain = queueGen_;
         // Self-heal a front stamped in the FUTURE of the producer's own
-        // high-water mark. The consumer is strictly front-ordered, so one
-        // such stamp blocks every live toggle queued behind it and the
-        // speaker goes silent until the cursor walks all the way up to it —
-        // ~50 s of silence for a stamp a minute ahead. It is unreachable in
-        // a healthy stream (recordToggle publishes `latestEventCycle` for
-        // every event it queues); it appeared when a reset() raced this
-        // callback's push-back (now also fenced by `queueGen_` below), and
-        // a rewind that rolls the CPU clock back under a queue full of the
-        // abandoned future produces the same shape. Same parity rule as the
-        // two purges below: flip the level when an odd count is dropped.
+        // high-water mark: the consumer is strictly front-ordered, so one such
+        // stamp silences every live toggle behind it until the cursor reaches
+        // it (~50 s of silence for a stamp a minute ahead). Unreachable in a
+        // healthy stream (recordToggle publishes `latestEventCycle` for every
+        // event it queues); a reset() racing the push-back
+        // (also fenced by `queueGen_` below) or a rewind that rolls the CPU
+        // clock back under a full queue produces it. Same parity rule.
         size_t futureDropped = 0;
         while (!events.empty() && events.front() > latest + catchUpCycles) {
             events.pop_front();
@@ -421,34 +396,23 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         if (futureDropped & 1u) flipLevel();
         staleDrops_ += futureDropped;
         droppedToggles_.fetch_add(futureDropped, std::memory_order_relaxed);
-        // Consumer-ahead re-anchor — the mirror of the forward catch-up
-        // above. A pause no longer needs it: since AudioDevice::setSuspended
-        // (EmulationController::setMode, any mode but Running) the mixer
-        // does not call this source while the machine is stopped, so the
-        // cursor waits where it was. It still catches a cursor left AHEAD of
-        // the producer after a time jump (rewind, snapshot load) and after a
-        // resynced worker stall (below): every new toggle would then be
-        // stamped BEHIND the cursor, and the stale purge would eat the
-        // stream one buffer at a time (a net parity flip per ~6 ms buffer),
-        // leaving clicks or silence. Snap back so the stream keeps the same
-        // lead the forward path maintains; the catchUpCycles threshold keeps
-        // ordinary rounding-stale events (a few cycles) on the cheap purge
-        // path.
+        // Consumer-ahead re-anchor, the mirror of the forward catch-up: a
+        // cursor left AHEAD of the producer by a time jump (rewind, snapshot
+        // load) or a resynced worker stall would have the stale purge eat
+        // every new toggle (a net parity flip per ~6 ms buffer), leaving
+        // clicks or silence. (Not a pause: the mixer
+        // does not call this source then, AudioDevice::setSuspended.) The
+        // catchUpCycles threshold leaves rounding-stale events (a few cycles)
+        // to the cheap purge.
         //
-        // The second test is the one the threshold alone missed: a worker
-        // stall of 100-300 ms (host hiccup, swap, a long WASM frame) that
-        // workerLoop RESYNCS rather than catches up leaves the cursor ahead
-        // of the producer's present by LESS than catchUpCycles, so neither
-        // snap fired, every new toggle landed behind the cursor, the purge
-        // below ate it, and — producer and consumer advancing at the same
-        // rate — the speaker stayed silent until a reset (bug hunt
-        // 2026-10-06; the Mockingboard's `caughtUp` re-anchor is the
-        // same idea). When the NEWEST toggle the producer has stamped is
-        // already behind the cursor, everything queued would be purged
-        // anyway, so re-anchoring loses nothing; a few-cycle rounding
-        // straggler at the front with a live stream behind it does not
-        // trip this, because `latest` is then well ahead.
-        //
+        // The second test is for a worker stall of 100-300 ms (host hiccup,
+        // swap, a long WASM frame) that workerLoop RESYNCS rather than catches up: the cursor is then ahead by LESS
+        // than catchUpCycles, and with both sides advancing at the same rate
+        // the speaker would stay silent until a reset (the Mockingboard's
+        // `caughtUp` re-anchor is the same idea). When even the NEWEST toggle
+        // is behind the cursor everything queued would be purged anyway, so
+        // re-anchoring loses nothing; a rounding straggler with a live stream
+        // behind it does not trip this.
         if (!events.empty()
             && (events.front() + catchUpCycles < audioCpuCursor
                 || latest < audioCpuCursor)) {
@@ -458,17 +422,13 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
             cursorMoves_.fetch_add(1, std::memory_order_relaxed);
         }
         // A real-time host adds the lead's UPKEEP (setRealtimeLead). The
-        // lead is the CPU's NOW minus the cursor (noteProducerNow) — never a
+        // lead is the CPU's NOW minus the cursor (noteProducerNow), never a
         // toggle's distance, which in a rest says how short the rest was.
-        // When it has eroded under half its target (worker stalls the worker
-        // resynced rather than caught up, each one shortening it for good)
-        // or is over one and a half times it (the start-up lead, lowered
-        // once the machine runs steady), the cursor is set back to the
-        // target — but only in a SILENCE: no toggle played for kIdleSecs and
-        // none due before the cursor's new place, so the time added or
-        // skipped is time where the level is constant. Nothing to hear, and
-        // inside a sound it is never touched. A healthy lead (the whole
-        // steady state) trips neither bound: the cursor free-runs.
+        // Under half its target (resynced worker stalls) or over one and a
+        // half times it (the start-up lead, lowered later), the cursor is set
+        // back to the target — but only in a SILENCE: no toggle played for
+        // kIdleSecs and none due before the cursor's new place. A healthy lead
+        // trips neither bound: the cursor free-runs.
         const uint64_t now = producerNow_.load(std::memory_order_relaxed);
         if (realtime && now > audioCpuCursor
             && audioCpuCursor > lastToggleCycle_
@@ -490,9 +450,7 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         const uint64_t windowEndApprox = audioCpuCursor +
             static_cast<uint64_t>(frameCount * cyclesPerSubSample *
                                   kRateMultiplier) + 2;
-        // Stale-event purge (timestamps already behind the cursor) —
-        // same parity rule as the catch-up purge above: flip the level
-        // when an odd count is silently dropped.
+        // Stale-event purge (stamps behind the cursor), same parity rule.
         size_t dropped = 0;
         while (!events.empty() && events.front() < audioCpuCursor) {
             events.pop_front();
@@ -508,18 +466,16 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
 
     const float vol     = volume.load(std::memory_order_relaxed);
     const bool  isMuted = muted.load(std::memory_order_relaxed);
-    // Preserve the original 44.1 kHz DC-block decay in seconds. A fixed
-    // 0.995 pole at every rate made bass thinner on 96 kHz devices.
+    // The 44.1 kHz DC-block decay, kept in seconds: a fixed 0.995 pole would
+    // thin the bass on 96 kHz devices.
     const double dcPole = std::pow(0.995, 44100.0 / sr);
     const bool transistor = transistorDrive_.load(std::memory_order_relaxed);
     size_t evIdx = 0;
 
     // Emit one output sample after kRateMultiplier complete sub-samples.
     auto emitSample = [&]() -> float {
-        // Convolve the 64-sample ring with the sinc kernel. We walk
-        // starting one slot AFTER the most-recently-written index, so
-        // c=0 corresponds to the oldest sample and c=63 to the newest
-        // — [D] MAME spkrdev.cpp:382-398 @ mame0289 (get_filtered_volume).
+        // Convolve the 64-sample ring with the sinc kernel, oldest (c=0) to
+        // newest (c=63) — [D] MAME spkrdev.cpp:382-398 @ mame0289 (get_filtered_volume).
         // MAME divides by the sum of |ampl| over a rectangular sinc; POM2's
         // Blackman window and signed-sum normalisation are its own
         // (buildSincKernel).
@@ -535,8 +491,7 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         filtered = tempX - dcPrevX + dcPole * dcPrevY;
         // Flush the tail: the rounded recursion locks into a zero-input
         // limit cycle in the subnormal range and never reaches 0, and every
-        // x86 operation on a subnormal costs ~100 cycles (bug hunt
-        // 2026-12-22).
+        // x86 operation on a subnormal costs ~100 cycles.
         if (std::fabs(filtered) < 1e-30) filtered = 0.0;
         dcPrevX = tempX;
         dcPrevY = filtered;
@@ -546,10 +501,9 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
 
     for (int i = 0; i < frameCount; ++i) {
         for (int sub = 0; sub < kRateMultiplier; ++sub) {
-            // Keep the fractional boundary rather than rounding the window
-            // to whole CPU cycles. Every convolution slot must hold exactly
-            // one complete sub-sample; occasionally emitting a still-open
-            // slot modulates the signal and creates audible alias tones.
+            // Keep the fractional boundary: every convolution slot must hold
+            // exactly one complete sub-sample, or a still-open slot modulates
+            // the signal into audible alias tones.
             const double end = subSampleAccum + cyclesPerSubSample;
             const uint64_t wholeCycles = static_cast<uint64_t>(end);
             const uint64_t deadline = audioCpuCursor + wholeCycles;
@@ -580,22 +534,17 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
     // (rare, possible at buffer-end rounding). Keeps ordering best-effort.
     if (evIdx < windowEvents.size()) {
         std::lock_guard<std::mutex> lk(eventMutex);
-        // A reset() between the drain lock above and this one emptied the
-        // queue and bumped the generation. Pushing our leftovers back would
-        // undo that reset AND seed the queue with pre-reset stamps: after a
-        // cold boot / profile switch the cycle counter restarts near 0, so
-        // those stamps sit in the far future at the FRONT of a front-ordered
-        // consumer — permanent silence, not a glitch. Drop them instead; a
-        // reset means the machine no longer owes anyone those toggles.
+        // A reset() since the drain lock above bumped the generation: drop our
+        // leftovers. After a cold boot the cycle counter restarts near 0, so
+        // pre-reset stamps would sit in the far future at the FRONT of a
+        // front-ordered consumer — permanent silence, not a glitch.
         if (queueGen_ != genAtDrain) {
             staleDrops_ += windowEvents.size() - evIdx;
             droppedToggles_.fetch_add(windowEvents.size() - evIdx, std::memory_order_relaxed);
             return;
         }
-        // Reverse-iterate: push_front of ascending k would REVERSE the tail
-        // and break the strictly-ascending-by-cycle invariant the consumer
-        // relies on (front() is the earliest pending toggle). Walking k
-        // downward leaves windowEvents[evIdx] at the front, ascending.
+        // Reverse-iterate: push_front of ascending k would reverse the tail,
+        // and the consumer relies on front() being the earliest toggle.
         for (size_t k = windowEvents.size(); k-- > evIdx; ) {
             events.push_front(windowEvents[k]);
         }

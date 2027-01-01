@@ -116,7 +116,7 @@ std::vector<DrivePicture> captureDriveRack(EmulationController& controller,
         }
     }
     // The 5.25" drives first (owner, 2026-12-24): what most disks are, and a
-    // hard disk or a 3.5" drive in a higher slot used to push them out of view.
+    // hard disk or a 3.5" drive in a higher slot would push them out of view.
     std::stable_partition(drives.begin(), drives.end(),
                           [](const DrivePicture& d) { return d.kind == Kind::DiskII; });
     if (measureUsage) {

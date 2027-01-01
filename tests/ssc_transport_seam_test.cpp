@@ -19,10 +19,7 @@
 // Pins that SuperSerialCard's bridge behaviour can be driven with NO socket,
 // no listener and no worker thread: the test plays the far end on its own
 // thread, so the assertions are deterministic instead of racing a worker.
-//
-// This is the case the seam was worth moving a thread for. Every assertion
-// below previously required a real telnet client on loopback, and the ones
-// about ordering could only be observed by sleeping and hoping.
+// The real socket transport is pinned by ssc_tcp_transport_test.cpp.
 
 #include "SuperSerialCard.h"
 
@@ -133,10 +130,9 @@ void testOutboundIacIsEscapedInTextMode()
 // ── A paced peer holds the guest back, it does not lose bytes ───────────
 //
 // A real 6551 keeps TDRE low until its shift register has sent the byte at
-// the programmed baud, so the guest waits at line speed. POM2 reported TDRE
-// set whatever the backlog, and a LIST faster than the line overran the 4 KB
-// ring: the oldest bytes went, from the middle of the stream. With the ring
-// full and a peer connected, TDRE now reads 0; draining frees it again.
+// the programmed baud, so the guest waits at line speed. With POM2's 4 KB ring
+// full and a peer connected, TDRE reads 0 (or a LIST faster than the line
+// would overrun the ring and lose bytes mid-stream); draining frees it again.
 void testFullTxRingHoldsTdre()
 {
     SuperSerialCard card(2);
@@ -161,8 +157,8 @@ void testFullTxRingHoldsTdre()
 
 // The peer hangs up while the full ring holds TDRE low: no drain comes, but
 // TDRE reads 1 again, and on a 6551 the bit going high IS the transmit
-// interrupt. It was deferred to a drain that never ran, so an IRQ-driven
-// driver (command $05) sat in WFI for good.
+// interrupt. Deferred to a drain that never runs, it would leave an IRQ-driven
+// driver (command $05) in WFI for good.
 void testTxIrqWhenPeerDropsWithFullRing()
 {
     SuperSerialCard card(2);
@@ -190,10 +186,9 @@ void testTxIrqWhenPeerDropsWithFullRing()
 
 // The idle re-interrupt (once per character time with TX IRQ armed) must not
 // fire while a paced peer's full ring holds TDRE (status bit 4) at 0: the
-// handler took an interrupt with no source, once per character time (bug
-// hunt 2026-12-22). [B] Rockwell R6551 (Jan 1981) p. 3: TDRE 0 = "Not
-// Empty"; bit 7 is IRQ. The control register is written FIRST, so the line
-// is paced and the idle timer runs.
+// handler would take an interrupt with no source. [B] Rockwell R6551 (Jan
+// 1981) p. 3: TDRE 0 = "Not Empty"; bit 7 is IRQ. The control register is
+// written FIRST, so the line is paced and the idle timer runs.
 void testNoIdleTxIrqWhileRingFull()
 {
     SuperSerialCard card(2);
@@ -229,7 +224,7 @@ void testNoIdleTxIrqWhileRingFull()
 }
 
 // ── RFC 854: only a BARE CR is followed by NUL ───────────────────────────
-// CR LF goes out as CR LF; it used to be CR NUL LF.
+// CR LF goes out as CR LF, not CR NUL LF.
 void testCrNulOnlyAfterBareCr()
 {
     SuperSerialCard card(2);
@@ -248,8 +243,8 @@ void testCrNulOnlyAfterBareCr()
 
 // ── A connection is no DCD/DSR edge when the tap already holds them up ──
 // A real 6551 interrupts on a pin change only. With the printer tap armed
-// the Auto cable holds DCD/DSR active, so a telnet peer arriving changes
-// neither — the //c printer port's default used to take an interrupt.
+// the Auto cable holds DCD/DSR active (the //c printer port's default), so a
+// telnet peer arriving changes neither.
 void testNoDcdIrqWhenTapHoldsTheLines()
 {
     for (const bool tap : { false, true }) {
@@ -378,10 +373,9 @@ void testBinaryTransitionsRespectByteOrder()
 //
 // On a real Super Serial Card this DIP sits between the 6551's IRQ output and
 // the slot's IRQ pin. With it OFF an interrupt-driven driver never fires
-// however the command register is programmed — the two are independent, and
-// that independence is exactly what makes the switch confusing on real
-// hardware. Modelling the source but not the gate made a card configured for
-// polling behave like one configured for interrupts. MAME `a2ssc.cpp:373`.
+// however the command register is programmed: the two are independent, so a
+// card set for polling must not behave like one set for interrupts.
+// MAME `a2ssc.cpp:373`.
 void testIrqDipGatesTheSlotLine()
 {
     SuperSerialCard card(2);

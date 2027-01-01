@@ -13,44 +13,44 @@ namespace pom2 {
 inline constexpr size_t kMaxSessionBytes = 32u * 1024u * 1024u;
 inline constexpr size_t kMaxSessionCardBytes = kMaxSessionBytes - 24;
 /// The file format a save writes (docs/session-format.md § Wire layout):
-/// version 8 is the version-7 RECORDS in a DEFLATE-compressed container
-/// (2026-11-30). A build older than it refuses the file ("unsupported
-/// session version"); this one reads versions 1-8.
+/// version 8 is the version-7 RECORDS in a DEFLATE-compressed container. A
+/// build older than it refuses the file ("unsupported session version");
+/// this one reads versions 1-8.
 inline constexpr uint32_t kSessionFileVersion = 8;
 /// The record format inside it — `SessionArchive::version` — still 7.
 inline constexpr uint32_t kSessionRecordVersion = 7;
 struct SessionArchive {
     // Numbered on the wire: append, never renumber (docs/session-format.md).
-    // 22-26 joined v7 on 2026-11-29: the Mouse Card (AppleWin HLE, then the
-    // 68705 LLE), the Grappler+, the Grappler (1981) and the Apple Parallel
-    // Interface.
+    // Kinds from 22 on joined record version 7 without raising it: the
+    // version alone does not say which kinds a reader knows (kLastCard does).
+    // 22-23 are the Mouse Card, AppleWin HLE then 68705 LLE; 25 is the
+    // Grappler of 1981.
     enum class Card : uint8_t { Empty, DiskII, Mockingboard, SoundII, SnesMax, Slinky, Clock, Serial, IIcMouse, ChatMauve, SmartPort, SonyMedia, HardDisk, Cffa, Transwarp, Phasor, EchoPlus, Sam, FourPlay, EchoTms, PorteParole, PassportMidi,
                                 MouseAppleWin, MouseMcu, GrapplerPlus, GrapplerClassic, AppleParallel,
-                                // 27-32 (2026-11-29): the cards whose rewind blob was already
-                                // the whole bus state.
+                                // 27-32: the cards whose rewind blob is the whole bus state.
                                 Printer, VidHD, Saturn, Videoterm, UltraTerm, EzColor,
-                                // 33-41 (2026-11-29): the cards with their own CPU or
+                                // 33-41: the cards with their own CPU or
                                 // their own bus traffic (SessionCardsCpu.cpp). 37 lives
                                 // in slot 0, the //e auxiliary slot.
                                 SoftCardZ80 = 33, SoftCardII = 34, AlsCpm = 35, Applicard = 36,
                                 PremiumSoftCard = 37, Workstation = 38, Liron = 39, Dan2 = 40,
                                 Ccs7710 = 41,
-                                // 42-44 (2026-11-29): the cards wired to the outside
+                                // 42-44: the cards wired to the outside
                                 // world (SessionCardsNet.cpp). Explicit, so the gap
                                 // cannot shift them: never let 33-41 grow into 42.
                                 UthernetI = 42, UthernetII = 43, FujiNet = 44,
-                                // 45 (2026-11-29): the A.L.F. Apple Music II, three
+                                // 45: the A.L.F. Apple Music II, three
                                 // SN76489s (AlfMusicCard). The MEGA Audio's four-DAC
                                 // S.A.M. is kind 17 (Sam) with identity {1}.
                                 Alf = 45, ScsiRevC = 46,
-                                // 47-48 (2026-12-28): the two MusicSystem cards. All the
+                                // 47-48: the two MusicSystem cards. All the
                                 // state is card 1's; card 2's record is empty.
                                 MusicSystem1 = 47, MusicSystem2 = 48 };
     /// The highest kind this build reads: an older reader's bound refuses
     /// anything past its own ("invalid session card record").
     static constexpr Card kLastCard = Card::MusicSystem2;
-    /// A kind this build can decode. 0-41 are contiguous since the 33-41
-    /// joined; keep any future gap out of reach of a card decoder.
+    /// A kind this build can decode: 0-41 are contiguous. Keep any
+    /// future gap out of reach of a card decoder.
     static constexpr bool knownKind(uint8_t kind)
     {
         return kind <= uint8_t(Card::Ccs7710) ||

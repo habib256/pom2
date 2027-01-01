@@ -2,7 +2,7 @@
 // Copyright (C) 2000-2026 Verhille Arnaud
 //
 // Beeper SFX editor host seam — the boundary between the emulator-agnostic
-// beeper editor (SfxEditor, forthcoming) and a host emulator (POM1 / POM2). The
+// beeper editor (SfxEditor) and a host emulator (POM1 / POM2). The
 // editor owns the model + UI + undo; the host owns the LIVE PREVIEW (play the
 // SFX through the machine's 1-bit speaker) and native file I/O. To port the
 // editor: copy sfxbeep/ verbatim and implement one ISfxHost. Mirrors

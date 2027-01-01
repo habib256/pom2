@@ -1,11 +1,11 @@
 // POM2 — GPL-3.0-or-later
 //
-// session_cards — the cards that joined the session format on 2026-11-29:
-// the Mouse Card in both models (kinds 22, 23), the Grappler+ (24), the
-// Grappler of 1981 (25), the Apple Parallel Interface (26), and the SmartPort
-// card running Apple's Liron dump (SmartPort identity 2). With them the
-// fresh-install machine — //e Enhanced PAL, Grappler+ / Mockingboard / Mouse /
-// SmartPort / Disk II / Le Chat Mauve — saves as it is.
+// session_cards — card records in the session format: the Mouse Card in both
+// models (kinds 22, 23), the Grappler+ (24), the Grappler of 1981 (25), the
+// Apple Parallel Interface (26), the SmartPort card on Apple's Liron dump
+// (SmartPort identity 2), the lot-1 cards (27-32), and the fresh-install
+// machine: //e Enhanced PAL, Grappler+ / Mockingboard / Mouse / SmartPort /
+// Disk II / Le Chat Mauve.
 //
 // Each card: save -> load into a fresh machine -> save again gives the same
 // bytes; the guest then continues on the restored card exactly as on the
@@ -373,10 +373,10 @@ void grapplerPlus()
     assert(target->memory().slotBus().getActiveExpansionSlot() == 1);
     assert(restored->peekExpansionRom(0, high));
     assert(high == rom[0x800]);
-    // The bus LINE, not only the card's flip-flop: the card was restored on
-    // the candidate machine, then moved to this one, and unplugging released
-    // the line (GrapplerCard::updateIrq used to see "no change" and leave it
-    // down — the status byte below still read IRQ, no handler would run).
+    // The bus LINE, not only the card's flip-flop: the card is restored on
+    // the candidate machine, then moved to this one, and unplugging releases
+    // the line. If GrapplerCard::updateIrq took that for "no change", the
+    // status byte below would still read IRQ but no handler would run.
     assert(restored->slotIrqAsserted());
     assert((target->memory().memRead(0xC090) & 0xF1) == 0x81);   // IRQ, Epson DIPs, ACK
     // The paper did not: printed output is the host's, never replayed.
@@ -678,9 +678,9 @@ void lotOneCards()
         requireRefused(*target, bad, "unknown UltraTerm identity");
         bad = saved; bad.slots[5].state[4] = 0x7F;
         requireRefused(*target, bad, "VidHD state version");
-        // VDHD v3 (2026-12-05) carries $C021 $C02B $C068 $C06E and the
-        // Control Panel's phosphor; a v2 record (the four IIgs registers)
-        // written before it still loads, the rest at power-on.
+        // VDHD v3 carries $C021 $C02B $C068 $C06E and the Control Panel's
+        // phosphor; a v2 record (the four IIgs registers) still loads, the
+        // rest at power-on.
         assert(saved.slots[5].state.size() == 14 && saved.slots[5].state[4] == 3);
         auto legacy = saved; legacy.slots[5].state.resize(9); legacy.slots[5].state[4] = 2;
         requireLoad(*target, legacy);
@@ -694,8 +694,8 @@ void lotOneCards()
 }
 
 // The machine a fresh install starts (SlotConfigurationCoordinator.cpp,
-// kDefaultCards): it used to refuse at slots 1, 4 and — with the ROM
-// download — 5.
+// kDefaultCards) saves and loads, no slot refused; slot 5 is the SmartPort on
+// the Liron dump, as after the ROM download.
 void freshInstallMachine()
 {
     std::puts("fresh-install //e Enhanced PAL");

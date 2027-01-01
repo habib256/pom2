@@ -1,13 +1,11 @@
 // AyEventRing — the sound cards' cycle-stamped queue, with its storage
-// allocated once (bug hunt #19).
+// allocated once: a std::deque would call the allocator on every block
+// boundary, on the REALTIME audio thread, inside the mutex the CPU thread
+// takes for every MMIO access.
 //
-// The deque it replaces called the allocator on every block boundary, on the
-// REALTIME audio thread, inside the mutex the CPU thread takes for every MMIO
-// access. This pins the two properties that make the replacement safe: the
-// FIFO semantics the render loop relies on (front/pop, indexed access,
-// eraseFront, the producer splice), and the fact that the storage never
-// moves — a global `operator new` counter proves no allocation happens after
-// construction, which is the whole point.
+// Pinned: the FIFO semantics the render loop relies on (front/pop, indexed
+// access, eraseFront, the producer splice), and no allocation after
+// construction (a global `operator new` counter).
 
 #include "AyEventRing.h"
 

@@ -2,9 +2,8 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Every value every libretro core option offers goes through the parser the
-// core reads it with. A parser that took "12.5%" for nothing set the analog
-// dead zone to the whole stick and every volume to 100 % (bug hunt
-// 2026-11-25): no test fed the menu's own values through it.
+// core reads it with. A parser that takes "12.5%" for nothing sets the analog
+// dead zone to the whole stick and every volume to 100 %.
 #include "core_options.hpp"
 #include "BurstMonitor.h"   // palMonitorKey: the PAL monitor option's spellings
 
@@ -65,8 +64,8 @@ bool RETRO_CALLCONV countingEnvironment(unsigned command, void* data)
 
 // A frontend that links the core statically registers its options again in
 // the same process, and its new menu shows every option: the core must say
-// again which are hidden (bug hunt 2026-12-22: the last visibility sent was
-// kept in function statics and survived the re-registration).
+// again which are hidden, so the last visibility sent may not survive the
+// re-registration (kept in function statics, it would).
 void checkVisibilityAfterReRegistration()
 {
     using namespace pom2::libretro;

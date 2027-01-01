@@ -16,29 +16,23 @@
 
 // Disk-path snapshot locking smoke test.
 //
-// Pins the 2026-08-02 data race in MainWindow's media snapshots
-// (applyProfile step 2, restartEmulationFromSettings step 0,
-// renderDiskLibraryWindow's CurrentlyMounted build): they held a
-// `const std::string&` handed back by DiskIICard::getDiskPath() /
-// ProDOSBlockCard::getImagePath() with NO stateMutex. `controller->stop()`
-// parks only the CPU worker; the AI control server's HTTP thread keeps
-// serving /disk insert + eject (AiControlServer.cpp insertDisk/ejectDisk),
-// and those reassign the very std::string the reference points into —
-// aiServer->detach() happens later, in the teardown step.
+// MainWindow's media snapshots (applyProfile, restartEmulationFromSettings,
+// renderDiskLibraryWindow's CurrentlyMounted build) must copy the path BY
+// VALUE under stateMutex. `controller->stop()` parks only the CPU worker; the
+// AI control server's HTTP thread keeps serving /disk insert + eject, which
+// reassign the very std::string that DiskIICard::getDiskPath() /
+// ProDOSBlockCard::getImagePath() return by reference — aiServer->detach()
+// happens later, in the teardown step.
 //
-// MainWindow itself needs GLFW/GL and can't be instantiated headlessly, so
-// this pins the two properties the fix rests on, against the real card:
+// MainWindow needs GLFW/GL, so this pins two properties on the real card:
 //
-//   1. getDiskPath() aliases MUTABLE card state. A reference captured from
-//      it is not a snapshot: a later insert/eject rewrites it under the
-//      reader's feet. Copying BY VALUE is therefore mandatory, not stylistic.
-//   2. A value copy taken under the same mutex the mutator holds only ever
-//      observes a legal, complete path — the shape the fixed snapshot
-//      builders use.
+//   1. getDiskPath() aliases MUTABLE card state: a later insert/eject
+//      rewrites a captured reference under the reader's feet.
+//   2. A value copy taken under the mutex the mutator holds only ever
+//      observes a legal, complete path.
 //
-// (2) is a stress loop, so it is a smoke test rather than a proof; it is at
-// its sharpest under -DPOM2_SANITIZE=thread, which flags the pre-fix
-// unlocked read directly.
+// (2) is a stress loop, so a smoke test rather than a proof; it is sharpest
+// under -DPOM2_SANITIZE=thread, which flags an unlocked read directly.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"
@@ -83,8 +77,8 @@ int main()
         DiskIICard card(6);
         assert(card.insertDisk(0, a.string()));
 
-        const std::string& ref  = card.getDiskPath(0);   // the old snapshot
-        const std::string  copy = card.getDiskPath(0);   // the fixed snapshot
+        const std::string& ref  = card.getDiskPath(0);   // the trap: a live view
+        const std::string  copy = card.getDiskPath(0);   // the rule: a copy
         assert(ref == a.string());
         assert(copy == a.string());
 
@@ -104,13 +98,10 @@ int main()
         std::mutex stateMutex;           // stands in for EmulationController's
         std::atomic<long> mutations{0};
 
-        // The writer runs a FIXED count and the reader runs until it is done,
-        // rather than the reader running a fixed count and the writer until
-        // told to stop. std::mutex is not fair: a reader that re-locks
-        // immediately can hold the mutex continuously and starve the writer
-        // to zero mutations, which under `ctest -j` made this abort roughly
-        // one run in five. Bounding the WRITER makes the interleaving the
-        // thing under test instead of the scheduler's generosity.
+        // The WRITER runs a fixed count and the reader runs until it is done,
+        // never the reverse: std::mutex is not fair, and a reader that re-locks
+        // at once can starve the writer to zero mutations (one run in five under
+        // `ctest -j`).
         constexpr long kMutations = 200;
 
         // "AI control HTTP thread": insert / eject in a tight loop.
@@ -127,9 +118,8 @@ int main()
             }
         });
 
-        // "UI thread": build the media snapshot the way applyProfile /
-        // restartEmulationFromSettings / the Disk Library now do — under the
-        // lock, by value.
+        // "UI thread": build the media snapshot the way MainWindow does — under
+        // the lock, by value.
         long snapshots = 0;
         while (mutations.load(std::memory_order_relaxed) < kMutations ||
                snapshots < 20000) {

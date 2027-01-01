@@ -17,9 +17,9 @@
 // TnfsClient — a TNFS (Trivial Network File System) client.
 //
 // Its one user is TnfsMedia: the positional `tnfs://host/path/image.po` is
-// fetched with it into a local cache and booted like any image file. (A
-// native FujiNet device serving TNFS images to the guest was planned on top
-// of it; it does not exist — TODO § [Network].)
+// fetched with it into a local cache and booted like any image file. (No
+// native FujiNet device serves TNFS images to the guest: planned,
+// docs/backlog/network.md § NETWORK-001.)
 //
 // ── Protocol ──────────────────────────────────────────────────────────────
 //
@@ -42,22 +42,17 @@
 //
 // TNFS runs over UDP ([B] tnfs-protocol.md:91-94 @ c7b1774: port 16384, TCP optional) or
 // TCP on the same port. [C] The firmware tries TCP and falls back to UDP (tnfslib.cpp:1322-1334
-// @ 3e27b25), and so does this client — deliberately, because the fallback is not academic: on
-// a host with a per-application outbound firewall, UDP is routinely blocked while TCP is
-// allowed, and TNFS then works only over TCP (measured 2026-08-21; see DEV.md § FujiNet).
+// @ 3e27b25), and so does this client: a per-application outbound firewall
+// routinely blocks UDP while allowing TCP (measured 2026-08-21; see
+// docs/dev/card-fujinet.md § FujiNet card: the guest side).
 //
-// **TCP framing is the protocol's weak spot**: there is no length prefix. The
-// reference client just reads a bufferful and trusts that one response arrives
-// per request, which holds only because the protocol is strictly
-// request/response with no pipelining. This client relies on the same
-// invariant but does NOT assume one read returns a whole packet: it keeps
-// reading until it has the header plus each success reply's fixed payload
-// (MOUNT, OPEN, OPENDIR, STAT, and LSEEK's 4-byte position from a server past
-// version 1.0 — [B] tnfs-protocol.md § LSEEK @ 5a82b42; tnfsd/tnfs_file.c:
-// 240-245 always sends it), a READ's declared byte count, and a READDIR's
-// name up to its NUL. A stream that splits a packet across segments is
-// legal TCP and would desynchronise a naive reader on the very first large
-// block.
+// **TCP framing is the protocol's weak spot**: there is no length prefix, only
+// strict request/response with no pipelining. One read may not return a whole
+// packet, so this client (unlike the reference one) keeps reading until it has
+// the header plus each success reply's fixed payload (MOUNT, OPEN, OPENDIR,
+// STAT, and LSEEK's 4-byte position from a server past version 1.0 — [B]
+// tnfs-protocol.md § LSEEK @ 5a82b42; tnfsd/tnfs_file.c:240-245 always sends
+// it), a READ's declared byte count, and a READDIR's name up to its NUL.
 
 #ifndef POM2_TNFS_CLIENT_H
 #define POM2_TNFS_CLIENT_H
@@ -103,9 +98,8 @@ public:
 
     // ── Bounds on what a REMOTE server can make this client do ────────────
     //
-    // Every loop below is driven by replies from a server POM2 does not own
-    // (tnfs.fujinet.online and friends), so each one carries a hard cap. They
-    // are not tuning knobs: without them a hostile or merely broken server
+    // Every loop below is driven by a server POM2 does not own, so each has a
+    // hard cap. Not tuning knobs: without them a hostile or broken server
     // hangs the caller, floods the network, or grows the heap without bound.
 
     /// Out-of-sequence datagrams tolerated per attempt before re-sending.
@@ -170,22 +164,19 @@ public:
     void setTimeoutMs(int ms)   { timeoutMs_ = (ms > 0) ? ms : 1; }
     void setMaxRetries(int n)   { retries_   = (n  > 0) ? n  : 1; }
 
-    /// Cooperative cancellation, polled between a UDP retry and between the
-    /// TCP/UDP passes of mount(). WHY it lives here and not only in the
-    /// caller: `mount()` on an unreachable host spends TCP-connect + retries ×
-    /// per-request timeout entirely INSIDE this class, and the positional
-    /// `tnfs://` fetch runs before the window exists — so a Ctrl+C that only
-    /// the caller can see is a Ctrl+C nobody answers for ~30 s. The pointer is
-    /// borrowed and must outlive the client.
+    /// Cooperative cancellation, polled between UDP retries and between the
+    /// TCP/UDP passes of mount(). It lives here because `mount()` on an
+    /// unreachable host stays INSIDE this class for ~30 s (TCP connect +
+    /// retries × per-request timeout), where the caller cannot answer a
+    /// Ctrl+C, and the positional `tnfs://` fetch runs before the window
+    /// exists. The pointer is borrowed and must outlive the client.
     void setAbortFlag(const std::atomic<bool>* flag) { abort_ = flag; }
     bool aborted() const { return abort_ && abort_->load(); }
     /// Whole-transfer deadline, polled with the abort flag before every UDP
     /// attempt, before every TCP `recv` after a reply's first, and before
-    /// each READ chunk. Without it a server answering each READ
-    /// just inside the per-request timeout — or trickling a TCP reply a byte
-    /// at a time, which restarts SO_RCVTIMEO on every recv — held a fetch
-    /// far past the caller's deadline, Ctrl+C unanswered (bug hunt
-    /// 2026-10-23).
+    /// each READ chunk. Needed because a server answering each READ just inside
+    /// the per-request timeout, or trickling a TCP reply a byte at a time
+    /// (every recv restarts SO_RCVTIMEO), would outlast any per-request limit.
     void setDeadline(std::chrono::steady_clock::time_point t) {
         deadline_ = t; hasDeadline_ = true;
     }

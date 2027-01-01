@@ -99,38 +99,28 @@ std::size_t strippedExtensionLength(const std::string& name)
     return 0;
 }
 
-// An extension names a file TYPE and nothing else, so `PIC.bin` can only
-// carry BIN with aux 0 back into the next mount. The ProDOS decode used to
-// compose one regardless — every type it had no extension for became
-// `.bin`, and every aux became 0 — and the loss was not even confined to
-// files the guest changed: a host `PIC#062000` came back out as a SECOND
-// file `PIC.bin` on every flush, because nothing on disk was called that.
-// The next mount then served `PIC` and `PIC.1`. A guest `BSAVE X,A$2000`
-// lost its load address the same way, and an AppleWorks document ($1A) came
-// back as BIN, which AppleWorks then no longer listed.
-//
-// So the extension is used only when the parse would derive exactly this
-// (type, aux) pair back from it, and the tag carries everything else. A
-// dotted Apple name keeps its own suffix and the type is read off that
-// suffix; `.bas` is exchangeable with aux $0801 because that is what the
-// ProDOS build assigns and what BASIC.SYSTEM writes.
+// An extension names a file TYPE and nothing else: `PIC.bin` can only carry
+// BIN with aux 0 into the next mount. So it is used only when the parse would
+// derive exactly this (type, aux) pair back from it, and the tag carries
+// everything else. Otherwise a `BSAVE X,A$2000` loses its load address, an
+// AppleWorks document ($1A) comes back as BIN, and a host `PIC#062000` gains
+// a second file `PIC.bin` on every flush. A dotted Apple name keeps its own
+// suffix and the type is read off that suffix.
 std::string hostNameForType(const std::string& name, std::uint8_t type,
                             std::uint16_t aux)
 {
     // Which aux an extension can carry. $0000 for every type, EXCEPT
     // Applesoft: an untagged `.bas` is imported with aux $0801, the load
-    // address BASIC.SYSTEM writes, so `.bas` carries $0801 and NOT $0000 —
-    // spelling a BAS file of aux 0 `HELLO.bas` handed it back as $0801 on
-    // the next mount (caught by `host_file_tag`, 2026-11-01, when the
-    // convention got a test of its own: the composed name must parse back).
+    // address BASIC.SYSTEM writes, so `.bas` carries $0801 and NOT $0000.
+    // The composed name must parse back: pinned by `host_file_tag`.
     const bool auxPlain = (type == 0xFC) ? (aux == 0x0801) : (aux == 0);
     // An Apple name ending in an extension the parse strips (`HELLO.BAS`,
     // `NOTES.TXT`) goes out TAGGED, so the next import keeps the whole name;
-    // written plain it came back as HELLO and `RUN HELLO.BAS` failed.
+    // written plain it comes back as HELLO and `RUN HELLO.BAS` fails.
     if (strippedExtensionLength(name) != 0)
         return name + hostFileTag(type, aux);
     // A plain name must not READ as a tag: the DOS 3.3 file `A.B#062000`
-    // (B at $0000) left as `A.B#062000` and came back as `A.B` at $2000, and
+    // (B at $0000) written as is comes back as `A.B` at $2000, and
     // `X#062000.bin` reads as NuLib2's spelling of X at $2000. Any
     // candidate the parse would strip a tag off goes out with its real tag
     // appended — `A.B#062000#060000` — which the parse takes apart exactly.

@@ -49,7 +49,8 @@ failure never is.
   `tools/check_settings_keys.sh`, `tools/check_doc_refs.sh`,
   `tools/check_workflow_pins.sh`, `tools/check_coordinator_locks.sh`,
   `tools/check_includes.sh`, `tools/check_utf8_paths.sh`,
-  `tools/check_package_docs.sh`, `tools/check_release_test_deps.sh`
+  `tools/check_package_docs.sh`, `tools/check_release_test_deps.sh`,
+  `tools/check_doc_sizes.sh`
   (none needs a build tree).
 - **The emulation did not move by accident.** `ctest -R bench_identity`
   compares `pom2_bench`'s cycle counts and RAM hashes with

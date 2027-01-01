@@ -17,12 +17,8 @@
 // Beam-racing the framebuffer HORIZONTALLY — pins that renderBeamRacing()
 // honours a mid-scanline (per-byte-column) soft-switch split, not just the
 // scanline-quantized vertical bands. A frame whose lower half re-flips $C050/
-// $C051 every scanline — graphics from byte column 0, text from byte column
-// 20 — must paint, ON THE SAME LINE, HGR in the left 140 px and TEXT in the
-// right 140 px. The pre-horizontal code (full-width bands) could only ever
-// make a whole scanline one mode or the other.
-//
-// Plan: TODO.md [Display] "Split horizontal mid-scanline" step 4.
+// $C051 every scanline must paint, ON THE SAME LINE, HGR left of kSplitPx and
+// TEXT right of it.
 
 #include "Apple2Display.h"
 #include "Memory.h"
@@ -44,8 +40,8 @@ constexpr uint16_t SET_PAGE1 = 0xC054;
 constexpr int W       = 280;          // legacy 280-wide framebuffer
 constexpr int H       = 192;
 // Byte column where text takes over: hpos 45 → col 22 (`hpos - 23`), one column
-// right of PAGE2 (`hpos - 24`) — AppleWin GH#656 / MAME PR #15247 photos.
-// Re-anchored 2026-11-08 with the $C019 one-cycle lead (arekkusu42 BEAMPOS; Apple2Display_Beam.cpp beamColForEvent): every switch kind moved one column right.
+// right of PAGE2 (`hpos - 24`) — AppleWin GH#656 / MAME PR #15247 photos; anchored
+// with the $C019 one-cycle lead (arekkusu42 BEAMPOS). See Apple2Display_Beam.cpp beamColForEvent.
 constexpr int kSplitCol  = 22;
 constexpr int kSplitPx   = kSplitCol * 7;   // 147
 constexpr int kBandTop   = 96;        // row-aligned (12 * 8): split band start
@@ -105,7 +101,7 @@ bool spanEqual(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b,
 
 int main()
 {
-    // ── frameCycleToPos unit check (plan step 1) ──────────────────────────
+    // ── frameCycleToPos unit check ────────────────────────────────────────
     // 65 cycles/scanline; 25-cycle HBL, then 40 visible bytes — but the
     // switch→column mapping is `hpos - 24`, one cycle earlier than the raw
     // window offset: the scanner latches column c's byte in phi1 of the
@@ -113,8 +109,8 @@ int main()
     // Measured against French Touch MAD EFFECT (2026-07-31, see CHANGELOG).
     // That is the RAW mapping, where beamColForEvent keeps PAGE2 / HiRes;
     // it puts AN3 with 80COL off one column earlier (hpos - 25) and TEXT /
-    // MIXED one later (hpos - 23) (re-anchored 2026-11-08 on French Touch's
-    // DIX — DEV § Horizontal splits).
+    // MIXED one later (hpos - 23) (anchored 2026-11-08 on French Touch's DIX).
+    // See docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes.
     assert(Apple2Display::frameCycleToPos(0).byteCol == 0);          // HBL → col 0
     assert(Apple2Display::frameCycleToPos(23).byteCol == 0);         // still HBL
     assert(Apple2Display::frameCycleToPos(24).byteCol == 0);         // last HBL cyc
@@ -147,7 +143,7 @@ int main()
     }
 
     // ── Beam-raced frame: top half HGR, lower half a per-scanline strip ──
-    // (graphics in [0,20), text in [20,40) on every line from kBandTop down).
+    // (graphics, then text from kSplitCol, on every line from kBandTop down).
     Memory beam;
     populate(beam);
     beam.memRead(CLR_TEXT);     // frame-start state = graphics + HIRES
@@ -159,7 +155,7 @@ int main()
         beam.setCycleCounter(static_cast<uint64_t>(y) * 65 + 5);   // HBL → byteCol 0
         beam.memRead(CLR_TEXT);              // graphics from column 0
         beam.setCycleCounter(static_cast<uint64_t>(y) * 65 + 45);  // hpos 45 → TEXT from col 22 (`hpos - 23`)
-        beam.memRead(SET_TEXT);              // text from column 20
+        beam.memRead(SET_TEXT);
     }
     const auto fBeam = frameOf(beam);
 
@@ -169,8 +165,8 @@ int main()
                && "top band must be full-width HGR");
     }
 
-    // Split band: LEFT 140 px is HGR (frame-start state), RIGHT 140 px is TEXT
-    // — on the SAME scanline. This is the horizontal mid-scanline split.
+    // Split band: HGR (frame-start state) left of kSplitPx, TEXT right of it,
+    // on the SAME scanline.
     for (int y : {kBandTop, 104, 150, 191}) {
         assert(spanEqual(fBeam, fHgr, y, 0, kSplitPx)
                && "split line: left window must match the HGR reference");
@@ -249,8 +245,8 @@ int main()
     // (black HGR, squeezed), not LORES's. Its last two pixels see only
     // column 19 and the first four dots of column 20, which are the same
     // whether column 20 is in flight or not (nibble F): so they must equal
-    // a frame where HIRES comes back five columns later. Until 2026-12-16
-    // the second re-decode took column 19 from LORES (lit).
+    // a frame where HIRES comes back five columns later (a left context taken
+    // from LORES, lit here, would differ).
     {
         constexpr int y = 32;
         auto shot = [&](int hiresHpos) {

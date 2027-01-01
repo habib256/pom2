@@ -28,7 +28,7 @@ static bool identify(unsigned blocks)
     // [B] Apple's PROM listing of 16 Feb 1984 ("turn on 9334", $CEA4; "turn off
     // card's 9334", $CD44): the slot page moves the lines only between a write
     // and a read of $C0n3. Off after RESET. Code run in the page must not raise
-    // CMD: a second PR#7 found the drive busy.
+    // CMD, or a second PR#7 finds the drive busy.
     card.onReset();
     auto runSlotPage = [&] { for (unsigned at = 0; at < 256; ++at) card.slotRomRead(uint8_t(at)); };
     runSlotPage();

@@ -15,8 +15,8 @@
 
 int main()
 {
-    // Whole-sample edges made a 137-cycle half period last up to a fifth too
-    // long: the part of a sample a half-cycle overran is owed to the next.
+    // The part of a sample a half-cycle overruns is owed to the next:
+    // whole-sample edges make a 137-cycle half period up to a fifth too long.
     for (const uint32_t rate : {44100u, 48000u})
         for (const uint32_t cycles : {33u, 97u, 137u, 331u}) {
             SfxPreviewAudio audio;

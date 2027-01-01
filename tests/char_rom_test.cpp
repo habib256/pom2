@@ -15,10 +15,10 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Character-ROM loader hardening. Memory::loadCharRom only has a
-// normalization path for 2K (II/II+) and 4K (IIe) dumps; any other size
-// used to be stored raw and rendered as garbage glyphs. This pins the
-// size gate (reject everything that isn't 2K/4K, including an 8K dump)
-// and the happy path (2K and 4K accepted, characterRom sized correctly).
+// normalization path for 2K (II/II+) and 4K (IIe) dumps, and collapses an 8K
+// two-set part to one 4K bank; any other size would render as garbage glyphs.
+// This pins the size gate (everything else rejected) and the happy path
+// (2K, 4K and 8K accepted, characterRom sized correctly).
 
 #include "TestTempPath.h"
 #include "Memory.h"
@@ -73,14 +73,12 @@ int main()
         assert(mem.charRom().size() == 4096);
     }
 
-    // 8K dump → ACCEPTED since 2026-07-31: an 8K part is an international //e
-    // video ROM carrying two 4K sets (MAME's gfx1 region is 8K; apple2eefr's
-    // 342-0274-a.e9 holds FR-CA + US). loadCharRom collapses it to the chosen
-    // bank and runs the ordinary 4K normalization, so the result is 4096 bytes
-    // whichever bank was asked for. Bank CONTENT equivalence against POM2's
-    // standalone 4K dumps is pinned separately by `char_rom_8k_bank`, which
-    // needs the real ROMs; this file uses synthetic fills and only pins the
-    // size/acceptance contract.
+    // 8K dump → ACCEPTED: an international //e video ROM carrying two 4K sets
+    // (MAME's gfx1 region is 8K; apple2eefr's 342-0274-a.e9 holds FR-CA + US).
+    // loadCharRom collapses it to the chosen bank and runs the ordinary 4K
+    // normalization, so the result is 4096 bytes whichever bank was asked for.
+    // Synthetic fills pin only size/acceptance;
+    // bank CONTENT is pinned by `char_rom_8k_bank`, which needs the real ROMs.
     {
         Memory mem;
         assert(mem.loadCharRom(p8k.string().c_str(), 0) == 1);

@@ -14,21 +14,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// The diagnostic capture is ONE acquisition, and it is atomic — hunt #19.
+// The diagnostic capture is ONE acquisition of the card mutex, and it is atomic.
 //
-// The Mockingboard panel used to build its view one accessor at a time:
-// `peekViaRegister` × 9 per VIA + `getAyRegister` × 16 per chip +
-// `snapshotSsi263` = 51 separate locks of the card mutex per rendered
-// frame (82 on the Phasor), at 60 Hz, on the same mutex the realtime audio
-// thread takes on every callback and the CPU thread takes on every MMIO
-// access.
+// Built one accessor at a time (`peekViaRegister` × 9 per VIA + `getAyRegister`
+// × 16 per chip + `snapshotSsi263`), the Mockingboard panel's view takes 51
+// locks a rendered frame (82 on the Phasor), at 60 Hz, on the mutex the
+// realtime audio thread takes on every callback and the CPU thread on every
+// MMIO access. Worse, it shows a machine state that never existed: VIA1 at one
+// instant, VIA2 fifty acquisitions later, with the guest running in between.
 //
-// The cost that matters is not the lock traffic, it is that the panel
-// showed a machine state that never existed: VIA1 read at one instant,
-// VIA2 fifty acquisitions later, with the guest running in between. This
-// pins the invariant that makes the panel trustworthy — everything in one
-// capture comes from ONE instant — by writing the same counter to both
-// chips from another thread and checking the two never disagree by more
+// Pinned: everything in one capture comes from ONE instant. Another thread
+// writes the same counter to both chips; the two may never disagree by more
 // than the one step that legitimately separates them.
 
 #include "Mockingboard.h"
@@ -99,11 +95,10 @@ void testCaptureIsAtomic()
                     worst);
 }
 
-// ── 2. …and it reports exactly what the accessors did ────────────────────
+// ── 2. …and it reports exactly what the accessors do ─────────────────────
 //
-// The capture replaced 51 accessor calls in AudioCoordinator. On a quiet
-// card it must answer identically to the accessors it replaced, or the
-// panel silently changed meaning.
+// On a quiet card the capture AudioCoordinator takes must answer identically
+// to the 51 accessor calls it stands for, or the panel changes meaning.
 void testCaptureMatchesTheAccessors()
 {
     MockingboardCard card(4, MockingboardCard::Variant::SoundII);

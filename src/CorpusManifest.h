@@ -75,8 +75,7 @@ struct Title {
     /// one spelling table (BurstMonitor.h palMonitorKey, a layer above this
     /// file), which names `palMonitorLine` when it refuses. An amount not
     /// named stays empty and pom2_corpus leaves the SDK's own default
-    /// (Core::crossColour), so a title that names neither renders as before
-    /// and no copy of that default lives here.
+    /// (Core::crossColour): no copy of that default lives here.
     std::string              palMonitor;
     int                      palMonitorLine = 0;   ///< 0 = no pal-monitor line
     std::optional<float>     crossColour;

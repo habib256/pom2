@@ -149,12 +149,12 @@ std::set<std::string> knownDests()
     }
     // The panel and the card must agree on what counts as present: ClockCard
     // probes the upstream markadev filename too, and a dump under that name
-    // used to read "missing" in ROM Status while the card was using it.
+    // must not read "missing" in ROM Status while the card is using it.
     assert(s.count("roms/Thunderware_REV_1.3_ROM_U9.bin") == 1);
     assert(s.count("roms/ae transwarp rom v1.4.bin") == 1);
     // A card's own probe, not a profile's: the CCS 7710 PROMs and the DAN ][
-    // EPROM were absent from every list, so the walk below never asked
-    // whether they could be fetched or identified.
+    // EPROM must be listed, or the walk below never asks whether they can be
+    // fetched or identified.
     assert(s.count(Ccs7710Card::kPromHiPath) == 1 && s.count(Ccs7710Card::kPromLoPath) == 1);
     assert(s.count(Dan2Card::kEpromPath) == 1);
     return s;
@@ -164,10 +164,9 @@ std::set<std::string> knownDests()
 
 int main()
 {
-    // The first-launch offer's sentence (RomOfferText.h). A v1.3.2 user whose
-    // tree was complete never answered it; v1.3.3's catalogue grew by four,
-    // and the offer told them the machines and card firmware "are 4 ROM
-    // files" (bug hunt 2026-12-17, pass 7).
+    // The first-launch offer's sentence (RomOfferText.h). An upgrade whose
+    // catalogue grew sees it too: it must say how many of the whole are
+    // missing, not that the firmware "are 4 ROM files".
     {
         const std::string upgrade = pom2::romOfferSummary(4, 61);
         expect(upgrade.find("knows 61 ROM files") != std::string::npos &&
@@ -357,8 +356,8 @@ int main()
                    "displayPath writes the home directory as ~");
     }
 
-    // Romsets are unpacked in-process: the host fallback was `tar`, and GNU
-    // tar does not read zip, so a Linux box without unzip failed every one.
+    // Romsets are unpacked in-process, with no host tool: GNU tar does not
+    // read zip, and a Linux box may have no unzip.
     {
         std::vector<std::uint8_t> rom(12288);
         for (std::size_t i = 0; i < rom.size(); ++i)
@@ -429,8 +428,7 @@ int main()
             expect(e.effect == pom2::RomMissingEffect::Unused,
                    std::string("an unread dump is Unused: ") + e.name);
         // Either CFFA 2.0 build stands in for the other where the CPU can run
-        // it (SlotCardFactory.cpp): one absent dump degrades, never refuses
-        // (bug hunt 2026-12-22: both said Unavailable).
+        // it (SlotCardFactory.cpp): one absent dump degrades, never refuses.
         for (const char* c : e.candidates)
             if (std::string(c) == "roms/cffa20eec02.bin" || std::string(c) == "roms/cffa20ee02.bin") {
                 ++cffaBuilds;
@@ -441,8 +439,7 @@ int main()
     expect(cffaBuilds == 2, "both CFFA 2.0 builds are catalogued");
 
     // The ROM Status label may not say "archive only" for a dump the fetch
-    // catalogue serves from a second source: three entries kept that label
-    // after RetroBIOS PR #86 gave them one (2026-11-06).
+    // catalogue serves from a second source.
     for (const auto& e : pom2::romCatalog()) {
         const std::string label = e.knownCrcLabel ? e.knownCrcLabel : "";
         if (label.find("archive only") == std::string::npos) continue;
@@ -478,8 +475,7 @@ int main()
                != std::string::npos,
            "source URL names Abdess/retrobios");
 
-    // None since 2026-12-17: the SSI-263A, UniDisk and SCSI ROMs are in
-    // POM2's archive.
+    // None today: the SSI-263A, UniDisk and SCSI ROMs are in POM2's archive.
     static const std::set<std::string> kImportOnly = {};
     expect(!pom2::romImportOnly("roms/apple2e.rom"), "a downloadable dump is not import-only");
     expect(!pom2::romImportOnly("roms/not-catalogued.bin"),
@@ -492,10 +488,9 @@ int main()
                (e.destRel ? e.destRel : "?"));
         // Archive-only entries (RetroBIOS has no copy) are named here, so an
         // entry cannot lose its URL by accident, nor gain a RetroBIOS one
-        // that 404s; their member is the one the archive serves. The CCS 7710
-        // PROMs and the DAN ][ EPROM were, until RetroBIOS PR #86
-        // (2026-11-06); the SSI-263A and UniDisk 3.5
-        // ones until its PR #90 (2026-12-30). None is today.
+        // that 404s; their member is the one the archive serves. None today:
+        // RetroBIOS PR #86 took the CCS 7710 PROMs and the DAN ][ EPROM, PR #90
+        // the SSI-263A and UniDisk 3.5 ones.
         static const std::set<std::string> archiveOnly = {};
         const bool fromArchiveOnly = e.destRel && archiveOnly.count(e.destRel) != 0;
         // Import-only entries (no source serves them) are named too: the
@@ -535,11 +530,9 @@ int main()
         }
     }
 
-    // RetroBIOS PR #75 (merged 2026-09-14) put the dumps POM2 used to have
-    // no source for into the collection. Name them: a later edit that drops
-    // one silently takes the ROM Status panel's Download button back to
-    // "the //c firmware is your problem", which is exactly the state this
-    // catalogue exists to end.
+    // The dumps RetroBIOS PR #75 took in. Name them: an edit that drops one
+    // would silently leave the ROM Status panel's Download button without a
+    // source for it, the //c firmware included.
     {
         const char* added[] = {
             "roms/apple2c-32Kv0.rom", "roms/apple2c-16K.rom",
@@ -571,10 +564,9 @@ int main()
                    std::string(d) + " is served by the RetroBIOS catalogue");
     }
 
-    // The catalogue reads ONE pinned RetroBIOS commit, never a branch. On
-    // 2026-10-20/22 RetroBIOS's `main` dropped the loose copies and 26 of
-    // the 45 URLs answered 404: the v1.0.0 Download button fetched 19 dumps.
-    // A 40-hex commit cannot move under the catalogue again.
+    // The catalogue reads ONE pinned RetroBIOS commit, never a branch: `main`
+    // gets reorganised (2026-10-20/22: 26 of the 45 URLs answered 404 under
+    // the released v1.0.0), a 40-hex commit cannot move.
     {
         const std::string commit(pom2::kRetroBiosCommit);
         bool hex = commit.size() == 40;
@@ -618,10 +610,9 @@ int main()
                                   std::to_string(checked) + " probed dumps)");
     }
 
-    // Only NINETEEN entries still come out of a zip (read in-process since
-    // the host unzip/tar fallback went, 2026-11-18): RetroBIOS publishes a
-    // loose copy of everything else. Name them — an entry that
-    // quietly goes back to a zip costs every such machine that dump.
+    // Only NINETEEN entries come out of a zip (read in-process): RetroBIOS
+    // publishes a loose copy of everything else. Name them, so that no entry
+    // quietly goes back to a zip.
     {
         int zipped = 0;
         for (const auto& e : cat) {
@@ -662,12 +653,10 @@ int main()
                    " concat list needs a first zipMember");
     }
 
-    // Bug hunt #10: the planner re-verified LOCAL files against the
-    // catalogue's download size, and the II+ entry declared the 12 KB
-    // six-chip image while roms/ ships a working 20 KB dump — so on a
-    // complete tree "Download missing ROMs" listed apple2p.rom every launch
-    // and overwrote a good dump with a different one. Both sizes are
-    // accepted now, and the 20 KB one is what a fresh fetch installs.
+    // On a complete tree the planner lists nothing: a LOCAL file that works
+    // must not be overwritten because its size is not the download's. Both
+    // II+ images (20 KB dump, 12 KB six-chip) count as present; the 20 KB one
+    // is what a fresh fetch installs.
     {
         const auto plan = pom2::romsToFetch();
         for (const auto* e : plan) {
@@ -683,12 +672,9 @@ int main()
     }
 
     // ── The planner's verdict on a dump already on disk ──────────────
-    // The II+ entry fetches the 20 KB dump and ALSO accepts the 12 KB
-    // six-chip image as present. The digests describe the 20 KB one, so they
-    // cannot apply to the 12 KB alternate — checking them anyway re-opened
-    // bug hunt #10 the day the entry gained a SHA-256: every 12 KB II+ tree
-    // was flagged and "Download missing" replaced a firmware that boots
-    // (bug hunt 2026-09-16).
+    // The II+ entry's digests describe the 20 KB dump, so they cannot apply to
+    // the 12 KB alternate: checking them anyway would flag every 12 KB II+
+    // tree, and "Download missing" would replace a firmware that boots.
     {
         const pom2::RomFetchEntry* ap = nullptr;
         for (const auto& e : cat)
@@ -712,8 +698,7 @@ int main()
     // The planner replaces a present file that is not the expected dump.
     // That is right for a damaged one and wrong for a legitimate variant
     // POM2 has no digest for, and it cannot tell them apart — so the old file
-    // is copied aside first, and nothing is replaced if it cannot be
-    // (bug hunt 2026-09-16).
+    // is copied aside first, and nothing is replaced if it cannot be.
     {
         namespace fs = std::filesystem;
         std::error_code rec;
@@ -761,9 +746,8 @@ int main()
                "the backup lives in roms-replaced, outside roms/ (it would ship)");
 
         // The same bytes again (a second POM2 fetching at the same time, or a
-        // re-run): nothing replaced, nothing backed up — reporting a copy of
-        // an identical file as "replaced a different file" was the race's
-        // other symptom (bug hunt 2026-09-16).
+        // re-run): nothing replaced, nothing backed up, and no report of
+        // having "replaced a different file".
         {
             err.clear();
             std::string again;
@@ -819,12 +803,10 @@ int main()
                    "skipped dest does not reappear");
     }
 
-    // Size was the ONLY gate: a download that was the right length and the
-    // wrong file (a mirror serving another revision, an error page padded
-    // out) was installed over the user's roms/ and surfaced days later as
-    // "it doesn't boot". Entries POM2 has a documented reference dump for now
-    // carry that CRC and it is checked before the file is published.
-    // (Bug hunt 2026-09-06 #H9.)
+    // Size alone is no gate: a download can be the right length and the wrong
+    // file (a mirror serving another revision, a padded error page). Entries
+    // POM2 has a documented reference dump for carry its CRC, checked before
+    // the file is installed.
     {
         int withCrc = 0;
         for (const auto& e : cat) {
@@ -855,11 +837,9 @@ int main()
     }
 
     // CRC32 detects DAMAGE. It does not identify a file: 32 non-cryptographic
-    // bits are collidable on purpose, so "right size, right CRC" was never
-    // evidence that a download is the dump POM2 vouches for — and the file is
-    // about to be installed as the machine's firmware. Every entry whose dump
-    // also ships in the repository now carries its SHA-256, verified before
-    // install. (Bug hunt 2026-09-07 #S10.)
+    // bits are collidable on purpose, and the download is about to be
+    // installed as the machine's firmware. So every entry carries the SHA-256
+    // of its dump, verified before install.
     {
         int withSha = 0;
         for (const auto& e : cat) {
@@ -873,11 +853,8 @@ int main()
                    std::string(e.destRel ? e.destRel : "?") +
                    " SHA-256 is lowercase hex");
         }
-        // No exception left. The II+ entry was the one POM2 had no digest
-        // for, because RetroBIOS served a DIFFERENT image (12 KB, six
-        // chips) than the 20 KB dump in roms/; PR #75 published the 20 KB
-        // one, so every entry is now gated on a digest of the exact bytes
-        // POM2 ships. (was hunt #4 #31l.)
+        // No exception, the II+ included: the archive and RetroBIOS (20 KB since
+        // its PR #75, corrected $FFFE vector since PR #90) serve the same bytes.
         expect(withSha == static_cast<int>(cat.size()),
                "every catalog entry carries a SHA-256");
     }
@@ -900,9 +877,9 @@ int main()
                "SHA-256 of the two-block example");
     }
 
-    // The curl argv is policy, not decoration: `-fsSL` alone followed an
-    // HTTPS→HTTP redirect without a word, and the 64 MB ceiling was applied
-    // when READING the file back — after it had landed on the user's disk.
+    // The curl argv is policy, not decoration: `-fsSL` alone follows an
+    // HTTPS→HTTP redirect without a word, and a 64 MB ceiling applied only
+    // when READING the file back comes after it has landed on the user's disk.
     {
         const auto args = pom2::curlDownloadArgs("https://example.invalid/x.rom",
                                                  "/tmp/x.part");
@@ -922,8 +899,8 @@ int main()
                "curl refuses an oversized body before it lands on disk");
         expect(has("https://example.invalid/x.rom") && has("/tmp/x.part"),
                "the url and the output path are passed through");
-        // Bug hunt 2026-11-17: without -g, `[` `]` `{` `}` in a URL are curl's
-        // glob — a bracketed name failed with "bad range".
+        // Without -g, `[` `]` `{` `}` in a URL are curl's glob: a bracketed
+        // name fails with "bad range".
         expect(args.size() > 0 && args[0].rfind("-", 0) == 0 &&
                args[0].find('g') != std::string::npos,
                "curl's URL globbing is off (-g)");

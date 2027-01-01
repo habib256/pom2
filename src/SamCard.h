@@ -30,15 +30,15 @@
 // a meter from pin 41 to the 74LS273's pin 11. Another version (DAC-08,
 // LM380N, speaker on the board) was seen from the front only.
 // [D] Level: routed to its own speaker at 0.5 (a2sam.cpp:55-56,
-// `DAC_8BIT_R2R`). Nothing in $Cn00 or $C800. The speech itself is software: S.A.M. computes the
-// waveform on the 6502 and streams samples to the port, so the card's
+// `DAC_8BIT_R2R`). Nothing in $Cn00 or $C800. The speech is software: the
+// 6502 computes the waveform and streams samples to the port, so the card's
 // fidelity is entirely the write timing — every write is stamped with the
 // exact CPU cycle it lands on (bus counter + the in-flight instruction's
 // cycle) and reconstructed by `Dac8Audio`. Its DAC level is not saved in
 // snapshots on purpose (docs/session-format.md: "its next CPU write
 // supplies the DAC level").
 //
-// Variant::MegaAudio (catalog `megaaudio_sam`, 2026-11-29) — the S.A.M. as
+// Variant::MegaAudio (catalog `megaaudio_sam`) — the S.A.M. as
 // the MEGA Audio emulates it. [B] MEGA Audio User's Guide v0.01 (a2heaven,
 // 2017-11-26) p. 7: "MEGA Audio have 4 DAC's independently assigned to
 // C0X0..C0X3 therefore you can make 4 audio shapes in same time – 4
@@ -70,7 +70,7 @@
 //   * Centre — [D] MAME DAC_8BIT_R2R: code $80 is the centre, $00 idle.
 // Its four latches ARE saved (snapshot and session): with four voices, a
 // DAC holding a level while another plays is the ordinary case, and a
-// restore that dropped them to $00 stepped each one.
+// restore that dropped them to $00 would step each one.
 
 #ifndef POM2_SAM_CARD_H
 #define POM2_SAM_CARD_H

@@ -1,13 +1,12 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 //
-// A catalog opened off the UI thread. Reading a 32 MiB hard-disk image,
-// hashing it for the external-change check (`MediaFileStamp`) and decoding
-// a ShrinkIt archive that expands to 64 MiB held the Disk Commander's window
-// for as long as that took (bug hunt 2026-12-22). The job does that work on
-// a thread of its own, into a DiskCatalog nobody else sees, and the pane
-// takes the finished catalog on the UI thread (`take`), where it swaps it
-// for its live one. Nothing here touches ImGui, a pane or a host callback.
+// A catalog opened off the UI thread: reading a 32 MiB hard-disk image,
+// hashing it for the external-change check (`MediaFileStamp`) or decoding a
+// ShrinkIt archive that expands to 64 MiB would freeze the window. The job
+// works on a thread of its own, into a DiskCatalog nobody else sees; the pane
+// takes the finished one on the UI thread (`take`). Nothing here touches
+// ImGui, a pane or a host callback.
 //
 // One job at a time per pane: `start` or `cancel` sets the running one
 // aside — its result is never taken — and a job set aside is joined once

@@ -296,8 +296,8 @@ int main()
         CHECK(!parseWav(compressed, back, rate, why));
         // A chunk that claims more than the file holds ends the walk. On a
         // 32-bit size_t (the browser build) its end, 20 + $FFFFFFF8 + 0,
-        // wrapped to 12 — the same chunk again, for ever. A 64-bit host
-        // cannot show the hang: there the walk simply ran off the end.
+        // wraps to 12 — the same chunk again, for ever. A 64-bit host
+        // cannot show that hang: there the walk simply runs off the end.
         const Bytes junk{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E',
                          'J', 'U', 'N', 'K', 0xF8, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0};
         why = "";

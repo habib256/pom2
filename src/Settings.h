@@ -21,22 +21,19 @@
 // directory, fall back to $HOME/.pom2_state, then ./pom2_state.cfg if HOME is
 // absent. The layout normally shares that directory, but has its own
 // .pom2_imgui.ini / imgui.ini fallback. Plain key=value lines, one per setting.
-// Unknown keys are preserved on round-trip so a future binary that drops
-// a setting doesn't lose user data; unknown keys are simply ignored on
-// the get-side.
+// Unknown keys are preserved on round-trip, so a binary that drops a setting
+// doesn't lose user data.
 //
 // Loading is lossy-safe: a missing file, malformed line, or unparseable
-// value all fall back to the caller's default. The host (MainWindow) is
-// responsible for sanity-checking each path it reads (e.g. mount only if
-// the file still exists).
+// value all fall back to the caller's default. The host (MainWindow) must
+// sanity-check each path it reads (e.g. mount only if the file still exists).
 //
-// Saving is atomic: writes to a sibling temporary — `state.cfg.<pid>-<n>.
-// pom2tmp`, unique per process and per call, see `tempSiblingPath` — then
-// renames it over the live file, so a crash mid-write never corrupts the
-// existing config. Two POM2 windows share the file: a save reads it again and
-// writes only the keys changed in this process. (A fixed `state.cfg.tmp` was
-// the old name; two POM2 instances sharing one $HOME both opened it and
-// published a file made of both.)
+// Saving is atomic: a sibling temporary, `state.cfg.<pid>-<n>.pom2tmp`, is
+// renamed over the live file, so a crash mid-write leaves the old config
+// whole. Its name is unique per process and per call
+// (`tempSiblingPath`): two POM2 instances sharing one fixed name would publish
+// a file made of both. Two windows share the file: a save reads it again and
+// writes only the keys changed in this process.
 
 #ifndef POM2_SETTINGS_H
 #define POM2_SETTINGS_H
@@ -70,11 +67,9 @@ public:
     /// called load() writes its whole store.
     ///
     /// A save whose content matches the last one this process wrote is
-    /// skipped — it would rewrite the file byte for byte. That is what lets
-    /// the browser build call the whole persist path on a heartbeat (its
-    /// MainWindow is never destroyed, so there is no "on exit" moment) at the
-    /// cost of a map comparison rather than a file write and an IndexedDB
-    /// round-trip per beat.
+    /// skipped. The browser build relies on it: its MainWindow is never
+    /// destroyed, so it persists on a heartbeat, and each beat must not cost a
+    /// file write and an IndexedDB round-trip.
     bool save() const;
     /// Write a snapshot through the same encoding and atomic file writer.
     bool saveCopyTo(const std::filesystem::path& path) const;
@@ -110,11 +105,11 @@ public:
         return out;
     }
 
-    /// A media path key whose file could not be found at launch (an external
-    /// drive not plugged in yet, a share not mounted). The bay comes up empty,
-    /// and every quit-time writer records an empty bay as "" — which erased
-    /// the configured disk for good. While a key is held, setString(key, "")
-    /// keeps the configured path; any non-empty value releases the hold.
+    /// Hold a media path key whose file could not be found at launch (an
+    /// external drive not plugged in yet, a share not mounted). The bay comes
+    /// up empty, and every quit-time writer records an empty bay as "": while
+    /// the key is held, setString(key, "") keeps the configured path; any
+    /// non-empty value releases the hold.
     void holdUnresolvedPath(const std::string& key) { heldPaths_.insert(key); }
     void erase(const std::string& key)
     {
@@ -123,13 +118,10 @@ public:
     }
 
     /// One key's previous state, so a refused change can be undone EXACTLY.
-    /// `getString(key, "")` collapses the two cases `has()` exists to tell
-    /// apart, and an undo that writes "" over an ABSENT key does not restore
-    /// it — it states the opposite: a missing `slot_N_card` means "use the
-    /// default card map", an empty one means "no card in that slot". Both
-    /// Slot Config undo paths took the collapsed form, so a refused Apply on
-    /// a fresh install wrote `slot_1_card=""` … `slot_7_card=""` and the next
-    /// launch came up with no Disk II, no mouse, no sound card at all.
+    /// Never undo with `getString(key, "")`: writing "" over an ABSENT key
+    /// states the opposite. A missing `slot_N_card` means "use the default
+    /// card map", an empty one "no card in that slot" — a refused Apply undone
+    /// that way on a fresh install leaves the next launch with no card at all.
     struct Saved {
         bool        present = false;
         std::string value;
@@ -147,10 +139,9 @@ public:
         if (saved.held) heldPaths_.insert(key);
     }
 
-    /// True when the store holds no keys — i.e. `load()` found no file, or
-    /// found an empty one. The honest test for "is this a first run?", used
-    /// by the browser build to decide whether a returning visitor's panel
-    /// layout should be honoured or replaced by the chrome-light default.
+    /// True when `load()` found no file, or an empty one: the "is this a first
+    /// run?" test. The browser build uses it to choose between a returning
+    /// visitor's panel layout and the chrome-light default.
     bool empty() const { return store.empty(); }
 
     /// Resolved file path (visible in About / log).

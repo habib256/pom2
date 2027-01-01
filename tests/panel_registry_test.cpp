@@ -16,23 +16,18 @@
 
 // Panel catalog + registry — pins src/PanelCatalog.h and src/PanelRegistry.*.
 //
-// The UI used to describe every panel in six places at once: the settings
-// load, the settings save, the palette's command list, the palette's dispatch
-// table, the menu rows, and the browser build's "hide everything" block — plus
-// a `bool showXxx` member per panel to tie them together. The registry exists
-// so there is one description and one flag. These cases pin the properties
-// that make the single list trustworthy, and the failures they describe are
-// not hypothetical — they are what the six lists had already produced:
+// The registry exists so each panel has one description and one flag, shared
+// by the settings load and save, the palette's list and dispatch, the menu
+// rows and the browser build's "hide everything". These cases pin what makes
+// the single list trustworthy:
 //
 //   1. Ids, commands and titles are unique. A duplicate command makes one of
 //      two panels unreachable from the palette; a duplicate settings key makes
 //      two panels share one visibility bit.
-//   2. Every panel persists, except the one that documents why it must not.
-//      Seven panels had no key at all — the user opened them and they were
-//      gone after a restart, and nothing said whether that was a decision.
-//   3. Order comes from the CATALOG. Menus, palette, settings file and the
-//      draw loop all iterate it, so the table is the thing you read to know
-//      what the UI does, in the order it does it.
+//   2. Every panel persists, except the one that documents why it must not. A
+//      panel with no key is gone after a restart, silently.
+//   3. Order comes from the CATALOG: menus, palette, settings file and the
+//      draw loop all iterate it.
 //   4. `drawAll()` draws what is open — and the one panel that asked to be
 //      called while CLOSED, because it has to release a key latch on the
 //      frame it is shut.
@@ -94,9 +89,8 @@ void testEveryPanelPersistsExceptTheDocumentedOne()
 
     // Exactly one: the Welcome panel, which a first launch with NO ROM opens
     // from the constructor before settings are read — a stored `false` would
-    // cancel the greeting. Any other panel arriving without a key is the old
-    // bug coming back (opened by the user, gone next launch), so this counts
-    // rather than merely allowing.
+    // cancel the greeting. Any other panel without a key is a bug (opened by
+    // the user, gone next launch), so this counts rather than merely allowing.
     assert(unpersisted == 1 &&
            "a panel with no settings key must be a documented decision");
     std::printf("[ OK ] every panel persists but the one that documents why not\n");
@@ -107,9 +101,7 @@ void testVisibilityStorage()
 {
     pom2::PanelRegistry reg;
 
-    // A fresh install opens exactly the panels the catalog says it does —
-    // that used to be three `= true` member initialisers three hundred lines
-    // apart in MainWindow.h.
+    // A fresh install opens exactly the panels the catalog says it does.
     std::size_t open = 0;
     for (const pom2::PanelInfo& p : pom2::kPanelCatalog) {
         assert(reg.visible(p.id) == p.defaultOpen);
@@ -123,9 +115,7 @@ void testVisibilityStorage()
     reg.visible(pom2::PanelId::Debugger) = true;
     assert(reg.visible(pom2::PanelId::Debugger));
 
-    // hideAll closes everything — including panels added after it was
-    // written, which is exactly what the 28 hand-written assignments it
-    // replaced could not do.
+    // hideAll closes everything, panels added later included.
     reg.hideAll();
     for (const pom2::PanelInfo& p : pom2::kPanelCatalog)
         assert(!reg.visible(p.id));
@@ -149,8 +139,7 @@ void testPersistenceLoop()
     assert(seen.size() == expect);
     assert(seen.size() == pom2::kPanelCount - 1);
 
-    // Catalog order, so the settings file reads like the menus rather than
-    // like whatever order the flags were declared in.
+    // Catalog order, so the settings file reads like the menus.
     std::size_t i = 0;
     for (const pom2::PanelInfo& p : pom2::kPanelCatalog) {
         if (!p.settingsKey) continue;
@@ -206,8 +195,7 @@ void testDrawLoop()
     }
     assert(reg.undrawn().empty());
 
-    // Nothing open → nothing drawn. The 43 calls this replaced each carried
-    // their own guard; the loop is now the single place that decides.
+    // Nothing open → nothing drawn: the loop is the single place that decides.
     reg.drawAll();
     assert(drawn.empty());
 

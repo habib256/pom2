@@ -18,9 +18,9 @@
 // a ring of machine-state snapshots captured one-per-frame so the user can
 // step / scrub / replay back through emulated time.
 //
-// Storage model (Phase 2): periodic *keyframes* hold a full POM2 state
-// snapshot (CPU + main RAM + MEX + the cards' SLOTn/PACEn, ~175 KB on stock IIe); the frames between
-// them hold an XOR *delta* vs the previous frame — typically a few KB, since
+// Storage model: periodic *keyframes* hold a full POM2 state snapshot (CPU +
+// main RAM + MEX + the cards' SLOTn/PACEn, ~175 KB on stock IIe); the frames
+// between them hold an XOR *delta* vs the previous frame — typically a few KB, since
 // an Apple II only touches a little RAM per frame. Reconstructing frame i
 // copies its nearest keyframe-at-or-below and XORs the intervening deltas
 // forward. A 30 s ring drops from ~315 MB of full snapshots to ~10 MB.
@@ -77,18 +77,13 @@ public:
 
     explicit RewindBuffer(size_t maxFrames = kDefaultMaxFrames);
 
-    /// Turning recording off and on again starts a NEW timeline, so the ring
-    /// must not delta the first frame back against the last one before the
-    /// pause. The blob size does not change across a pause (it depends only on
-    /// the RamWorks bank count and the card blob shapes), so the keyframe test
-    /// used to pass and the resumed frame was stored as a delta against a base
-    /// minutes old, spliced straight onto the stale tail: the timeline claimed
-    /// a contiguous history, and scrubbing one frame left across the join
-    /// teleported the machine back to the pause. Since 2026-09-08 re-enabling
-    /// DROPS the ring outright: restarting only the delta base left the old
-    /// frames in the deque with no hole marker, so the panel's span read
-    /// `newest - oldest` across the pause and one slider notch still jumped
-    /// the length of it.
+    /// Turning recording off and on again starts a NEW timeline: re-enabling
+    /// DROPS the ring. The blob size does not change across a pause (it depends
+    /// only on the RamWorks bank count and the card blob shapes), so the
+    /// keyframe test alone would store the resumed frame as a delta against a
+    /// base minutes old; and restarting the delta base alone is not
+    /// enough — with no hole marker the panel's span counts the pause and one
+    /// slider notch jumps the length of it.
     void setEnabled(bool on);
     bool enabled() const     { return enabled_.load(); }
 

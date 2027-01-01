@@ -17,14 +17,10 @@
 // MouseCardAppleWin — high-level emulation of the Apple II Mouse Interface
 // card, ported from AppleWin's `source/MouseInterface.cpp` (class
 // CMouseInterface; [D] every "AppleWin" below is that file @ d3c98bae,
-// re-checked 2026-12-22). The MAME-faithful sibling `MouseCard` emulates the
-// MC68705P3 microcontroller cycle-by-cycle from the Apple 341-0269 mask
-// ROM; this variant follows AppleWin's approach instead: the MC6821 PIA
-// is real (shared MC6821 chip model) but the MCU side is *synthesised* in
-// C++ — reads/writes through the PIA are interpreted as a command byte
-// stream and replied to with mouse state computed directly from host
-// input. As a result this card only needs the slot EPROM
-// (`mouse_341-0270-c.bin`); no 341-0269 MCU program ROM required.
+// re-checked 2026-12-22). The sibling `MouseCard` runs the MC68705P3
+// cycle-by-cycle from the Apple 341-0269 mask ROM; here the MC6821 PIA is
+// real (shared chip model) but the MCU is *synthesised* in C++ as a command
+// byte stream, so only the slot EPROM (`mouse_341-0270-c.bin`) is needed.
 //
 // Protocol mirrored from AppleWin's OnCommand / OnWrite:
 //
@@ -64,7 +60,7 @@
 // slot IRQ for VBL, for button 0 held down and for motion since the
 // previous tick, under the mode mask; SERVEMOUSE releases it. AppleWin
 // raises it at every host event instead (OnMouseEvent, :451-484): a
-// deliberate deviation since 2026-12-20.
+// deliberate deviation.
 
 #ifndef POM2_MOUSE_CARD_APPLEWIN_H
 #define POM2_MOUSE_CARD_APPLEWIN_H
@@ -90,9 +86,8 @@ public:
 
     int getSlot() const { return slot_; }
 
-    /// Load the Apple 341-0270-c slot EPROM (2048 bytes). No second ROM
-    /// needed — the MCU side is HLE'd. Returns false on size mismatch or
-    /// open failure.
+    /// Load the Apple 341-0270-c slot EPROM (2048 bytes). False on size
+    /// mismatch or open failure.
     bool loadRom(const std::string& slotRomPath);
     /// The same EPROM from memory (a session carries it): exactly 2048 bytes.
     bool installRom(const uint8_t* data, std::size_t len);
@@ -108,8 +103,9 @@ public:
     /// blob followed by the next VBL edge as an absolute CPU cycle (u64,
     /// all ones = not phased). A session restores the cycle counter, so the
     /// stamp stays valid — and the 68705's own 60 Hz timer (the default on a
-    /// PAL machine) is not on the beam: without it a restore restarted its
-    /// period. The rewind blob is unchanged (the SDK state embeds it).
+    /// PAL machine) is not on the beam: without the stamp a restore restarts
+    /// its period. The stamp stays out of the rewind blob, whose layout the
+    /// SDK state embeds.
     static constexpr std::size_t kSessionStateBytes = 69 + MC6821::kSnapshotBytes + 8;
     void appendSessionState(std::vector<uint8_t>& out) const;
     /// Strict: the exact length, positions a live card can hold, a sane
@@ -118,10 +114,9 @@ public:
     void seedHostMouse(uint8_t x, uint8_t y, bool button) override;
 
     /// Host-mouse position update — same signature as MouseCard so the UI
-    /// layer in MainWindow can drive either variant. `rawX`/`rawY` are
-    /// running 8-bit counters (the screen-hole closed-loop in MainWindow
-    /// drives this). Internally we compute signed 8-bit deltas with wrap
-    /// correction and apply them via the firmware's absolute clamp window.
+    /// can drive either variant. `rawX`/`rawY` are running 8-bit counters
+    /// (the screen-hole closed loop in MainWindow drives them); their signed
+    /// wrap-corrected deltas move the position inside the clamp window.
     /// Header-inline on purpose: AiControlServer's /mouse endpoint drives
     /// this card without linking MouseCardAppleWin.o (see kCardName below),
     /// so the call must not need a symbol from this TU.
@@ -133,15 +128,13 @@ public:
     {
         // Bank the motion HERE, per host update. The UI clamps each update
         // to ±127, but several can land before the CPU polls (a flick, or
-        // any captured motion while paused), and a delta taken from the
-        // 8-bit counter at poll time wrapped past 128 — +200 read as −56,
-        // the pointer jumped backwards (bug hunt 2026-10-23).
+        // captured motion while paused): a delta taken from the 8-bit
+        // counter at poll time would wrap past 128 (+200 read as −56).
         // Host input: no Step Back replays across it — but motion only
         // while the guest has the mouse ON. Off, the card discards it (TN
-        // Mouse #3, pollHost), so it cannot change what a replay does; and
-        // counting it closed the way back every time the pointer crossed
-        // the screen, on the fresh-install machine, under a program that
-        // never reads the mouse. (Caller holds the machine lock: byMode.)
+        // Mouse #3, pollHost), so it cannot change a replay, and counting it
+        // would close the way back whenever the pointer crosses the screen.
+        // (Caller holds the machine lock: byMode.)
         const bool moved = (rawX != hostSetX_ || rawY != hostSetY_) && (byMode & 1u);
         if (moved || button != hostButton.load(std::memory_order_relaxed))
             pom2::noteHostIo();
@@ -155,16 +148,12 @@ public:
         hostX.store(rawX, std::memory_order_relaxed);
         hostY.store(rawY, std::memory_order_relaxed);
         hostButton.store(button, std::memory_order_relaxed);
-        // Bumped LAST, and read first by advanceCycles: the CPU thread uses
-        // it to skip the whole drain while the pointer is still. Relaxed is
-        // enough because the ORDERING comes from stateMutex, not from these
-        // atomics: both callers (MouseCoordinator::routeHost and the AI
-        // server's /mouse handler) hold `lockState()`, and so does the CPU
-        // worker that reads them. "They are atomics, so a reordering only
-        // costs one stale sample" — the argument this comment used to make —
-        // is not a valid one: relaxed atomics give atomicity, never ordering.
-        // The atomics remain so that a future unlocked caller degrades to a
-        // torn-free stale read rather than to UB.
+        // Bumped LAST, and read first by advanceCycles: the CPU thread skips
+        // the whole drain while the pointer is still. Relaxed is enough
+        // because the ORDERING comes from stateMutex (relaxed atomics give
+        // none): both callers (MouseCoordinator::routeHost, the AI server's
+        // /mouse handler) and the CPU worker hold `lockState()`. Atomics only
+        // so that an unlocked caller would get a stale read, not UB.
         hostGen.fetch_add(1, std::memory_order_relaxed);
     }
 
@@ -179,18 +168,15 @@ public:
     /// from the machine's own cycle counter the way `Memory` places VBL —
     /// frame start = `counter - counter % vblCycles_`, edge = start +
     /// 192 × 65 — so it lands on line 192 whenever the card was reset,
-    /// plugged or restored (bug hunt 2026-09-29: it used to count from
-    /// `onReset`, and every Ctrl-Reset moved the A2DeskTop cursor's update
-    /// to a random scanline).
+    /// plugged or restored. Never count from `onReset`: every Ctrl-Reset would
+    /// move the interrupt (A2DeskTop's cursor update) to a random scanline.
     ///
     /// `SlotCardFactory.cpp` passes the BEAM geometry —
     /// `scanlinesPerFrame * cyclesPerScanline` (`CpuClock.h`), i.e.
-    /// **17030 NTSC (262×65)** and **20280 PAL (312×65)**. Since 2026-11-07
-    /// the profile's CPU budget `defaultCyclesPerFrame` (the worker's pacing
-    /// quantum) has the same value, but it is a different quantity — a
-    /// --speed changes it, never the raster — and VBL is a video event, so
-    /// it follows the raster. The 17030 default below is what a hand-built card in a test
-    /// sees before anything calls this.
+    /// **17030 NTSC (262×65)** and **20280 PAL (312×65)**. The profile's CPU
+    /// budget `defaultCyclesPerFrame` (the worker's pacing quantum) has the
+    /// same value but is another quantity: --speed changes it, never the
+    /// raster. 17030 is the default of a hand-built card in a test.
     void setVblCycles(int cycles)
     {
         if (cycles > 0) { vblCycles_ = cycles; nextVblCycle_ = kVblUnphased; }
@@ -210,12 +196,9 @@ public:
     /// 60 Hz: on the beam under NTSC, on its own timer under PAL.
     int  timeDataHz() const { return vblRate_ < 0 ? 0 : (vblRate_ ? 50 : 60); }
 
-    /// Snapshot of internal mouse-firmware state for the Mouse Inspector
-    /// panel. Not part of the AppleWin protocol — POM2-only diagnostic
-    /// view of the HLE'd MCU's working set: clamp window, current
-    /// position iX/iY (firmware-resolved cursor inside the clamp),
-    /// last-MOUSE_READ snapshot nX/nY, button shadows, mode/state bytes,
-    /// and the PIA port latches. Read under the state lock
+    /// The HLE'd MCU's working set for the Mouse Inspector panel (POM2-only,
+    /// not in the AppleWin protocol): iX/iY = the position inside the clamp
+    /// window, nX/nY = as of the last MOUSE_READ. Read under the state lock
     /// (MouseCoordinator::capture) or by the SDK's Core::setMouse on the
     /// thread that runs the CPU, so the values are consistent.
     struct DebugSnapshot {
@@ -265,12 +248,9 @@ public:
     /// working set — mode/state bytes, position + clamp window, button
     /// shadows, the command-byte cursor (byBuff/nBuffPos/nDataLen), the
     /// Port A/B latch shadows, the VBL pacer and the slot IRQ level —
-    /// wrapping the real MC6821's own blob. Without this the card was
-    /// skipped entirely by MachineSnapshot (empty blob ⇒ no SLOTn
-    /// section), so a rewind past a MOUSE_SET left `byMode` holding
-    /// MODE_INT_VBL and the card kept interrupting a guest whose handler
-    /// no longer existed, with only a MOUSE_SERV that would never come to
-    /// release the line.
+    /// wrapping the real MC6821's own blob. MachineSnapshot skips a card
+    /// with an empty blob: a rewind past a MOUSE_SET would then leave
+    /// MODE_INT_VBL set and interrupt a guest that has no handler any more.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
     void appendSdkInput(std::vector<uint8_t>& out) const;
@@ -288,10 +268,9 @@ public:
     }
     /// The next interrupt edge, beside the blob in a rewind frame (a session
     /// keeps it in its own record). loadSnapshotState leaves the card
-    /// unphased, and the first look at the clock then only re-phases: a run
-    /// resumed from a frame lost the interrupt when the edge was that near,
-    /// and a card on its own timer (60 Hz asked on a 50 Hz machine) started
-    /// a new period at the frame (bug hunt 2026-12-23).
+    /// unphased, and the first look at the clock only re-phases: without
+    /// this a resumed run loses an interrupt whose edge was that near, and a
+    /// card on its own timer (60 Hz on a 50 Hz machine) starts a new period.
     void appendReplayPacing(std::vector<uint8_t>& out) const override;
     void loadReplayPacing(const uint8_t* data, std::size_t len) override;
     /// The SDK input form, then `resyncButton_`, which it leaves out: a
@@ -370,11 +349,8 @@ private:
     /// is now (the button is a physical input), not only on its next change.
     bool     resyncButton_ = false;
 
-    // ── VBL pacing. Frame length in cycles, profile-plumbed via
-    //    setVblCycles to the beam geometry, 17030 NTSC (262×65) / 20280 PAL
-    //    (312×65). The edge is phased to the machine's cycle counter
-    //    (`clock_` → Memory::cycleCounter once plugged), not to onReset.
-    //    `ownClock_` stands in when no Memory is behind the bus. ─────────
+    // ── VBL pacing (see setVblCycles). `clock_` → Memory::cycleCounter once
+    //    plugged; `ownClock_` stands in when no Memory is behind the bus. ─
     static constexpr uint64_t kVblUnphased = ~uint64_t{0};
     int             vblCycles_    = 17030;
     // TIMEDATA (TN Mouse #2): -1 = not called, 0 = 60 Hz, 1 = 50 Hz. The

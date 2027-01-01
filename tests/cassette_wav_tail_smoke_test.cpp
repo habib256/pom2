@@ -16,13 +16,12 @@
 
 // CassetteDevice WAV tail-flush regression test.
 //
-// PCM pulse extraction emitted a transition-duration only ON a sign change, so the
-// held segment after the LAST zero-crossing (trailing leader / final
-// half-bit — saveWavTape appends a 0.1 s trailer) was never converted,
-// truncating the recovered transition stream by one segment. This builds a
-// tiny WAV whose level pattern is +,−,+ and ends held on +, so the correct
-// transition count is 3 (the two mid sign-changes PLUS the final tail);
-// the bug produced 2.
+// PCM pulse extraction must also convert the segment held after the LAST
+// zero-crossing (trailing leader / final half-bit — saveWavTape appends a
+// 0.1 s trailer); emitting a duration only ON a sign change loses it. This
+// builds a tiny WAV whose level pattern is +,−,+ and ends held on +, so the
+// correct transition count is 3 (the two mid sign-changes PLUS the final
+// tail), not 2.
 
 #include "CassetteDevice.h"
 #include "TestTempPath.h"
@@ -159,7 +158,7 @@ int main()
         return 1;
     }
     const size_t n = cass.getLoadedTransitionCount();
-    // 2 mid sign-changes + 1 flushed tail segment = 3. (Bug = 2.)
+    // 2 mid sign-changes + 1 flushed tail segment = 3.
     if (n != 3) {
         std::printf("FAIL: transition count = %zu (expected 3 — tail not flushed?)\n", n);
         return 1;
@@ -227,10 +226,9 @@ int main()
     }
     std::printf("OK cassette auto-rewind (default-off + toggle)\n");
 
-    // A single huge held level used to allocate hundreds of MiB before the
-    // WAV-size guard ran. An idle stretch now exports as two seconds of
-    // silence (bug hunt 2026-12-09: a capture past 30 minutes could not be
-    // exported at all), so the file is small — never hundreds of MiB.
+    // An idle stretch exports as two seconds of silence, so a capture past
+    // 30 minutes can be exported and a single huge held level never
+    // allocates or writes hundreds of MiB.
     CassetteDevice huge;
     huge.advanceCycles(1);
     huge.toggleOutput();
@@ -271,10 +269,9 @@ int main()
     std::printf("OK cassette ACI count rejected before allocation\n");
 
     // Two $C020 accesses in ONE instruction (NMOS `STA $C020,X`: dummy read,
-    // then the write) are two edges. The second used to flip the level
-    // without recording a segment, so the alternation broke and the rest
-    // of the capture played inverted. Each toggle after the baseline is one
-    // transition.
+    // then the write) are two edges, and each toggle after the baseline is
+    // one transition: a level flip without a recorded segment breaks the
+    // alternation and the rest of the capture plays inverted.
     {
         CassetteDevice twice;
         twice.advanceCycles(1);
@@ -326,8 +323,8 @@ int main()
     }
 
     // A recording past the transition cap dropped toggles, so its save is
-    // refused. A rewind that stays past the cap must not clear that: it
-    // used to, and the save wrote a silently truncated tape.
+    // refused. A rewind that stays past the cap must not clear that, or the
+    // save writes a silently truncated tape.
     {
         CassetteDevice full;
         full.advanceCycles(1);
@@ -374,7 +371,7 @@ int main()
 
     // The monitor (hearing the tape play) waits for a 40 ms lead before it
     // starts draining: the CPU queues pulses a chunk at a time, and draining
-    // from the first one left every gap between chunks as silence.
+    // from the first one leaves every gap between chunks as silence.
     {
         std::vector<int16_t> tone;
         for (int k = 0; k < 4000; ++k)

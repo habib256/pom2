@@ -23,16 +23,13 @@
 // is reachable from the emulated machine; it exists for the config panel, the
 // settings host and the CLI.
 //
-// The two are split because they have different owners and different layers.
-// The card is a DEVICE and must not know that "the peer" is a socket, a USB
-// CDC device or a helper process — that knowledge (threads, framing, sockets)
-// lives in SpOverSlipLink at RUNTIME. Holding the concrete link by value was
-// what forced the card itself up into RUNTIME, against the rule that a card
-// may not own a thread.
+// The two are split by layer. The card is a DEVICE, may not own a thread, and
+// must not know that "the peer" is a socket, a USB CDC device or a helper
+// process: that knowledge (threads, framing, sockets) lives in SpOverSlipLink
+// at RUNTIME, which the card must therefore not hold by value.
 //
-// Mode/Stats/kDefaultTimeoutMs live here rather than on the implementation
-// because the panel renders them and the settings host persists them: they
-// are part of the contract, not an implementation detail.
+// Mode/Stats/kDefaultTimeoutMs are part of the contract: the panel renders
+// them and the settings host persists them.
 
 #ifndef POM2_FUJINET_TRANSPORT_H
 #define POM2_FUJINET_TRANSPORT_H

@@ -132,9 +132,8 @@ void testPgmMultiPage()
 {
     // Ghostscript writes EVERY `showpage` into the same pgmraw file when the
     // output name carries no `%d`, so a multi-page job comes back as several
-    // P5 blocks back to back. The reader stopped after the first and nothing
-    // said so: `extraPages` was declared, documented — and never assigned, so
-    // page 2 of a two-page document vanished in silence.
+    // P5 blocks back to back. A reader that stops after the first loses
+    // page 2 in silence: `extraPages` and `more` must be filled.
     std::vector<uint8_t> two = bytesOf("P5\n2 2\n255\n");
     const uint8_t p1[4] = { 10, 20, 30, 40 };
     two.insert(two.end(), p1, p1 + 4);
@@ -165,13 +164,11 @@ void testPgmMultiPage()
 
 void testSpoolerQueuesTheSecondJob()
 {
-    // Two jobs arriving back to back. The second Ctrl-D used to be dropped
-    // whenever a render was in flight, which did not merely delay the job —
-    // it WELDED the two streams into one buffer, so the interpreter got one
-    // nonsensical job instead of two good ones. Each Ctrl-D must close a job,
-    // and each job must produce its own result. (No interpreter needed: with
-    // none installed each render fails loudly, and TWO failures is still two
-    // renders.)
+    // Two jobs arriving back to back. Each Ctrl-D must close a job, even with
+    // a render in flight — a dropped one WELDS the two streams into one
+    // nonsensical job — and each job must produce its own result. (No
+    // interpreter needed: with none installed each render fails loudly, and
+    // TWO failures are still two renders.)
     pom2::PostScriptSpooler sp;
     sp.setScratchDir(pom2test::tempPath("pom2_ps_test_scratch"));
     sp.setPageGeometry(72, 1.0, 1.0);
@@ -371,16 +368,16 @@ void testPostScriptHeadFallsBackToText()
 }
 
 // `-sOutputFile=` is a FORMAT string to Ghostscript: an unescaped `%` in the
-// scratch path made it write somewhere else (or refuse), and the job came back
-// as "the interpreter produced no page". Every `%` must be doubled, and
+// scratch path makes it write somewhere else (or refuse), and the job comes
+// back as "the interpreter produced no page". Every `%` must be doubled, and
 // nothing else may change.
 void testOutputFileEscaping()
 {
     assert(pom2::escapeGsOutputFile("/tmp/pom2/out.pgm") == "/tmp/pom2/out.pgm");
     assert(pom2::escapeGsOutputFile("/tmp/100%25 done/out.pgm") ==
            "/tmp/100%%25 done/out.pgm");
-    // The one that actually bites: a literal %d in a folder name would have
-    // been taken as the page-number placeholder.
+    // The one that bites: a literal %d in a folder name reads as the
+    // page-number placeholder.
     assert(pom2::escapeGsOutputFile("C:\\Users\\a%db\\p.pgm") ==
            "C:\\Users\\a%%db\\p.pgm");
     assert(pom2::escapeGsOutputFile("%") == "%%");
@@ -390,10 +387,10 @@ void testOutputFileEscaping()
 
 } // namespace
 
-// The raster is bounded by Ghostscript's own arguments (bug hunt
-// 2026-10-23): a job may not enlarge its page past -g (an ~830 MB file once
-// landed in the spool before any size check ran), and a job with more pages
-// than the budget holds keeps the pages that fit instead of printing nothing.
+// The raster is bounded by Ghostscript's own arguments: a job may not enlarge
+// its page past -g (otherwise an ~830 MB file lands in the spool before any
+// size check runs), and a job with more pages than the budget holds keeps the
+// pages that fit instead of printing nothing.
 void testHostileJobsAreBounded()
 {
     const std::string gs = pom2::findPostScriptInterpreter();
@@ -422,7 +419,7 @@ void testHostileJobsAreBounded()
     assert(page.w == 144 && page.h == 144 && "the job resized its own page");
 
     // 40 Letter pages at 144 dpi is ~77 MB of raster, over the 64 MiB
-    // budget: the whole job used to be refused and print nothing.
+    // budget: the pages that fit still print.
     pom2::PsRenderRequest letter;
     letter.postscript = bytesOf("%!PS\n40 { showpage } repeat\n");
     pom2::PsRenderResult many;
@@ -433,10 +430,9 @@ void testHostileJobsAreBounded()
                 many.extraPages + 1);
 }
 
-// The interpreter's TIME is bounded, not just each job's (bug hunt
-// 2026-11-18): `{} loop` is seven bytes, every such job ran to the 20 s
-// timeout and the next one started at once — 16 queued were ~340 s of a
-// pegged core, and a guest that kept sending them kept the core for good.
+// The interpreter's TIME is bounded, not just each job's: `{} loop` is seven
+// bytes, and with only the 20 s timeout per job 16 queued are ~340 s of a
+// pegged core, and a guest that keeps sending them keeps the core for good.
 void testRenderBudgetArithmetic()
 {
     using B = pom2::PsRenderBudget;

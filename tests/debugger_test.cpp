@@ -16,29 +16,19 @@
 
 // Run-control debugger — pins src/Debugger.{h,cpp} and the M6502 hook.
 //
-// The contract these cases exist to hold, in order of how badly a regression
-// would hurt:
-//
-//   1. A breakpoint stops BEFORE its instruction runs. That is the whole
-//      point of a breakpoint: the registers the user reads are the state
-//      going in, and resuming re-tries the instruction rather than skipping
-//      it. A hook called after the instruction would look almost right and be
-//      useless.
-//   2. Resuming actually moves. The PC still points at the breakpoint when
-//      you press Run, so without one instruction of amnesty the machine
-//      re-triggers the same stop forever and the button appears dead.
-//   3. An un-armed debugger leaves the CPU on its ordinary loop. This is the
-//      performance contract: measured on pom2_bench, the hook costs nothing
-//      when detached, and it only stays nothing while `armed()` gates it.
-//   4. Transients are one-shot. Step-over installs a breakpoint at the return
-//      address; leaving it behind would turn every step-over into a permanent
-//      breakpoint the user never asked for.
-//   5. A write watchpoint stops the machine, names the instruction that wrote,
-//      and the write still LANDS. Watchpoints are implemented by diverting the
-//      address off memWrite's fast path (clearing its `writable[]` byte), so
-//      the danger specific to this design is that arming a watch silently
-//      write-protects the address — which would corrupt the machine being
-//      debugged rather than merely failing to stop it.
+// The contract, worst regression first:
+//   1. A breakpoint stops BEFORE its instruction runs: the registers shown are
+//      the state going in, and resuming runs the instruction, not skips it.
+//   2. Resuming moves. The PC is still on the breakpoint when Run is pressed,
+//      so it needs one instruction of amnesty or it re-stops forever.
+//   3. An un-armed debugger leaves the CPU on its ordinary loop: measured on
+//      pom2_bench, a detached hook costs nothing, and only `armed()` keeps it
+//      detached.
+//   4. Transients are one-shot, or every step-over leaves a breakpoint behind.
+//   5. A write watchpoint stops, names the instruction that wrote, and the
+//      write still LANDS. The watch diverts the address off memWrite's fast
+//      path by clearing its `writable[]` byte, so the danger of this design is
+//      silently write-protecting the address.
 
 #include "CassetteDevice.h"
 #include "Debugger.h"
@@ -200,16 +190,10 @@ void testBreakStopsBeforeTheInstruction()
            "the breakpoint's own instruction was executed — it must not be");
     assert(spent > 0 && spent < 1000 && "the run must end early, not run out");
 
-    // The case that actually DISCRIMINATES, and the reason this one is
-    // written out separately: "check before the instruction at PC" and
-    // "check after the previous instruction" put the machine in the same
-    // state everywhere except the very first instruction of a run. Break on
-    // the ENTRY point and the difference is total — checking before stops
-    // immediately with nothing executed, checking after runs the instruction
-    // first and then never matches, so the breakpoint is simply missed.
-    //
-    // That is not a corner case: it is run-to-cursor on the current line, and
-    // it is a loop re-entering its own head.
+    // The case that DISCRIMINATES: "check before the instruction at PC" and
+    // "check after the previous one" differ only on the first instruction of a
+    // run, where checking after misses the breakpoint entirely. Real uses:
+    // run-to-cursor on the current line, a loop re-entering its own head.
     {
         Memory mem2;
         M6502  cpu2(&mem2);
@@ -253,10 +237,9 @@ void testResumeMakesProgress()
     assert(!dbg.stopRequested());
 
     cpu.run(1000);
-    // The amnesty is ONE instruction: $0302 ran (A = $22), the program went
-    // on, and — since it loops at $0306 and never returns to $0302 — nothing
-    // stops it again. Without the amnesty this run would halt at $0302 again
-    // having executed nothing, which is the "Run button does nothing" bug.
+    // The amnesty is ONE instruction: $0302 ran, and the program loops at $0306
+    // without returning to it. Without amnesty the run halts at $0302 again
+    // having executed nothing ("the Run button does nothing").
     assert(cpu.getAccumulator() == 0x33 &&
            "the resumed run did not get past the breakpoint");
     assert(cpu.getProgramCounter() == 0x0306);
@@ -353,8 +336,7 @@ void testTransientDoesNotEatARealBreakpoint()
 
 // ── 6b. An NMOS read-modify-write reports the value that stays ──────────
 // The NMOS RMW writes the original byte back before the result (the dummy
-// cycle). With "first stop wins" the hit said `INC $10` wrote $05 while
-// memory held $06.
+// cycle): "first stop wins" would report $05 while memory holds $06.
 void testRmwWriteWatchReportsTheFinalValue()
 {
     Memory mem;
@@ -402,10 +384,9 @@ void testWriteWatchStopsAndTheWriteLands()
     assert(hit.reason == pom2::Debugger::Reason::WatchWrite);
     assert(hit.addr  == kStoreAddr);
     assert(hit.value == 0x5A);
-    // The instruction that WROTE, not the one the machine is now on. The CPU's
-    // programCounter has already walked past the opcode and its operands by
-    // the time Memory reports, so this can only be right if the debugger
-    // latched the instruction PC in onInstruction().
+    // The instruction that WROTE: programCounter is already past the opcode and
+    // operands when Memory reports, so the debugger must have latched the
+    // instruction PC in onInstruction().
     assert(hit.pc == kStorePc && "the hit must name the instruction that wrote");
 
     // The stop lands at the NEXT instruction: the access is in flight and
@@ -414,10 +395,8 @@ void testWriteWatchStopsAndTheWriteLands()
     assert(cpu.getAccumulator() == 0x5A && "the LDA after the store must not have run");
     assert(spent > 0 && spent < 1000 && "the run must end early, not run out");
 
-    // THE thing that would make this feature worse than useless: the write is
-    // diverted off the fast path by clearing writable[], so a bug here
-    // silently write-protects the address and corrupts the machine under the
-    // debugger's nose.
+    // The diversion clears writable[]: a bug here silently write-protects the
+    // address (contract 5 above).
     assert(mem.peekMainRam(kStoreAddr) == 0x5A && "the watched write was swallowed");
 
     // Disarming restores the address to an ordinary writable cell — including
@@ -482,8 +461,7 @@ void testRestoreIgnoresTheDiversion()
 
     // restoreMainRam skips non-writable cells so a snapshot cannot clobber the
     // ROM mirror. A diverted address reads as non-writable, so without the
-    // shadow this byte — and only this byte — would silently survive every
-    // rewind and every snapshot load for as long as the watch stayed armed.
+    // shadow this one byte would survive every rewind and snapshot load.
     std::vector<uint8_t> blob(0x10000, 0);
     blob[0x0350] = 0xC7;
     blob[0x0351] = 0xC8;
@@ -582,8 +560,7 @@ void testReadWatchStopsAndTheReadHappened()
     assert(dbg.stopRequested() && dbg.lastHit().addr == 0xC000);
     dbg.clearHit();
 
-    // Disarming the last read watch drops the diversion: the table is gone
-    // and a run no longer stops.
+    // Disarming the last read watch drops the diversion table.
     disarmReadWatch(mem, dbg, 0xC000);
     assert(!dbg.armed() && mem.readWatchCount() == 0 && !mem.hasReadWatch(0xC000));
     cpu.setDebugHook(nullptr);
@@ -602,9 +579,8 @@ void testUnwatchedReadDoesNotStop()
     pom2::Debugger dbg;
     loadLoadProgram(mem);
 
-    // Armed on the byte NEXT to the one the program reads. Every read is now
-    // diverted through memReadSlow, which is exactly where a sloppy report
-    // ("something was read while a watch is armed") would show up.
+    // Armed on the byte NEXT to the one the program reads: every read is now
+    // diverted through memReadSlow, where a sloppy report would show up.
     armReadWatch(mem, dbg, static_cast<uint16_t>(kLoadAddr + 1));
     cpu.setDebugHook(&dbg);
     cpu.setProgramCounter(kLoadStart);
@@ -618,12 +594,11 @@ void testUnwatchedReadDoesNotStop()
 }
 
 // ── 12. A breakpoint on an interrupt handler's first instruction ─────────
-// M6502::step() used to VECTOR and then execute the handler's first
-// instruction in the same call, so `run`'s debugged loop only ever offered
-// the PRE-interrupt PC to onInstruction: a breakpoint on $FFFE's target could
-// not fire at all (the handler was already one instruction in by the time the
-// loop came round), and a watchpoint tripped by that first instruction was
-// attributed to the interrupted instruction's PC. Both are pinned here.
+// Under a hook, M6502::step() must not vector AND run the handler's first
+// instruction in one call: the debugged loop would offer only the
+// PRE-interrupt PC to onInstruction, so a breakpoint on $FFFE's target could
+// not fire and a watchpoint tripped by that first instruction would name the
+// interrupted instruction's PC.
 void testBreakpointOnInterruptHandlerEntry()
 {
     // Guest: the $0300 loop from loadProgram(). Handler at $0400:
@@ -670,13 +645,11 @@ void testBreakpointOnInterruptHandlerEntry()
                "the PC must be ON the handler's first instruction");
         assert(cpu.getAccumulator() == 0x99 &&
                "the handler's first instruction ran — the stop is one late");
-        // The 7 entry cycles were still charged: the interrupt happened, it
-        // is only the handler that has not started.
+        // The 7 entry cycles are charged: only the handler has not started.
         assert(spent >= 7 && spent < 1000);
     }
 
-    // …and the watchpoint attribution that rides on the same fix: the STA
-    // inside the handler must report the HANDLER's PC, not the PC of the
+    // The STA inside the handler must report the HANDLER's PC, not that of the
     // instruction the interrupt suspended.
     {
         Memory mem;
@@ -704,12 +677,10 @@ void testBreakpointOnInterruptHandlerEntry()
 }
 
 // ── 12b. Run from a breakpoint survives an interrupt taken first (DBG-1) ──
-// Resuming arms one instruction of amnesty for the breakpoint the PC sits
-// on. It was spent on the OFFER, so when an IRQ was taken at that boundary
-// the handler ran, the RTI came back, the instruction was offered again with
-// no amnesty left, and Run re-stopped at the same breakpoint having executed
-// nothing — for ever, with a level-triggered IRQ still asserted (bug hunt
-// 2026-11-01 round 2). It is spent when the instruction executes now.
+// The resume amnesty is spent when the instruction EXECUTES, not when it is
+// offered: an IRQ taken at that boundary runs the handler, and after the RTI
+// the instruction is offered again. Spent on the offer, Run would re-stop
+// there having executed nothing, for ever under a level-triggered IRQ.
 void testResumeAmnestySurvivesAnInterrupt()
 {
     //   $0300  INC $10    E6 10      ← the breakpoint
@@ -755,10 +726,10 @@ void testResumeAmnestySurvivesAnInterrupt()
 }
 
 // ── 13. An un-hooked CPU is not perturbed by the interrupt-entry split ───
-// The § 12 fix is gated on `debugHook_`; a machine nobody is watching must
-// still retire the handler's first instruction in the SAME step() that took
-// the interrupt, because every lazily-synced peripheral clock derives its
-// phase from how `Memory::advanceCycles` is called (see M6502.cpp).
+// The § 12 split is gated on `debugHook_`. Un-hooked, the handler's first
+// instruction retires in the SAME step() that took the interrupt, because
+// every lazily-synced peripheral clock derives its phase from how
+// `Memory::advanceCycles` is called (see M6502.cpp).
 void testInterruptEntryUnchangedWithoutAHook()
 {
     Memory mem;
@@ -787,12 +758,10 @@ void testInterruptEntryUnchangedWithoutAHook()
 }
 
 // ── 14. A transient does not outlive Stop, a reset or a profile switch ───
-// Step-over and run-to-cursor arm a one-shot breakpoint at an address in the
-// code that was running. If the user presses Stop instead of letting it
-// arrive — or resets, or switches profile, which is `applyProfile` step 11
-// calling hardReset() — that address means nothing any more, but the
-// transient stayed armed and halted the machine the first time the PC
-// happened past it, minutes later and with no visible cause.
+// Step-over and run-to-cursor arm a one-shot breakpoint in the code that was
+// running. After Stop, a reset or a profile switch (`applyProfile` step 11
+// calls hardReset()) that address means nothing; a transient left armed would
+// halt the machine minutes later with no visible cause.
 void testTransientIsDisarmedByStopAndReset()
 {
     EmulationController ctrl;
@@ -805,20 +774,17 @@ void testTransientIsDisarmedByStopAndReset()
         assert(ctrl.cpu().getDebugHook() != nullptr);
     };
 
-    // Stop. Reached without `stateMutex` on purpose — that is the constraint
-    // the fix is shaped around (setMode is also called by holders of the lock
-    // and by the worker itself, and the lock is not recursive).
+    // Stop. Reached without `stateMutex` on purpose: setMode is also called by
+    // holders of the lock and by the worker itself, and the lock is not
+    // recursive.
     armTransient(0x0300);
     ctrl.setMode(EmulationController::Mode::Stopped);
     assert(!ctrl.debugger().hasTransient() &&
            "Stop left a step-over breakpoint armed");
     assert(!ctrl.debugger().armed());
 
-    // Soft reset (F11 / Ctrl-Reset). It was the one reset verb that did NOT
-    // disarm the transient (bug hunt #4, item #16): hardReset, coldBoot and
-    // bootFromSlot all did, so a step-over abandoned by a Ctrl-Reset stayed
-    // armed at an address in code that no longer runs — and kept the CPU on
-    // its debugged loop, because `armed()` counts the transient.
+    // Soft reset (F11 / Ctrl-Reset). A transient left armed would also keep the
+    // CPU on its debugged loop, because `armed()` counts it.
     armTransient(0x0300);
     ctrl.softReset();
     assert(!ctrl.debugger().hasTransient() &&
@@ -834,7 +800,7 @@ void testTransientIsDisarmedByStopAndReset()
     assert(ctrl.cpu().getDebugHook() == nullptr &&
            "nothing is armed any more — the hook must be detached again");
 
-    // Cold boot: the RAM the transient pointed into has literally been wiped.
+    // Cold boot: the RAM the transient pointed into is wiped.
     armTransient(0x0302);
     ctrl.coldBoot();
     assert(!ctrl.debugger().hasTransient() &&
@@ -863,11 +829,9 @@ void testTransientIsDisarmedByStopAndReset()
 }
 
 // ── 15. bootFromSlot is coldBoot-equivalent, cassette included ───────────
-// CLAUDE.md § Reset architecture calls bootFromSlot "coldBoot-equivalent
-// (inlined)". The inlining dropped `tape->resetCpuSide()`, so a boot from the
-// Disk II Library left the cassette's output flip-flop set and its cycle
-// timebase un-rebased — `lastOutputToggleCycle` then sat in the future of a
-// zeroed `currentCycle` and the next $C020 toggle recorded a wrapped pulse.
+// bootFromSlot inlines coldBoot, so it must also call `tape->resetCpuSide()`.
+// Without it `lastOutputToggleCycle` sits in the future of a zeroed
+// `currentCycle` and the next $C020 toggle records a wrapped pulse.
 void testBootFromSlotResetsTheCassetteCpuSide()
 {
     // The observable: resetCpuSide() clears `outputLevel`, and toggleOutput()
@@ -897,10 +861,9 @@ void testBootFromSlotResetsTheCassetteCpuSide()
 }
 
 // ── 15b. bootFromSlot's own zero-page writes are not a watch hit ─────────
-// bootFromSlot cleared the debugger, THEN primed text page 1 and the F8
-// zero page ($20-$39, CSWL/KSWL) through memWrite. A write watch on CSWL —
-// the obvious way to find who hooks COUT — latched POM2's own $F0 as a hit
-// "by the instruction at $0000" and the machine stopped at $Cn00 at once.
+// bootFromSlot primes text page 1 and the F8 zero page ($20-$39, CSWL/KSWL)
+// through memWrite. A write watch on CSWL — the obvious way to find who hooks
+// COUT — must not latch POM2's own $F0 as a hit by the instruction at $0000.
 namespace {
 struct BootableStub : SlotPeripheral {
     std::string_view name() const override { return "bootable stub"; }
@@ -944,8 +907,8 @@ void testBootFromSlotIsNotAWatchHit()
 //
 // A step-over attaches the hook; `setMode(Mode::Stopped)` drops the transient
 // that armed it but deliberately does NOT re-sync (it must not take the
-// lock). So after ONE step-over plus Run the machine kept a debugged CPU for
-// the rest of the session. `runCpuSlice` now reconciles the two.
+// lock). `runCpuSlice` reconciles the two, or one step-over plus Run leaves a
+// debugged CPU for the rest of the session.
 void testIdleHookIsDetachedOnResume()
 {
     EmulationController ctrl;
@@ -962,7 +925,7 @@ void testIdleHookIsDetachedOnResume()
     }
     assert(ctrl.cpu().getDebugHook() != nullptr);
 
-    // Stop drops the transient without re-syncing — the state the fix targets.
+    // Stop drops the transient without re-syncing.
     ctrl.setMode(EmulationController::Mode::Stopped);
     assert(!ctrl.debugger().armed());
     assert(ctrl.cpu().getDebugHook() != nullptr &&
@@ -989,12 +952,10 @@ void testIdleHookIsDetachedOnResume()
 }
 
 // ── 17. A time jump drops the debugger's per-timeline transients (S15) ───
-// A rewind scrub or a snapshot load restores RAM and the PC. The armed resume
-// amnesty, the latched hit and the current-PC shadow all name addresses in
-// the timeline that was abandoned: the amnesty silently skips the first
-// breakpoint at that pc on the restored machine, and the latched hit still
-// reads `stopRequested()`, so the worker parks again the instant it resumes,
-// blaming a breakpoint nothing hit.
+// After a rewind scrub or a snapshot load, the armed resume amnesty, the
+// latched hit and the current-PC shadow name addresses in the abandoned
+// timeline: a kept amnesty skips the first breakpoint at that pc, and a kept
+// hit still reads `stopRequested()`, so the worker parks as soon as it resumes.
 void testTimeJumpClearsDebuggerTransients()
 {
     EmulationController ctrl;
@@ -1026,20 +987,18 @@ void testTimeJumpClearsDebuggerTransients()
                 "the user's breakpoints\n");
 }
 
-// ── 18. A latched hit does not wedge the machine for ever (bug hunt #4) ──
+// ── 18. A latched hit does not wedge the machine for ever ────────────────
 // `Debugger::onInstruction` returns true on its FIRST call while `hit_` is
-// still valid — that is what makes a stop survive the chunk boundary. The
-// hit was consumed by exactly two callers: `debugResume()` (the Debugger
-// panel's own Run button) and `clearForTimeJump()`. Every other way the user
-// resumes the machine — the toolbar Play button, Machine ▸ Run, the command
-// palette, the kiosk toggle, the Rewind panel's Play, `bootFromSlot`, the CLI
-// runner — calls a bare `setMode(Running)`, and no reset cleared it either.
-// The result: `M6502::run` broke out with ZERO cycles spent, `runCpuSlice`
-// re-parked, and the machine stayed frozen for the rest of the session with
-// the toolbar showing Running.
+// valid — that is what makes a stop survive the chunk boundary. So
+// `runCpuSlice` must consume it after a bare `setMode(Running)`, which is how
+// everything but the Debugger panel's Run (`debugResume()`) resumes: the
+// toolbar Play button, Machine ▸ Run, the command palette, the kiosk toggle,
+// the Rewind panel's Play, `bootFromSlot` and the CLI runner. Otherwise
+// `M6502::run` spends ZERO cycles, `runCpuSlice` re-parks, and the machine is
+// frozen while shown as Running.
 //
-// The discriminator is the CYCLE COUNTER, not the PC: the old code was not
-// wrong about where it stood, it simply never moved.
+// The discriminator is the CYCLE COUNTER, not the PC: a wedged machine simply
+// never moves.
 void testLatchedHitDoesNotWedgeAResume()
 {
     EmulationController ctrl;
@@ -1052,10 +1011,9 @@ void testLatchedHitDoesNotWedgeAResume()
         mem.memWrite(0x0803, 0x08);
         ctrl.cpu().setProgramCounter(0x0800);
         ctrl.debugger().addBreakpoint(0x0800);
-        // A SECOND breakpoint the loop never reaches. Without it the debugger
-        // would be un-armed once the first is removed, `runCpuSlice` would
-        // detach the hook and the stale hit could not be observed at all —
-        // the case would pass on the broken code and prove nothing.
+        // A SECOND breakpoint the loop never reaches. Without it, removing the
+        // first un-arms the debugger, `runCpuSlice` detaches the hook and the
+        // stale hit cannot be observed: the case would prove nothing.
         ctrl.debugger().addBreakpoint(0x0F00);
         ctrl.syncDebugHook();
     }
@@ -1114,12 +1072,11 @@ void testLatchedHitDoesNotWedgeAResume()
 }  // namespace
 
 // ── Step Over decodes the CPU's own view, not the main-bank mirror ───────
-// (bug hunt #9.) `debugStepOver` decided "is this a JSR" from peekMainRam —
-// the flat main-bank mirror — while the CPU is very often fetching from
-// Language-Card RAM, aux under RAMRD or a RamWorks bank. It failed both ways:
-// a real JSR in LC RAM stepped INTO the call, and a $20 that only exists in
-// the ROM mirror armed a transient at an address the machine never reaches,
-// so Step Over became an unbounded Run.
+// `debugStepOver` must not decide "is this a JSR" from peekMainRam (the flat
+// main-bank mirror): the CPU often fetches from Language-Card RAM, aux under
+// RAMRD or a RamWorks bank. Both failures are pinned: a real JSR in LC RAM
+// stepped INTO, and a $20 only in the ROM mirror arming a transient the
+// machine never reaches, which turns Step Over into an unbounded Run.
 void testStepOverDecodesTheCpuView()
 {
     // A. JSR in LC RAM, LDA # in the ROM mirror: must be stepped OVER.
@@ -1186,10 +1143,9 @@ void testStepOverDecodesTheCpuView()
 }
 
 // ── A reset drops the latched stop, so a breakpoint on the entry fires ───
-// (bug hunt #9.) `Debugger::hit_` survived every reset verb, so the next Run
-// consumed it through debugResume() — a one-instruction amnesty at the
-// POST-RESET pc. "Break at the entry, then hit Reset" skipped that
-// breakpoint, and missed it outright when the entry runs once.
+// A `Debugger::hit_` that survived a reset would be consumed by the next Run
+// through debugResume(): a one-instruction amnesty at the POST-RESET pc, which
+// skips a breakpoint on the entry, outright when the entry runs once.
 void testResetClearsTheLatchedStop()
 {
     auto arm = [](EmulationController& ctrl) {
@@ -1280,13 +1236,13 @@ void testStepOverInlineParameters()
     }
 }
 
-// Bug hunt 2026-10-23: three ways a step landed in the wrong place.
+// Three ways a step can land in the wrong place.
 void testStepEndsAtTheOuterReturn()
 {
     // 1. The inline-string idiom: the callee pops its return address
     //    (SP back at the caller's level), CALLS a subroutine, then pushes the
-    //    adjusted address and returns. The nested RTS looked like the outer
-    //    one, and F8 stopped inside the callee.
+    //    adjusted address and returns. The nested RTS looks like the outer
+    //    one; F8 must not stop inside the callee.
     {
         EmulationController ctrl;
         {
@@ -1311,8 +1267,7 @@ void testStepEndsAtTheOuterReturn()
         assert(st.memory().peekCpuView(0x40) == 1);
     }
     // 2. Step Out from inside a routine that saved a register (PHA): its RTS
-    //    pops from one byte higher than SP+2, was never matched, and the
-    //    machine ran on.
+    //    pops from one byte higher than SP+2 and must still be matched.
     {
         EmulationController ctrl;
         {
@@ -1381,10 +1336,9 @@ void testStepOverReturnInterrupt()
     assert(cpu.getStackPointer() == 0xFF);
 }
 
-// A routine that leaves by RTI (bug hunt 2026-11-18): ProDOS 8's MLI pulls
-// the return address, pushes it back adjusted with a P byte and RTIs, so the
-// outer return of `JSR $BF00` is no RTS and Step Over ran away on every MLI
-// call.
+// A routine that leaves by RTI: ProDOS 8's MLI pulls the return address,
+// pushes it back adjusted with a P byte and RTIs, so the outer return of
+// `JSR $BF00` is no RTS.
 void testStepOverRoutineLeavingByRti()
 {
     Memory mem;
@@ -1442,9 +1396,9 @@ void testStepOutOfAnInlineParameterRoutine()
 // The other reading of the same SP trace: the step begins BELOW the entry
 // level (registers pushed), and the routine jumps through PHA PHA RTS. With
 // one byte pushed the popped address lies partly below the start, with two
-// it overwrites what were saved registers — neither is the return, and Step
-// Out used to stop at the dispatch target, still inside the routine (bug
-// hunt 2026-11-18, deferred then fixed by what the stack held at the start).
+// it overwrites what were saved registers — neither is the return. What the
+// stack held at the start tells them apart; Step Out must not stop at the
+// dispatch target, still inside the routine.
 void testStepOutThroughADispatchAfterPushes()
 {
     for (const int pushes : { 1, 2 }) {
@@ -1477,10 +1431,10 @@ void testStepOutThroughADispatchAfterPushes()
     }
 }
 
-// The interrupt taken AT the stepped JSR, before it runs (bug hunt
-// 2026-11-01): onInstruction saw the JSR, the step entered the handler
-// instead, and on the way back the JSR was counted as a NESTED call — its
-// callee's RTS was then never the return, and Step Over ran away.
+// The interrupt taken AT the stepped JSR, before it runs: onInstruction sees
+// the JSR, the step enters the handler instead, and on the way back the JSR
+// must not be counted as a NESTED call, or its callee's RTS is never the
+// return and Step Over runs away.
 void testStepOverInterruptAtTheJsr()
 {
     for (const bool nmi : { true, false }) {
@@ -1597,9 +1551,9 @@ void testStepOverRecursiveReturn()
 }
 
 // An IRQ step runs nothing at the interrupted PC: the hook hears an
-// interrupt entry, not a completed instruction (the profiler used to count a
-// visit and 7 cycles to an instruction that had not run, and history logged
-// it), and the instruction is reported once, after RTI, when it does run.
+// interrupt entry, not a completed instruction (or the profiler and history
+// count one that has not run), and the instruction is reported once, after
+// RTI, when it does run.
 void testInterruptEntryIsNotAStep()
 {
     struct Recorder final : M6502DebugHook {
@@ -1624,8 +1578,8 @@ void testInterruptEntryIsNotAStep()
 }
 
 // The entry's 7 cycles belong to the handler in the HANDLER's bank. Keyed by
-// the interrupted instruction's bank (aux here), they went to a phantom
-// zero-visit row and the ROM handler's row showed 2 cycles instead of 9.
+// the interrupted instruction's bank (aux here), they would go to a phantom
+// zero-visit row and the ROM handler's row would show 2 cycles, not 9.
 void testInterruptEntryUsesTheHandlersBank()
 {
     Memory mem;
@@ -1775,9 +1729,8 @@ static void testBreakpointAfterDmaRelease()
 }
 
 // A watch hit the DMA card's processor makes (the SoftCard Z80 reads and
-// writes through Memory::memRead/memWrite) stops the machine. It stayed
-// latched while the card held the bus, and on the hand-back the stale-hit
-// reconcile ate it as one from an earlier stop (bug hunt 2026-11-07). The
+// writes through Memory::memRead/memWrite) stops the machine: the stale-hit
+// reconcile on the hand-back must not eat it as one from an earlier stop. The
 // hit names the bus master: the parked 6502's PC did not write.
 static void testWatchHitByTheBusMaster()
 {
@@ -1819,9 +1772,8 @@ static void testWatchHitByTheBusMaster()
     }
 }
 
-// Step Out from inside an interrupt handler (bug hunt 2026-11-07): only RTS
-// was a return, so the handler's RTI was not, and over a top-level JMP loop
-// Step Out became an unbounded Run.
+// Step Out from inside an interrupt handler: its RTI is a return too, or over
+// a top-level JMP loop Step Out becomes an unbounded Run.
 static void testStepOutOfAnInterruptHandler()
 {
     EmulationController ctrl;
@@ -1890,10 +1842,9 @@ static void installMliStub(Memory& m)
     for (size_t i = 0; i < sizeof stub; ++i) m.memWrite(uint16_t(0xBF00 + i), stub[i]);
 }
 
-// F7 / Step goes through stepBusMaster, which never offered the OS-call
-// trace (bug hunt 2026-11-07): an MLI return stepped over left its call open,
-// and the next call closed it "-> (no return)"; a stepped $BF00 was never
-// decoded at all.
+// F7 / Step goes through stepBusMaster, which must offer the OS-call trace
+// too: otherwise an MLI return stepped over leaves its call open (the next
+// call closes it "-> (no return)") and a stepped $BF00 is never decoded.
 static void testExplicitStepsFeedTheOsCallTrace()
 {
     for (const bool stopAtEntry : { true, false }) {
@@ -1947,9 +1898,9 @@ static void testExplicitStepsFeedTheOsCallTrace()
     }
 }
 
-// The assembler patched through noteTimeJump(), which wiped the stop: the next
-// Run had no amnesty and re-stopped on the same breakpoint having executed
-// nothing (bug hunt 2026-11-07). Debugger::patchMemory keeps the stop.
+// The assembler patches through Debugger::patchMemory, which keeps the stop.
+// noteTimeJump() would wipe it: the next Run, with no amnesty, would re-stop
+// on the same breakpoint having executed nothing.
 static void testAssemblerPatchKeepsTheStop()
 {
     EmulationController ctrl;

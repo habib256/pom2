@@ -49,7 +49,7 @@
 //    "Saturn 128k Problems"): read LED lit, Ctrl-Reset dead, power cycle
 //    needed, on a board its owner thought faulty. POM2 has no setting for a fitted P2. [D] MAME
 //    reset_from_bus (ramcard128k.cpp:64-71 @ mame0289) applies the power-up
-//    state, POM2's rule until 2026-12-25.
+//    state instead.
 
 #ifndef POM2_SATURN_CARD_H
 #define POM2_SATURN_CARD_H

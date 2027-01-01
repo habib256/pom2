@@ -171,8 +171,8 @@ struct HostPane {
     }
 };
 
-// Escape in the F4 editor used to put the text back as it was when the field
-// took the focus; a save used to turn every line ending into LF.
+// Escape in the F4 editor keeps the typed text, and a save keeps the file's
+// own line endings.
 bool editorKeepsTextAndEndings(const fs::path& dir)
 {
     const auto file = dir / "NOTE.TXT";
@@ -336,8 +336,8 @@ bool diskTools(const fs::path& dir)
     return ok;
 }
 
-// Deleting a file made again under the name of an earlier backup used to
-// stop with "File exists"; the earlier backups stay as they were.
+// Deleting a file made again under the name of an earlier backup works, and
+// the earlier backups stay as they were.
 bool deletedAgain(const fs::path& dir)
 {
     put(dir / "A.TXT", "third");
@@ -354,8 +354,6 @@ bool deletedAgain(const fs::path& dir)
     return ok;
 }
 
-// A CP/M and a Pascal disk are edited in place: F5 from a folder, F6 with
-// Shift to rename (on CP/M, to another user area), F8 to delete.
 // F8 on a DOS disk: the file goes from a standard one, and nothing is written
 // to one whose VTOC says 32 tracks (Dos33Disk::openUnusual).
 bool readOnlyDisk(const fs::path& dir)
@@ -391,6 +389,8 @@ bool readOnlyDisk(const fs::path& dir)
     return ok;
 }
 
+// A CP/M and a Pascal disk are edited in place: F5 from a folder, F6 with
+// Shift to rename (on CP/M, to another user area), F8 to delete.
 bool flatDisks(const fs::path& dir)
 {
     using namespace pom2;
@@ -510,7 +510,7 @@ std::string listed(pom2::DiskCommander_ImGui& window, int columns, const std::ve
 }
 
 // Names read A to Z under the ascending arrow and Z to A under the other,
-// folders first both ways, equal types by name. They were listed backwards.
+// folders first both ways, equal types by name.
 bool sortOrder(const fs::path& dir)
 {
     using pom2::prodosfs::ProDOSDisk;
@@ -584,7 +584,7 @@ bool sortOrder(const fs::path& dir)
 int main()
 {
     const fs::path dir = "commander-smoke";
-    fs::remove_all(dir);   // a run killed before its cleanup left it, and every later run failed
+    fs::remove_all(dir);   // a run killed before its cleanup leaves it, and create_directory fails
     if (!fs::create_directory(dir)) return 1;
     const auto path = dir / "test.po";
     std::string error;

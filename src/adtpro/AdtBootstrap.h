@@ -44,10 +44,9 @@ struct AdtFolderCopy {
 /// case, ASCII or not, in either Unicode normalisation: whatever the folder's
 /// file system takes for the same name — gets " (2)", " (3)"… instead. Each
 /// name is claimed by an exclusive publish (writeFileAtomic, no replace), so
-/// a failure never touches the file that holds it: until 2026-12-22 a failed
-/// copy_file was followed by a remove() of the destination, and on a
-/// case-insensitive volume that deleted the user's own disk of a name the
-/// ASCII-only look had missed (bug hunt 2026-12-22). At most `maxBytes`.
+/// a failure never touches the file that holds it. Never remove() the
+/// destination after a failed copy: on a case-insensitive volume it can be
+/// the user's own disk. At most `maxBytes`.
 /// File I/O: the caller's thread, no lock held.
 AdtFolderCopy copyDiskIntoAdtFolder(const std::string& folder, const std::string& source,
                                     std::uintmax_t maxBytes);

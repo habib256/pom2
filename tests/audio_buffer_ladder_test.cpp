@@ -3,11 +3,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Pins AudioBufferLadder.h: the device-buffer ladder's climb, what it
-// learns and what a restart starts from. The 2026-11-01 mutation audit found
-// none of it reached by a test (the state lived in AudioCoordinator, behind
-// the real device and the wall clock), so the Raspberry Pi / phone crackle the
-// ladder exists to cure could return with the suite green. Every case below
-// drives the ladder with a fake clock and a fake late-callback counter.
+// learns and what a restart starts from — the cure for the Raspberry Pi /
+// phone crackle. Every case below drives the ladder with a fake clock and a
+// fake late-callback counter: no device, no wall clock.
 
 #include "AudioBufferLadder.h"
 

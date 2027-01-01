@@ -140,8 +140,8 @@ int main()
     // the reconstruction cursor keeps consuming cycles while the CPU cycle
     // counter freezes. On resume every toggle is stamped far behind the
     // cursor; without the backward re-anchor in fillAudioBuffer the stale
-    // purge ate the whole resumed stream (a net parity flip per buffer) and
-    // speaker audio stayed clicks/silence for the rest of the session.
+    // purge eats the whole resumed stream (a net parity flip per buffer) and
+    // the speaker stays at clicks/silence for the rest of the session.
     {
         SpeakerDevice spk;
         spk.setSampleRate(kSampleRate);
@@ -179,10 +179,10 @@ int main()
     // callback keeps consuming; `workerLoop` then RESYNCS (it does not catch
     // up once more than 100 ms late), so the cursor stays ahead of the
     // producer's present by less than the 0.2 s the gross consumer-ahead
-    // re-anchor (case 5) needs. Every new toggle landed behind the cursor
-    // and the stale purge ate it, and since producer and consumer advance
-    // at the same rate the speaker stayed silent until a reset (bug hunt
-    // 2026-10-06). Steady-state here is produced frame by frame, like the
+    // re-anchor (case 5) needs. Without a re-anchor of its own every new
+    // toggle lands behind the cursor, the stale purge eats it, and since both
+    // sides advance at the same rate the speaker stays silent until a reset.
+    // Steady-state here is produced frame by frame, like the
     // real machine, so the cursor starts with no lead at all — the shape of
     // a first launch, where coldBoot() and start() run back to back.
     {
@@ -260,7 +260,7 @@ int main()
 
     // Case 8: 50-cycle pulses every 2000 cycles sound in either polarity, which no
     // program can choose. The low half recharges the driver's capacitor (computed
-    // from Apple's drawing; it was 29 dB down one time in two, 2026-12-30).
+    // from Apple's drawing); without that, one polarity is 29 dB down.
     {
         float level[2] = {};
         for (int phase = 0; phase < 2; ++phase) {

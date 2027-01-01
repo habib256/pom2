@@ -54,7 +54,7 @@ bool MainWindow::plugFujiNetFromCli(int& slot, bool slotExplicit, bool serial,
             // The user never named a slot — 7 is only POM2's preference, and its
             // own first-run default puts a Le Chat Mauve there, so refusing here
             // would make the documented bare `--fujinet` fail on a stock install.
-            // Fall back the way docs/fujinet_plan.md specifies. Downwards from 7:
+            // Fall back the way docs/archive/fujinet_plan.md specifies. Downwards from 7:
             // [C] II Plus monitor $FABA decrements the slot page before each probe:
             // the autostart scan walks slots high to low, so the highest free slot
             // is the one most likely to be reached before the Disk II in 6.
@@ -83,8 +83,8 @@ bool MainWindow::plugFujiNetFromCli(int& slot, bool slotExplicit, bool serial,
     }
 
     if (!startDeferredFujiNetLinks(&errOut)) {
-        // The CLI reports a transport it could not open as a failure, and did
-        // so before the card existed. Undo the plug so the two answers agree.
+        // The CLI reports a transport it could not open as a failure: undo
+        // the plug so the bus agrees with that answer.
         //
         // Two-phase, like every other card teardown: take the card off the
         // bus under the lock, let it die once the lock is gone. The drain
@@ -161,11 +161,8 @@ void MainWindow::renderFujiNetPanelWindow()
     if (!show(pom2::PanelId::FujiNet)) return;
 
     // One acquisition for the snapshot, one for whatever the frame asked for.
-    // What this replaces bound `auto& link = card->transportLink()` OUTSIDE
-    // any lock and then wrote through that reference inside SIX separate
-    // critical sections — a slot rebuild between any two of them left the rest
-    // writing to a freed link — and applied the timeout change with no lock at
-    // all.
+    // Never keep a `card->transportLink()` reference between two critical
+    // sections: a slot rebuild in between frees the link.
     auto snap = networkCoordinator_->captureFujiNetPanel(*controller);
     snap.topologyGeneration = mediaPanelSeedGen_;
 

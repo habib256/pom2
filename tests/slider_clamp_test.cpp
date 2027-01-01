@@ -4,9 +4,8 @@
 // Commander passes ImGuiSliderFlags_AlwaysClamp — a source scan.
 //
 // Without it the bounds hold for the mouse only: Ctrl+click opens a text
-// field and any number typed there is stored. The Disk Commander's Frame
-// slider then read past the end of an animation, and the SFX editor's cast
-// to a byte turned 256 into 0 (2026-12-23).
+// field and any number typed there is stored — a frame index past the end of
+// an animation (Disk Commander), 256 cast to a byte as 0 (SFX editor).
 //
 // The whole call is read, over as many lines as it takes, with comments left
 // out; the self-check feeds the scanner calls that lack the flag.

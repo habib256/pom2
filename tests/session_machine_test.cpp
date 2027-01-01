@@ -117,7 +117,7 @@ void profiles()
         assert(capture(*target).core == archive.core);
         if (profile == SystemProfile::AppleIIcPlus) {
             // Written before the //c Plus accelerator was modelled: the v1
-            // configuration, no accelerator bytes (bug hunt 2026-10-23).
+            // configuration, no accelerator bytes. It still loads.
             auto old = archive; old.configuration.resize(4); old.configuration[0] = 1;
             for (uint32_t version : {6u, 7u}) { old.version = version; requireLoad(*target, old); }
             assert(capture(*target).core == archive.core);
@@ -173,8 +173,8 @@ void zipAndExpansions()
     }
 }
 // A ][+ with a Zip Chip (ZipChip.h § Machines): the rebuilt machine runs it,
-// fast, on the chip's 65C02, its own CPU still NMOS. No format change: the
-// configuration byte and the chip's blob were saved for a ][+ already.
+// fast, on the chip's 65C02, its own CPU still NMOS. No format of
+// its own: the configuration byte and the chip's blob cover a ][+ too.
 void zipOnAppleIIPlus()
 {
     auto source = std::make_unique<EmulationController>();
@@ -293,13 +293,12 @@ void outgoingDurability()
     pending = {}; card->backing(0).setWriteBackEnabled(false); std::filesystem::remove(path);
 }
 // A session saved while DOS writes a sector (motor on, Q7 high), loaded on a
-// machine it has to rebuild: the second restore, onto cards already carrying
-// the session, found the SAVED write and refused — after the running machine
-// had been taken apart, half replaced and never published. A disk mounted
-// into the drive being written, or another session loaded over it, ends the
-// write, as a person's hands would find it ended; only a disk with unsaved
-// changes under the write holds the load back, saying why, before anything
-// is touched.
+// machine it has to rebuild. The trap: the second restore, onto cards already
+// carrying the session, meets the SAVED write; refusing there would leave the
+// running machine half replaced and never published. A disk mounted into the
+// drive being written, or another session loaded over it, ends the write;
+// only a disk with unsaved changes under the write holds the load back,
+// saying why, before anything is touched.
 void sessionSavedMidWrite()
 {
     auto source = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
@@ -324,9 +323,8 @@ void sessionSavedMidWrite()
     // A disk swapped into the drive being written takes the change: the
     // write ends there, so the file never receives the rest of the sector,
     // and --mount, /program/load's "mount" and the reopen of the recorded
-    // disks all go through (they used to be refused for as long as the
-    // session held the machine still). A mount in the other drive leaves
-    // the write alone.
+    // disks all go through, even while the session holds the machine still.
+    // A mount in the other drive leaves the write alone.
     const std::string file = pom2test::tempPath("pom2-midwrite-mount.dsk");
     const std::vector<uint8_t> bytes(DiskImage::kBytesPerImage, 0x5C);
     { std::ofstream o(file, std::ios::binary);
@@ -415,8 +413,7 @@ void sessionSavedMidWrite()
     in.close();
     fs::remove_all(folder, ec);
     // The session's own write, restored (Q7 high over an empty drive): the
-    // next load ends it. It used to be refused for as long as the machine
-    // was held still.
+    // next load ends it, even on a machine held still.
     auto again = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
     again->setMachineId(snapshotMachineId(SystemProfile::AppleIIe)); again->memory().setIIEMode(true);
     requireLoad(*again, session);
@@ -469,9 +466,8 @@ void tapes()
     requireLoad(*target, session);
 }
 
-// REW pressed mid-segment: the forward countdown stayed set while the head
-// moved back, so a session saved during the rewind failed its own reader's
-// check and the whole session was refused (bug hunt 2026-10-23).
+// REW pressed mid-segment: a forward countdown left set while the head moves
+// back fails the session reader's check, and the whole session is refused.
 void tapeRewindSession()
 {
     const auto tapePath = pom2test::tempPath("session-rewind-tape.aci");
@@ -499,16 +495,12 @@ void tapeRewindSession()
 }
 
 // A session load must REFUSE a live card in slot 0 it cannot carry, not
-// destroy it.
-//
-// `SlotBus::clear()` empties slot 0 — the //e auxiliary slot — along with the
-// rest, and `restoreSession`'s own slot-0 guard runs AFTER that clear. So it
-// found an empty slot, passed, and the card was gone with the UI reporting
-// "Session loaded". The outgoing check refuses first, which is what
-// docs/session-format.md promises: "No unsupported device is silently
-// omitted", and the refusal names it. The Premium SoftCard //e is a session
-// card since 2026-11-29 (kind 37): it is replaced as the session says, like
-// any card.
+// destroy it. `SlotBus::clear()` empties slot 0 — the //e auxiliary slot —
+// too, and `restoreSession`'s own slot-0 guard runs AFTER that clear, where it
+// sees an empty slot and passes. So the outgoing check must refuse first and
+// name the card, as docs/session-format.md promises: "No unsupported device is
+// silently omitted". The Premium SoftCard //e is a session card (kind 37): it
+// is replaced as the session says, like any card.
 struct AuxSlotStranger final : SlotPeripheral {
     std::string_view name() const override { return "aux-slot stranger"; }
 };
@@ -553,7 +545,7 @@ void premiumSoftCardSurvivesARefusedLoad()
 // Quitting with a loaded session's machine must not write its serial ports
 // and No-Slot Clock over the user's own settings: the session's //c ports
 // have no listener and the default port, its clock may be off, and the next
-// normal launch came back with the user's telnet listener and clock gone.
+// normal launch would come back without the user's telnet listener and clock.
 void sessionMachineKeepsUserSerialAndClockSettings()
 {
     auto c = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
@@ -579,9 +571,9 @@ void sessionMachineKeepsUserSerialAndClockSettings()
     assert(settings.getInt("ssc_port_slot2") == 7777 && settings.has("ssc_cable_slot2"));
     assert(!settings.getBool("nsclock_enable", true) && settings.getInt("nsclock_slot") == -1);
     // A Hayes modem's port is the BBS it DIALS, not a listener: written as
-    // one, the next launch started a telnet listener on the BBS's port, and
-    // the dial fence (OwnListenerPorts.h) then refused that BBS on loopback
-    // (bug hunt 2026-12-16, pass 4). The listener's own keys stay as they were.
+    // one, the next launch would start a telnet listener on the BBS's port,
+    // and the dial fence (OwnListenerPorts.h) would then refuse that BBS on
+    // loopback. The listener's own keys stay as they were.
     auto* ssc = dynamic_cast<SuperSerialCard*>(c->memory().slotBus().peripheral(2));
     ssc->setTransport(makeSuperSerialTcpTransport(*ssc, 2, true, "127.0.0.1"));
     assert(ssc->startListening(2323) && ssc->hayesActive());
@@ -590,10 +582,9 @@ void sessionMachineKeepsUserSerialAndClockSettings()
     assert(!settings.getBool("ssc_listening_slot2", true) && !settings.getBool("ssc_listening", true));
     assert(settings.getInt("ssc_port_slot2") == 7777 && settings.getInt("ssc_port") == 7777);
     ssc->stopListening();
-    // A listener the host refused — its port held by another program, a
-    // second POM2 of this version or another — is still the user's: written
-    // as off, every later launch came up without it (bug hunt 2026-12-17,
-    // pass 7: v1.3.2 and v1.3.3 run on one $HOME).
+    // A listener the host refused — its port held by another program, or by a
+    // second POM2, of any version, on the same $HOME — is still the user's:
+    // written as off, every later launch would come up without it.
     {
         SuperSerialCard holder(4);
         holder.setTransport(makeSuperSerialTcpTransport(holder, 4));
@@ -613,8 +604,8 @@ void sessionMachineKeepsUserSerialAndClockSettings()
     }
     // Only a telnet LISTENER is wanted when refused: a Hayes modem whose
     // start failed (port 0, a host it cannot dial) is not one, and keeping
-    // it "wanted" wrote ssc_listening on and the BBS's port as the
-    // listener's, the pass-4 bug again (bug hunt 2026-12-17, pass 9).
+    // it "wanted" would write ssc_listening on and the BBS's port as the
+    // listener's.
     {
         ssc->setTransport(makeSuperSerialTcpTransport(*ssc, 2, true, "no host"));
         settings.setInt("ssc_port_slot2", 7777);
@@ -862,7 +853,7 @@ void quickSlots()
     assert(std::filesystem::exists(slots.undoPath()));
     assert(!slots.run(*ctrl, QuickSlots::Action::Save, 10, false).ok);
     // A slot this build cannot load: refused, and the undo of the previous
-    // load is still the one it was (it used to be overwritten first).
+    // load is still the one it was, not overwritten first.
     {
         const auto readAll = [](const std::filesystem::path& f) {
             std::ifstream in(f, std::ios::binary);
@@ -1196,7 +1187,7 @@ void windowsShapedPaths()
     // ...but a path the CALLER screened as recorded and then replaced with
     // its fence's canonical form is not judged again: under a working
     // directory on a share that form reads as a share, and the disk the
-    // fence approved was reported "a network path". ("//x" is "/x" to a
+    // fence approved would be reported "a network path". ("//x" is "/x" to a
     // POSIX kernel: no network call here, the drive is simply missing.)
     {
         auto ctrl = std::make_unique<EmulationController>();
@@ -1264,7 +1255,7 @@ void windowsShapedPaths()
     // A fence hands back the caller's spelling when its canonical form reads
     // as a share and the spelling does not (a Windows mapped drive letter
     // canonicalises to UNC; "//x" stands in for it here, and is "/x" to a
-    // POSIX kernel): recorded as UNC, the next session load refused it.
+    // POSIX kernel): recorded as UNC, the next session load would refuse it.
     assert(approvedHostPathSpelling("/pom2-no-such-dir/x.dsk", "//pom2-no-such-dir/x.dsk") ==
            "/pom2-no-such-dir/x.dsk");
     assert(approvedHostPathSpelling("/pom2-no-such-dir/y.dsk", "//pom2-no-such-dir/x.dsk") ==
@@ -1379,9 +1370,8 @@ void windowsShapedPaths()
     // The debugger's files a session names: a share is never opened, on any
     // load; nor a RELATIVE spelling — "../../net/host/x" is not a share by
     // its text, and a gate that canonicalises it would stat its way onto the
-    // automounter (a save records absolute paths, so the window refused it
-    // anyway; HTTP loads used to accept it, through the fence). A caller's
-    // gate (the HTTP fence) sees only native absolute paths.
+    // automounter (a save records absolute paths only). A caller's gate (the
+    // HTTP fence) sees only native absolute paths.
     struct Refused { const char* symbols; const char* note; };
     for (const Refused& refused : {Refused{"\\\\attacker\\share\\part5.lbl", "network path"},
                                    Refused{"../../../../../../net/evil/part5.lbl", "not a path on this computer"}}) {
@@ -1424,7 +1414,7 @@ void windowsShapedPaths()
     // With a gate (the HTTP fence), a native path is screened from its TEXT
     // and the gate walks it: a path outside the fence is answered in the
     // fence's words whether its links reach the automounter or not. A walk
-    // made first answered "a network path" for one and the fence's words
+    // made first would answer "a network path" for one and the fence's words
     // for the other, telling a client where the links outside it go.
     {
         namespace fs = std::filesystem;
@@ -1481,7 +1471,7 @@ void windowsShapedPaths()
     }
 #endif
     // A real file whose name is not ASCII, has spaces and a '#': read through
-    // u8path (the convention every file this weekend added opens with).
+    // u8path.
     {
         const auto dir = pom2test::tempDir() / "pom2-paths";
         std::filesystem::create_directories(dir);
@@ -1523,7 +1513,7 @@ void windowsShapedPaths()
         assert(!AiControlServer::fencedPath("../outside.bin", true));
         assert(!AiControlServer::fencedPath("sub/../../outside.bin", true));
         // Bytes that are not UTF-8 are refused, not thrown: on Windows u8path
-        // throws on them and the request got no reply at all.
+        // throws on them and the request would get no reply at all.
         assert(wellFormedUtf8("J\xC3\xA9r\xC3\xB4me.dsk") && wellFormedUtf8(""));
         for (const char* bad : {"\xC0\xAF.dsk", "x\xFF.dsk", "\xED\xA0\x80.dsk", "\xE2\x82.dsk"}) {
             assert(!wellFormedUtf8(bad));
@@ -1751,7 +1741,7 @@ void realMappedDrive()
 #endif
 }  // namespace
 namespace {
-// Bug hunt 2026-12-22, round 3. Non-aborting: a run before the fix lists all.
+// Non-aborting checks: one run lists every failure.
 int gChecks = 0;
 void check(bool ok, const char* what) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); ++gChecks; } }
 std::unique_ptr<EmulationController> iieWith(int slot, std::unique_ptr<SlotPeripheral> card)
@@ -1770,7 +1760,7 @@ bool refusedUntouched(const SessionArchive& s)
     return refused && target->memory().slotBus().peripheral(4) == before &&
            target->machineId() == snapshotMachineId(SystemProfile::AppleIIe);
 }
-// A crafted session named a card the profile cannot hold, and the rebuild built it.
+// A crafted session naming a card the profile cannot hold is refused, not built.
 void impossibleSlotPlansAreRefused()
 {
     {   // the //c's IOU mouse in a //e's slot 3

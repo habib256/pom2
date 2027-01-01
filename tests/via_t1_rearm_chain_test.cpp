@@ -26,8 +26,8 @@
 //
 // That release-tuned constant fixes the counter read-back line to
 // `written + 1 - elapsed` — bias -1 on POM2's +2-biased internal counter,
-// NOT MAME's -IFR_DELAY (-2). With -2 every link lost one cycle and the
-// whole DIX raster screen crawled left one character cell every ~3 frames
+// NOT MAME's -IFR_DELAY (-2). With -2 every link loses one cycle and the
+// whole DIX raster screen crawls left one character cell every ~3 frames
 // (measured -5 cycles/frame on the real disk).
 //
 // What this pins:
@@ -93,7 +93,7 @@ int main()
 
     // 3. One-shot: the armed line V + 1 - e, then — after the fire — the
     //    counter RELOADS from the latch exactly as in continuous mode; only
-    //    the interrupt is one-shot. It used to free-run from $FFFF. Real
+    //    the interrupt is one-shot; it does not free-run from $FFFF. Real
     //    hardware: 6522 die analysis (6502.org "MOS 6522 dissection"),
     //    mb-audit T6522_9 on real Mockingboards, VICE, AppleWin, MAME master.
     {
@@ -147,7 +147,7 @@ int main()
     }
 
     // 3d. T2 in PB6 pulse-counting mode does not run on phi2, and reads back
-    //     exactly what was loaded (it read N+1).
+    //     exactly what was loaded (not N+1).
     {
         Via6522 v;
         v.write(0xB, 0x20);

@@ -18,10 +18,9 @@
 // `M6502::setIrqLine(sourceId, asserted)`:
 //
 //   1. Multiple sources can assert IRQ in parallel; releasing one does
-//      NOT drop the line while another is still asserting. This is the
-//      headline bug the aggregator was added to fix — Mockingboard +
-//      SSC + Mouse plugged together previously stomped each other's
-//      IRQ state via the last-writer-wins `cpu->setIRQ(0|1)` path.
+//      NOT drop the line while another is still asserting (Mockingboard +
+//      SSC + Mouse together would stomp each other's IRQ state through a
+//      last-writer-wins `cpu->setIRQ(0|1)`).
 //   2. The legacy `setIRQ(int)` entry point lives on its own back-compat
 //      source bit and coexists with per-slot sources.
 //   3. `getIrqSourceMask()` exposes the OR'd contributor mask.
@@ -112,7 +111,6 @@ int main()
         assert(stepFiredIrq(cpu));
 
         // Slot 2 releases — slot 4 still asserts → IRQ still fires.
-        // This is the wire-OR bug the aggregator was added to fix.
         cpu.setIrqLine(M6502::IRQ_SRC_SLOT2, false);
         assert(cpu.getIrqSourceMask() == (1u << 4));
         assert(stepFiredIrq(cpu));
@@ -172,9 +170,9 @@ int main()
     }
 
     // ─── Test 4: two-thread hammer — the line cannot lag the mask ─────────
-    // `setIrqLine` used to do TWO stores: the mask's atomic RMW, then a
-    // derived `std::atomic<int> IRQ` mirroring `(mask != 0)`. Two stores are
-    // not one atomic operation. Interleave a deassert with an assert —
+    // `setIrqLine` must not do TWO stores (the mask's atomic RMW, then a
+    // derived `IRQ` flag mirroring `(mask != 0)`): two stores are not one
+    // atomic operation. Interleave a deassert with an assert —
     //
     //   B: fetch_and(~B)  → its newMask reads 0        (A has not set yet)
     //   A: fetch_or(A)    → mask = {A}
@@ -189,9 +187,9 @@ int main()
     // The pin: main holds slot 6 asserted for the whole run, so `mask != 0`
     // is an invariant no interleaving can break, and steps the CPU in a loop
     // — every step MUST vector. Two worker threads hammer their own bits
-    // meanwhile. With the derived flag present this fails within a few
-    // hundred thousand toggles; with `step()` reading the mask itself it
-    // cannot fail at all, because there is no second store to lose.
+    // meanwhile. A derived flag fails this within a few hundred thousand
+    // toggles; with `step()` reading the mask itself there is no second
+    // store to lose.
     {
         Memory mem;
         mem.setTestMode(true);

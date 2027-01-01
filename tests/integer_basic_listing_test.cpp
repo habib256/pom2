@@ -15,8 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // integer_basic_listing — the Integer BASIC lister (IntegerBasicListing.h),
-// the ][ Original's BASIC, which POM2 could not read at all until
-// 2026-11-01.
+// the ][ Original's BASIC.
 //
 // Every token value used to build the synthetic programs below was read off
 // REAL Integer BASIC files — the two on
@@ -187,7 +186,7 @@ void testKeywordSpacing()
 {
     // IF PEEK (-16640)=141 THEN 200 — line 100 of SET APPLESOFT SLOT. The
     // table gives "THEN " a trailing space and no leading one, so without
-    // the spacing rule this listed as `=141THEN 200`.
+    // the spacing rule this lists as `=141THEN 200`.
     std::vector<uint8_t> body = { 0x60, 0x2E, 0x3F, 0x36 };
     append(body, konst(16640, '1'));
     body.push_back(0x72);                        // )

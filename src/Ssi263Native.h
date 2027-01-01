@@ -20,10 +20,9 @@
 //     Data Sheet.pdf", page image) p. 2: "Inflection Frequency = XCK / (8 x
 //     (4096 - I))", "Filter Frequency = XCK / (2 x (256 - FF))"; p. 3: "Frame
 //     Duration = 4096 x (16 - R) / XCK", "Phoneme Duration = Frame Duration
-//     x (4 - D)". The
-//     model's voice divider (4 x (4096 - I) per half period), its filter phase
-//     (256 - FF per half period) and its duration counter (256 x (16 - R) x
-//     (4 - D) per sixteenth) are those formulas in XCK ticks.
+//     x (4 - D)". The model's voice divider (4 x (4096 - I) per half period),
+//     its filter phase (256 - FF per half period) and its duration counter
+//     (256 x (16 - R) x (4 - D) per sixteenth) are those formulas in XCK ticks.
 // [A] (reported, not re-measured here) Appletini ONE
 //     docs/SSI263_CAPTURE_COMPARISON.md and SSI263_SC02_ROM_FORMAT.md @
 //     d225b751: a Phasor rev E with two SSI 263 AP chips recorded speaking all
@@ -42,12 +41,11 @@
 //     schematic is the PROTOTYPE's; that the production die is wired the same
 //     is not proven (Appletini says so itself).
 //
-// The parameter ROM is the chip's own data (read from die photos) and is not in POM2's source (CLAUDE.md:
-// no firmware in the repository). AppleWin embeds the table; POM2 reads
-// `roms/ssi263a.bin` (2 KiB, CRC32 CC0A72EE, SHA-256 kImageSha256 — the
-// image Appletini calls `ssi263a.bin`, whose first 512 bytes are the table
-// and whose last 1536 are zero) and refuses any other file. Without it this
-// voice is unavailable and the chip speaks with the recorded phonemes.
+// The parameter ROM is the chip's own data (read from die photos), so it is
+// not in POM2's source (no firmware in the repository); AppleWin embeds it.
+// POM2 reads kRomPath (Appletini's `ssi263a.bin`: 512 bytes of table, 1536
+// zeros) and refuses any other content. Without it this voice is unavailable
+// and the chip speaks with the recorded phonemes.
 //
 // This class only makes sound. The protocol — A/!R, IRQ, durations as the
 // guest sees them — stays `Ssi263`'s, counted in CPU cycles on the CPU side;
@@ -77,11 +75,10 @@ public:
 
     // ─── The process-wide parameter ROM ──────────────────────────────────
     /// Check `image` (size and SHA-256) and make it THE table every voice
-    /// reads. Safe while the audio thread renders (2026-11-29, a ROM
-    /// imported after start-up): the 512 bytes are written BEFORE the
-    /// release-store that publishes them, a render reads them only after an
-    /// acquire-load says they are there, and once published they never
-    /// change — a second install is a no-op that keeps the first table.
+    /// reads. Safe while the audio thread renders (a ROM imported after
+    /// start-up): the 512 bytes are written BEFORE the release-store that
+    /// publishes them, read only after an acquire-load, and never change
+    /// again — a second install is a no-op that keeps the first table.
     /// Installers are serialised among themselves. `expectedSha256` is the
     /// gate; anything but the default is for tests, which have no dump.
     static bool installParameterRom(const std::uint8_t* image, std::size_t n,
@@ -113,8 +110,7 @@ public:
     /// and in EVERY function ([D] AppleWin SSI263Synth.cpp @ 3f2fe6612d: "The
     /// counters run in all function modes"), so a caller that stops clocking
     /// a silent chip must wait for this, or a later transitioned phone would
-    /// start from a pitch the chip had already left. (Until 2026-11-29 this
-    /// answered "settled" in functions 1-2, freezing a slide mid-way.)
+    /// start from a pitch the chip had already left.
     bool glideSettled() const { return glide_ == (control_.regs[1] & 0xF8); }
 
 private:

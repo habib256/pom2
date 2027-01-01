@@ -200,9 +200,9 @@ bool WavFileWriter::publishTake(std::string& error, std::filesystem::path* creat
     }
     // The take streams beside the PROVISIONAL name; the one asked for at the
     // end may be on another volume (an external disk, a tmpfs), where a
-    // rename fails (EXDEV) — and deleting the temp then lost the whole take
-    // (bug hunt 2026-11-19). Copy it next to the target and publish that;
-    // if even this fails, KEEP the take and say where it is.
+    // rename fails (EXDEV). Copy it next to the target and publish that; if
+    // even this fails, KEEP the take (the temp is the only copy) and say
+    // where it is.
     const std::string renameError = ec.message();
     const std::filesystem::path besideTarget = tempSiblingPath(target_);
     std::error_code cec;
@@ -216,8 +216,8 @@ bool WavFileWriter::publishTake(std::string& error, std::filesystem::path* creat
     std::filesystem::remove(besideTarget, cec);
     // Keep a real .wav name beside the temp: *.pom2tmp is swept at a later
     // launch. Publishing must refuse an existing name atomically, including
-    // one created by another instance. The old exists()/rename() pair raced,
-    // and its 1000-name cap overwrote an earlier take on POSIX.
+    // one created by another instance: exists() then rename() races, and a
+    // POSIX rename overwrites the earlier take.
     std::filesystem::path keep;
     for (uint64_t n = 1;; ++n) {
         keep = temp_.parent_path() / pom2::fsPath(pom2::utf8(target_.stem()) +

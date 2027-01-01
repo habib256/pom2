@@ -27,8 +27,7 @@
 // of the moment it restores.
 //
 // Source of truth: [D] MAME `src/devices/video/mc6845.cpp` @ dc524e15
-// (master, re-pinned 2026-11-28; the line numbers here before named no
-// revision and matched neither mame0287 nor master) —
+// (master, pinned 2026-11-28) —
 //   address_w            146-149
 //   register_r           195-215. [B] R12/R13 read back on the HD6845S, not on
 //                        the HD6845R: Hitachi U70-A (1987) p. 179 (page image)
@@ -104,15 +103,12 @@ public:
     /// RN even for the same mode — a different part; POM2 models the HD6845S.
     /// [A] The Compendium, § 19.4.1 p. 204: on CRTC 0, N-2 in this mode.
     bool interlaceAndVideo() const { return (r_[8] & 0x03) == 0x03; }
-    /// Rasters per character row, interlace adjust included. R8 was latched and read by
-    /// nothing, so every interlaced row was one raster short: [C] UltraTerm firmware frm_b537,
-    /// +$F25: R8 = 3 in five of its eight tables (80x24 HQ, 80x32, 80x48, 132x24, 128x32), in
-    /// frm_b5c9 in the 80x48 one alone, with a SMALLER
-    /// R9 because the chip adds 2 — the 80x48 table (+$F75) has R9 = 7, i.e. the nine
-    /// rasters the 9x9 glyph needs. With R9+1 the ninth raster of every glyph
-    /// on all 48 rows was never painted (descenders, underlines, the bottom
-    /// edge of the box-drawing and MouseText cells) and the picture was 48
-    /// scanlines short.
+    /// Rasters per character row, interlace adjust included. [C] UltraTerm firmware
+    /// frm_b537, +$F25: R8 = 3 in five of its eight tables (80x24 HQ, 80x32, 80x48,
+    /// 132x24, 128x32), in frm_b5c9 in the 80x48 one alone, with a SMALLER R9 because
+    /// the chip adds 2 — the 80x48 table (+$F75) has R9 = 7, i.e. the nine rasters the
+    /// 9x9 glyph needs. R9 + 1 would lose the ninth (descenders, underlines, the bottom
+    /// edge of the box-drawing and MouseText cells) and 48 scanlines of picture.
     int rasterCount()    const { return maxRaster() + (interlaceAndVideo() ? 2 : 1); }
     /// R8 bits 5-4 == 11: DISPTMG non-output, the whole picture blank.
     /// [B] Hitachi HLN062 (1981) p. 168, Table 1 and note 3 (page image): D1 D0

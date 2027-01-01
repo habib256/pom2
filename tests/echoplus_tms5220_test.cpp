@@ -50,11 +50,10 @@ void checkMachineClock() {
             }
         }
 
-    // The speech chip keeps its own time (2026-11-30): its 8 kHz steps count
-    // the MACHINE clock, so under the menu's x2 it stays in step with a card
-    // that runs at the machine clock alone — its FIFO and talk status, read
-    // where the guest reads them — while the host samples, which are output,
-    // stay on the paced clock (twice as many per CPU cycle here).
+    // The speech chip's 8 kHz steps count the MACHINE clock: under the menu's
+    // x2 its FIFO and talk status, read where the guest reads them, stay in
+    // step with a card at the machine clock alone. The host samples are
+    // output and stay on the paced clock (twice as many per CPU cycle here).
     EchoPlusTMS5220Card paced, speech;
     for (auto* card : {&paced, &speech}) {
         card->setStandardClock(1000000);
@@ -95,8 +94,8 @@ template <class Card> float peakOver(Card& c, double seconds) {
     return peak;
 }
 // A session holds registers, not generators: a one-shot envelope that had
-// ended must not play again when the machine is loaded (2026-12-14). A shape
-// that repeats, or that settles at the top, is heard again.
+// ended must not play again when the machine is loaded. A shape that repeats,
+// or that settles at the top, is heard again.
 template <class Card> void checkLoadedEnvelope() {
     for (int shape : {0x00, 0x0B, 0x0E}) {
         Card a(4); a.setSampleRate(44100);
@@ -119,8 +118,8 @@ template <class Card> void checkLoadedEnvelope() {
 }
 // A volume written between two host samples lands there, not at the sample's
 // start: R8 toggled every 97 cycles is a 5.27 kHz square, and what is not one
-// of its harmonics is the host's sample grid. 9.9 % until 2026-12-14, 1.1 %
-// on the Mockingboard.
+// of its harmonics is the host's sample grid. 9.9 % when writes land at the
+// sample's start, 1.1 % on the Mockingboard.
 void checkWritesInsideASample() {
     EchoPlusTMS5220Card c(4);
     c.setSampleRate(44100); c.setCpuClock(1022727); c.setStandardClock(1022727);
@@ -335,7 +334,7 @@ int main() {
     card.advanceCycles(100000);
     std::vector<float> speechLeft(4410), speechRight(4410);
     card.audioSource()->fillAudioBufferStereo(speechLeft.data(), speechRight.data(), 4410);
-    // Speech is centred. Not bit-equal any more: what is left of the PSG
+    // Speech is centred. Not bit-equal: what is left of the PSG
     // blockers' decay differs per side, far below the speech.
     for (std::size_t i = 0; i < speechLeft.size(); ++i)
         assert(std::abs(speechLeft[i] - speechRight[i]) < 1e-3f);
@@ -367,9 +366,8 @@ int main() {
         assert(echo->slotRomRead(4) == mb->slotRomRead(4));
     }
     // A backlog built while emulation ran ahead (disk turbo) must not stay
-    // as latency: with no rate matching the queue sat at its 8192 cap and
-    // the card played ~186 ms late for the rest of the session. One fill
-    // snaps it to 50 ms (2205 samples at 44.1 kHz), and that is all left.
+    // as latency (there is no rate matching, and the queue's 8192 cap is
+    // ~186 ms). One fill snaps it to 50 ms (2205 samples at 44.1 kHz).
     {
         EchoPlusTMS5220Card lag; lag.setCpuClock(1000000);
         lag.slotRomWrite(3, 0xFF); lag.slotRomWrite(2, 0xFF);
@@ -398,11 +396,10 @@ int main() {
         talker.onPowerCycle();
         assert(!(status(talker) & 0x80));
     }
-    // ── Bug hunt 2026-11-01 (audio and the sound chips) ─────────────────
     // G1: the PSG is AC-coupled. MAME high-passes the speaker the two AYs
     // route to (a2mockingboard.cpp single_via_devices; AyPsgSynth.h
     // DcBlocker), as the Mockingboard and the Phasor here do. Without it a
-    // full-scale tone carried a DC term of ~0.058 and every R8 write stepped it.
+    // full-scale tone carries a DC term of ~0.058 and every R8 write steps it.
     {
         EchoPlusTMS5220Card dc; dc.setCpuClock(1000000);
         dc.slotRomWrite(3, 0xFF); dc.slotRomWrite(2, 0xFF);
@@ -430,8 +427,8 @@ int main() {
         assert(tail < 0.005f && "a silenced channel decays to zero");
     }
     // G3: a clock setter runs between instructions, where getCycleCountNow()
-    // already counts the last instruction. Syncing there pushed the VIA past
-    // "now" and the next advanceCycles re-counted the overlap. The guest
+    // already counts the last instruction. Syncing there would push the VIA past
+    // "now" and the next advanceCycles would re-count the overlap. The guest
     // reads both T1s IN an instruction (the test's own reads would sit
     // outside one, where both cards overshoot alike): LDA $C504 / STA $00 /
     // LDA $C404 / STA $01 / JMP. Their difference is a constant (the 7

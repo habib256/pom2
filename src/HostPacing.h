@@ -22,21 +22,20 @@
 // The speed menu (x2, x4, x8), `--speed`, slow motion (50 % ... 0.1 %), MAX and
 // PAUSE are HOST PACING: they change how many emulated seconds pass per host
 // second (none, paused), nothing else, and the guest cannot tell — the same
-// program reaches the same state after the same emulated cycles at any
-// pacing (`pacing_invisible`). So what one hears under
-// pacing k is the x1 machine played k times faster — a tape played fast:
-// every source k times faster in tempo AND k times higher in pitch. An
-// ACCELERATOR (Zip Chip, FASTChip, TransWarp, the //c Plus's 4x) is the
-// opposite case: machine state, only the 6502 runs faster, and the sound
-// chips keep their real rate.
+// program reaches the same state after the same emulated cycles at any pacing
+// (`pacing_invisible`). Under pacing k one hears a tape played fast: every
+// source k times faster in tempo AND k times higher in pitch
+// (`host_pacing_law`). An ACCELERATOR (Zip Chip, FASTChip, TransWarp, the //c
+// Plus's 4x) is the opposite case: machine state, only the 6502 runs faster,
+// and the sound chips keep their real rate.
 //
 // One mechanism. Every source renders in EMULATED time — its chip clocked by
 // the machine's own crystal (the bus clock, a card's quartz), its events
 // stamped in emulated cycles — and k enters only where emulated time becomes
-// host samples: a replay cursor advances k emulated sample periods per host
-// sample, which is the same thing as rendering the emulated signal at a host
-// rate of `hostRate / k` (`pacedRenderRate`). Nothing stored in a card's
-// state or a session record depends on k.
+// host samples: a replay cursor advancing k emulated sample periods per host
+// sample, or, the same thing, a render rate of `hostRate / k`
+// (`pacedRenderRate`). Nothing stored in a card's state or a session record
+// depends on k.
 //
 // Where k lives. EmulationController's clock fan-out hands every card two
 // clocks (EmulationController_Clock.cpp, applyClockLocked): `setCpuClock`,
@@ -44,17 +43,19 @@
 // `setMachineCpuClock`, the MACHINE clock (standard x accelerator). k is
 // their ratio, through `hostPacing` below and nowhere else; the controller
 // hands the devices it owns (the drive sounds, the cassette deck, the
-// printer's noise through its MachineTimeDevice) the same ratio. At x1
-// and under MAX (or past kHostPacingSoundCeiling) the two clocks are ONE number, so k is exactly 1.0 and
-// every source is bit for bit what it was: MAX is uncapped, k is unknown
-// there, and each source plays at x1 and drops what the host cannot play in
-// time (its own backlog rule). Those pieces are not heard: the mix silences
-// the machine there (AudioDevice::setMachineMuted, 2026-12-28). The disk turbo never reaches the clocks at
-// all (applyAcceleratorClock reads the speed menu's base budget, not the
-// turbo's override): under it k stays the speed menu's, and each source
-// drops the excess the same way. Those two are the audible departures from
-// the law; the guest cannot tell either. Paused, the audio bus is suspended
-// and nothing is rendered.
+// printer's noise through its MachineTimeDevice) the same ratio.
+//
+// Two audible departures, neither visible to the guest:
+//   * Under MAX (uncapped, k unknown) and past kHostPacingSoundCeiling the two
+//     clocks are ONE number, as at x1, so k is exactly 1.0 and every source
+//     renders bit for bit as at x1; each drops what the host cannot play in
+//     time (its own backlog rule), and the mix silences the machine
+//     (AudioDevice::setMachineMuted).
+//   * The disk turbo never reaches the clocks (applyAcceleratorClock reads the
+//     speed menu's base budget, not the turbo's override): k stays the speed
+//     menu's, and each source drops the excess the same way.
+// Paused, the audio bus is suspended and nothing is rendered.
+// Per source: docs/dev/clock-threading.md § Clock, worker thread and clock sources.
 //
 // What stays in HOST time, on purpose: the DC blockers (the host's output
 // coupling — in emulated time slow motion would hold a level for minutes),
@@ -74,7 +75,7 @@ namespace pom2 {
 /// passes `ceiling` — callers pass POM2_MAX_CYCLES_PER_FRAME (CpuClock.h, a
 /// layer above this header): 2 000 000 a frame on NTSC is 2 381 679 on PAL,
 /// and the worker's park guarantee relies on that ceiling (a session rebuild
-/// set it unclamped until the bug hunt of 2026-12-09).
+/// has to respect it too).
 inline int rescalePacingBudget(int budget, int fromFrame, int toFrame, int ceiling)
 {
     if (budget <= 0 || fromFrame <= 0 || budget == fromFrame) return toFrame;
@@ -90,9 +91,9 @@ inline int rescalePacingBudget(int budget, int fromFrame, int toFrame, int ceili
 /// rendering emulated time costs k times the work — 30 M generator ticks a
 /// second for one Mockingboard, the SSI263 some 2 500 steps a host sample
 /// UNDER its card mutex, which the CPU's own accesses wait for — for tones
-/// that are far above hearing by then. Owner's decision, 2026-12-03 (bug
-/// hunt of that day). The guest cannot tell: its timers count the machine
-/// clock. The speed menu's own steps are all below it.
+/// that are far above hearing by then. Owner's decision, 2026-12-03. The
+/// guest cannot tell: its timers count the machine clock. The speed menu's
+/// own steps are all below it.
 inline constexpr double kHostPacingSoundCeiling = 16.0;
 
 /// A frame budget that reaches the clocks as x1: the MAX bucket (1 000 000),

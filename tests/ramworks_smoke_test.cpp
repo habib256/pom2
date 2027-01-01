@@ -79,8 +79,7 @@ void selectBank(Memory& mem, uint8_t bank)
 
 void testStockIIeRegression()
 {
-    // banks == 1 (default) = stock 64 KB aux. Writes to $C073 must NOT
-    // alter aux contents (no swap path).
+    // banks == 1 (default) = stock 64 KB aux: no swap path.
     Memory mem;
     mem.setIIEMode(true);
     assert(mem.ramWorksBanks() == 1);
@@ -94,9 +93,7 @@ void testStockIIeRegression()
 
 void testBankIsolation()
 {
-    // 16 banks (1 MB). Write a distinct sentinel into each bank, then
-    // rotate through and read back — every bank must remember its own
-    // value independently.
+    // 16 banks (1 MB): every bank must remember its own value.
     Memory mem;
     mem.setIIEMode(true);
     mem.setRamWorksBanks(16);
@@ -117,9 +114,7 @@ void testBankIsolation()
 
 void testPredicateMaskC0n1_3_5_7()
 {
-    // MAME `a2eramworks3.cpp:111 (offset & 0x9) == 1` — writes to
-    // $C071, $C073, $C075, $C077 select the bank; writes to the other
-    // 12 addresses in $C070-$C07F do NOT.
+    // MAME `a2eramworks3.cpp:111 (offset & 0x9) == 1`.
     Memory mem;
     mem.setIIEMode(true);
     mem.setRamWorksBanks(8);
@@ -136,9 +131,7 @@ void testPredicateMaskC0n1_3_5_7()
         assert(mem.ramWorksBank() == 5);
     }
 
-    // The twelve addresses that must NOT select. Pre-set bank to 2,
-    // then poke each non-selecting address with data 7; bank should
-    // stay at 2.
+    // The twelve addresses that must NOT select.
     for (uint16_t addr : { 0xC070, 0xC072, 0xC074, 0xC076,
                            0xC078, 0xC079, 0xC07A, 0xC07B,
                            0xC07C, 0xC07D, 0xC07E, 0xC07F }) {
@@ -167,8 +160,8 @@ void testHighBitMaskedOff()
     assert(mem.ramWorksBankAbsent() && mem.ramWorksBank() == 3);
 }
 
-// A bank number with no chips behind it is ABSENT — not an alias of an
-// installed one (POM2 wrapped modulo the count until 2026-11-18).
+// A bank number with no chips behind it is ABSENT, not an alias of an
+// installed one.
 // [B] RamWorks III User's Manual v1.4.1, Table 6-1 and ch. 7 p. 47.
 void testUninstalledBankIsAbsent()
 {
@@ -185,7 +178,7 @@ void testUninstalledBankIsAbsent()
     assert(readSentinel(mem) == 0xFF);            // nothing drives the bus
     plantSentinel(mem, 0x5A);                     // written nowhere
     // ...and named so to the debugger and the heatmap, not as the last bank
-    // installed (bug hunt 2026-12-17).
+    // installed.
     enableAuxRW(mem);
     assert(mem.debugBank(0x1234, true).kind == pom2::DebugBank::Ignored);
     disableAuxRW(mem);
@@ -288,9 +281,8 @@ void testResetWipesAndBankZero()
         assert(readSentinel(mem) == 0x00);
     }
 
-    // Hidden banks get the same 00/FF pattern, not zeros. Slot Config
-    // Apply used to call setRamWorksBanks AFTER coldBoot; assign(0)
-    // then left banks 1+ as a zero fill `$C073` could reach.
+    // Hidden banks get the 00/FF power-on pattern, not a zero fill that
+    // `$C073` could reach.
     selectBank(mem, 7);
     enableAuxRW(mem);
     assert(mem.memRead(0x1234) == 0x00);
@@ -334,9 +326,8 @@ void testSetIIEModeFalseDropsBacking()
 }
 
 // The DHGR paint host edits the PICTURE: its writes go to the bank the
-// screen shows (bank 0), whatever bank the CPU has selected. It used
-// auxDataMutable(), the CPU's bank, so with bank 1 selected every stroke
-// landed in the program's private bank and nothing changed on screen.
+// screen shows (bank 0), whatever bank the CPU has selected. auxDataMutable()
+// is the CPU's bank, the wrong one here.
 void testVideoAuxMutableIsTheVisibleBank()
 {
     Memory mem;
@@ -354,8 +345,8 @@ void testResetSnapsBankToZero()
 {
     // MAME `a2eramworks3.cpp:65-68 device_reset` snaps `m_bank = 0` on a
     // machine reset (not the reset key). Pin that POM2's cold
-    // `resetSoftSwitches()` does the same when RamWorks is active. Data in all banks must SURVIVE the snap
-    // — reset clears the selector only, not the DRAM.
+    // `resetSoftSwitches()` does the same when RamWorks is active, and that
+    // the data in all banks SURVIVES: reset clears the selector, not the DRAM.
     Memory mem;
     mem.setIIEMode(true);
     mem.setRamWorksBanks(4);
@@ -366,8 +357,7 @@ void testResetSnapsBankToZero()
         plantSentinel(mem, static_cast<uint8_t>(0xE0 + b));
     }
 
-    // Park on bank 2 then reset. Bank must snap to 0; bank 2's
-    // sentinel must still be readable after rotating back.
+    // Park on bank 2, then reset.
     selectBank(mem, 2);
     assert(mem.ramWorksBank() == 2);
     // The reset KEY (Ctrl-Reset / F12 → resetSoftSwitchesWarm) keeps the
@@ -415,10 +405,9 @@ void testMaxBanksCap()
 
 // The video scanner fetches from the FIRST 64 KB aux bank, whatever bank the
 // CPU has selected (MAME a2eramworks3.cpp get_vram_ptr → m_ram[0]; AppleWin
-// "Video scanner … always fetches from 1st 64K aux bank"). POM2 painted the
-// CPU-selected bank: a RamWorks program sitting in bank N at frame time
-// turned every aux column of the 80-column screen to garbage (bug hunt
-// 2026-09-29).
+// "Video scanner … always fetches from 1st 64K aux bank"). Painting the
+// CPU-selected bank turns every aux column of the 80-column screen to garbage
+// when a RamWorks program sits in bank N at frame time.
 void testVideoReadsBankZero()
 {
     Memory mem;

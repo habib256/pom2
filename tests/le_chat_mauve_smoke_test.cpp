@@ -136,7 +136,7 @@ int main()
         (void)mem.memRead(0xC05F);
         assert(raw->fifoBits() == after);
 
-        // Ctrl-Reset does NOT re-arm the latch (2026-11-28): the patent gives
+        // Ctrl-Reset does NOT re-arm the latch: the patent gives
         // it a power-on circuit only, and a real //c adapter keeps it across
         // a reboot ([A] nicolho, AppleWin #631). AN3 high here, 80COL on.
         (void)mem.memRead(0xC00D);
@@ -154,7 +154,7 @@ int main()
         // …and when AN3 was HIGH too (the BASIC prompt): RESET' drives AN3
         // low ([B] Sather, Understanding the Apple IIe p. 7-3 note 1, Table
         // 7.1 p. 7-5, page images: AN3 "OFF" after RESET'), so the ROM's
-        // `$C05F` is still an edge. Until 2026-12-22 this clocked nothing.
+        // `$C05F` is still an edge.
         clockOneBitThroughFifo(mem, true);
         clockOneBitThroughFifo(mem, true);    // back to 0b11, AN3 left high
         raw->onReset();
@@ -166,9 +166,8 @@ int main()
         assert(raw->fifoBits() == 0b00 && "two Ctrl-Resets at the prompt: two clocks");
 
         // Round 10 #8: AN3 powers up HIGH, so a bare $C05F right after a
-        // POWER-ON is NOT a rising edge and must NOT clock the FIFO. (With
-        // an3Prev mis-initialised to false this spuriously shifted COL140 →
-        // 0b10.)
+        // POWER-ON is NOT a rising edge and must NOT clock the FIFO (an3Prev
+        // initialised to false would shift COL140 → 0b10).
         raw->onPowerCycle();
         assert(raw->fifoBits() == 0b11);
         (void)mem.memRead(0xC00C);   // data bit = 0 (would land in FIFO if it shifted)
@@ -203,8 +202,8 @@ int main()
         // Card state at construction = COL140 (FIFO=11) — no need to clock.
         assert(raw->currentMode() == LeChatMauveCard::RenderMode::COL140);
 
-        // Chat Mauve HGR now renders into frame80 natively (560-wide),
-        // so the dot-grid stride is doubled. The decode follows AppleWin
+        // Chat Mauve HGR renders into frame80 natively (560-wide), so the
+        // dot-grid stride is doubled. The decode follows AppleWin
         // RGBMonitor.cpp UpdateHiResRGBCell: a pixel is COLOUR only when
         // it forms a lone 010 / 101 pattern with its neighbours (taking
         // its even-aligned pair's palette entry, 2 output dots); any
@@ -260,8 +259,7 @@ int main()
     //
     // AppleWin `updateScreenSingleHires40RGB` calls UpdateHiResRGBCell for
     // every RGB-card HGR frame without looking at g_rgbMode; only the DHGR
-    // painter consults RGB_Is560Mode(). POM2 used to make HGR mono when the
-    // latch read 00 — its own invention, gone.
+    // painter consults RGB_Is560Mode().
     {
         Memory mem;
         mem.setIIEMode(true);
@@ -340,10 +338,8 @@ int main()
         // Chat Mauve palette vs NTSC composite (which collapses 5 ≡ 10).
         //
         // The empirical capture's perceived luminance puts gray1 (idx 5)
-        // *brighter* than gray2 (idx 10) — the opposite of POM2's old
-        // synthetic 0x55 / 0xAA pair. We pin the trademark (distinct +
-        // tinted) rather than the previous arbitrary "darker → lighter"
-        // ordering.
+        // *brighter* than gray2 (idx 10). Pinned: distinct and tinted, not
+        // the ordering.
         assert(gray1 != gray2);
         const int lum1 = (int(r8(gray1)) + int(g8(gray1)) + int(b8(gray1))) / 3;
         const int lum2 = (int(r8(gray2)) + int(g8(gray2)) + int(b8(gray2))) / 3;
@@ -357,7 +353,7 @@ int main()
     // AppleWin's `-rgb-card-invert-bit7` is `RGB_IsMixModeInvertBit7()`: it
     // inverts the per-byte colour/mono selector of the mixed DHGR mode and
     // nothing else — the HGR bank bit is left alone (UpdateHiResRGBCell never
-    // looks at the flag). POM2 used to XOR the HGR bank too; that is gone.
+    // looks at the flag).
     {
         Memory mem;
         mem.setIIEMode(true);
@@ -549,8 +545,7 @@ int main()
     //
     // Manual IV-2.2 / III-2: `POKE -16199,16*F+C` — F (fond) in the high
     // nibble, C (couleur du caractère) in the low one; the opposite of the
-    // Video-7 order the card used to render. Needs 80COL off; no AN3
-    // condition.
+    // Video-7 order. Needs 80COL off; no AN3 condition.
     {
         Memory mem;
         mem.setIIEMode(true);
@@ -593,8 +588,7 @@ int main()
 
     // ─── 8b. TXT16 in the MIXED text window under HGR ────────────────────
     // MAME renders mixed rows through text_update, whose RGB colour branch
-    // ignores what the upper part shows; the window used to come out white
-    // on black whatever the aux attributes said.
+    // ignores what the upper part shows: the window takes the aux attributes.
     {
         Memory mem;
         mem.setIIEMode(true);
@@ -620,8 +614,8 @@ int main()
     }
 
     // ─── 8c. The same window under GR + MIXED ─────────────────────────────
-    // The lo-res painter writes the 280-wide frame, so the mixed rows went
-    // through the motherboard's text painter: white on black again.
+    // The trap: the lo-res painter writes the 280-wide frame, and the
+    // motherboard's text painter there would give white on black.
     {
         Memory mem;
         mem.setIIEMode(true);
@@ -1157,9 +1151,8 @@ int main()
 
         // The switches move from the panel with the machine stopped: no
         // video RAM, no soft switch, no flash phase moves — the static TEXT
-        // frame must still repaint in the new colour (bug hunt 2026-11-28:
-        // renderStateKey left the DIP colour out, the frame-skip key said
-        // "unchanged" and the old tint stayed on screen).
+        // frame must still repaint in the new colour, so renderStateKey (the
+        // frame-skip key) has to carry the DIP colour.
         raw->setVideo7TextColour(9);                  // amber switches
         display.render(mem);
         uint32_t amber = 0;
@@ -1200,7 +1193,7 @@ int main()
         assert(raw->dhgrMode() == DM::BW560 && "HR2+HR3 is BW560 whatever the latch");
     }
 
-    // ─── 17. RVB Graph, from its patent (FR 2 509 560, 2026-11-28) ──────
+    // ─── 17. RVB Graph, from its patent (FR 2 509 560) ──────────────────
     {
         Memory mem;
         Apple2Display display;
@@ -1299,11 +1292,11 @@ int main()
         std::printf("  Chat Mauve leaves the floating bus alone OK\n");
     }
 
-    // ── The RVB Graph is a slot-7 card (2026-11-29) ──────────────────────
+    // ── The RVB Graph is a slot-7 card ───────────────────────────────────
     // [B] its manual, ch. I / V: SYNC and COLOR REF reach slot 7 only, and
-    // programs write its registers at $C0F0 / $C70F-$C73F. Slot Config used
-    // to offer it in any slot; a saved one elsewhere is now plugged as the
-    // Féline (the slotted default), with the setting kept.
+    // programs write its registers at $C0F0 / $C70F-$C73F. A saved one in
+    // another slot is plugged as the Féline (the slotted default), with the
+    // setting kept.
     {
         using V = LeChatMauveCard::Variant;
         static_assert(LeChatMauveCard::kRvbGraphSlot == 7);

@@ -27,18 +27,12 @@
 //
 // Why this is NOT a packet-level model
 // ------------------------------------
-// The W5100 is not a NIC — it is a TCP/IP *offload engine*. The guest
-// does not build IP headers or run a retransmit timer; it writes a
-// destination address and a port into registers, issues CONNECT, and then
-// pushes payload bytes at a ring buffer. All the protocol work happens
-// inside the chip. That maps one-for-one onto host BSD sockets, which is
-// exactly what this class does and what AppleWin does: each of the four
-// W5100 sockets in TCP or UDP mode owns a real non-blocking host socket.
-//
-// The consequence is the headline feature: **Uthernet II works with no
-// Ethernet backend at all.** A period IRC, telnet or FTP client talks
-// TCP, so it runs over plain host sockets on any machine, no privileges,
-// no libslirp. Only the two raw modes need a `NetworkBackend`:
+// The W5100 is a TCP/IP *offload engine*, not a NIC: the guest writes an
+// address and a port into registers, issues CONNECT and pushes payload at a
+// ring buffer; the chip does the protocol work. So, as in AppleWin, each of
+// the four W5100 sockets in TCP or UDP mode owns a real non-blocking host
+// socket, and a TCP client needs no Ethernet backend, privileges or libslirp.
+// Only the two raw modes need a `NetworkBackend`:
 //
 //   MACRAW — socket 0 only, hands the guest whole Ethernet frames.
 //   IPRAW  — the guest supplies an IP payload and a protocol number and
@@ -241,11 +235,11 @@ public:
     static constexpr size_t kSocketCount = 4;
 
     /// How long `openSocket` will wait for an in-flight virtual-DNS
-    /// lookup before giving up and leaving DIPR at 0.0.0.0. The lookup
-    /// itself runs on a detached thread and its answer is cached, so a
-    /// guest that retries after the (expected) failed connect gets the
-    /// address instantly. Bounded because this runs on the CPU thread:
-    /// a plain blocking getaddrinfo() could stall emulation for seconds.
+    /// lookup before giving up and leaving DIPR at 0.0.0.0. Bounded because
+    /// this runs on the CPU thread, where a blocking getaddrinfo() could stall
+    /// emulation for seconds; the lookup runs on a detached thread and
+    /// its answer is cached, so a guest that retries after the (expected)
+    /// failed connect gets the address instantly.
     static constexpr int kDnsWaitMs = 120;
 
     /// Swap the socket factory; null takes it away. With none, OPEN in TCP
@@ -315,20 +309,16 @@ public:
 
     /// Let the guest reach 127.0.0.0/8 through the emulated card.
     ///
-    /// OFF by default, and that default is a security boundary rather than a
-    /// preference: the guest's TCP/UDP sockets are HOST sockets, so a program
-    /// running on the emulated Apple II can open 127.0.0.1:<anything> and talk
-    /// to services the host only ever meant to expose to itself — POM2's own
-    /// AI control server among them, which treats a loopback peer with no
-    /// Origin as native and answers /mem, /disk and /reset. Nothing an Apple II
-    /// program legitimately does needs the host's loopback interface.
+    /// OFF by default, a security boundary rather than a preference: the
+    /// guest's TCP/UDP sockets are HOST sockets, so a guest program could
+    /// reach services the host exposes only to itself — POM2's own AI control
+    /// server among them, which treats a loopback peer with no Origin as
+    /// native and answers /mem, /disk and /reset. Nothing an Apple II program
+    /// legitimately does needs the host's loopback interface.
     ///
-    /// The wiring point for the escape hatch is `configureUthernetII` in
-    /// NetworkCardSettings.cpp:
-    ///     card.chip().setAllowLoopback(
-    ///         settings.getBool("uthernet_allow_loopback", false));
-    /// for the user who deliberately runs a server on the host and wants the
-    /// guest to reach it.
+    /// The opt-in, for a user who runs a server on the host for the guest, is
+    /// the setting `uthernet_allow_loopback` (`configureUthernetII`,
+    /// NetworkCardSettings.cpp).
     void setAllowLoopback(bool allow) { allowLoopback_ = allow; }
     bool allowLoopback() const { return allowLoopback_; }
     /// POM2's own listening ports on this host, AS CONFIGURED (the AI control
@@ -397,8 +387,7 @@ private:
         uint16_t rxSize  = 0;
 
         /// The host socket, or null when this W5100 socket is closed. An
-        /// owning handle rather than a raw fd: the interface is what a test
-        /// substitutes to drive device behaviour without opening anything.
+        /// interface, so a test can substitute it and open nothing.
         std::unique_ptr<W5100HostSocket> host;
         uint8_t status     = kW5100SnSrClosed;
         /// Sn_IR, the socket's interrupt register ([B] data sheet v1.2.8 § 4.2 p. 28). Backed
@@ -407,8 +396,8 @@ private:
         /// Not in the rewind blob: a TCP/UDP socket comes back CLOSED and
         /// clearSocket zeroes this (a pending CON/RECV would describe a
         /// connection that no longer exists); a MACRAW/IPRAW socket comes back
-        /// open with it restored from the record's tail (since 2026-12-20; the
-        /// session form always kept it, SessionCardsNet.cpp).
+        /// open with it restored from the record's tail. The session form
+        /// keeps it (SessionCardsNet.cpp).
         uint8_t interrupt  = 0;
         /// Per-protocol header the chip prepends to received data in the
         /// RX ring ([B] W5100 datasheet v1.2.8 §§ 5.2.2-5.2.4 pp. 52, 58-59;
@@ -418,17 +407,16 @@ private:
 
         /// LISTEN answered "unsupported" at least once since the last power
         /// cycle or Ctrl-Reset (kept across the MR RST soft reset, for the
-        /// reason warnedCauses_ gives). The canonical W5100 server loop is
-        /// `socket(); listen();` retried for ever, and every iteration used to cost one unbuffered
-        /// log write — on the CPU thread, under stateMutex. Deliberately NOT
-        /// cleared by clearSocket(): the loop re-OPENs before each LISTEN, so
-        /// a flag the OPEN resets warns just as often as no flag at all.
+        /// reason warnedCauses_ gives). The canonical W5100 server loop retries
+        /// `socket(); listen();` for ever, and a log write is unbuffered, on
+        /// the CPU thread, under stateMutex. Deliberately NOT cleared by
+        /// clearSocket(): that loop re-OPENs before each LISTEN.
         bool listenWarned = false;
 
         /// TCP bytes accepted from the guest (SEND already completed and
-        /// freed the TX ring) but not yet taken by the host socket — a
-        /// slow peer makes sendto() return short or EAGAIN, and dropping
-        /// the tail silently corrupted the stream. Host-side only, never
+        /// freed the TX ring) but not yet taken by the host socket: a slow
+        /// peer makes sendto() return short or EAGAIN, and dropping the tail
+        /// would silently corrupt the stream. Host-side only, never
         /// snapshotted (a restored connection is demoted to CLOSED anyway).
         std::vector<uint8_t> pendingTx;
         /// DISCON arrived with `pendingTx` still owed: the chip sends its FIN
@@ -490,9 +478,9 @@ public:
     // What a replay of a rewind frame must arrive on: the registers the
     // guest writes and reads back. The host fills the rest — the RX ring
     // and its cursors (a raw socket receives off the backend in poll(); each
-    // frame taken counts as an exchange, so no replay spans one: uncounted,
-    // a frame staged between a rewind frame and the present was dropped by
-    // the landing, the witness blind to it), Sn_RX_RSR, Sn_IR / IR, Sn_SR (a peer's
+    // frame taken MUST count as an exchange, so no replay spans one: this
+    // witness is blind to it, and the landing would drop the frame),
+    // Sn_RX_RSR, Sn_IR / IR, Sn_SR (a peer's
     // connection events), the TX ring's pointers (moved as the host drains a
     // send), UIPR / UPORT (an ICMP unreachable) — and a restore demotes a
     // socket with a host side to CLOSED, zeroing its pointers, so none of
@@ -578,9 +566,8 @@ private:
     void     setTxSizes(uint8_t value);
     void     setRxSizes(uint8_t value);
     /// Re-fit rxWrite/rxSize to the socket's (possibly just rebuilt)
-    /// ring geometry so no later ring arithmetic can underflow — a guest
-    /// shrinking RMSR under staged data, or a crafted snapshot, used to
-    /// make ringFreeRoom() wrap to ~64 K.
+    /// ring geometry: a guest shrinking RMSR under staged data, or a crafted
+    /// snapshot, would otherwise make ringFreeRoom() wrap to ~64 K.
     void     clampRingState(size_t i);
     uint16_t txDataSize(size_t i) const;
     uint8_t  txFreeSizeRegister(size_t i, unsigned shift) const;
@@ -655,20 +642,17 @@ private:
     uint64_t bytesReceived_ = 0;
 
     /// Refusals already logged since the last chip reset, one bit per
-    /// WarnCause. Every refused command is answered on the CPU thread under
-    /// stateMutex, and a guest retry loop — CONNECT or SEND to a fenced
-    /// address, OPEN on a port it may not claim, a name that will not resolve
-    /// — paid one unbuffered log write per lap, tens of thousands a second.
-    /// Socket::listenWarned's rule, chip-wide: the reason is said once, later
-    /// repeats are silent, and the guest-visible answer is unchanged. A
-    /// fenced destination is keyed on the operation AND the reason, so a first
-    /// refusal of 0.0.0.0 (the "DNS failed" marker) does not hide a later one
-    /// of 127.0.0.1, whose line carries the opt-in the user needs. Cleared
-    /// only by a power cycle or a Ctrl-Reset (reset(true)), never by the MR
-    /// RST soft reset: every driver writes MR RST when it initialises the
-    /// card, so a program that re-initialises on each failed connect would
-    /// otherwise bring the flood straight back. Host-side only, never in the
-    /// session record.
+    /// WarnCause: a guest retry loop (CONNECT or SEND to a fenced address, OPEN
+    /// on a port it may not claim, a name that will not resolve) would
+    /// otherwise pay an unbuffered log write per lap, on the CPU thread
+    /// under stateMutex, tens of thousands a second. The guest-visible answer is unchanged. A fenced destination is
+    /// keyed on the operation AND the reason, so a first refusal of 0.0.0.0
+    /// (the "DNS failed" marker) does not hide a later one of 127.0.0.1, whose
+    /// line carries the opt-in the user needs. Cleared only by a power cycle
+    /// or a Ctrl-Reset (reset(true)), never by the MR RST soft reset, which
+    /// every driver writes when it initialises the card: a program doing so on
+    /// each failed connect would bring the flood back. Host-side only, never
+    /// in the session record.
     static constexpr unsigned kRefusalReasons = 5;   // checkDestination's kinds
     enum WarnCause : unsigned {
         kWarnLocalPort, kWarnHostConnect, kWarnDnsName, kWarnDnsFailed,

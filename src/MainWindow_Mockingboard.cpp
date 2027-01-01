@@ -30,7 +30,6 @@
 using namespace pom2::aypanel;
 
 // ─── Mockingboard live state panel ───────────────────────────────────────
-//
 namespace {
 using MockingboardView = pom2::AudioCoordinator::MockingboardSnapshot;
 void drawMockingboardVoices(const MockingboardView& mb)

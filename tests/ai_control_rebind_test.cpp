@@ -9,8 +9,8 @@
 // (SocketCompat.h trap 6), and [B] Microsoft, "Using SO_REUSEADDR and
 // SO_EXCLUSIVEADDRUSE", says such a port cannot be bound again while a
 // connection it accepted is still active; the cure it names is the graceful
-// close — shutdown(SD_SEND), then recv until 0 — which the server does since
-// 2026-12-22 (`finishSendingAndDrain`, SocketUtil.h). ai_control_server_smoke
+// close — shutdown(SD_SEND), then recv until 0 — which the server does
+// (`finishSendingAndDrain`, SocketUtil.h). ai_control_server_smoke
 // runs the same sequence, but on POSIX only; this one uses SocketCompat.h's
 // helpers and nothing else, so the same source builds under MSVC.
 //

@@ -17,37 +17,27 @@
 // ChildProcess — launch and supervise one helper program, POSIX and Win32
 // behind one API.
 //
-// POM2 owns the child for its whole life: it starts it, can tell whether it is
-// still alive, and reaps it on shutdown. Nothing is inherited by the child
-// beyond stdio, and nothing survives POM2 exiting — a helper left running
-// after the emulator quits would hold the loopback port that the next session
-// wants to listen on.
-//
-// "Nothing beyond stdio" is enforced, not assumed: Win32 passes
-// bInheritHandles=FALSE, and the POSIX child closes every descriptor above 2
-// between fork() and execv(). POM2 opens no socket with SOCK_CLOEXEC, so
-// without that loop the helper would inherit — and keep BOUND — the very
-// listeners the sentence above is about.
+// POM2 owns the child for its whole life and reaps it on shutdown. Nothing
+// survives POM2 exiting: a helper left running would hold the loopback port
+// the next session wants to listen on. Nothing is inherited beyond stdio, and
+// that is enforced: Win32 passes bInheritHandles=FALSE, and the POSIX child
+// closes every descriptor above 2 between fork() and execv() — POM2 opens no
+// socket with SOCK_CLOEXEC, so without that loop the helper would inherit
+// POM2's own listeners and keep them BOUND.
 //
 // Written for the FujiNet helper (a FujiNet desktop build POM2 can start for
-// the user instead of making them run it by hand), but there is nothing
-// FujiNet-specific here.
+// the user), but nothing here is FujiNet-specific.
 //
-// ── The two traps ─────────────────────────────────────────────────────────
-//
-//   1. ZOMBIES. On POSIX a child that exits stays in the process table until
-//      somebody wait()s for it. `isRunning()` therefore does a
-//      `waitpid(WNOHANG)` rather than a bare `kill(pid, 0)` — the latter
-//      reports a dead-but-unreaped child as alive, forever.
-//   2. TERMINATE IS NOT A REQUEST. `stop()` asks politely first, waits a grace
-//      period, and only then kills. A FujiNet flushing its SD card image
-//      deserves the chance to finish. On POSIX the polite ask is a SIGTERM to
-//      the process group. FujiNet-PC documents Ctrl+C as its Win32 shutdown
-//      path, so that platform gives the child tree a dedicated hidden console;
-//      `stop()` starts a tiny broker that attaches to it, sends
-//      CTRL_C_EVENT without disturbing POM2's own console, then falls back
-//      to terminating the Job
-//      Object if the helper does not leave within the grace period.
+// Two traps:
+//   1. ZOMBIES. `isRunning()` does a `waitpid(WNOHANG)`, not a bare
+//      `kill(pid, 0)`, which reports a dead-but-unreaped child as alive forever.
+//   2. TERMINATE IS NOT A REQUEST. `stop()` asks politely, waits a grace
+//      period (a FujiNet may be flushing its SD card image), and only then
+//      kills. POSIX: SIGTERM to the process group. Win32: FujiNet-PC documents
+//      Ctrl+C as its shutdown path, so the child tree gets a dedicated hidden
+//      console; `stop()` starts a tiny broker that attaches to it and sends
+//      CTRL_C_EVENT without disturbing POM2's own console, then terminates the
+//      Job Object if the helper has not left within the grace period.
 //
 // Not available under Emscripten (no processes in a browser) nor on tvOS:
 // POM2_HAS_CHILD_PROCESS is 0 there and `start()` fails cleanly.
@@ -99,41 +89,27 @@ public:
     /// `graceMs`, then kill the process tree. Safe when nothing is running.
     void stop(int graceMs = 2000);
 
-    /// The same shutdown, without waiting for it.
+    /// The same shutdown, without waiting for it: for a destructor.
+    /// `~FujiNetCard` runs inside `SlotBus::plug()`, under the emulator's
+    /// state mutex on every slot rebuild and profile switch, where `stop()`'s
+    /// grace period would freeze the machine and the window.
     ///
-    /// `stop()` polls for the WHOLE grace period, deliberately — a FujiNet
-    /// flushing an SD-card image should be allowed to finish. That is fine on
-    /// a button press and wrong in a destructor: `~FujiNetCard` runs inside
-    /// `SlotBus::plug()`, which POM2 calls with the emulator's state mutex
-    /// held on every slot rebuild and every profile switch, so a card being
-    /// swapped out froze the machine and the window for two seconds
-    /// (CLAUDE.md, "never hold stateMutex across file I/O" — a process
-    /// teardown is worse, since the child decides how long it takes).
-    ///
-    /// This asks politely RIGHT NOW, from the caller's thread, then hands the
-    /// grace period, the kill and the reap to a detached guarded thread and
-    /// returns. Ownership of the child moves with it: this object is left
-    /// holding nothing, so its own destructor has nothing to wait for, and
+    /// Asks politely RIGHT NOW, from the caller's thread, then hands the grace
+    /// period, the kill and the reap to a detached guarded thread. Ownership
+    /// of the child moves with it: this object holds nothing any more, and
     /// `lastExitCode()` is -1 because nobody stayed to collect it.
     void stopDetached();
 
-    /// Wait for every `stopDetached()` teardown still in flight, process-wide,
-    /// and tell them to stop being polite while doing it.
+    /// Wait for every `stopDetached()` teardown still in flight, process-wide.
+    /// Call it ONCE from main(), on the way out, after the last card is
+    /// destroyed: a detached teardown thread dies with the process, and a
+    /// helper that TRAPS SIGTERM (a wrapper script's grandchild) would survive
+    /// POM2 and keep the loopback port.
     ///
-    /// A detached teardown thread dies with the process. At quit that is a
-    /// race POM2 loses: `~FujiNetCard` calls `stopDetached()` from the
-    /// shutdown path, main() returns a few milliseconds later, and the thread
-    /// that still owed the group its SIGKILL sweep is gone — so a helper that
-    /// TRAPS SIGTERM (a wrapper script's grandchild) survives POM2 and keeps
-    /// holding the loopback port the next session wants. Before the fix the
-    /// destructor's unconditional group SIGKILL made that impossible.
-    ///
-    /// Call this ONCE from main(), on the way out, after the last card is
-    /// destroyed. It sets a process-wide "we are exiting" flag the workers
-    /// poll in place of their grace sleep, so they escalate to SIGKILL within
-    /// one 25 ms step instead of the full 2 s grace, then it waits up to
-    /// `maxWaitMs` for them to finish reaping. Safe when nothing is running
-    /// (returns immediately), and the flag is lowered again on return so a
+    /// It raises a process-wide "we are exiting" flag, so the workers escalate
+    /// to SIGKILL within one 25 ms step instead of the full 2 s grace, then
+    /// waits up to `maxWaitMs` for them to finish reaping. Returns immediately
+    /// when nothing is running; the flag is lowered again on return, so a
     /// long-lived process that calls it early keeps the polite behaviour.
     static void drainDetached(int maxWaitMs = 1500);
 
@@ -141,9 +117,8 @@ public:
     /// never ran. Only meaningful once `isRunning()` has returned false.
     int  lastExitCode() const { return exitCode_; }
 
-    /// Look for `name` on PATH and in the usual install locations, returning
-    /// the first hit or "" — so the UI can offer a sensible default without
-    /// the user hunting for the binary.
+    /// Look for `name` on PATH and in the usual install locations: the first
+    /// hit, or "".
     static std::string findOnPath(const std::string& name);
 
     /// Win32 implementation detail: if argv describes the short-lived

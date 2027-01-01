@@ -152,13 +152,11 @@ int main()
     fs::remove(bad);
 
     // ── Machine identity in the header ────────────────────────────────────
-    // The word after `version` used to be written as a reserved 0 and read
-    // back with `(void)readU32()`. Nothing in the file said WHICH Apple the
-    // state came from, while CPU/MEM/MEX all restore unconditionally — so a
-    // //e snapshot loaded on a //c put PC and 64 KB of RAM against a
-    // different ROM and memory map, freezing or silently running the wrong
-    // code with no diagnostic. Snapshots are also the one artefact users
-    // hand to each other, which is what made this worth a format field.
+    // The word after `version` says WHICH Apple the state came from. CPU/MEM/
+    // MEX restore unconditionally, so without it a //e snapshot loaded on a
+    // //c puts PC and 64 KB of RAM against a different ROM and memory map and
+    // freezes, or silently runs the wrong code, with no diagnostic. Users
+    // hand snapshots to each other.
     {
         const std::uint32_t kId = 0xC0FFEEu;
         std::vector<std::uint8_t> blob;
@@ -203,11 +201,9 @@ int main()
     std::printf("SnapshotIO smoke: OK (round-trip + malformed-file hardening"
                 " + machine identity)\n");
     // ── Two writers on one path publish their OWN bytes ──────────────────
-    // (bug hunt #9.) The temp name was a fixed `<path>.tmp`, the one every
-    // POM2 instance derives, so two writers opened the same temp with trunc:
-    // whoever renamed first published the other's bytes and still reported
-    // success, and the loser's finish() failed. tempSiblingPath is unique per
-    // process and per call.
+    // tempSiblingPath is unique per process and per call. With a fixed
+    // `<path>.tmp` the first to rename publishes the other's bytes and still
+    // reports success, and the loser's finish() fails.
     {
         const fs::path both = pom2test::tempDir() / "pom2_snapshot_two_writers.snap";
         std::error_code ec;

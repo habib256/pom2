@@ -4,13 +4,9 @@
 // (MainWindow_RomOffer.cpp), apart from ImGui so a test reads it
 // (`rom_fetch`).
 //
-// The offer is also what a user upgrading POM2 sees when the catalogue grew
-// and they never answered it (their tree was complete, so it never opened):
-// v1.3.3 added four dumps. Until 2026-12-17 the sentence said "the machines
-// (][, ][+, //e, //c, //c Plus), the card firmware and the international
-// character sets are 4 ROM files" to someone whose machines all booted. It
-// now gives the catalogue's size and how many of them are missing, which is
-// true for a fresh install and for an upgrade alike.
+// A user upgrading POM2 sees the offer too, when the catalogue grew and their
+// tree was complete before. So the sentence gives the catalogue's size and how
+// many dumps are missing: true for a fresh install and an upgrade alike.
 
 #ifndef POM2_ROM_OFFER_TEXT_H
 #define POM2_ROM_OFFER_TEXT_H
@@ -43,8 +39,8 @@ struct RomDownloadEnd {
 
 /// A download never touches a machine that runs: the user may be in the middle
 /// of something, and takes the new dumps at the next profile switch. With none
-/// running, the new user had 61 ROMs and an empty screen until they found a
-/// menu or restarted (2026-12-18). `saved` / `complete`: the run's outcome.
+/// running, the machine starts, or a new user is left with the ROMs and an
+/// empty screen. `saved` / `complete`: the run's outcome.
 /// `openedForDownload`: ROM Status is on screen because the offer or the empty
 /// screen's button opened it; a panel the user opened stays.
 inline RomDownloadEnd romDownloadEnd(bool machineRuns, int saved, bool complete,
@@ -58,11 +54,10 @@ inline RomDownloadEnd romDownloadEnd(bool machineRuns, int saved, bool complete,
     return end;
 }
 
-/// The disk asked for while the machine had no ROM: a new user double-clicks
-/// an image, is offered the ROMs, and the machine used to start without the
-/// disk (seen on the v1.3.5 Windows package, 2026-12-31). The last one asked
-/// for wins. Polled every frame (MainWindow::bootDiskThatWaited), so it boots
-/// however the ROM arrives: download, import, Reload ROM, Machine > Profile.
+/// The disk asked for while the machine had no ROM (a new user double-clicks
+/// an image and is offered the ROMs first). The last one asked for wins.
+/// Polled every frame (MainWindow::bootDiskThatWaited), so it boots however
+/// the ROM arrives: download, import, Reload ROM, Machine > Profile.
 class DiskWaitingForRom {
 public:
     void hold(const std::string& source) { source_ = source; }
