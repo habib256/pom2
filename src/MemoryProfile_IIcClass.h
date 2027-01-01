@@ -15,9 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // IIcClassProfile — MemoryProfile for the //c family: 16 KB rev-255 //c,
-// 32 KB //c rev-0/3/4, and //c+. Holds the //c-specific state that used
-// to live in Memory (alt-firmware bank, ROMBANK flag, //c+ MIG gate
-// array) and the on-board IWM / SmartPort hub pointers. The MIG decode
+// 32 KB //c rev-0/3/4, and //c+. Holds the //c-specific state (alt-firmware
+// bank, ROMBANK flag, //c+ MIG gate array) and the on-board IWM / SmartPort
+// hub pointers. The MIG decode
 // (`migRead`/`migWrite`) is a port of [D] MAME
 // `apple2e.cpp:617-723` @ mame0289 (apple2e_state::mig_r / mig_w);
 // the 3.5"/5.25" selects deliberately follow the //c+ ROM instead [C].

@@ -19,38 +19,19 @@
 // `source/Tfe/NetworkBackend.h` (GPL2+), which serves the same role for
 // its Uthernet I/II.
 //
-// Who needs it
-// ------------
-//   UthernetCard   (CS8900A)  — ALWAYS. The chip is a plain NIC: the
-//                               Apple-side software (IP65, Contiki,
-//                               ADTPro-ethernet) carries its own TCP/IP
-//                               stack and hands whole Ethernet frames to
-//                               the card.
-//   UthernetIICard (W5100)    — ONLY for MACRAW / IPRAW sockets. Its
-//                               TCP and UDP modes are a *hardware* stack,
-//                               so POM2 maps those straight onto host BSD
-//                               sockets and never builds a frame. That is
-//                               why Uthernet II works with no backend at
-//                               all (`NullNetworkBackend`) as long as the
-//                               guest sticks to TCP/UDP — which every
-//                               period IRC / telnet / FTP client does.
+// Who needs it:
+//   * UthernetCard (CS8900A): ALWAYS. The chip is a plain NIC; the Apple-side
+//     software (IP65, Contiki, ADTPro-ethernet) carries its own TCP/IP stack
+//     and hands whole frames to the card.
+//   * UthernetIICard (W5100): ONLY for MACRAW / IPRAW sockets. Its TCP and UDP
+//     modes are a hardware stack that POM2 maps onto host BSD sockets, so they
+//     work with no backend at all — which every period IRC / telnet / FTP
+//     client relies on.
 //
-// Implementations
-// ---------------
-//   NullNetworkBackend     — always present. `isValid()` is false; frames
-//                            written to it are dropped and nothing is ever
-//                            received. Keeps the cards pluggable (and
-//                            software-detectable) on a build with no
-//                            host networking at all.
-//   LoopbackNetworkBackend — transmit() feeds receive(). Used by the
-//                            pinned smoke tests so they never touch a
-//                            real network, and usable from the UI as a
-//                            "cable unplugged, talk to yourself" mode.
-//   SlirpNetworkBackend    — libslirp user-mode NAT (see
-//                            SlirpNetworkBackend.h). Optional build dep.
-//   BuiltinNatBackend      — POM2's own user-mode NAT, no library (see
-//                            BuiltinNatBackend.h). What a build without
-//                            libslirp — Windows — uses instead.
+// Implementations: NullNetworkBackend and LoopbackNetworkBackend (below),
+// SlirpNetworkBackend (libslirp user-mode NAT, optional build dependency),
+// BuiltinNatBackend (POM2's own NAT, no library: what a build without
+// libslirp — Windows — uses instead).
 //
 // Threading: backends are driven from the CPU thread under
 // EmulationController's stateMutex, via SlotPeripheral::advanceCycles.
@@ -137,7 +118,8 @@ protected:
     uint64_t framesDropped_  = 0;
 };
 
-/// No host networking. Everything written is dropped; nothing arrives.
+/// No host networking. Everything written is dropped; nothing arrives. Keeps
+/// the cards pluggable and software-detectable on a build without any.
 class NullNetworkBackend final : public NetworkBackend
 {
 public:
@@ -149,7 +131,8 @@ public:
 
 /// Everything transmitted comes straight back on receive(). Lets the
 /// smoke tests exercise the full CS8900A TX→RX path (and the W5100's
-/// MACRAW path) with zero host network access.
+/// MACRAW path) with zero host network access; selectable from the UI as a
+/// "cable unplugged, talk to yourself" mode.
 class LoopbackNetworkBackend final : public NetworkBackend
 {
 public:

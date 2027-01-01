@@ -14,22 +14,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// FloppyEmuDevice — a faithful model of the BMOW "Floppy Emu" disk emulator
-// (bigmessowires.com) for the Apple II side. The real device is an SD-card +
-// OLED + 3-button gadget that plugs into the disk port and *becomes* a
-// 5.25"/3.5"/Smartport drive, with its own self-contained UI for picking
-// images off the SD card. POM2 already emulates every drive type the Floppy
-// Emu can present to the Apple II, so the value this class adds is the device's
-// defining behaviour: the persistent emulation MODE (its NVRAM), the SD-card
-// FILE EXPLORER, the FAVORITES (favdisks.txt) + automount directive, and the
-// disk-swap workflow. The actual mounting is routed by MainWindow into the
-// existing controller cards (DiskIICard / SmartPortCard units).
+// FloppyEmuDevice — a model of the BMOW "Floppy Emu" disk emulator
+// (bigmessowires.com) for the Apple II side: an SD-card + OLED + 3-button
+// gadget that plugs into the disk port and *becomes* a 5.25"/3.5"/Smartport
+// drive. POM2 already emulates those drives; this class adds the device's own
+// behaviour: the persistent emulation MODE (its NVRAM), the SD-card FILE
+// EXPLORER, the FAVORITES (favdisks.txt) + automount directive, and the
+// disk-swap workflow. MainWindow routes the actual mounting into the existing
+// controller cards (DiskIICard / SmartPortCard units).
 //
-// This class is deliberately UI- and emulator-agnostic (no ImGui, no
-// MainWindow, no SlotBus) so it can be unit-tested in isolation:
-//   * format filtering per mode,
-//   * SD-card directory navigation (bounded to the SD root),
-//   * favdisks.txt parsing (automount directive + favorite paths).
+// Deliberately UI- and emulator-agnostic (no ImGui, no MainWindow, no
+// SlotBus) so it can be unit-tested in isolation.
 //
 // Reference: [B] BMOW Floppy Emu Model C instruction manual, § 3.2 (Disk Emulation
 // Mode), § 3.3 (Selecting a Disk Image, Favorites) and § 5 (Apple II Usage).

@@ -28,12 +28,13 @@
 // pin 29, /NMI; the text calls INT and Reset/Sync "jumper connections ...
 // available for various optional enhancements", so a card without JP2 has
 // no interrupt at all. POM2 models the jumper (`setInterruptWiring`,
-// setting `ezcolor_interrupt`): `Nmi` — the DEFAULT — is the published
-// wiring, `Open` the card with JP2 left off, and `Irq` a card rewired to pin
-// 30, which is how [D] MAME ezcgi.cpp:123 @ mame0289 wires it. The default
-// was IRQ until 2026-11-16, when pom2games, the software written for POM2's
-// card, asked for the schematic's (CARDS-016). The NMI is the bus's /NMI
-// line (SlotPeripheral::assertNmi): edge-triggered, wire-OR'd.
+// setting `ezcolor_interrupt`): `Nmi` — the DEFAULT, which
+// pom2games, the software written for POM2's card, asked for (CARDS-016,
+// 2026-11-16) — is the published wiring, `Open` the card with JP2 left off,
+// and `Irq` a card rewired to pin 30, which is how [D] MAME ezcgi.cpp:123
+// @ mame0289 wires it.
+// The NMI is the bus's /NMI line (SlotPeripheral::assertNmi): edge-triggered,
+// wire-OR'd.
 //
 // A guest handler on NMI gets nothing saved: [C] every slotted machine's ROM vectors $FFFA straight
 // to $03FB. The IRQ path differs by machine — the ][ / ][+
@@ -60,14 +61,14 @@
 // with the same eight 16Kx1 DRAMs as Fig. 4). Writes catch the raster up to the beam first and a
 // status read syncs the sprite scan and the frame flag to it (POM1's Étapes 0/1), with the
 // in-flight cycles of the CPU's current instruction — and the access window
-// is judged at that same cycle (TMS9918::fireDueAccess, bug hunt 2026-12-17).
+// is judged at that same cycle (TMS9918::fireDueAccess).
 //
 // The VDP keeps its own crystal's time. Its tables (the frame, the access
 // slots, the beam) are in nominal NTSC CPU cycles — 1.022727 MHz, POM1's
 // host — so the card converts what the Apple's CPU runs through a
 // SlotBusClock: an accelerator (TransWarp, Zip, FASTChip) does not make the
 // VDP's frames come 3.5-4x as often, a PAL machine does not slow them to
-// 59.51 Hz (59.53 with the 17062-cycle frame of the time; bug hunt 2026-10-31).
+// 59.51 Hz.
 // The SDK's `attachEzColor` hands the card its core's clock (PAL, accelerator)
 // at the plug, as the desktop does.
 //
@@ -75,9 +76,9 @@
 // [B] The VDP's line is 342 clocks of 10.738635 MHz / 2 (TI Data Manual) = 912
 //     periods of 14.31818 MHz, and so is an Apple line, long cycle included
 //     (Sather, Understanding the Apple IIe, Table 3.1 p. 3-5).
-// POM2's NTSC clock leaves the long cycle out (CpuClock.h), so the tables' frame
-// came to 17067 cycles until 2026-12-25. A PAL machine's clock is an average
-// already. [F] Two crystals: the real card drifts by their tolerances, about a cycle a frame.
+// POM2's NTSC clock leaves the long cycle out (CpuClock.h), which would make the
+// tables' frame 17067 cycles: setStandardClock adds it back. A PAL machine's clock
+// is an average already. [F] Two crystals: the real card drifts by their tolerances, about a cycle a frame.
 //
 // RESET is the chip's pin, not a power cycle: Ctrl-Reset clears the VDP's
 // R0 and R1 only ([B] TI TMS9918A Data Manual § 2.1.7; [D] MAME tms9928a.cpp:

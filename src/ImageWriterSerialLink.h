@@ -31,8 +31,8 @@
 //
 // "The excess data is lost" is NOT modelled while the printer is selected:
 // POM2's input buffer keeps every byte a guest sends past the busy signal,
-// so a program that never reads the handshake prints exactly what it
-// printed before — a deliberate kindness, not a guess. [C] The silicon does
+// so a program that never reads the handshake still prints everything it
+// sent — a deliberate kindness, not a guess. [C] The silicon does
 // lose it: IW II ROM listing (github.com/RealDeuce/iw2analysis @ d05862c0)
 // $2116-$2123, the receive interrupt reads RXB, compares the count $AA00
 // with the capacity $AA64 (`DEQ EA,BC`) and skips the append when they are

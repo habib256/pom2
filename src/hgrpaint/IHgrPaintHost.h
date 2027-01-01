@@ -88,12 +88,9 @@ public:
 
     // The editors EDIT pages; they never change what the machine displays.
     // Picking a page (HGR/HGR2/GR/…, TEXT/TEXT2, 40/80 columns) leaves every
-    // soft switch alone: the screen and the switches a program reads back
-    // are the program's. Until 2026-12-22 a pick called setDisplayMode*
-    // here and the host wrote the switches; a program that sets its mode
-    // once then showed the editor's mode for good (Grouik's report). The one
-    // exception is the opt-in "Keep this page on screen" (holdShownPage /
-    // releaseShownPage below).
+    // soft switch alone: a program that sets its mode once would otherwise
+    // keep the editor's for good. The one exception is the opt-in "Keep this
+    // page on screen" (holdShownPage / releaseShownPage below).
 
     // Render an editor page into a kHiresWidth×kHiresHeight RGBA buffer through the
     // host's real video pipeline — the same renderer its screen uses, so the canvas
@@ -119,10 +116,9 @@ public:
 
     // Write an arbitrary byte blob the editors produce themselves (raw sprite
     // bytes, a generated .asm listing) through the host's own file-commit
-    // policy. The default below is a portable sibling-temp + rename: the
-    // previous contents of `path` survive a failed write, and the caller is
-    // TOLD about it — a plain fopen("wb") truncated the user's file in place
-    // and then reported "Saved" whatever fwrite/fclose returned (round-2 P2).
+    // policy. The default is a portable sibling-temp + rename: the previous
+    // contents of `path` survive a failed write, and the caller is TOLD about
+    // it (never a plain fopen("wb"), which truncates the user's file first).
     // POM2 overrides it with its durable commit (fsync, then rename).
     virtual bool saveBytes(const std::string& path, const void* data,
                            std::size_t size, std::string& err)
@@ -153,14 +149,12 @@ public:
         return true;
     }
 
-    // Native OS file picker. Returns true and writes the chosen absolute path
-    // into `outPath` when the host can show a native dialog (a desktop POM1/POM2
-    // host wired to its OS picker); false -> the editor falls back to its own
-    // built-in ImGui file browser (the default below, also taken on WASM or a
-    // Linux box without zenity/kdialog). `extCsv` is a comma-separated extension
-    // list WITHOUT dots, e.g. "png,jpg,bmp" or "hgr"; empty matches everything.
-    // The default keeps the portable editor self-contained — it never names a
-    // native dialog itself.
+    // Native OS file picker. True: the chosen absolute path is in `outPath`.
+    // False: cancelled, or no native dialog (the default, WASM, a Linux box
+    // without zenity/kdialog) — nativeFilePickerAvailable() below tells them
+    // apart. `extCsv` is a comma-separated extension list WITHOUT dots, e.g.
+    // "png,jpg,bmp" or "hgr"; empty matches everything. The portable editor
+    // never names a native dialog itself.
     virtual bool pickFilePath(bool forSave,
                               const std::string& title,
                               const std::string& filterDesc,
@@ -174,19 +168,15 @@ public:
         return false;
     }
 
-    // True when the host can pop an OS-native picker right now. Lets the editor
-    // tell the two false-returns of pickFilePath apart: when this is true a false
-    // return means the user CANCELLED, so the editor must NOT fall back to the
-    // built-in ImGui browser (jarring to switch UIs mid-pick). When this is false
-    // (default: WASM, or Linux without zenity/kdialog) pickFilePath is never
-    // available and the ImGui browser is the only path.
+    // True when the host can pop an OS-native picker right now: a false from
+    // pickFilePath then means the user CANCELLED, and the editor must NOT fall
+    // back to its built-in ImGui browser. False: that browser is the only path.
     virtual bool nativeFilePickerAvailable() const { return false; }
 
     // Initial directory the file browser (native picker AND the ImGui fallback)
-    // should open in on first use. Empty (the default) = the portable editor
-    // falls back to the process CWD, keeping it standalone for POM2. POM1's host
-    // returns the writable sdcard/HGR/ folder so painted pages round-trip with
-    // the microSD SD CARD OS. Mirrors IBenchHost::browseDir().
+    // should open in on first use. Empty (the default) = the process CWD.
+    // POM1's host returns the writable sdcard/HGR/ folder so painted pages
+    // round-trip with the microSD SD CARD OS. Mirrors IBenchHost::browseDir().
     virtual std::string browseDir() const { return {}; }
 
     // Fonts the host ships with itself, offered by the Paint editor's Text
@@ -207,25 +197,21 @@ public:
     // editor never names GL/GLFW/SDL/Metal. The editor hands over RGBA8 (w*h,
     // top-down) and draws the returned opaque handle via
     //   ImGui::Image(host->textureToImTexture(handle), ...);
-    // so the host can translate the handle into whatever ImTextureID its
-    // graphics backend expects (GLuint for OpenGL, id<MTLTexture> pointer for
-    // Metal, etc. — see PomRenderer::asImTextureID).
     //
     // uploadTexture: pass tex==nullptr to create; reuse the returned handle
     // for follow-up uploads. The host MAY destroy + recreate internally when
-    // the dimensions change (matches the historical glTexImage2D semantics).
-    // `linear` selects bilinear filtering vs crisp nearest. Default no-op
-    // impls let a headless/test host link without any graphics backend.
+    // the dimensions change. `linear` selects bilinear filtering vs crisp
+    // nearest. The no-op defaults let a headless/test host link without any
+    // graphics backend.
     virtual void* uploadTexture(void* tex, const void* rgba,
                                 int w, int h, bool linear)
     { (void)tex; (void)rgba; (void)w; (void)h; (void)linear; return nullptr; }
     virtual void  destroyTexture(void* tex) { (void)tex; }
 
-    // Translate an opaque texture handle into the ImTextureID accepted by
-    // ImGui::Image / AddImage. Default: bit-cast the pointer through
-    // uintptr_t (correct for backends whose ImTextureID *is* the texture
+    // The handle as the ImTextureID ImGui::Image / AddImage accept. Default:
+    // the pointer itself (right where the ImTextureID *is* the texture
     // pointer, e.g. Metal's id<MTLTexture>); the GL implementation overrides
-    // to return the underlying GLuint instead.
+    // it to return the GLuint (see PomRenderer::asImTextureID).
     virtual ImTextureID textureToImTexture(void* tex) const
     { return (ImTextureID)(uintptr_t)tex; }
 
@@ -242,9 +228,8 @@ public:
     // with, when they are not the NTSC table (kGrPalette): POM2 on a PAL //e,
     // whose canvas takes the machine's own PAL encoder (PalColourEncoder.h).
     // ABGR like the canvas (R the lowest byte). nullptr: kGrPalette. The DHGR
-    // fringing overlay compares the canvas against these — against
-    // kGrPalette on a PAL //e it outlined every coloured pixel (bug hunt
-    // round 6).
+    // fringing overlay compares the canvas against these: against kGrPalette
+    // on a PAL //e it would outline every coloured pixel.
     virtual const uint32_t* canvasBlockColours() const { return nullptr; }
 
     // ── DHGR extension (Apple IIe double hi-res) — POM2 addition ────────────

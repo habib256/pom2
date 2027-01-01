@@ -27,17 +27,17 @@
 //   2. when that run is a single instruction and the address does not start
 //      code itself (scrolling up out of a table), a long run that ends one to
 //      three bytes short of it: those bytes are shown as data;
-//   3. failing both, the vote of every chain that lands (the only rule until
-//      2026-12-16), and failing even that, the byte before, shown as data.
+//   3. failing both, the vote of every chain that lands, and failing even
+//      that, the byte before, shown as data.
 // What is KNOWN wins over the guess (`StartEvidence::Known`: the PC, what the
 // CPU ran — the Debugger's history and profile —, a PC breakpoint, a start the
-// user stated): no line
-// WALKED covers a Known start (the line before it is cut to `.BYTE`, both
-// ways), and none starts inside a Known instruction. The lines a DisasmWalk
-// keeps are re-checked for their length only (holds): a Known start added or
-// removed under them shows once they are walked anew. A label is a softer fact (a
-// self-modifying program's labels name operand bytes): chains that cover one
-// lose, and going down only a line that looks like data is cut at one.
+// user stated): no line WALKED covers a Known start (the line before it is cut
+// to `.BYTE`, both ways), and none starts inside a Known instruction. The lines
+// a DisasmWalk keeps are re-checked for their length only (holds): a Known start
+// added or removed under them shows once they are walked anew. A label is a
+// softer fact (a self-modifying program's labels name operand bytes): chains
+// that cover one lose, and going down only a line that looks like data is cut
+// at one.
 //
 // The listing (DisasmWalk) keeps the lines it has drawn: a scroll moves along
 // them instead of guessing again, so up N then down N comes back to the same
@@ -52,21 +52,18 @@
 // on it (Go to, the PC, a followed operand): it is an instruction unless it
 // covers a Known start. Or the user says so ("Disassemble from here", an
 // instruction just assembled there): it is one, whatever is Known. Only the
-// lines up to the next one that still fits change (disassembleAt). Before
-// 2026-12-31 a `.BYTE` drawn above a Go to landing on an operand stayed one
-// until the walk was left, even once an instruction was assembled there.
+// lines up to the next one that still fits change (disassembleAt).
 //
 // Measured on the three ROMs a fresh tree fetches, with a recursive descent
-// from each ROM's entry points as the truth (`disasm_navigation`; the
-// 2026-12-16 report "the listing shifts by one byte while scrolling", no
-// address given): the vote stepped back onto an operand byte at 25 / 28 / 27
-// of 4 744 / 4 145 / 4 027 true instruction starts of the //e enhanced / //e
-// / ][+ ROM, and a random walk of wheel and page moves from true starts drew
-// 1.1-1.5 % of its lines from the middle of an instruction, 3-4 % of its moves
-// not coming back to the same lines; now 3 / 2 / 1 steps, 0.01-0.06 % of the
-// lines (code entered from data, where nothing is known), every move
-// reversible, and none at all when every true start is Known. [F] All of it
-// is a heuristic over bytes: on data it is a guess and says nothing more.
+// from each ROM's entry points as the truth (`disasm_navigation`): of the
+// 4 744 / 4 145 / 4 027 true instruction starts of the //e enhanced / //e /
+// ][+ ROM, 3 / 2 / 1 step back onto an operand byte. On a random walk of wheel
+// and page moves from true starts, 0.01-0.06 % of the lines are drawn from the
+// middle of an instruction (code entered from data, where nothing is known;
+// none at all when every true start is Known) and every move is reversible.
+// With the vote alone: 25 / 28 / 27 steps, 1.1-1.5 % of the lines, 3-4 % of
+// the moves not coming back to the same lines. [F] All of it is a heuristic
+// over bytes: on data it is a guess and says nothing more.
 //
 // Pure and lock-free: it reads a 64 KiB copy (the debugger's snapshot), never
 // the live machine. Pinned by `disasm_navigation`.

@@ -16,20 +16,15 @@
 
 // Small shared socket idioms, included by AiControlServer (+ _Listener.h),
 // SuperSerialTcpTransport, SpTcpTransport, FujiNetNetDevice, TnfsClient,
-// W5100HostSockets and NatHostSockets. Two hard-won rules live here so
-// they are fixed ONCE:
+// W5100HostSockets and NatHostSockets. Two rules live here ONCE:
 //
 //   1. poll()-before-accept: `shutdown(listenFd, SHUT_RDWR)` wakes a
 //      blocking accept() on Linux but NOT on macOS/BSD — a worker parked
-//      in accept() there never returns and the owner hangs in join().
-//      This deadlock was found and fixed in AiControlServer, then
-//      re-discovered months later in SuperSerialCard (whose destructor
-//      runs under stateMutex during profile switches — a UI-thread hang).
-//      Windows is a third variant of the same problem: closesocket() on a
-//      listener does wake a blocked accept(), but the handle is then free
-//      to be recycled by the next socket() on another thread, so the
-//      wait-then-accept shape is what makes the shutdown sequence safe
-//      everywhere rather than on Linux only.
+//      in accept() there never returns and the owner hangs in join()
+//      (SuperSerialCard's destructor runs under stateMutex during profile
+//      switches: a UI-thread hang). On Windows closesocket() on a listener
+//      does wake a blocked accept(), but the handle can then be recycled by
+//      the next socket() on another thread. Wait-then-accept is safe on all.
 //
 //   2. SIGPIPE-proof send: a peer that vanished uncleanly must surface as
 //      an error return, not kill the process. Linux spells that
@@ -93,7 +88,7 @@ inline PollAccept pollAcceptOnce(socket_t listenFd, int timeoutMs,
     // connection reset between poll() and accept() is dropped from the
     // queue, and a blocking accept() then waits for the NEXT client (UNP
     // § 16.6) — and shutdown() does not wake it there, so the owner's stop()
-    // joined for ever, under stateMutex for the FujiNet card. Non-blocking,
+    // would join for ever, under stateMutex for the FujiNet card. Non-blocking,
     // that case is EWOULDBLOCK → Retry. An accepted socket inherits
     // O_NONBLOCK on BSD and Winsock, so it is put back to blocking: callers
     // that want non-blocking set it themselves.
@@ -105,14 +100,11 @@ inline PollAccept pollAcceptOnce(socket_t listenFd, int timeoutMs,
     if (!isValidSocket(fd)) {
         const int e = lastSocketError();
         if (errInterrupted(e) || errWouldBlock(e)) return PollAccept::Retry;
-        // Not every accept() failure means the LISTENER is gone. An aborted
-        // client (any local process can produce one with connect +
-        // SO_LINGER{1,0} + close) or a momentary descriptor shortage used to
-        // retire the accept loop permanently: the worker thread returned, the
-        // listener stayed bound with its backlog filling, and the owner still
-        // reported itself as running. Both callers — the AI control server and
-        // the SSC telnet bridge — then accepted nothing, for ever, with no
-        // error anywhere to point at.
+        // Not every accept() failure means the LISTENER is gone: an aborted
+        // client (connect + SO_LINGER{1,0} + close, from any local process) or
+        // a momentary descriptor shortage must not retire the accept loop. The
+        // listener would stay bound, its owner "running", accepting nothing
+        // with no error shown.
         if (errTransientAccept(e)) {
             // Back off on resource exhaustion: the pending connection is still
             // queued, so the next poll is readable immediately and a bare
@@ -140,8 +132,7 @@ inline void disableSigpipe(socket_t fd)
 }
 
 /// send() that cannot raise SIGPIPE (rule 2). Pair with disableSigpipe()
-/// on platforms without MSG_NOSIGNAL. Thin alias of sendSocket, kept so its
-/// callers read the same as before the Winsock port.
+/// on platforms without MSG_NOSIGNAL. Thin alias of sendSocket.
 inline iolen_t sendNoSignal(socket_t fd, const void* buf, std::size_t n)
 {
     return sendSocket(fd, buf, n);
@@ -155,10 +146,9 @@ inline iolen_t sendNoSignal(socket_t fd, const void* buf, std::size_t n)
 // server), and a blocking ::connect() is NOT bounded by SO_SNDTIMEO:
 // measured 2026-08-21 on macOS against 192.0.2.1 (TEST-NET-1, swallows
 // SYNs), connect() returned after 75 s with the option asking for 8 (see
-// DEV.md § FujiNet). Both run on threads a user is watching, so they get
-// hard deadlines here. Shared by FujiNetNetDevice and TnfsClient — the
-// bounded pair was born in FujiNetNetDevice.cpp and moved here when the
-// TNFS mount was found still trusting the SO_SNDTIMEO myth.
+// docs/dev/card-fujinet.md § FujiNet card: the guest side). Both run on threads a user is
+// watching, so they get hard deadlines here. Shared by FujiNetNetDevice and
+// TnfsClient.
 
 /// A DNS lookup that cannot outlive the deadline: the lookup runs on its
 /// own guarded thread and is ABANDONED if it overruns — the thread frees
@@ -236,8 +226,8 @@ inline bool resolveBounded(const std::string& host, const std::string& portStr,
 /// it back with `setBlocking`.
 ///
 /// `cancel`, when given, is re-read every 100 ms of the wait and abandons
-/// the connect when set. Without it a worker whose owner had gone held its
-/// socket and thread for the whole timeout (bug hunt 2026-09-29).
+/// the connect when set. Without it a worker whose owner has gone holds its
+/// socket and thread for the whole timeout.
 inline bool connectBounded(const addrinfo* a, int timeoutMs, socket_t& out,
                            const std::atomic<bool>* cancel = nullptr)
 {

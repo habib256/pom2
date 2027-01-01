@@ -62,9 +62,7 @@ public:
     //
     // Same shape as `Block512Backing`'s: a block access sets a hysteresis
     // count, the host bleeds it off one step per frame, and `isBusy()` is
-    // true while it holds. Without the hysteresis the light would only be
-    // lit on the exact frames a transfer happened to land in, which for a
-    // block device is a flicker rather than a read.
+    // true while it holds — or the light would only flicker.
     //
     // It lives on the BASE, not on each unit kind, and `SmartPortCard`
     // bumps it where it dispatches READ/WRITE — one site covers 3.5" and
@@ -113,9 +111,9 @@ public:
     virtual bool readBlock (uint32_t idx, uint8_t* out) const = 0;
 
     /// Write `in` to block `idx`. Returns false on no-media,
-    /// write-protected, or out-of-range. Writes are buffered in RAM
-    /// and persisted by the background autosave (`pollWriteBack`, MediaAutosave.h), by `saveDirty` (or on `eject` via the
-    /// owning card's wrapper).
+    /// write-protected, or out-of-range. Writes are buffered in RAM and
+    /// persisted by the background autosave (`pollWriteBack`, MediaAutosave.h),
+    /// by `saveDirty`, or on `eject` via the owning card's wrapper.
     virtual bool writeBlock(uint32_t idx, const uint8_t* in) = 0;
 
     /// Mount media from `path`. Returns false on parse error / missing
@@ -146,7 +144,7 @@ public:
     /// Phase 1 / failure-undo of a two-phase eject, mirroring `adoptImage`'s
     /// opt-in shape: the default says "no block backing here" and the caller
     /// falls back to the inline `eject()`. Phase 1 must NOT drop the medium —
-    /// the commit can fail and the pre-split behaviour kept it mounted. It
+    /// the commit can fail, and the medium must then stay mounted. It
     /// MOVES the dirty set out (flags retired at capture, so a block the
     /// guest dirties while the commit runs unlocked keeps its flag for the
     /// eject's own inline flush); `restoreDirtyBlocks` re-marks the captured
@@ -165,7 +163,9 @@ public:
     virtual std::string integrityWarning() const { return {}; }
 
     /// Write-back toggle (save dirty blocks on eject / explicit save).
-    /// Default from MediaWritePolicy.h (writable unless POM2_MEDIA_WRITE_DEFAULT=protected); there is no per-unit UI toggle, the protection is the image's notch (MediaNotch.h).
+    /// Default from MediaWritePolicy.h (writable unless
+    /// POM2_MEDIA_WRITE_DEFAULT=protected); there is no per-unit UI toggle, the
+    /// protection is the image's notch (MediaNotch.h).
     virtual bool isWriteBackEnabled() const = 0;
     virtual void setWriteBackEnabled(bool on) = 0;
 
@@ -192,10 +192,8 @@ private:
     mutable std::atomic<uint32_t> activityTicks_{0};
 };
 
-/// Factory: create a fresh empty unit for the given kind key. Returns
-/// nullptr for unknown keys. Concrete kinds live in their own .h/.cpp
-/// pairs and the factory just lists them — keeps the dispatch
-/// table in one place for slot config + settings restore.
+/// Factory: a fresh empty unit for the given kind key, nullptr for unknown
+/// keys. The one dispatch table of slot config + settings restore.
 std::unique_ptr<SmartPortUnit> makeSmartPortUnit(std::string_view kindKey);
 
 } // namespace pom2

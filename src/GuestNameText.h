@@ -7,12 +7,10 @@
 //
 // A guest catalog holds any byte. A DOS 3.3 title line is full of control
 // characters (Ctrl-H, inverse letters with their high bit stripped), and a
-// crafted one can hold ESC ($9B less its high bit): `pom2_dos33 ls` printed
-// it raw, so a catalog could send escape sequences to the user's terminal.
-// And a name became a host file name as it was: on Windows `<>"|?*`, the
-// control characters and the reserved device names (CON, NUL, COM1, …)
-// refuse to be file names, and elsewhere a newline in a file name is a trap
-// for every script that lists the folder (bug hunt 2026-12-22).
+// crafted one can hold ESC ($9B less its high bit): printed raw, it sends
+// escape sequences to the user's terminal. As a host file name, Windows
+// refuses `<>"|?*`, control characters and device names (CON, NUL, COM1, …),
+// and a newline is a trap for every script that lists the folder.
 //
 // Path separators are NOT this file's concern: the callers already refuse or
 // map `/`, `\` and `:` (HostFileTag.h `hostNameWouldBePath`,

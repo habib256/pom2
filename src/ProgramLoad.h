@@ -20,20 +20,16 @@
 //
 // Two callers, one set of rules: the command line (`--load`, `--run`,
 // CliRunner.cpp) and the AI control server (`POST /program/load`,
-// AiControlServer_Program.cpp). The store rules below were learned one bug at
-// a time in CliRunner and copied by hand into `/mem`; a third copy is how
-// they would drift, so they live here.
+// AiControlServer_Program.cpp). The store rules live here so that no caller
+// keeps its own copy to drift.
 //
-// The hold is the part that was missing everywhere. A cross-development loop
-// restores a session saved at "part 5 is loaded" and writes the new part 5
-// over it — and the CPU worker kept running between the two. Measured with
-// `--cpu-max` on the build of 2026-11-29: the restored code ran for
-// hundreds of iterations before `--load` landed, three runs out of three,
-// and once it was caught mid-way (the restored code still running after the
-// restore). At normal speed 0 runs out of 5 showed it; disk turbo, engaged
-// while a drive spins, pushes the worker towards --cpu-max. Nothing
-// the guest did in that window — a soft switch, a zero-page pointer, a write
-// into the area being loaded — was undone by the load.
+// Why the hold: a cross-development loop restores a session, then writes the
+// new part over it. A CPU worker left running between the two executes the
+// restored code, and the load undoes nothing of what it did — a soft switch,
+// a zero-page pointer, a write into the area being loaded. `--cpu-max` and
+// disk turbo (engaged while a drive spins) widen that window (measured with
+// `--cpu-max`, build of 2026-11-29: hundreds of iterations, 3 runs out of 3;
+// normal speed: 0 of 5).
 
 #ifndef POM2_PROGRAM_LOAD_H
 #define POM2_PROGRAM_LOAD_H

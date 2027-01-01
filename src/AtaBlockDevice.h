@@ -17,7 +17,7 @@
 // AtaBlockDevice — minimal ATA/IDE taskfile device over a flat 512-byte block
 // backing. The subset the Apple II IDE-class slot cards actually drive: IDENTIFY
 // DEVICE, READ SECTOR(S), WRITE SECTOR(S), LBA28. Reusable across CFFA / Vulcan
-// / Zip / Focus (TODO.md § Cartes de stockage MAME-fidèles, P1).
+// / Zip / Focus.
 //
 // Register interface is isomorphic to MAME's ata_interface_device cs0 access ([D]
 // ataintf.h:132-134 @ mame0289): cs0_r/cs0_w take the taskfile register index 0..7 and the
@@ -38,8 +38,8 @@
 // cyl/head/sector registers translate through the latched geometry (default
 // 16 heads × 63 sectors = the IDENTIFY page; INITIALIZE DEVICE PARAMETERS $91
 // re-latches it). NOT modelled: DMA, interrupts, security/SMART, power
-// management (those opcodes end with ABRT, see kCmdNop). CHD backing
-// is P1-phase-2.
+// management (those opcodes end with ABRT, see kCmdNop), CHD backing
+// (docs/backlog/cards.md § CARDS-006, frozen).
 
 #ifndef POM2_ATA_BLOCK_DEVICE_H
 #define POM2_ATA_BLOCK_DEVICE_H
@@ -70,8 +70,8 @@ public:
     // ATA Error-register bit: ID NOT FOUND — the addressed sector is not on
     // this device. [B] ATA-1 791D rev 4c § 7.2.9 and ATA-2 X3T10/948D rev 4c
     // § 6.2.8 (text layers): "IDNF (ID Not Found) indicates the requested
-    // sector's ID field could not be found". That is what an out-of-range LBA is, on READ as much as on
-    // WRITE; READ used to answer a zero-filled sector with a clean status.
+    // sector's ID field could not be found". An out-of-range LBA gets it on
+    // READ as on WRITE, never a zero-filled sector with a clean status.
     static constexpr uint8_t kErrIDNF = 0x10;
 
     // ATA commands we honour; EVERY other opcode ends with ABRT, and so does
@@ -125,9 +125,10 @@ public:
     Block512Backing&       backing()       { return backing_; }
     const Block512Backing& backing() const { return backing_; }
 
-    /// Power-on or RESET- (wired to Apple RESET on CFFA) drops any in-flight PIO and leaves the taskfile as ATA-2
-    /// § 8.1.1 / § 8.2.1 say (Error 01h, SC 01h, SN 01h, cylinder 0,
-    /// D/H 00h) with the default 16 × 63 geometry. Sources at the definition.
+    /// Power-on or RESET- (wired to Apple RESET on CFFA) drops any in-flight
+    /// PIO and leaves the taskfile as ATA-2 § 8.1.1 / § 8.2.1 say (Error 01h,
+    /// SC 01h, SN 01h, cylinder 0, D/H 00h) with the default 16 × 63
+    /// geometry. Sources at the definition.
     void reset();
 
     /// Is THIS device the one the host last addressed? Register 6 bit 4 (DRV
@@ -136,11 +137,12 @@ public:
     /// § 8.7 says what then answers for the slave: see cs0_r). MAME
     /// `ata_hle_device_base::device_selected()` ([D] machine/atahle.h:79 @
     /// mame0289) compares that bit against the device's own cable position
-    /// and `command_r` reads status 0 when they differ; POM2 read the bit nowhere, so the CFFA firmware's
-    /// scan of device 1 ([B] manual 2.11 p. 67, LDA #$F0 / JSR CheckOneDevice, run
-    /// only when Max32MBPartitionsDev1 is not 0: 0 as shipped, 13 as [D] MAME
-    /// a2cffa.cpp:160-164 @ mame0289 patches it) found a SECOND copy of the same
-    /// medium, and a write addressed to it landed on the master's image.
+    /// and `command_r` reads status 0 when they differ. Ignoring the bit would
+    /// show the CFFA firmware's scan of device 1 ([B] manual 2.11 p. 67, LDA
+    /// #$F0 / JSR CheckOneDevice, run only when Max32MBPartitionsDev1 is not
+    /// 0: 0 as shipped, 13 as [D] MAME a2cffa.cpp:160-164 @ mame0289 patches
+    /// it) a SECOND copy of the same medium, whose writes land on the master's
+    /// image.
     bool selected() const { return (devHead_ & 0x10) == 0; }
 
     /// cs0 (command block) register access. reg 0 is the 16-bit data port; the
@@ -153,10 +155,6 @@ public:
     uint16_t cs1_r(uint8_t reg);
     void     cs1_w(uint8_t reg, uint16_t val);
 
-    /// Snapshot of the guest-visible chip state (taskfile + in-flight PIO
-    /// phase + sector word buffer + CHS geometry). Backing media is
-    /// host-side and NOT serialized — same policy as every other card.
-    /// Raw layout, no magic: the owning card wraps it.
     /// A PIO READ or WRITE is in flight (DRQ phase).
     bool transferInFlight() const { return phase_ != Phase::Idle; }
     /// The medium under an in-flight command was swapped
@@ -175,6 +173,10 @@ public:
     }
     bool sessionAdvancesTaskFile() const { return advanceRegs_; }
     void setSessionAdvancesTaskFile(bool advance) { advanceRegs_ = advance; }
+    /// Snapshot of the guest-visible chip state (taskfile + in-flight PIO
+    /// phase + sector word buffer + CHS geometry). Backing media is
+    /// host-side and NOT serialized — same policy as every other card.
+    /// Raw layout, no magic: the owning card wraps it.
     void appendSnapshotState(std::vector<uint8_t>& out) const;
     /// Restores a blob appendSnapshotState produced. Returns bytes
     /// consumed, or 0 on malformed input (device left untouched).

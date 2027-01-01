@@ -22,15 +22,14 @@ namespace pom2 {
 
 inline constexpr uint8_t kSmartPortHandler[] = {
     // As the Liron ($CBFF php / sei, $CBE6 cld): the caller's P saved, no
-    // IRQ mid-transfer (a handler using $42-$45 moved the live pointer),
-    // and the return-address ADC in binary whatever the caller's D (bug
-    // hunt 2026-12-09). PLP at the exit, before the carry is computed.
+    // IRQ mid-transfer (a handler using $42-$45 would move the live
+    // pointer), and the return-address ADC in binary whatever the caller's
+    // D. PLP at the exit, before the carry is computed.
     0x08, 0x78, 0xD8,         // PHP / SEI / CLD
     // $42-$45 saved by a loop ($45 first): 4 bytes shorter than four
-    // LDA/PHA pairs, so the whole handler stays within the 176 bytes it
-    // always took — the bank past it is the real Liron firmware, which
-    // the //c's own SmartPort code runs (2026-12-10: 3 bytes more and
-    // the //c corpus titles never booted).
+    // LDA/PHA pairs, so the handler stays within 176 bytes. The bank past it
+    // is the real Liron firmware, which the //c's own SmartPort code runs:
+    // with 3 bytes more the //c corpus titles never boot.
     0xA2, 0x03,               // LDX #3
     0xB5, 0x42, 0x48,         // LDA $42,X / PHA
     0xCA, 0x10, 0xFA,         // DEX / BPL -6
@@ -52,9 +51,8 @@ inline constexpr uint8_t kSmartPortHandler[] = {
     0x85, 0x43, 0x68, 0x85, 0x44, 0x68, 0x85, 0x45,   // $42 first: the loop pushed $45 first
     // The exit, as the Liron's own ($CDC1 in liron-if.asm): A = error,
     // carry set iff A != 0, and X / Y = the byte count transferred, low /
-    // high ($C0nB/$C0nC, the reply's size). The handler used to return
-    // the error in X too and whatever the copy loop left in Y — 25 after
-    // a DIB, read by a caller as a count of 6400 (bug hunt 2026-10-23).
+    // high ($C0nB/$C0nC, the reply's size). Callers read them as a count:
+    // the copy loop's leftover Y must not leak (25 after a DIB reads as 6400).
     0x8A, 0x28,               // TXA / PLP         ; the error code, caller's P
     0xAE, 0x8B, 0xC0,         // LDX $C0nB         ; count, low
     0xAC, 0x8C, 0xC0,         // LDY $C0nC         ; count, high

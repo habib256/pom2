@@ -2,15 +2,15 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// NatDns — DNS on the virtual IPv4/IPv6 network. Host-name A queries use W5100Resolver
-// (getaddrinfo, including the hosts file); its "no" is checked on the wire (sayNo). Root queries and other IN types use the native
-// DNS wire exchange on bounded workers: AAAA, MX, TXT, PTR, SRV and unknown
-// record types retain their RDATA, compression pointers and response codes.
+// NatDns — DNS on the virtual IPv4/IPv6 network. Host-name A queries use
+// W5100Resolver (getaddrinfo, including the hosts file); its "no" is checked on
+// the wire (sayNo). Root queries and other IN types use the native DNS wire
+// exchange on bounded workers: AAAA, MX, TXT, PTR, SRV and unknown record types
+// retain their RDATA, compression pointers and response codes.
 // The CPU thread never waits. Queries are validated, retries share a lookup,
-// pending work is bounded and new wire lookups are limited to four/second.
-// The IPv4 and IPv6 servers of one backend share that budget
-// (`shareBudgetWith`): two proxies with a bucket each let a guest reach
-// eight a second by alternating families (audit of 2026-11-11).
+// pending work is bounded and new wire lookups are limited to four/second, for
+// the IPv4 and IPv6 servers of one backend together (`shareBudgetWith`): a
+// guest must not get eight a second by alternating families.
 // queryHostDns in NatHostSockets owns the platform-specific blocking call.
 //
 // [B] RFC 1035 § 4 (message format), § 4.1.1 (header, RCODE values).

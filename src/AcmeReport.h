@@ -342,8 +342,8 @@ private:
             case 2: v &= rhs; break;
             case 3:
                 if (rhs < 0 || rhs > 40) return false;
-                // Bounded BEFORE the shift: |v| <= 2^40 shifted by 40 was
-                // signed overflow, undefined behaviour.
+                // Bounded BEFORE the shift: |v| <= 2^40 shifted by 40 would
+                // be signed overflow, undefined behaviour.
                 if (op == '<' && (v > (kLimit >> rhs) || v < -(kLimit >> rhs))) return false;
                 v = op == '<' ? v * (1LL << rhs) : v >> rhs;
                 break;
@@ -417,11 +417,9 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
     std::map<std::string, std::size_t, std::less<>> fileIndex;
     std::vector<Context> contexts;
     // Where each file sits among `contexts` as a file (not a macro body),
-    // -1 when it is not open. A "Source:" naming an open file returns to it
-    // instead of opening it again, so a file is open there at most once,
-    // and the return is found here instead of by walking every context: a
-    // macro nesting 4095 deep then half a million "Source:" banners was two
-    // billion steps.
+    // -1 when it is not open. A "Source:" naming an open file returns to it,
+    // so it is open there at most once. An index, not a walk: macros
+    // 4095 deep then half a million "Source:" banners would be two billion steps.
     std::vector<long> fileOpenAt;
     const auto dropContextsFrom = [&](std::size_t keep) {
         for (std::size_t k = keep; k < contexts.size(); ++k)
@@ -430,10 +428,9 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
     };
     std::vector<Block> blocks;
     std::vector<long> open;                 // indices into blocks, -1 for a plain block
-    // The !pseudopc blocks of `open` alone, outermost first: the innermost
-    // one is the back, and walking `open` for it (or settling every entry)
-    // on every row cost the nesting depth per row — 4095 plain braces then
-    // two million rows was billions of steps.
+    // The !pseudopc blocks of `open` alone, outermost first: the innermost is the
+    // back. Never walk `open` (or settle every entry) per row:
+    // 4095 plain braces then two million rows is billions of steps.
     std::vector<long> pseudoOpen;
     std::vector<Placed> placed;
     std::map<std::string, std::optional<long long>, std::less<>> assigned;
@@ -659,7 +656,7 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
         }
         bool lost = false;
         // 64-bit: where `unsigned long` is 32 bits (MSVC, wasm32) a row at
-        // $FFFFFFFF made `a <= last` always true and the loop never ended.
+        // $FFFFFFFF would make `a <= last` always true: an endless loop.
         const uint64_t first = p.address;
         const uint64_t last = p.extendTo > p.address ? uint64_t{p.extendTo} : first + p.known - 1;
         for (uint64_t a = first; a <= last; ++a) {

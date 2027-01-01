@@ -1,16 +1,13 @@
 // Pom1 Apple 1 Emulator
 // Copyright (C) 2000-2026 Verhille Arnaud
 //
-// 1-bit beeper SFX → speaker-pulse segments — the pure, emulator-agnostic core
-// of the beeper editor's LIVE PREVIEW. Converts an SFX step list into the
-// (cpu-cycles, speaker-level) segments a host queues straight into an
-// audio path (POM1: CassetteDevice::previewBeep; POM2: its own source,
-// SfxPreviewAudio.h, held by Pom2SfxHost), so the editor can audition an SFX
-// with NO $C030 toggling and NO CPU time — the audio callback synthesises it.
-// The per-half-cycle cycle count mirrors dev/lib/beep/beep_sfx.asm's sfx_burst
-// inner loop so the previewed PITCH matches what a program will actually hear.
-// No ImGui / GL / emulator dependency — ports verbatim to POM2. Pinned by
-// sfx_asm_export_smoke.
+// 1-bit beeper SFX → the (cpu-cycles, speaker-level) segments of the beeper
+// editor's LIVE PREVIEW. The host queues them into its audio path (POM1:
+// CassetteDevice::previewBeep; POM2: SfxPreviewAudio.h, held by Pom2SfxHost),
+// with NO $C030 toggling and NO CPU time. The cycles per half-cycle mirror
+// dev/lib/beep/beep_sfx.asm's sfx_burst inner loop, so the previewed PITCH is
+// the program's. No ImGui / GL / emulator dependency — ports verbatim to
+// POM2. Pinned by sfx_asm_export_smoke.
 
 #ifndef SFXBEEP_SFX_PULSE_H
 #define SFXBEEP_SFX_PULSE_H
@@ -32,8 +29,8 @@ uint32_t halfCycleCycles(uint8_t period);
 // (period > 0) emits `length` segments of halfCycleCycles(period), the speaker
 // level TOGGLING each one (the square wave). A rest step (period 0) emits one
 // segment holding the current level for the whole step (silence). The level is
-// continuous across steps (starts low). Feed straight to the host's preview
-// (POM1: CassetteDevice::previewBeep; POM2: SfxPreviewAudio::play) — same table beep_sfx.asm plays, minus the CPU.
+// continuous across steps (starts low). POM2 plays it with
+// SfxPreviewAudio::play.
 std::vector<std::pair<uint32_t, bool>> sfxToPulses(const std::vector<Step>& steps);
 
 }  // namespace sfxbeep

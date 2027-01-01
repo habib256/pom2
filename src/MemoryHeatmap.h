@@ -39,58 +39,42 @@
 //              soft switches, slot I/O, slot / internal / expansion ROM, the
 //              BASIC and Monitor ROM (and a card holding INH, a Saturn)
 //
-// So the two $D000 banks are apart, as in AppleWin FT (which keeps bank 1 at
-// $C000 too), and nothing the 6502 can reach goes unrecorded.
+// The two $D000 banks are apart, as in AppleWin FT (which keeps bank 1 at
+// $C000 too).
 //
 // ── Feeding and cost ───────────────────────────────────────────────────────
 // Memory reports every read and write (`Memory::setHeatSink`), the Debugger
 // every instruction about to run (after its breakpoint decision: a stopped
 // instruction is not offered), every retirement and interrupt entry (the
 // interrupt-load strip), and the span a card's processor holds the bus — all
-// on the CPU thread under stateMutex. An instruction's bytes are marked
-// executed when it RETIRES, not when it is offered: an IRQ taken at that
-// boundary runs the handler instead, and the instruction is offered again
-// after the RTI (noteHeatInterrupt drops the offer). The window copies what
-// it draws under the same lock. Not attached, it costs nothing (Memory.h
-// § setHeatSink). RamWorks planes are allocated on their first access and
-// released by a clear.
+// on the CPU thread under stateMutex. The window copies what it draws under
+// the same lock. Not attached, it costs nothing (Memory.h § setHeatSink).
+// RamWorks planes are allocated on their first access, released by a clear.
 //
 // A write to $C066-$C069 is also handed to the CycleMonitor: French Touch's
 // "Monitoring Card" markers, timed at the write's own cycle (CycleMonitor.h).
 //
 // Time is the BEAM's clock (Memory::videoNow) in units of 256 cycles, so a
-// fade reads the same at 0.1 %, at x4 and under an accelerator — the //c+'s
-// Zip runs four CPU cycles a video cycle, and a stamp off the CPU counter
-// aged four frames a frame (bug hunt 2026-11-29). AppleWin FT fades by
-// instructions executed: a 0x1FFFF-instruction horizon. A restore — a
-// session, a snapshot or a quick slot — clears the map, the
-// interrupt load and the monitoring marks with it, whichever way it moves the
-// clock (Memory::setCycleCounter tells the sink): back, stamps from the
-// abandoned future would read as negative and its counts would be counted
-// again when the machine re-runs them; forward, a section opened by one
-// program would be closed by another, millions of cycles later, and the
-// interrupt load would charge the new program to the old one's handler. A
-// landed Step Back clears it too, at the next event: its restores are muted
-// (below), so "back" is judged there on the 6502's cycle counter — not on
-// the 256-cycle stamp, nor on the beam's clock, which under an accelerator
-// can stay on the same cycle for a whole instruction.
+// fade reads the same at 0.1 %, at x4 and under an accelerator (the //c+'s
+// Zip runs four CPU cycles a video cycle). AppleWin FT fades by instructions
+// executed: a 0x1FFFF-instruction horizon.
 //
-// ── Step Back / Run Back ───────────────────────────────────────────────────
-// The debugger's backward verbs re-execute history (restore a frame, step
-// the CPU directly, restore again: EmulationController_TimeTravel.cpp). None
-// of that is the program running: the Debugger's hook is not called, so a
-// replayed opcode fetch would be filed as a data read under a stale PC, the
-// first replayed access (on the older frame's clock) would clear the map,
-// and a replayed write to $C066-$C069 would feed the CycleMonitor. So the
-// recording is MUTED for the whole verb — the counting replays, the landing
-// run-up, the landing itself and the abandon path (HeatReplayMute below).
-// After the verb: abandoned, the machine is back at the present and the map
-// is as it was; landed, the clock went back and the map restarts at the
-// next event (an access, an offer, a retirement, an interrupt entry), under
-// the rule above — even one instruction back, inside one stamp — so the
-// undone instruction is not counted twice once it runs again. Until then
-// the view draws nothing newer than the landing point (a stamp past now
-// reads as never).
+// ── Step Back / Run Back, and restores ─────────────────────────────────────
+// A restore (session, snapshot, quick slot) clears the map, the interrupt
+// load and the monitoring marks, whichever way it moves the clock
+// (Memory::setCycleCounter tells the sink): back, the re-run would be counted
+// twice; forward, a section one program opened would be closed by another, and
+// an open interrupt handler charged with the new program's time.
+// The debugger's backward verbs replay history without its hook, so a fetch
+// would be filed as a data read under a stale PC: recording is MUTED for the
+// whole verb, landing and abandon path included (HeatReplayMute); a replayed
+// $C066-$C069 write would also feed the CycleMonitor. Abandoned, the map is as
+// it was. Landed, it clears at the next event (access, offer, retirement or
+// interrupt entry), judged on the 6502's cycle counter — neither the
+// 256-cycle stamp nor the beam's clock (which an accelerator can leave on the
+// same cycle for a whole instruction) shows one instruction back. Until then
+// a stamp past now reads as never.
+// See docs/dev/debugger-heatmap.md § Memory heatmap: recording, cost, and the French Touch original
 //
 // ── The Premium SoftCard //e's Z80 ─────────────────────────────────────────
 // Its 64 KB IS the aux RAM, reached without the Apple's bus
@@ -161,14 +145,14 @@ public:
 
     /// Forget everything recorded. MAIN, ROM and AUX 0 are zeroed in place;
     /// the RamWorks planes (aux 1 and up) are released, and come back on
-    /// their next access — with an 8 MB RamWorks all touched, filling them
-    /// was ~357 MiB written with the lock held.
+    /// their next access: zeroing them all with an 8 MB RamWorks would be
+    /// ~357 MiB written with the lock held.
     void clear();
     /// A copy of `planes` only (the others absent), with the interrupt load
     /// and the monitoring marks, into `out`. Allocate `out`'s planes first
     /// (planeForWrite) with the lock released: under it, this is then a plain
-    /// copy into memory already there. Freeze copies the planes it draws —
-    /// all of them was 130 planes x 2.75 MiB with an 8 MB RamWorks.
+    /// copy into memory already there. Freeze copies only the planes it draws:
+    /// all of them is 130 planes x 2.75 MiB with an 8 MB RamWorks.
     void copyPlanesInto(HeatData& out, const std::vector<int>& planes) const;
     bool hasPlane(int plane) const {
         return plane >= 0 && plane < kPlanes && planes_[static_cast<std::size_t>(plane)] != nullptr;
@@ -291,8 +275,7 @@ private:
     const Memory& mem_;
     const M6502&  cpu_;
     // The 6502's cycle counter as the last event saw it: a landed Step Back
-    // goes back 2-7 of its cycles, which one 256-cycle stamp does not show,
-    // nor the beam's clock under an accelerator.
+    // goes back only 2-7 of its cycles (see the file header).
     uint64_t lastCpu_ = 0;
     /// Every entry point's first step: a clock that went back clears the
     /// whole recording (planes, interrupt load, monitoring marks).

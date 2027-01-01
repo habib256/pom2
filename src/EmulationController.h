@@ -14,11 +14,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Drives the M6502 + Memory in a worker thread so the UI can render at
-// 60 Hz without stalling the simulation. One CPU worker thread and one state mutex
-// (`stateMtx`; the leaf locks `pacingMtx_` / `rebuildMtx_` and the 3.5"
-// write-back queue's own thread are the others); the
-// UI thread takes the mutex briefly each frame to render the screen.
+// Drives the M6502 + Memory in one CPU worker thread, under one state mutex
+// (`stateMtx`), which the UI takes briefly each frame to render. Besides it:
+// the leaf locks `pacingMtx_`, `rebuildMtx_`, `workerThreadMtx_`, and the 3.5"
+// write-back queue's own thread. See docs/dev/clock-threading.md § Clock, worker thread and clock sources
 
 #ifndef POM2_EMULATION_CONTROLLER_H
 #define POM2_EMULATION_CONTROLLER_H
@@ -75,11 +74,10 @@ public:
     Memory&         memory()   { return mem; }
     M6502&          cpu()      { return processor; }
 
-    /// Continuous state-recording ring buffer behind the rewind feature.
-    /// Disabled by default (zero overhead); enable via
-    /// rewind().setEnabled(true). The worker thread captures one frame at
-    /// the end of each tick — a video-frame boundary (50.08 Hz PAL /
-    /// 60.05 Hz NTSC at x1) — while enabled; see workerLoop().
+    /// The rewind ring. Disabled by default (zero overhead), enabled by
+    /// rewind().setEnabled(true); while enabled the worker captures one frame
+    /// at the end of each tick — a video-frame boundary (50.08 Hz PAL / 60.05
+    /// Hz NTSC at x1); see workerLoop().
     pom2::RewindBuffer& rewind() { return rewind_; }
 
     /// Run-control debugger — breakpoints and the stop reason. Always
@@ -131,9 +129,8 @@ public:
     /// A stop the Debugger must come forward for that no breakpoint made:
     /// the CLI's `--stop` (CliRunner). Counted like a breakpoint stop, so
     /// the open Debugger is brought to the front on the PC (Debugger_ImGui
-    /// watches debuggerStops()); the mode is left to the caller. Until
-    /// 2026-12-17 `--stop` only opened the panel, which stayed behind the
-    /// Disk Library tab of its dock (bug hunt pass 5).
+    /// watches debuggerStops()); opening the panel alone can leave it behind
+    /// another tab of its dock. The mode is left to the caller.
     void announceDebuggerStop() { ++debuggerStops_; }
 
     /// Step one instruction even when stopped at a breakpoint: the same
@@ -260,10 +257,9 @@ public:
     /// Held keys AND the four modifier wires (Open/Solid-Apple, Shift, Ctrl)
     /// back up where a playback's end or a Step Back landing left them as the
     /// past had them: the UI publishes a wire only on a change, so a stuck one
-    /// stayed down until pressed and released again (bug hunt 2026-12-09).
-    /// Counted: the UI re-publishes what the host really holds when the
-    /// count moves (hostLevelsReleased), or a modifier still held read as
-    /// released until pressed again.
+    /// would stay down until pressed and released again. Counted: when the
+    /// count moves (hostLevelsReleased) the UI re-publishes what the host
+    /// really holds, or a modifier still held would read as released.
     void releaseHostLevels(Memory& target);
     uint64_t hostLevelsReleased() const { return hostLevelsReleased_.load(std::memory_order_acquire); }
     /// The session a recording started from, encoded — kept here between
@@ -283,17 +279,15 @@ public:
     /// 3.5" Sony / SmartPort mechanical sounds. Sony35Drive (//c+ on-
     /// board) and SmartPortCard (Liron-class slot card) route here.
     FloppySoundDevice& floppySound35()  { return *floppy35; }
-    /// Legacy single-instance accessor — alias for the 5.25" device, kept
-    /// only for any out-of-tree caller. Internal call sites should pick
-    /// floppySound525()/floppySound35() explicitly.
+    /// Legacy alias for the 5.25" device, kept for out-of-tree callers only.
     FloppySoundDevice& floppySound() { return *floppy525; }
     /// Explicit 5.25" insertion/ejection: Virtual ][ lid or optional MAME
     /// door recording. Startup path restore and resets do not call this.
     void noteFloppyLatch(bool inserting);
     /// The 3.5" insert/eject click for a SLOT-CARD bay (Liron, SmartPort
-    /// 3.5" unit). The on-board Sony drives click from `Sony35Drive::
-    /// emitInsertClick`; card bays had no sound path at all. Unlike the 5.25"
-    /// lid it plays on every bank — the 3.5" mechanism always clicks.
+    /// 3.5" unit); the on-board Sony drives click from `Sony35Drive::
+    /// emitInsertClick`. Unlike the 5.25" lid it plays on every bank — the
+    /// 3.5" mechanism always clicks.
     void noteFloppy35Latch(bool inserting);
     AudioDevice&       audio()       { return *audioDev; }
     pom2::IWMDevice&   iwm()         { return *iwmDev; }
@@ -341,12 +335,10 @@ public:
 
     /// Mount an 800K Sony 3.5" image into drive `idx` (0 = internal,
     /// 1/2 = first/second external). Takes the state mutex while swapping the
-    /// `Disk35Image` payload and notifying the Sony35Drive's disk-
-    /// change flip-flop. Returns true on success; on failure the
-    /// drive is left empty and the image's `lastError()` carries the
-    /// reason.
+    /// `Disk35Image` payload and notifying the drive's disk-change flip-flop.
+    /// False: the drive is left empty and the image's `lastError()` says why.
     /// `click` false for a RESTORE (startup, CLI preload): the insert click
-    /// belongs to a user's insert, and the restore clicked on every launch.
+    /// belongs to a user's insert.
     bool mount35(int idx, const std::string& path, bool click = true);
 
     /// Unmount whatever is in 3.5" drive `idx` (0/1/2). No-op when empty.
@@ -374,12 +366,10 @@ public:
 
     /// Block until every deferred 3.5" write-back has been committed.
     /// Shutdown / test hook — the queue drains on its own thread otherwise.
-    ///
     /// Call it with `stateMutex` NOT held: the queue takes that lock to
-    /// deliver each completion, so draining from inside it deadlocks. The
-    /// quit path calls it before the settings are written, which is the one
-    /// place a user can tell the difference (the destructor's own drain runs
-    /// after that).
+    /// deliver each completion, so draining from inside it deadlocks. The quit
+    /// path calls it before the settings are written (the destructor's own
+    /// drain runs after that).
     void drainDeferredWriteBacks() { writeBackQueue_.drain(); }
     /// The destructors' rescue (MediaRescue.h) with nothing destroyed: every
     /// card's media and the //c+ drives. After the last flush, the CPU worker
@@ -434,71 +424,56 @@ public:
     void start();
 
     /// Single-threaded tick path — execute ONE frame's worth of work
-    /// (cyclesPerFrame for Running, drain stepsPending for Step,
-    /// no-op for Stopped) and return. Designed for hosts that can't
-    /// run a CPU worker thread (browser WASM without SharedArrayBuffer
-    /// / pthreads); call once per render frame. Threaded hosts ignore
-    /// this entirely — the `workerLoop` spawned by `start()` covers
-    /// the same logic.
+    /// (cyclesPerFrame for Running, drain stepsPending for Step, no-op for
+    /// Stopped) and return. For hosts without a CPU worker thread (browser
+    /// WASM without SharedArrayBuffer / pthreads): call once per render frame.
+    /// Threaded hosts never call it; `workerLoop` covers the same logic.
     void tickFrame();
 
-    /// Park the worker: sets Mode::Stopped, wakes it, then blocks UNTIL the
-    /// worker has actually parked at the Stopped idle wait — a hard
-    /// guarantee (unbounded wait with a periodic warn log), because after
-    /// stop() returns callers (pom2::switchProfile /
-    /// restartEmulationFromSettings / shutdown) rebuild ROMs and the SlotBus
-    /// over several separate stateMutex() scopes; a worker running between
-    /// two of them would execute on a half-built machine. The worker
-    /// re-checks the mode between its 4096-cycle chunks and the per-frame
-    /// budget is capped (CLI/AI clamp at 2 M cycles), so parking is prompt
-    /// in practice.
+    /// Park the worker: sets Mode::Stopped, wakes it, then blocks UNTIL it has
+    /// parked at the Stopped idle wait — a hard guarantee (unbounded wait, a
+    /// periodic warn log), because callers (pom2::switchProfile /
+    /// restartEmulationFromSettings / shutdown) then rebuild ROMs and the
+    /// SlotBus over several separate stateMutex() scopes, and a worker running
+    /// between two of them would execute on a half-built machine. Prompt in
+    /// practice: the mode is re-checked between 4096-cycle chunks and the
+    /// per-frame budget is capped (CLI/AI clamp at 2 M cycles).
     ///
     /// MUST NOT be called while holding stateMutex(): the worker needs that
-    /// lock to finish its current chunk before it can park — a violation
-    /// now DEADLOCKS (loudly, with the warn log) instead of silently
-    /// degrading to a race.
+    /// lock to finish its chunk, so a violation DEADLOCKS (with the warn log).
     void stop();
     /// The rebuild owner's own stop, right after it raised the gate: stop(),
     /// except that a run deferred by the gate in between (a MachineHold
     /// resuming just then) stays recorded for endMachineRebuild. A plain
-    /// stop() there erased it, and a refused rebuild then left the machine
+    /// stop() would erase it, and a refused rebuild would leave the machine
     /// parked although the hold that owned it had asked for a run.
     void stopForRebuild();
 
-    // Reset API — POM2 exposes 4 verbs. The MAME equivalents are only 2
-    // (per Agent F audit, gap F-1-4): `machine_start` runs once at
-    // power-on (RAM init pattern, region select) and `machine_reset`
-    // (II/II+) / `reset_w` (IIe/IIc/IIc+) handle every subsequent reset.
-    // POM2's split is:
+    // Reset API — 4 verbs. MAME has 2 (audit gap F-1-4): `machine_start` once at
+    // power-on (RAM init pattern, region select), then `machine_reset`
+    // (II/II+) / `reset_w` (IIe/IIc/IIc+) for every later reset.
+    // Sources and the soft-switch lists: docs/dev/memory-reset-boot.md § Reset and boot-slot internals
     //
-    //   softReset()    → MAME `reset_w(true)→reset_w(false)` sequence.
-    //                    On IIe-class wipes the MMU/IOU/LC list (TEXT,
-    //                    MIXED and the key latch survive); on II/II+
-    //                    only an in-flight paste is dropped — LC, display,
-    //                    the key strobe and byte all survive, and the
-    //                    $C800 owner too unless its card releases on
-    //                    RESET (per `resetSoftSwitchesWarm`, SlotBus::reset). A/X/Y/RAM/zp
-    //                    all survive. SP decremented by 3 (Theme 7).
-    //
-    //   hardReset()    → Same MAME path as softReset but the CPU also
-    //                    zeros A/X/Y. POM2-only convention to give the
-    //                    user a "deterministic CPU state" without a
-    //                    full RAM wipe. RAM contents preserved.
-    //
-    //   coldBoot()     → MAME `machine_start` + `machine_reset` combo:
-    //                    wipes user RAM ($0000-$BFFF + LC + aux) with
-    //                    the 00/FF pattern, then runs the full soft-
-    //                    switch reset. The only reset verb that wipes RAM (bootFromSlot, its
-    //                    inlined twin, and a profile switch or slot rebuild wipe it too).
-    //
-    //   bootFromSlot() → Synthetic shortcut: coldBoot + force PC=$Cn00
-    //                    after validating the slot has the autostart
-    //                    dispatch trio ($Cn01=$20, $Cn03=$00, $Cn05=$03).
-    //                    The //c+ external SmartPort uses the reset scan.
-    //                    This selects a slot, not a particular medium. On
-    //                    signature mismatch, falls back to coldBoot
-    //                    so the F8 autostart firmware can scan slots
-    //                    naturally (Theme 8).
+    //   softReset()    → MAME `reset_w(true)→reset_w(false)`. IIe-class: wipes
+    //                    the MMU/IOU/LC list (TEXT, MIXED and the key latch
+    //                    survive). II/II+: only an in-flight paste is dropped —
+    //                    LC, display, key strobe and byte survive, and the
+    //                    $C800 owner too unless its card releases on RESET
+    //                    (`resetSoftSwitchesWarm`, SlotBus::reset).
+    //                    A/X/Y/RAM/zp survive. SP decremented by 3.
+    //   hardReset()    → Same path, but the CPU also zeros A/X/Y: a POM2-only
+    //                    convention for a "deterministic CPU state" with RAM
+    //                    preserved.
+    //   coldBoot()     → MAME `machine_start` + `machine_reset`: wipes user RAM
+    //                    ($0000-$BFFF + LC + aux) with the 00/FF pattern, then
+    //                    the full soft-switch reset. bootFromSlot (its inlined
+    //                    twin), a profile switch and a slot rebuild wipe RAM too.
+    //   bootFromSlot() → Synthetic shortcut: coldBoot + force PC=$Cn00 after
+    //                    checking the slot's autostart dispatch trio ($Cn01=$20,
+    //                    $Cn03=$00, $Cn05=$03). The //c+ external SmartPort
+    //                    uses the reset scan. Selects a slot, not a particular
+    //                    medium. On a signature mismatch, falls back to
+    //                    coldBoot so the F8 autostart firmware scans the slots.
     void hardReset();   // EmulationController_Reset.cpp
     void softReset();
     void coldBoot();
@@ -512,8 +487,7 @@ public:
     /// False means the card carried no Apple-II JSR-dispatch signature,
     /// so this degraded to a plain cold boot: the emulator is running, but
     /// off the F8 ROM's own slot scan, not off this card. Callers that
-    /// report "booted <image>" to the user MUST honour it — the drop / CLI /
-    /// Library paths used to claim success on that fallback.
+    /// report "booted <image>" to the user (drop, CLI, Library) MUST honour it.
     bool bootFromSlot(int slot);
     /// The slot the last bootFromSlot() launched, 0 since a cold boot or a session: how the
     /// user started the machine, to restart it the same way.
@@ -546,26 +520,24 @@ public:
     // ─── Machine-rebuild gate ─────────────────────────────────────────────
     /// A profile switch stops the worker, then rebuilds the machine over
     /// several separate lock scopes (ROM, cards, video standard, reset).
-    /// Nothing else may restart the worker in between: the AI server's
-    /// `/program/load` (startProgramAt, MachineHold::resume) and the CLI's
-    /// deferred `--run` used to set the mode Running mid-switch — the worker
-    /// then ran on a half-built machine, and the switch's own hard reset
-    /// threw away the program the caller had just reported as started.
+    /// Nothing else may restart the worker in between (the AI server's
+    /// `/program/load`, the CLI's deferred `--run`): it would run on a
+    /// half-built machine, and the switch's hard reset would throw away the
+    /// program just reported as started.
     ///
     /// While the gate is up, `setMode(Running)` is DEFERRED (recorded;
-    /// `endMachineRebuild` reports it so the rebuild's own restart can honour
-    /// it), `setMode(Step)` is refused (its queued steps dropped), and
-    /// `setMode(Stopped)` still parks and cancels a deferred run. It does
-    /// NOT cancel the rebuild's own restart: a profile switch and a slot
-    /// rebuild always end with start(), which runs the new machine. What
-    /// keeps the machine parked across a rebuild is a MachineHold
-    /// (holdMachine below), which start() respects whenever it is engaged —
-    /// before the rebuild or during it. The program-load helpers
-    /// (ProgramLoad.h) refuse with an error instead, because a PC set
-    /// mid-rebuild is reset away. Not recursive: one rebuild at a time (the
-    /// UI thread owns them). Raise the gate BEFORE stopping, so no resume
-    /// slips in between, and stop with stopForRebuild(), which keeps a run
-    /// deferred in between; use pom2::MachineRebuildGate.
+    /// `endMachineRebuild` reports it for the rebuild's own restart),
+    /// `setMode(Step)` is refused (its queued steps dropped), and
+    /// `setMode(Stopped)` still parks and cancels a deferred run — but NOT the
+    /// rebuild's own restart: a profile switch and a slot rebuild always end
+    /// with start(). What keeps the machine parked across a rebuild is a
+    /// MachineHold (holdMachine below), engaged before it or during it. The
+    /// program-load helpers (ProgramLoad.h) refuse with an error instead,
+    /// because a PC set mid-rebuild is reset away.
+    ///
+    /// Not recursive: one rebuild at a time (the UI thread owns them). Raise
+    /// the gate BEFORE stopping, so no resume slips in between, and stop with
+    /// stopForRebuild(); use pom2::MachineRebuildGate.
     void beginMachineRebuild();
     /// Lower the gate; true when a run was asked for while it was up.
     bool endMachineRebuild();
@@ -587,24 +559,21 @@ public:
     /// is not affected: the sequence's own start goes through it.
     ///
     /// A hold that leaves while ANOTHER is still engaged must not run the
-    /// machine itself (it did until the bug hunt of 2026-12-03: the first of
-    /// two overlapping sequences restarted the CPU under the second). It
-    /// hands its wish over instead — `wantRun` joins the owed run — and
+    /// machine itself: that would restart the CPU under the second sequence.
+    /// It hands its wish over instead — `wantRun` joins the owed run — and
     /// `*wasLast` tells it so. Pinned by `profile_switch`.
     void holdMachine();
     /// `decidedStop`: this hold's sequence asked to END STOPPED (settle(false):
     /// `--stop`, `"stopped":true`). An explicit stop outranks every run owed
     /// to the holds, whichever hold is let go last — `*stopDecided` tells the
-    /// last one. (Until 2026-12-03 it held only if released last.)
+    /// last one.
     bool releaseMachineHold(bool wantRun = false, bool* wasLast = nullptr,
                             bool decidedStop = false, bool* stopDecided = nullptr);
 
     // ─── Rewind transport (UI-facing) ────────────────────────────────────
-    // Coordinate the rewind ring buffer with the worker thread. While
-    // "scrubbing", the worker is parked (Stopped) so the UI can freely
-    // restore historical frames without the in-flight frame overrunning
-    // them. All of these take stateMutex internally — call from the UI
-    // thread, not the worker.
+    // While "scrubbing", the worker is parked (Stopped) so the in-flight frame
+    // cannot overrun a restored one. All of these take stateMutex internally —
+    // call from the UI thread, not the worker.
 
     /// Park the worker so historical frames can be restored, then report
     /// whether there is anything to scrub (rewind enabled + ≥ 1 frame).
@@ -621,46 +590,34 @@ public:
     /// Leave scrub: discard the abandoned future after `index` and resume
     /// live execution from there.
     void   rewindEndAndResume(size_t index);
-    /// Media-write policy for the rewind ring.
+    /// A rewind may never CROSS a write to a medium the ring does not capture:
+    /// a block device (HDV / CFFA / SmartPort, up to 32 MiB), a 3.5" image
+    /// (800 KB), a writable WOZ (its bits live in `wozRaw`). Rolling RAM back
+    /// over a ProDOS SAVE would leave directory and bitmap disagreeing with
+    /// the blocks on the disk, and the next allocation cross-links them.
     ///
-    /// The ring never captures MEDIA of a block device (HDV / CFFA /
-    /// SmartPort, up to 32 MiB), a 3.5" image (800 KB) or a writable WOZ
-    /// (its bits live in `wozRaw`, a store the Disk II media snapshot does
-    /// not cover). Rolling RAM back over a ProDOS SAVE while the volume
-    /// stayed written is a real corruption path: the restored directory and
-    /// bitmap disagree with the blocks on the disk and the next allocation
-    /// cross-links them.
-    ///
-    /// Policy (the safe minimum, chosen over per-frame media capture): a
-    /// rewind may never CROSS such a write. Every one of those write paths
-    /// bumps `pom2::mediaWriteEpoch()`; this checks it at the ring's capture
-    /// point and clears the history when it moved, so the timeline restarts
-    /// after the write instead of spanning it. Cheap — one acquire atomic
-    /// load per captured frame, pairing with the release in
-    /// pom2::noteMediaWrite — and it also covers write paths that do not
-    /// exist yet, because the epoch is bumped at the storage leaf.
-    ///
-    /// Non-WOZ Disk II nibble writes deliberately do NOT bump: those ARE
-    /// captured (DiskIICard's v2 media snapshot) and a rewind is expected to
-    /// undo them.
+    /// The safe minimum, chosen over capturing media per frame. Those write
+    /// paths bump `pom2::mediaWriteEpoch()` at the storage leaf (so a new path
+    /// through a leaf is covered too); this checks it at the ring's capture
+    /// point (one acquire load, pairing with the release in
+    /// pom2::noteMediaWrite) and clears the history when it moved. Non-WOZ Disk
+    /// II nibble writes deliberately do NOT bump: they ARE captured
+    /// (DiskIICard's v2 media snapshot) and a rewind undoes them.
+    /// See docs/dev/state-rewind.md § Rewind / time-travel: ring, transport, policy
     void   noteMediaWrite();
     /// Put everything that is NOT in the snapshot back onto the restored
     /// timeline after a time jump (rewind scrub OR a snapshot load): the
     /// free-running audio devices, and the debugger's per-timeline
-    /// transients. PUBLIC because
-    /// the two file-driven load paths — the AI server's `/snapshot/load` and
-    /// the CLI's `--snapshot-load` — used to hand-roll `speaker().reset()`
-    /// and so silently missed every device added to this function since.
+    /// transients. Every load path (the AI server's `/snapshot/load`, the
+    /// CLI's `--snapshot-load`) calls this rather than resetting devices
+    /// itself, or it misses the ones added here later.
     /// Callers must hold `stateMutex`.
     void   noteTimeJump(bool keepDebuggerMeasurements = false);
     /// True while a scrub owns the machine — the worker is parked at a
     /// historical frame and the live state is that frame, not the newest.
-    ///
     /// The controller owns this, not the panel: `setMode(Running)` from ANY
-    /// path (toolbar Play, Machine > Run, the `machine.run` palette command,
-    /// the kiosk menu) ends the scrub, and a UI that kept its own flag would
-    /// go on believing it was still scrubbing — its next drag would seek a
-    /// machine that is running, so the slider visibly does nothing.
+    /// path (toolbar, menu, palette, kiosk) ends the scrub, and a UI keeping
+    /// its own flag would go on seeking a machine that is running.
     bool   rewindScrubbing() const {
         return scrubCycle_.load() != kNoScrubCycle;
     }
@@ -681,8 +638,8 @@ public:
     /// Stays at 1× until a non-normal speed has been selected.
     void toggleNormalSpeed();
     /// The budget the worker actually burns — the turbo value while turbo is
-    /// engaged, the base otherwise. This is what the toolbar's speed label,
-    /// the status bar and the AI `/speed` reply have always reported.
+    /// engaged, the base otherwise. What the toolbar's speed label, the status
+    /// bar and the AI `/speed` reply report.
     int  getCyclesPerFrame() const { return cyclesPerFrame.load(); }
     /// The budget turbo will fall back to. Read by tests and diagnostics.
     int  getBaseCyclesPerFrame() const { return baseCyclesPerFrame_.load(); }
@@ -698,14 +655,11 @@ public:
 
     /// Re-derive `emulatedCpuClockHz()` from the plugged ACCELERATOR card and
     /// fan it back out — a TransWarp is plugged, unplugged and switched at
-    /// $C074 at runtime, so its multiplier cannot be folded in once (bug
-    /// hunt #10). Takes the multiplier the caller ALREADY sampled under
-    /// `stateMtx`: the chunk loops read `cpuSpeedMultiplier()` at every slice start (chunkMultiplierLocked)
-    /// under `stateMtx` to size the chunk; handing that same value here keeps
-    /// the clock the devices are told and the speed the frame is actually run
-    /// at on the SAME granularity. Returns immediately (one double compare)
-    /// when nothing moved, which is every chunk on every machine without an
-    /// accelerator and all but the slices that start after a change of speed with one.
+    /// $C074 at runtime, so its multiplier cannot be folded in once. Takes the
+    /// multiplier the caller ALREADY sampled under `stateMtx` at the slice
+    /// start to size the chunk (chunkMultiplierLocked), so the clock the
+    /// devices are told and the speed actually run share one granularity.
+    /// Returns at once (one double compare) when nothing moved.
     void applyAcceleratorClock(double mul);
     /// The machine clock (`setMachineCpuClock`) applyAcceleratorClock(mul)
     /// would hand the cards under the host's current pacing — computed, not
@@ -729,13 +683,10 @@ public:
     int hostWorkParkedTicks_ = 0;   ///< worker only: consecutive ticks parked for host work (alignedTickBudget)
 
     /// Disk turbo (~60× while a drive streams). The override COMPOSES with
-    /// the base instead of replacing it: the UI used to stash
-    /// `getCyclesPerFrame()` in a MainWindow member before writing 1 M, and
-    /// anything that changed the speed during the burst — a profile switch,
-    /// setVideoStandard, the speed menu, the AI server — was silently undone
-    /// when the drive stopped (a PAL machine restored to the NTSC 1x, a
-    /// //c+ dropped out of its 4× accelerator). Keeping both halves in the
-    /// controller means the exit restores the CURRENT base, whoever set it.
+    /// the base instead of replacing it: a speed change during the burst (a
+    /// profile switch, setVideoStandard, the speed menu, the AI server) moves
+    /// the base, and the exit restores the CURRENT base, whoever set it. A
+    /// caller must not save and restore getCyclesPerFrame() itself.
     void setTurboOverride(int n)
     {
         std::lock_guard<std::mutex> lk(pacingMtx_);
@@ -780,19 +731,16 @@ public:
     uint32_t      machineId() const { return machineId_.load(); }
 
     // Taking this lock pauses the CPU at a slice (instruction) boundary.
-    // Cheap: the worker holds `stateMutex` only
-    // while running a slice, releases it on every iteration.
+    // Cheap: the worker releases it between slices.
     //
     // Two spellings, one mutex, and the choice is not stylistic:
-    //   • `lockState()`  — "I need to read or write the emulated state."
-    //                      Hands back Memory and the CPU *through* the lock,
-    //                      so the access cannot be written without it.
-    //   • `stateMutex()` — "I need mutual exclusion against the worker, but
-    //                      I am not touching Memory or the CPU" (serialising
-    //                      a card pointer against a profile switch, say).
-    // Reaching `memory()` / `cpu()` below while holding a bare
-    // `stateMutex()` is the old spelling of the first case; prefer
-    // `lockState()` in new code so the lock and the access stay welded.
+    //   • `lockState()`  — to read or write the emulated state: hands back
+    //                      Memory and the CPU *through* the lock.
+    //   • `stateMutex()` — mutual exclusion against the worker WITHOUT
+    //                      touching Memory or the CPU (serialising a card
+    //                      pointer against a profile switch, say).
+    // `memory()` / `cpu()` under a bare `stateMutex()` is the old spelling of
+    // the first case; use `lockState()` in new code.
     pom2::StateMutex& stateMutex() { return stateMtx; }
 
     /// Take the state lock and the state together — see `pom2::StateAccess`
@@ -814,13 +762,12 @@ private:
     std::unique_ptr<pom2::IWMDevice>    iwmDev;
     /// Deferred 3.5" write-backs, and the thread that commits them.
     ///
-    /// The firmware-issued eject (`Sony35Drive` register 7) fires from the
-    /// IWM path — on the CPU worker, `stateMtx` held — and CLAUDE.md's rule
-    /// is that the lock is never held across file I/O. The drive captures the
-    /// payload (a memcpy) and submits it here; `submit` only takes this
-    /// queue's own uncontended mutex, so it is safe under the machine lock.
-    /// One thread, started on the first submission, does every write in
-    /// order — which also keeps two ejects of the same file from racing.
+    /// The firmware-issued eject (`Sony35Drive` register 7) fires on the CPU
+    /// worker with `stateMtx` held, and that lock is never held across file
+    /// I/O: the drive captures the payload (a memcpy) and submits it here;
+    /// `submit` only takes this queue's own uncontended mutex. One thread,
+    /// started on the first submission, does every write in order — which
+    /// also keeps two ejects of the same file from racing.
     ///
     /// Declared BEFORE the drives that point at it: members are destroyed in
     /// reverse declaration order, so the sink outlives every `Sony35Drive`
@@ -831,10 +778,10 @@ private:
         explicit WriteBackQueue(EmulationController& owner) : owner_(owner) {}
         ~WriteBackQueue() override;
         /// After `shutdown()` began, the payload is committed inline, with
-        /// no completion: that is a completion re-queuing the blocks the
-        /// guest wrote while an eject's commit ran (queueEjectWriteBack),
-        /// reported from inside shutdown's join. Dropped, as it used to be,
-        /// those blocks were lost — their capture had retired the flag.
+        /// no completion: it comes from a completion re-queuing the blocks
+        /// the guest wrote while an eject's commit ran (queueEjectWriteBack),
+        /// reported from inside shutdown's join. It must not be dropped —
+        /// the capture has already retired the dirty flag.
         void submit(pom2::Disk35Image::PendingWriteBack&& pending,
                     Completion onDone = {}) override;
         /// Block until the queue is empty and the in-flight commit is done.
@@ -905,15 +852,14 @@ private:
     /// replayBarrierFor), or kNoFrame.
     size_t rewindFrameBefore(uint64_t cycle) const;
     /// REPLAY BARRIERS. Step Back and Run Back re-execute the machine's own
-    /// code from a rewind frame; whatever reached the machine from OUTSIDE
-    /// that code cannot be reproduced by re-executing. Each such event
-    /// leaves a barrier — a cycle — and no replay runs across one:
+    /// code from a rewind frame; what reached it from OUTSIDE that code cannot
+    /// be reproduced. Each such event leaves a barrier — a cycle — and no
+    /// replay runs across one:
     ///   * a RESET verb (the ring keeps its frames across a soft or hard
-    ///     reset, and a replay from before one would run the old program
-    ///     straight past it);
-    ///   * a change of the ACCELERATOR's speed (read at every slice start, a
-    ///     change ending the slice where it happens; a replay keeps the ratio its frame was captured with,
-    ///     so the beam would end up elsewhere);
+    ///     reset; a replay from before one would run the old program past it);
+    ///   * a change of the ACCELERATOR's speed (it ends the slice where it
+    ///     happens; a replay keeps the ratio its frame was captured with, so
+    ///     the beam would end up elsewhere);
     ///   * a change made BY HAND (a byte in the Memory viewer, the PC, the
     ///     paint editor, the AI control server);
     ///   * a byte exchanged with a peer, or host INPUT (HostIoEpoch.h).
@@ -937,30 +883,21 @@ private:
     /// made since the last reconciliation puts a barrier on it.
     void noteCaptureForReplay();
     /// pom2::hostIoEpoch() as last RECONCILED with the barriers
-    /// (HostIoEpoch.h: bytes exchanged with a peer, and host input). The
-    /// rule has three parts.
-    ///   * WHILE THE MACHINE RUNS, the capture at the end of each frame
-    ///     reconciles: an exchange made during the frame puts a barrier on
-    ///     that capture.
-    ///   * WHEN IT STOPS inside a frame, nothing has captured yet: an epoch
-    ///     that moved between the last reconciliation and the stop
-    ///     (hostIoAtStop_, written by setMode without the lock — hence an
-    ///     atomic) means something arrived in a span no frame covers, and
-    ///     the way back is closed until the machine has run on.
-    ///   * WHAT ARRIVES WHILE IT STANDS STILL has changed no past, and
-    ///     closes nothing: the pointer crossing the Apple II screen on its
-    ///     way to the Debugger must not grey Step Back out. It counts from
-    ///     the moment the machine EXECUTES with it: right before a step, and
-    ///     before the first slice of a run, reconcileOutsideBeforeExecuting
-    ///     captures a frame of the machine as it stands — new input
-    ///     included — and puts the barrier on it. So the way back stays
-    ///     open down to that point, and not across it. A step that itself
-    ///     exchanges a byte is reconciled the same way when it ends
-    ///     (reconcileOutsideAfterStep).
-    /// Every frame restores the input it was captured with: the mouse
-    /// cards' machine side in the snapshot, their host side (pointer,
-    /// button, banked motion), the keyboard's and the game port's in
-    /// keyboardAtFrame_.
+    /// (HostIoEpoch.h: bytes exchanged with a peer, and host input):
+    ///   * WHILE THE MACHINE RUNS, the capture ending each frame reconciles:
+    ///     an exchange made during the frame puts a barrier on that capture.
+    ///   * WHEN IT STOPS inside a frame, an epoch that moved since the last
+    ///     reconciliation (hostIoAtStop_, written by setMode without the lock
+    ///     — hence an atomic) means something arrived in a span no frame
+    ///     covers: the way back is closed until the machine has run on.
+    ///   * WHAT ARRIVES WHILE IT STANDS STILL closes nothing (the pointer
+    ///     crossing the screen must not grey Step Back out) until the machine
+    ///     EXECUTES with it: before a step or a run's first slice,
+    ///     reconcileOutsideBeforeExecuting captures a frame, new input
+    ///     included, and puts the barrier on it. A step that itself exchanges
+    ///     a byte is reconciled when it ends (reconcileOutsideAfterStep).
+    /// Every frame restores the input it was captured with: the mouse cards'
+    /// machine side from the snapshot, the host side from keyboardAtFrame_.
     uint64_t hostIoSeen_ = 0;
     std::atomic<uint64_t> hostIoAtStop_{0};
     std::atomic<bool> resumedFromStop_{false};   ///< setMode: Stopped -> Running
@@ -986,33 +923,28 @@ private:
     /// at `x`/`y`/`button` (the live pointer, lastHostMouse_) is seeded with
     /// it, no motion; a change counts as input (noteHostIo).
     static void reseatHostMice(SlotBus& bus, uint8_t x, uint8_t y, bool button);
-    /// What a replay must arrive on, to be believed: the processor and the
-    /// 64 KiB it sees, as they stood when the verb was asked. A rewind
-    /// frame does not hold everything that steers the machine — the host's
-    /// time read by a clock card, a timer's phase, a sub-tick of an
-    /// accelerated bus clock — and no list of barriers can promise to have
-    /// fenced them all. So the replay is CHECKED: run from the frame to the
-    /// present, it must stand on this exactly, or it took another path and
-    /// the verb is given up.
-    /// A card with its own processor (one that has a replay pacing,
-    /// SlotPeripheral::appendReplayPacing) is witnessed too: its pacing and
-    /// its whole blob. Its Z80 or 65C02 can stray where the 6502 sees
-    /// nothing — registers, its own RAM — and the next calls to it would
-    /// then not be the original's.
-    /// And the RAM behind the CPU's view (witnessRam): the main 64 KiB with
-    /// the language card's banks, and on a //e the aux 64 KiB with its own —
-    /// what the 6502 wrote where it does not read now (RAMWRT, a language
-    /// card write-enabled under ROM), and the Premium SoftCard's Z80, which
-    /// runs in the aux RAM. Its card's own DRAM is in the card's blob.
-    /// A RamWorks card's other banks go in as one digest of their backing
-    /// store, and a RAM card without a processor (Saturn, Slinky) as what
-    /// it gives SlotPeripheral::appendReplayWitness: its switches and a
-    /// digest of its RAM. Copying megabytes twice a frame is what Run Back
-    /// could not afford; a digest reads them at memcpy speed. Every other
-    /// card with state a program reads back later, or that chooses what the
-    /// machine shows or plays, gives the same hook the part of its blob
-    /// that only machine time and the guest move (a 6522's timers, a NIC's
-    /// registers, a mouse MCU's RAM) — never what the host feeds it.
+    /// The machine as it stood when the verb was asked. A replay run from the
+    /// frame to the present must stand on it exactly, or the verb is given up:
+    /// a rewind frame does not hold everything that steers the machine (host
+    /// time read by a clock card, a timer's phase, a sub-tick of an accelerated
+    /// bus clock), and barriers cannot promise to fence it all. It holds:
+    ///   * the processor and the 64 KiB it sees;
+    ///   * the RAM behind that view (witnessRam): main 64 KiB + language card,
+    ///     on a //e the aux 64 KiB + its own (RAMWRT, a language card
+    ///     write-enabled under ROM, the Premium SoftCard's Z80 running there),
+    ///     and ONE DIGEST of a RamWorks card's other banks — Run Back cannot
+    ///     afford to copy megabytes twice a frame;
+    ///   * a card with its own processor (SlotPeripheral::appendReplayPacing):
+    ///     its pacing and whole blob — it can stray where the 6502 sees nothing
+    ///     (registers, its own RAM; the Premium SoftCard's own DRAM is there);
+    ///   * any other card whose state a program reads back later, or that
+    ///     chooses what the machine shows or plays: what it gives
+    ///     SlotPeripheral::appendReplayWitness (then used in place of the blob
+    ///     beside a pacing, if it has one) — switches and a RAM digest (Saturn,
+    ///     Slinky), or the part of its blob that only machine time and the
+    ///     guest move (a 6522's timers, a NIC's registers, a mouse MCU's RAM),
+    ///     never what the host feeds it.
+    /// Card by card: docs/dev/debugger-overview.md § Debugger: architecture, the CPU hook, where a stop happens
     struct ReplayWitness {
         uint64_t cycle = 0;
         double phase = 0.0;                ///< dmaPhaseNow
@@ -1094,11 +1026,9 @@ private:
     /// --speed or AI budget, a headless run's last short slice — is host
     /// pacing, and the machine's CPU is the standard's crystal times the
     /// accelerator `mul`. At exactly one video frame that is `pacedHz` bit
-    /// for bit (the budget ratio is 1.0), so k is exactly 1 there. Until
-    /// 2026-12-02 a budget within 1 % of a frame also kept `pacedHz`, for
-    /// the legacy 17045 / 20313 defaults gone since 2026-11-07: a budget of
-    /// 17 100 then moved every card's machine clock 0.4 % off the beam, the
-    /// 6522s and the platter included, which the guest could measure.
+    /// for bit, so k is exactly 1 there. No tolerance around one frame: a
+    /// budget of 17 100 kept at `pacedHz` would put every card's clock 0.4 %
+    /// off the beam, which the guest can measure.
     static double machineCpuHz(const VideoTiming& vt, int requestedBase,
                                double pacedHz, double mul)
     {
@@ -1115,12 +1045,10 @@ private:
     void setBaseBudgetLocked(int budget, int frame);
     void muteUnpacedSound(int frame);   // MAX is silent; `frame`: the standard's cycles
     /// Serialises base and override changes and guards the remembered speed.
-    /// A leaf lock, never held with
-    /// another one taken inside, and not `stateMtx`: the worker reads the
-    /// atomics without it. Separate stores raced: the UI's turbo exit loaded
-    /// the old base, an AI `/speed` stored base = n and cyclesPerFrame = n,
-    /// then the turbo exit stored the old base over it — the machine ran at
-    /// the old speed while `/speed` had replied n.
+    /// A leaf lock, never held with another one taken inside, and not
+    /// `stateMtx`: the worker reads the atomics without it. Unserialised, a turbo
+    /// exit could store the old base over an AI `/speed` landing between its
+    /// load and its store.
     std::mutex pacingMtx_;
     /// The machine-rebuild gate (beginMachineRebuild). `rebuildMtx_` makes
     /// setMode's check-and-store atomic against the gate's raising, so a
@@ -1145,10 +1073,9 @@ private:
     // Worker tick interval (ns): one video frame at the standard's clock,
     // 19 968 000 PAL / 16 651 560 NTSC (pom2FrameIntervalNs, CpuClock.h).
     std::atomic<int64_t> frameIntervalNs{pom2FrameIntervalNs(POM2_TIMING_NTSC)};
-    /// Wall-clock of the previous `tickFrame()` (single-threaded / WASM
-    /// path only). Used to scale the per-call CPU budget by the time that
-    /// actually elapsed, since the browser calls us once per DISPLAY
-    /// refresh rather than once per emulated frame. Zero-initialised =
+    /// Wall-clock of the previous `tickFrame()` (WASM path only): scales the
+    /// per-call CPU budget by the time elapsed, since the browser calls once
+    /// per DISPLAY refresh, not once per emulated frame. Zero-initialised =
     /// "no previous tick", which runs one nominal budget.
     std::chrono::steady_clock::time_point lastTickWall_{};
     std::atomic<VideoStandard> videoStandard_{VideoStandard::NTSC};
@@ -1158,10 +1085,9 @@ private:
     /// A chunk is at most this many CPU cycles and ends on that grid of the
     /// absolute counter (the IWM's drive-disable pulse, runCpuSlice). The
     /// accelerator's multiplier is read at every slice start, and every
-    /// change of speed ends a slice where it happens (Memory::
-    /// requestSliceEnd, cyclesToAcceleratorChange): until 2026-11-30 a slow
-    /// window that opened mid-chunk took effect where the host's pacing had
-    /// cut the tick, so the beam and bus clocks mapped the same CPU cycles
+    /// change of speed must end a slice where it happens (Memory::
+    /// requestSliceEnd, cyclesToAcceleratorChange): taken at the chunk's end
+    /// instead, the beam and bus clocks would map the same CPU cycles
     /// differently at x1 and x2 (`pacing_invisible`). stateMtx.
     static constexpr int kClockSampleCycles = 4096;
     double   chunkMultiplierLocked();
@@ -1169,9 +1095,7 @@ private:
     std::atomic<bool> exitRequested{false};
     // True while the worker is idling in the Stopped CV wait. The rewind
     // transport and stop() wait on this so a UI-thread restore / profile
-    // rebuild can't be overrun by an in-flight Running frame. The Running
-    // branch re-checks `mode` between 4096-cycle chunks, so the worker
-    // parks within ~one chunk of a Stopped request.
+    // rebuild can't be overrun by an in-flight Running frame.
     std::atomic<bool> workerParked_{false};
     // True between the moment start() spawns the worker and the moment its
     // body returns. A thread that DIED inside the exception barrier is still
@@ -1205,15 +1129,12 @@ private:
     std::atomic<uint32_t>   machineId_{0};
     std::thread             worker;
 
-    /// One CPU budget slice under stateMutex: normally M6502::run, but
-    /// while a slot card claims DMA bus mastery (SoftCard Z80 — see
-    /// SlotPeripheral::dmaActive) the slice is handed to the card's
-    /// processor instead. The 6502 yields mid-chunk on the hand-over
-    /// (the card calls M6502::stop() from its toggle write), so the
-    /// swap takes effect at the next instruction boundary, not the next
-    /// 4096-cycle chunk. Budget + return value stay in 6502 cycles in
-    /// both branches (the card converts its own clock — emuCycles never
-    /// leaves the 6502 domain).
+    /// One CPU budget slice under stateMutex: M6502::run, or the card's
+    /// processor while a slot card claims DMA bus mastery (SoftCard Z80 —
+    /// SlotPeripheral::dmaActive). The card calls M6502::stop() from its
+    /// toggle write, so the swap takes effect at the next instruction
+    /// boundary, not the next 4096-cycle chunk. Budget and return value stay
+    /// in 6502 cycles in both branches (the card converts its own clock).
     int  runCpuSlice(int chunk);
     /// Park the machine after a debugger stop. Called from runCpuSlice with
     /// `stateMutex` held.
@@ -1242,13 +1163,10 @@ namespace pom2 {
 /// RAII handle over `EmulationController::stateMtx` that also *carries* the
 /// emulated state.
 ///
-/// The invariant that mutex exists for — "never touch Memory or the CPU off
-/// the worker thread without holding it" — was otherwise enforced by nothing
-/// but care, across ~120 call sites in the UI, the AI control server and the
-/// CLI runner, none of which run on the worker thread. Reaching the state
-/// *through* the lock welds the two: there is no way to spell `st.memory()`
-/// without having taken the lock to obtain `st`, and no way to keep the
-/// reference past the unlock without deliberately storing it.
+/// The invariant is "never touch Memory or the CPU off the worker thread
+/// without holding that mutex" (the UI, the AI control server and the CLI
+/// runner are all off it). Reaching the state *through* the lock welds the
+/// two; do not store the reference past the handle's life.
 ///
 ///     auto st = controller->lockState();
 ///     st.memory().memWrite(0x300, 0xEA);
@@ -1258,12 +1176,10 @@ namespace pom2 {
 /// `lockState()` on a thread that already holds one deadlocks. A helper that
 /// needs the state but runs from both locked and unlocked callers must NOT
 /// lock for itself — it takes a `const StateAccess&` and lets the caller
-/// prove ownership by passing its handle. `MainWindow::plugSlotsFromSettings`
-/// is that shape, and the reason this class is a namespace-scope type rather
-/// than a member of EmulationController: `MainWindow.h` deliberately stays
-/// outside the EmulationController include cone (see the note on
-/// `MainWindow::emul()`), and only a non-nested class can be forward-declared
-/// there.
+/// prove ownership by passing its handle (`MainWindow::plugSlotsFromSettings`).
+/// A namespace-scope type, not a member of EmulationController, because
+/// `MainWindow.h` stays outside this header's include cone (see the note on
+/// `MainWindow::emul()`) and only a non-nested class can be forward-declared.
 class StateAccess
 {
 public:

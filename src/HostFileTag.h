@@ -31,20 +31,14 @@
 // **This convention outlives every other choice here**: files already
 // exported must keep importing faithfully, so it does not change.
 //
-// It lives in its own file because the POM2 paths that exchange files with
-// the host must all spell a type the same way — the ProDOS host folder
-// (`ProDOSVolume.cpp`, which owned this code privately until 2026-11-01, and
-// `ProDOSHostNameMap.cpp`), `pom2_dos33`, `pom2_prodos`, `HostFileImport`,
-// `--load` (`ProgramLoad.cpp`), the fetched-pages file and Disk Contents; the
-// Paint and Text editors read it through `hostFileTagLength` and compose it
+// Every path that exchanges files with the host spells a type through here:
+// the ProDOS host folder (`ProDOSVolume.cpp`, `ProDOSHostNameMap.cpp`),
+// `pom2_dos33`, `pom2_prodos`, `HostFileImport`, `--load`
+// (`ProgramLoad.cpp`), the fetched-pages file and Disk Contents. The Paint
+// and Text editors read it through `hostFileTagLength` and compose it
 // themselves (`HgrPaintEditor.cpp` `sdCardTag`, `textpaint/TextPageFiles.h`
 // `pageTag`). `pom2_cpm` uses none of it: a CP/M file carries no type
-// (`CpmDiskFs.h`). The hazard is the one `SettingRebuild.h`
-// records: policy that lives at one call site drifts at the others. The
-// lesson the ProDOS decode learned the hard way is pinned in
-// `hostNameForType`'s comment — composing an extension regardless made every
-// untyped type `.bin` and every aux 0, and a host `PIC#062000` came back as
-// a SECOND file `PIC.bin` on every flush.
+// (`CpmDiskFs.h`).
 
 #ifndef POM2_HOST_FILE_TAG_H
 #define POM2_HOST_FILE_TAG_H
@@ -139,8 +133,6 @@ bool stripHostFileTag(std::string& name, std::uint8_t& type, std::uint16_t& aux)
 // escaped file always leaves with its tag, never an extension. A DIRECTORY
 // cannot carry a tag (NAPS does not escape directory names at all), so
 // there the prefix alone decides; that part is POM2's own.
-// Until 2026-11-06 the ProDOS host folder counted such an entry as lost data
-// and every save of the folder failed.
 
 /// `.NAME` → `%2eNAME`. `name` must start with a period.
 std::string hostEscapeLeadingDot(const std::string& name);
@@ -160,8 +152,7 @@ bool stripHostLeadingDotEscape(std::string& hostName);
 /// Windows separators) or ':' (a Windows drive, `C:X`, or an NTFS stream,
 /// `FOO:BAR`). A guest name may hold any of them (DOS 3.3 names and the
 /// ProDOS lookup accept printable ASCII, a CP/M directory entry any byte), so
-/// the host tools refuse such a DEFAULT name and ask for an explicit one (bug
-/// hunts 2026-11-17, 2026-12-09 and 2026-12-23).
+/// the host tools refuse such a DEFAULT name and ask for an explicit one.
 bool hostNameWouldBePath(const std::string& hostName);
 
 // ------------------------------------------------- extensions and types
@@ -182,7 +173,9 @@ std::size_t strippedExtensionLength(const std::string& name);
 
 /// The host file name for an Apple file called `name` of (type, aux):
 /// its extension when the parse above would derive exactly this pair back
-/// from it, else the `#TTAAAA` tag. Lossless in both directions.
+/// from it, else the `#TTAAAA` tag. Lossless in both directions: an
+/// extension composed regardless turns an untyped type into `.bin` and loses
+/// the aux, and a host `PIC#062000` gains a second file `PIC.bin` on a flush.
 std::string hostNameForType(const std::string& name, std::uint8_t type,
                             std::uint16_t aux);
 

@@ -4,14 +4,10 @@
 //
 // AudioDeviceWatch — WHEN to re-open the host's audio output.
 //
-// `AudioDevice` opened its device once, in its constructor, and that was it
-// for the session: unplug the headphones the sound was going to, switch the
-// system's output, dock the laptop, and POM2 stayed silent until it was
-// restarted (DEV.md recorded it as a known gap). The fix is a re-open, and
-// the re-open already existed — `reconfigurePeriod` does one to climb the
-// buffer ladder — so what was missing is only the decision, which is this
-// file: policy with no miniaudio in it, same shape and same reason as
-// `AudioBufferPolicy.h`, `MouseGrab.h` and `KeyChord.h`. A test can reach it.
+// Unplugged headphones, a switched system output or a docked laptop would
+// otherwise leave POM2 silent until a restart. This is only the decision —
+// policy with no miniaudio in it, so a test can reach it; the re-open itself is
+// `AudioDevice`'s, as `reconfigurePeriod` does to climb the buffer ladder.
 //
 // Three signals, because no backend gives all of them:
 //

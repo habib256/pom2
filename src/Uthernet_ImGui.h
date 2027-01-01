@@ -20,10 +20,9 @@
 // to render(), and dispatches the returned FrameResult back through the
 // lock. Nothing here touches a card directly.
 //
-// The panel exists mostly to answer the question a user actually has when
-// Ethernet does not work — "is the card there, is the host transport up,
-// and is anything moving?" — so the backend identity and the per-socket
-// table are the headline content, not the register dump.
+// It answers "is the card there, is the host transport up, is anything
+// moving?", so the backend identity and the per-socket table come first, not
+// the register dump.
 
 #ifndef POM2_UTHERNET_IMGUI_H
 #define POM2_UTHERNET_IMGUI_H

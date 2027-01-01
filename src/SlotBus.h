@@ -82,11 +82,9 @@ class SlotBus
 public:
     static constexpr int kSlotCount = 8;
 
-    /// IRQ routing sink. Installed by Memory at `setCpu()` time; the
-    /// closure forwards `(slot, asserted)` to `M6502::setIrqLine(slot,
-    /// asserted)`. SlotBus stays decoupled from the CPU type — anyone
-    /// (e.g. headless tests) can install their own sink. Set to a no-op
-    /// or empty function to disconnect.
+    /// IRQ routing sink. Memory installs a closure on
+    /// `M6502::setIrqLine(slot, asserted)` at `setCpu()` time; SlotBus stays
+    /// decoupled from the CPU type, so a test can install its own.
     using IrqRouter = std::function<void(int slot, bool asserted)>;
 
     /// NMI routing sink: called once per FALLING EDGE of the wire-OR'd /NMI
@@ -94,9 +92,8 @@ public:
     using NmiRouter = std::function<void(int cyclesAgo)>;
 
     /// Open-bus source for unclaimed reads. Memory installs a closure
-    /// returning `Memory::floatingBus()`; tests may leave it unset, in
-    /// which case `openBus()` answers $FF (the pre-2026-09-07 constant).
-    /// Called only on the SLOW $Cxxx dispatch paths.
+    /// returning `Memory::floatingBus()`; unset (tests), `openBus()` answers
+    /// $FF. Called only on the SLOW $Cxxx dispatch paths.
     using FloatingBusFn = std::function<uint8_t()>;
     void setFloatingBusSource(FloatingBusFn fn) { floatingBus_ = std::move(fn); }
 
@@ -115,8 +112,6 @@ public:
     /// setCmosSubstitute() on it, Saturn / Premium SoftCard would write into
     /// a Memory being destroyed. Nothing an onUnplug() does outlives the
     /// machine; a card's media commit lives in its destructor (CLAUDE.md).
-    /// Checked 2026-11-07 against the bug hunt's "the one teardown path that
-    /// skips onUnplug()".
     ~SlotBus() = default;
 
     SlotBus(const SlotBus&) = delete;
@@ -127,10 +122,9 @@ public:
     /// (equivalent to `unplug`).
     void plug(int slot, std::unique_ptr<SlotPeripheral> card);
 
-    /// Remove the card from `slot`, calling `onUnplug()` first. Returns
-    /// the unique_ptr so the caller can hold on to it if needed (most
-    /// callers just discard it). If the unplugged slot was driving the
-    /// expansion ROM, the active expansion slot is cleared.
+    /// Remove the card from `slot`, calling `onUnplug()` first, and hand it
+    /// back. If it was driving the expansion ROM, the active expansion slot
+    /// is cleared.
     std::unique_ptr<SlotPeripheral> unplug(int slot);
 
     /// Non-owning peek — useful for the UI to display "what's plugged".
@@ -303,10 +297,9 @@ public:
     }
 
     /// The plugged accelerator that wants to SNOOP the bus, or nullptr.
-    /// Cached at plug time rather than scanned, because the snoop sites
+    /// Cached at plug time rather than scanned: the snoop sites
     /// (`Memory::softSwitchAccess` and the slot windows below) are on the
-    /// path every $C0xx access takes — a null pointer test there is free,
-    /// an eight-slot virtual scan would not be.
+    /// path every $C0xx access takes.
     SlotPeripheral* busSnooper() const { return busSnooper_; }
     /// True while an accelerator CARD runs the machine in place of the
     /// socket CPU (`SlotPeripheral::holdsHostCpu`). One pointer test on an
@@ -348,10 +341,8 @@ public:
     /// no-op until a new sink is installed.
     void setIrqRouter(IrqRouter sink) { irqRouter = std::move(sink); }
 
-    /// Called by `SlotPeripheral::assertIrq` to forward an edge to the
-    /// CPU. Public so the friend access on SlotPeripheral resolves
-    /// cleanly; cards shouldn't call this directly — use `assertIrq()`
-    /// in their base class instead.
+    /// Called by `SlotPeripheral::assertIrq` to forward an edge to the CPU;
+    /// a card uses `assertIrq()`, never this directly.
     void forwardSlotIrq(int slot, bool asserted) {
         if (irqRouter) irqRouter(slot, asserted);
     }
@@ -388,11 +379,9 @@ public:
     /// Tell every card the machine's IWM was reset (onIwmReset).
     void iwmReset() { for (auto& s : slots) if (s) s->onIwmReset(); }
 
-    /// Unplug every card. Each is given an `onUnplug()` callback first.
-    /// `activeExpansionSlot` is also cleared. Used by MainWindow's
-    /// "restart emulation" path when the Slot Configuration panel
-    /// applies a new mapping — no reason to keep a card whose slot or
-    /// presence is about to change.
+    /// Unplug every card, each given an `onUnplug()` callback first, and clear
+    /// `activeExpansionSlot`. Used when the Slot Configuration panel applies a
+    /// new mapping.
     void clear();
 
 private:
@@ -405,32 +394,23 @@ private:
     std::array<uint64_t, kSlotCount> generations_{};
     std::array<std::unique_ptr<SlotPeripheral>, kSlotCount> slots{};
 
-    /// Compact list of the cards actually plugged, so the per-instruction
-    /// `advanceCycles` fan-out does not walk eight `unique_ptr` slots to find
-    /// the one or two that exist.
+    /// Compact list of the plugged cards, for the per-instruction
+    /// `advanceCycles` fan-out: the eight-way `unique_ptr` scan it replaces
+    /// cost 15.7 % of the emulation core with one Disk II plugged (65 host
+    /// instructions per EMULATED one; Callgrind, 2026-07-30).
     ///
-    /// A Callgrind profile (2026-07-30) measured `SlotBus::advanceCycles` at
-    /// 65 host instructions per EMULATED instruction with a single Disk II
-    /// plugged — 15.7 % of the whole emulation core, nearly all of it the
-    /// eight-way scan and its `unique_ptr` dereferences (which showed up
-    /// separately as another 1.9 % under `unique_ptr.h`).
+    /// RAW, NON-OWNING pointers into `slots`: every mutation of `slots`
+    /// (`plug`, `unplug`, `clear`, and no other) must call
+    /// `rebuildActiveCache()`, or they dangle. `advanceCycles` asserts the
+    /// match in debug builds.
     ///
-    /// These are RAW, NON-OWNING pointers into `slots`, so they dangle the
-    /// instant a card is destroyed. Every mutation of `slots` must therefore
-    /// call `rebuildActiveCache()` — there are exactly three (`plug`,
-    /// `unplug`, `clear`), `slots` is private, and no accessor hands out a way
-    /// to reseat a slot from outside. `advanceCycles` asserts the cache matches
-    /// in debug builds so a future fourth mutation point fails loudly rather
-    /// than silently skipping a card or following a freed pointer.
-    ///
-    /// Safe without extra locking: mutations happen under `stateMutex` (the
-    /// worker is additionally stopped across `applyProfile`), which is the same
-    /// lock the CPU worker holds around `runCpuSlice` → `advanceCycles`.
+    /// No extra locking: mutations happen under `stateMutex` (the worker is
+    /// also stopped across `applyProfile`), the lock the CPU worker holds
+    /// around `runCpuSlice` → `advanceCycles`.
     std::array<SlotPeripheral*, kSlotCount> activeCards_{};
     int activeCount_ = 0;
-    // Set by rebuildActiveCache() — the lowest-slot card whose snoopsBus()
-    // is true. Null on every ordinary machine, which is what keeps the
-    // snoop sites free.
+    // Set by rebuildActiveCache(): the lowest-slot card whose snoopsBus()
+    // is true. Null on every ordinary machine.
     SlotPeripheral* busSnooper_ = nullptr;
     void rebuildActiveCache();
 
@@ -448,8 +428,7 @@ private:
     /// The byte two selected cards leave on the bus.
     uint8_t contend(int slotA, uint8_t a, int slotB, uint8_t b, uint16_t offset) const;
     void releaseExpansionSlot(int slot);
-    /// IRQ routing sink (see `IrqRouter`). Optional — left empty in
-    /// tests that don't care, or before Memory wires the CPU.
+    /// IRQ routing sink (see `IrqRouter`). Empty before Memory wires the CPU.
     IrqRouter irqRouter;
     /// NMI routing sink (see `NmiRouter`) and the slots pulling /NMI.
     NmiRouter nmiRouter;

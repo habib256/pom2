@@ -18,31 +18,28 @@
 // laid out in the order a person does things, for someone who has an Apple
 // II and a cable and does not know ADTPro's words:
 //
-//   the bar at the top  always in view, whatever is scrolled: the state in
-//                       words and colour, Start / Stop, the progress of a
-//                       disk or of a file played, the input's level on the
-//                       cassette, the error and what to do about it, the
-//                       last event
-//   1  Connection       the cable — serial, Ethernet (network) or cassette
-//                       (audio cables) — which Apple II, and that cable's
-//                       own few settings; the rest folded away
-//   2  Disks on this    the folder the disks are kept in, with what it
-//      computer         holds, and the two files served as drives (VSDrive);
-//                       paths shown by their end, typed in on a click
+//   the bar at the top  always in view: state, Start / Stop, progress, the
+//                       cassette's input level, the error and what to do
+//                       about it, the last event
+//   1  Connection       the cable (serial, Ethernet, cassette), which Apple
+//                       II, and that cable's own few settings
+//   2  Disks on this    the folder the disks are kept in, and the two files
+//      computer         served as drives (VSDrive)
 //   3  On the Apple II  one task at a time, chosen by a row of buttons:
 //                       start ADTPro with no disk (Speediboot on a serial
-//                       cable, the Monitor's tape read on the cassette),
-//                       copy a disk each way, use the drives — the first
-//                       until the Apple II has spoken, then copying
+//                       cable, the Monitor's tape read on the cassette), copy
+//                       a disk each way, use the drives. Preselected: the
+//                       first until the Apple II has spoken, then copying
 //   Recent events       the server's own lines, copyable
 //
 // While the server runs, steps 1 and 2 shrink to what it uses, with a
-// "Change the settings" that stops it after asking. A wide window puts
-// steps 1-2 on the left and step 3 on the right, each scrolling alone.
+// "Change the settings" that stops it after asking. A wide window puts steps
+// 1-2 on the left and step 3 on the right, each scrolling alone.
 //
 // Every term of art is either in parentheses after plain words or behind a
-// "(?)" tooltip. Sizes are multiples of the font size (the interface zoom),
-// and below a width the labels go above their fields.
+// "(?)" tooltip. Sizes are multiples of the font size (the interface zoom);
+// below a width the labels go above their fields. Paths are shown by their
+// end, and typed in on a click.
 //
 // Two Apple IIs can be served, and the window is there for both whatever the
 // emulated machine has plugged in (owner, 2026-12-08):
@@ -53,26 +50,24 @@
 //     server being that card's transport (AdtMachineTransport.h) — on an
 //     Uthernet card (AdtGuestUdpBackend.h: a virtual host at 10.0.2.65, no
 //     host socket) or on its cassette sockets (AdtCassetteLine.h).
-// Each on any of the three cables the code supports: for the real one
-// AdtHost::start / startUdp / startAudio (one server at a time, so the cable
-// cannot change while it runs).
+// The real one is served by AdtHost::start / startUdp / startAudio, one server
+// at a time, so the cable cannot change while it runs.
+//
 // One image, one writer (AdtServer.h): a volume POM2 already uses is refused
 // at Start and a served volume is refused to every drive until its server
-// stops — by the claim of the server that starts (AdtVolumeClaim.h, every
-// server makes it). The window
-// adds its own refusal, in words, before either is asked: Start is disabled
-// while the OTHER Apple II's server holds one of the files chosen. While a
-// server runs, step 2 shows what THAT server holds (AdtHost::config, or the
-// card's AdtMachinePort), never the drafts typed for the other one.
+// stops (AdtVolumeClaim.h: every server makes its claim). The window adds its own refusal, in
+// words: Start is disabled while the OTHER Apple II's server holds one of the
+// files chosen. While a server runs, step 2 shows what THAT server holds
+// (AdtHost::config, or the card's AdtMachinePort), never the drafts typed for
+// the other one.
 //
-// The window only presents and drives what AdtHost / AdtEngine offer. What
-// it reads of a running server each frame goes through their own mutexes
-// (AdtHost::state / lastError / log / status / udpStatus / audioStatus,
-// AdtEngine::status), gathered once into a `Live` value; nothing else is
-// shared with the server's thread. The sound devices are listed when the
-// cassette cable is first shown and on Refresh, never every frame; the
-// cassette's bootstrap files are read once, when their instructions are
-// first drawn.
+// What the window reads of a running server each frame goes through AdtHost's
+// and AdtEngine's own mutexes (AdtHost::state / lastError / log / status /
+// udpStatus / audioStatus, AdtEngine::status), gathered once into a `Live`
+// value; nothing else is shared with the server's thread. The sound devices
+// are listed when the cassette cable is first shown and on Refresh, never
+// every frame; the cassette's bootstrap files are read once, when their
+// instructions are first drawn.
 
 #ifndef POM2_ADTPRO_SERVER_IMGUI_H
 #define POM2_ADTPRO_SERVER_IMGUI_H

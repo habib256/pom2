@@ -26,21 +26,12 @@
 // The real card carries a full IWM plus a tiny 6502 ROM with the SmartPort
 // dispatcher; ProDOS calls the dispatcher and the dispatcher sends SmartPort
 // bus packets to the intelligent drive (a UniDisk 3.5) the call names — it
-// has no Sony GCR reader ([C] LironCard.h). POM2's //c+ profile already emulates
-// that full stack (`IWMDevice`, `SmartPortHub`, `Sony35Drive`). For a slot-
-// plugged card on //e we don't need the bit-level emulation — no game does
-// flux-level tricks through the Liron — so this class skips the IWM and
-// exposes the underlying volume blocks directly through a streaming
-// protocol identical to `ProDOSHardDiskCard`'s.
+// has no Sony GCR reader ([C] LironCard.h). The //c+ profile emulates that full
+// stack (`IWMDevice`, `SmartPortHub`, `Sony35Drive`); on a //e no game does
+// flux-level tricks through the Liron, so this class skips the IWM and exposes the volume
+// blocks through a streaming protocol identical to `ProDOSHardDiskCard`'s.
 //
-// Per-unit polymorphism:
-//
-// The original v0.5 incarnation hardcoded two `Disk35Image*` slots. This
-// design replaces them with a `std::array<unique_ptr<SmartPortUnit>, kMaxUnits>`
-// where each slot can hold any concrete `SmartPortUnit` (3.5", HDV, future
-// types). ProDOS sees the first two units as drive 1 / drive 2 of slot N;
-// SmartPort calls enumerate additional units. There are up to 14 bays,
-// with 8 visible by default; setUnitCount selects an even count from 2-14.
+// Each bay holds any concrete `SmartPortUnit` (3.5", HDV…); see kMaxUnits.
 //
 //   $C0n0 write = drive select (a chain position, mapped to its bay by numberedBay; past the chain = no device)
 //   $C0n1 write = block LO byte (selected unit)
@@ -62,15 +53,15 @@
 //   $Cn05 = $03
 //   $Cn07 = $00 on a machine with slots (`setSmartPortClass`: SmartPort),
 //           $01 on a //c (ProDOS block device — see buildRom's rationale;
-//           the $3C Disk II signature made a //c see two Disk II controllers)
+//           the $3C Disk II signature makes a //c see two Disk II controllers)
 //   $CnFE = $1F     (format+read+write+status, 2 logical units)
 //   $CnFF = $0A with slots (the SmartPort call at $CnFF+3 = $Cn0D), $50 on a
 //           //c (driver at $Cn50 → the $CF20 dispatch, IRQs masked)
 //
-// The driver decodes ProDOS's $43 unit byte (drive bit + slot bits, $CD80, the Liron's $CC1E decode) and routes
-// to the corresponding pair of soft switches. Boot routine at $Cn20
-// reads block 0 of unit 0 to $0800 and JMPs $0801 — identical pattern to
-// the HDV card so existing ProDOS bootstraps work unchanged.
+// The driver decodes ProDOS's $43 unit byte (drive bit + slot bits, $CD80, the
+// Liron's $CC1E decode) and routes to the corresponding pair of soft switches.
+// The boot routine at $Cn20 reads block 0 of unit 0 to $0800 and JMPs $0801,
+// as the HDV card does.
 
 #ifndef POM2_SMARTPORT_CARD_H
 #define POM2_SMARTPORT_CARD_H
@@ -109,9 +100,9 @@ public:
     /// Snapshot blob version. v1 = transfer state (+ an optional v1.1 call
     /// engine tail); v2 appends one media-identity hash per unit so a primed
     /// write block is never flushed into a disk that was swapped in after
-    /// the capture. Older blobs still load. v3 (2026-09-08) carries
-    /// eight per-unit records instead of two; v4 carries fourteen.
-    /// Older blobs keep their original record count; extra bays are reset.
+    /// the capture; v3 carries eight per-unit records instead of two, v4
+    /// fourteen. Older blobs still load with their original record count;
+    /// extra bays are reset.
     static constexpr uint8_t kSnapVersion  = 5;   // v5: the chain numbering (kChainTail)
     static constexpr size_t  kChainTail    = 1 + kMaxUnits;   ///< length (0-14, or kChainNotNumbered) + bays, $FF-padded
     static constexpr uint8_t kChainNotNumbered = 0xFF;        ///< v5 length byte: no guest access since the last bus reset
@@ -127,10 +118,8 @@ public:
 
     int getSlot() const { return slot_; }
 
-    /// Replace the unit at `idx` (0..kMaxUnits-1). Pass nullptr to
-    /// clear the slot. Returns the old unit so the caller can
-    /// inspect / destroy it (typical use: just let unique_ptr drop).
-    /// Idempotent on an already-empty slot.
+    /// Replace the unit at `idx` (0..kMaxUnits-1), nullptr to clear it, and
+    /// return the old one. Idempotent on an already-empty slot.
     std::unique_ptr<SmartPortUnit> setUnit(size_t idx,
                                            std::unique_ptr<SmartPortUnit> u);
 
@@ -138,17 +127,13 @@ public:
     /// the session only (StorageCoordinator::mountHostFolderOnSmartPort).
     /// `borrowBayType` remembers what the bay was; `persistedBayKind` is the
     /// kind the settings must keep — the borrowed one while the loan lasts,
-    /// so ejecting the folder no longer saves `_type=hdv` over the user's
+    /// so ejecting the folder does not save `_type=hdv` over the user's
     /// 3.5" unit. Any later setUnit (a user type change) ends the loan, and
     /// an image file mounted in the lent unit suspends it: `_type=35` beside
-    /// an .hdv path could not be mounted at the next launch.
+    /// an .hdv path cannot be mounted at the next launch.
     void borrowBayType(int bay, std::string originalKind);
     std::string persistedBayKind(int bay) const;
 
-    /// The same units, as SmartPort **bus** devices for a //c's external
-    /// port (SlotPeripheral::smartPortBusUnit). On the 32 KB //c this card's
-    /// $C500 page is never punched in: the machine's own firmware speaks to
-    /// these over the IWM, enumerates them and boots from them.
     /// The number of units the card answers for — STATUS unit 0's device
     /// count, the SmartPort unit range, the media rows. 2, 4, ..., 14; any
     /// other value is rounded to the next even number in that range. Bays
@@ -163,10 +148,9 @@ public:
     /// drive with no disk is on it and answers offline. Taken at the guest's
     /// first access after a power cycle, a boot entry (`$Cn20` fetched), an
     /// INIT call or a unit-count change; a warm RESET keeps the numbering
-    /// (`onReset`, 2026-11-29). So a drive plugged later waits for the next
-    /// of those, and a drive
-    /// removed since answers "no device" ($28) at its old number — the
-    /// numbers never move under a transaction (bug hunt 2026-11-07). One
+    /// (`onReset`). So a drive plugged later waits for the next of those, and
+    /// a drive removed since answers "no device" ($28) at its old number —
+    /// the numbers never move under a transaction. One
     /// exception, the firmware's own and a cable chain's only
     /// (`compactsChain`): when the LAST drive has left, a call to a number
     /// inside the count answers $06 BUSERR and the chain is numbered again,
@@ -179,9 +163,8 @@ public:
     /// peek) and number nothing: before the guest's first access they answer
     /// with the chain that access would number. Only the guest's own paths
     /// (the call engine, the $C0n0 select, the //c rear port's bus) take the
-    /// numbering, so whether the chain is numbered yet is a fact of the
-    /// guest's history, and a snapshot can carry it (v5) without depending
-    /// on who last asked (session_cards, bug hunt 2026-12-03).
+    /// numbering, so a snapshot can carry it (v5) without depending on who
+    /// last asked (pinned by session_cards).
     int  chainLength() const { return peekChain(nullptr); }
     /// The bay behind chain number `n` (1-based), or -1.
     int  bayForChainNumber(int n) const
@@ -191,6 +174,10 @@ public:
         return (n >= 1 && n <= len) ? chain[static_cast<size_t>(n - 1)] : -1;
     }
 
+    /// The same units, as SmartPort **bus** devices for a //c's external
+    /// port (SlotPeripheral::smartPortBusUnit). On the 32 KB //c this card's
+    /// $C500 page is never punched in: the machine's own firmware speaks to
+    /// these over the IWM, enumerates them and boots from them.
     int                    smartPortBusUnitCount() const override;
     pom2::SmartPortBusUnit* smartPortBusUnit(int index) override;
     int                    smartPortBusUnitCountPeek() const override { return chainLength(); }
@@ -276,19 +263,16 @@ public:
     void    advanceCycles(int cycles) override;
 
     // Rewind/snapshot: transfer-in-progress state (unit select, block
-    // registers, 512-byte stream position, half-filled write buffer,
-    // latched I/O errors). Without these, a rewind landing mid-block
-    // desynced streamOffset_ against the restored CPU loop → one corrupted
-    // block transfer after every such rewind. Media/paths are NOT
-    // serialized (host job); the read cache is just invalidated on load —
-    // it re-fills from the same block.
+    // registers, 512-byte stream position, half-filled write buffer, latched
+    // I/O errors), or a rewind landing mid-block corrupts that transfer.
+    // Media/paths are NOT serialized (host job); the read cache is
+    // invalidated on load and re-fills from the same block.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
 
     // ── MountableMediaCard: one bay per unit, with per-bay type select ──
-    // (empty / 3.5" / HDV). Lets Internal Disks & Media drive each unit
-    // generically. NOTE: persistence (smartport_slotN_unitK_*) is the
-    // host's (MainWindow's) job — these only touch in-memory unit state.
+    // (empty / 3.5" / HDV). Persistence (smartport_slotN_unitK_*) is the
+    // host's (MainWindow's) job: these only touch in-memory unit state.
     int  bayCount() const override { return unitCount_; }
     int  bayLimit() const override { return static_cast<int>(kMaxUnits); }
     MediaBayInfo bayInfo(int bay) const override;
@@ -299,13 +283,11 @@ public:
     bool adoptBay(int bay, Block512Backing::PreparedImage&& prepared,
                   std::string& errOut) override;
     bool ejectBay(int bay) override;
-    /// Write this bay's pending changes back WITHOUT ejecting. The card had
-    /// no override, so it inherited `MountableMediaCard`'s default — which
-    /// REFUSES any dirty bay ("no flush path"). That default is a guard for
-    /// cards that genuinely cannot flush; a SmartPort unit can
-    /// (`SmartPortUnit::saveDirty`), and the missing override is what left
-    /// `StorageCoordinator::setMediaBayType` with nothing safe to call before
-    /// it destroyed a dirty unit (bug hunt 4 #3).
+    /// Write this bay's pending changes back WITHOUT ejecting
+    /// (`SmartPortUnit::saveDirty`). The override is needed:
+    /// `MountableMediaCard`'s default REFUSES any dirty bay, and
+    /// `StorageCoordinator::setMediaBayType` must flush a dirty unit before
+    /// it destroys it.
     bool flushBay(int bay, std::string& errOut) override;
     bool prepareFlushBay(int bay, PendingBayFlush& out,
                          std::string& errOut) override;
@@ -327,8 +309,6 @@ private:
     std::array<std::unique_ptr<SmartPortUnit>, kMaxUnits> units_{};
     std::array<std::optional<std::string>, kMaxUnits> borrowedKind_{};
 
-    /// SmartPortBusUnit over a SmartPortUnit. Bound to a bay, not a unit
-    /// object, so a swap through setUnit() is seen on the next call.
     /// The unit's mount identity (Block512Backing / Disk35Image mountId).
     static uint64_t unitMediaId(const SmartPortUnit* u);
     /// What the GUEST sees: a medium in bay `idx`, unless the guest ejected
@@ -342,6 +322,8 @@ private:
         return !guestDoorArmed(bay) || !guestDoorOpen(bay, unitMediaId(u));
     }
 
+    /// SmartPortBusUnit over a SmartPortUnit. Bound to a bay, not a unit
+    /// object, so a swap through setUnit() is seen on the next call.
     class BusUnit final : public pom2::SmartPortBusUnit {
     public:
         void bind(SmartPortCard* card, size_t bay) { card_ = card; bay_ = bay; }
@@ -362,15 +344,12 @@ private:
     };
     std::array<BusUnit, kMaxUnits> busUnits_{};
     std::array<uint8_t, 256> rom_{};
-    /// True when a hand-assembled ROM region did not fit its budget. Always
-    /// false in a correct build; pinned by `smartport_rom_layout`, which is
-    /// the check the silent $CnC0 overwrite got past.
+    /// See romLayoutError(); pinned by `smartport_rom_layout`.
     bool                     romLayoutError_ = false;
 
-    // Per-unit transfer state. The byte-stream protocol auto-increments
-    // `streamOffset_[u]` per access, wrapping every 512 B. Drive select
-    // ($C0n0) latches `activeUnit_` for $C0n3 (data) / $C0n4 (status)
-    // — block setup ($C0n1/2) writes to the active unit's register pair.
+    // Per-unit transfer state. `streamOffset_[u]` auto-increments per access,
+    // wrapping every 512 B. $C0n0 latches `activeUnit_`, which $C0n1-$C0n4
+    // then address.
     size_t   activeUnit_                 = 0;
     /// $C0n0 selected a chain position with no drive behind it: the
     /// register path answers "no device" until the next select.

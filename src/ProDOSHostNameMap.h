@@ -19,10 +19,10 @@
 // What a build of a ProDOS host folder hands the mount it was built for
 // (ProDOSVolume.h): when its scan started, and which host file each ProDOS
 // name came from, with a hash of the bytes the guest was served and the
-// access byte it was served under. Both are
-// recorded per folder by `buildVolumeFromFolder` and taken once by
-// `Block512Backing::loadFromBytes`. The write-back compares against them
-// rather than against the folder as it stands at eject (STORAGE-014 #1, #3).
+// access byte it was served under. Both are recorded per folder by
+// `buildVolumeFromFolder` and taken once by `Block512Backing::loadFromBytes`.
+// The write-back compares against them rather than against the folder as
+// it stands at eject (STORAGE-014 #1, #3).
 
 #include <cstdint>
 #include <filesystem>

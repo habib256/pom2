@@ -21,9 +21,8 @@
 // The editors EDIT pages. Picking a page or a mode in either of them writes
 // no switch (IHgrPaintHost.h): the screen, and the switches a program reads
 // back — $C018 80STORE, $C01A TEXT, $C01B MIXED, $C01C PAGE2, $C01D HIRES,
-// $C01F 80COL, $C07F DHIRES — stay the program's. Until 2026-12-22 every pick
-// wrote them, and on a program that sets its mode once the editor's mode
-// stayed on the Apple II screen (Grouik's report).
+// $C01F 80COL, $C07F DHIRES — stay the program's: a program that sets its
+// mode once would otherwise keep the editor's mode on screen.
 //
 // Armed, the hold:
 //   * writes only on a LOSS (the page is not the one scanned) and only the

@@ -28,17 +28,18 @@
 //
 // It is NOT the media-write epoch (Block512Backing.h): that one empties the
 // rewind ring, because a rewind of any kind must not cross a write to a
-// file. An ordinary rewind scrub over a serial session is the user's call,
-// as it always was; only the two verbs that RE-EXECUTE are fenced here.
+// file. An ordinary rewind scrub over a serial session is the user's call;
+// only the two verbs that RE-EXECUTE are fenced here.
 //
 // Who bumps: SuperSerialCard (a byte transmitted, a received byte taken),
 // PassportMidiCard (a byte sent), the Uthernet I's CS8900A (a frame sent, a
 // received frame taken), the Uthernet II's W5100 (a socket command, or a
 // frame a raw socket takes off the backend) and FujiNetCard (a call to the
-// device), and the ADTPro Server's cassette line (AdtCassetteLine: a $C020 edge the guest sends, an edge of the server's answer reaching $C060). NOT a register read or an address
-// write: a network driver polls its chip every frame, and counting that
-// closed the way back for the whole session. Printers already count as
-// irreversible media (CLAUDE.md).
+// device), and the ADTPro Server's cassette line (AdtCassetteLine: a $C020
+// edge the guest sends, an edge of the server's answer reaching $C060). NOT a
+// register read or an address write: a network driver polls its chip every
+// frame, and counting that would close the way back for the whole session.
+// Printers already count as irreversible media (CLAUDE.md).
 //
 // The same counter takes host INPUT, for the mirror reason: a key reaching
 // the keyboard latch, a held-key change, a pasted character taken, a paddle

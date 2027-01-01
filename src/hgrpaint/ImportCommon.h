@@ -27,16 +27,12 @@
 //     bright detail and lets out-of-gamut error accumulate into "worm" trails;
 //     linear light is what the CRT emits and what the eye integrates).
 //
-//   • resampleToLinearRgb — the bilinear fit/stretch/crop resampler that used
-//     to be duplicated (gamma-space) in HgrConvert and TmsConvert, factored
-//     once and fixed to sample in linear light. The brightness/contrast/gamma
-//     knobs are still applied in gamma-encoded space (encode → adjust → decode)
-//     so their user-facing response is unchanged.
+//   • resampleToLinearRgb — the bilinear fit/stretch/crop resampler, sampling
+//     in linear light; the brightness/contrast/gamma knobs apply in
+//     gamma-encoded space (encode → adjust → decode).
 //
 //   • DitherKernel + KernelSpec — the selectable error-diffusion kernels:
-//     Floyd-Steinberg and ii-pix's "jarvis-mod" (Jarvis-Judice-Ninke reshaped
-//     to push 4 pixels forward, matching how far an NTSC sliding-window
-//     transition can reach — good for HGR).
+//     Floyd-Steinberg and ii-pix's "jarvis-mod" (good for HGR).
 
 #ifndef HGRPAINT_IMPORT_COMMON_H
 #define HGRPAINT_IMPORT_COMMON_H
@@ -176,8 +172,6 @@ inline void resampleToLinearRgb(const uint8_t* rgba, int srcW, int srcH, int W, 
     // instead of bleeding ~1px of neighbouring content from outside the rect.
     // The lerp runs on linearised texels composited over black: hidden RGB
     // under transparent pixels must not bleed into visible neighbours.
-    // Averaging gamma-encoded values systematically darkens the mix, so thin bright details
-    // (stars, highlights, text) lost energy during the downscale.
     auto sample = [&](float u, float v, float& r, float& g, float& b) {
         u = std::max(static_cast<float>(cx0), std::min(u, cx1 - 1.0f));
         v = std::max(static_cast<float>(cy0), std::min(v, cy1 - 1.0f));
@@ -205,8 +199,7 @@ inline void resampleToLinearRgb(const uint8_t* rgba, int srcW, int srcH, int W, 
             float r, g, b;
             sample(u, v, r, g, b);
             if (adjust) {
-                // The knobs keep their historical gamma-space response (they were
-                // tuned against gamma-encoded values), so encode → adjust → decode.
+                // The knobs were tuned against gamma-encoded values.
                 auto adj = [&](float lin) {
                     float c = linearToSrgbF(lin);
                     c = (c - 0.5f) * opt.contrast + 0.5f;        // contrast about mid-grey

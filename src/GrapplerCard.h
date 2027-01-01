@@ -42,10 +42,9 @@
 //   the mechanism's real speed). Bytes the
 //   Grappler firmware emits for its graphic-dump command (^I G)
 //   are captured verbatim into the spool exactly as a real Epson-class
-//   printer would have seen them. (An earlier revision spooled offset 1
-//   only — on real hardware that's the BANK SELECT, so the genuine
-//   firmware's `STA $C0n0` output was silently dropped and its status
-//   polls read $FF = busy + paper out.)
+//   printer would have seen them. Offset 1 is the BANK SELECT, not data: the
+//   genuine firmware outputs with `STA $C0n0`, and a status poll that
+//   answers $FF reads as busy + paper out.
 // * Catalog key `"grappler"`. Defaults to slot 1 (the DOS / ProDOS
 //   printer-scan slot).
 //
@@ -106,8 +105,8 @@ public:
     uint8_t deviceSelectRead (uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
     uint8_t slotRomRead     (uint8_t low8) override;
-    // Side-effect-free view for the debugger (bug hunt 2026-11-18: without
-    // it the stepper read $00 here and F8 over a call into this ROM ran away).
+    // Side-effect-free view for the debugger: without it the stepper reads
+    // $00 here and F8 over a call into this ROM runs away.
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override
     {
         // The byte a fetch would get, without dropping the ROM bank.
@@ -132,8 +131,8 @@ public:
     /// is unconditional there; POM2 supports a ROM-LESS Grappler
     /// (SlotCardFactory's documented "PR#n still works" fallback) whose
     /// `expansionRomRead` answers $FF for the whole of $C800-$CFFF, and
-    /// claiming first-one-wins with nothing to serve starved the card that
-    /// does have an expansion ROM (bug hunt #9).
+    /// claiming first-one-wins with nothing to serve would starve the card
+    /// that does have an expansion ROM.
     bool takesC800() const override { return romLoaded_; }
     C800Driver c800Driver() const override { return C800Driver::GrapplerPlus; }
     /// The enable latch lets go on ALL of $CFF0-$CFFF, and RESET does not

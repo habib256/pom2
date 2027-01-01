@@ -30,8 +30,8 @@
 // The depth counter is REENTRANT on purpose: a nested begin/end pair (e.g. an
 // undo's applyOps firing while a shape stroke's batch is still open) must not
 // clear the queue or flush it early — only the outermost begin clears and the
-// outermost end commits. A plain bool here once let a nested end flip batching
-// off so the outer stroke's remaining pokes escaped the batch (round-2 D1).
+// outermost end commits. With a plain bool a nested end would flip batching off
+// and the outer stroke's remaining pokes would escape the batch.
 
 #ifndef POM1_PAINT_CARD_BATCHER_H
 #define POM1_PAINT_CARD_BATCHER_H

@@ -27,12 +27,11 @@
 //   $C0nX (16 bytes) → cs8900a read/write with the low nibble verbatim.
 //   No slot ROM. No expansion ROM. Nothing else on the card.
 //
-// The Uthernet I really is that simple: the CS8900A has an on-chip boot
-// PROM interface but a2RetroSystems left it unpopulated, so the card is
-// invisible to ProDOS and every driver has to be loaded from disk. That
-// is why `slotRomRead` stays at the SlotPeripheral default (the floating bus)
-// — presenting a signature here would be wrong, and would make ProDOS
-// probe a device that does not exist.
+// The CS8900A has an on-chip boot PROM interface but a2RetroSystems left it
+// unpopulated, so the card is invisible to ProDOS and every driver is loaded
+// from disk. `slotRomRead` therefore stays at the SlotPeripheral default (the
+// floating bus): a signature would make ProDOS probe a device that does not
+// exist.
 //
 // Software that drives it
 // -----------------------
@@ -53,8 +52,6 @@
 // Contiki's MAC as a software setting. POM2 seeds a locally-administered
 // default (`kDefaultMac`), or the address set through `setMacAddress`, at
 // construction and at every power cycle — an [F] stand-in for "undefined".
-// (This paragraph used to say the card held a MAC in a serial EEPROM;
-// nothing backed that.)
 
 #ifndef POM2_UTHERNET_CARD_H
 #define POM2_UTHERNET_CARD_H

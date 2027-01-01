@@ -26,26 +26,19 @@
 // three times before the answer is read on a fourth, i.e. the monitor is
 // assumed to have seen this frame's burst on the frames before. A re-render
 // of one frame (60 Hz UI over 50 Hz PAL) stays byte-identical, and an effect
-// a program repeats every frame is shown as the monitor has settled on it —
-// except a pattern it does not settle on. The first found (a fuzz of 6 000
-// frames, bug hunt 2026-12-04): TEXT on every third line with full bursts
-// between — a grey picture with nine PAIRS of inverted lines (gain 0.28, then
-// a fading 0.12 line; single lines before the fade of the cut) that move three
-// lines a frame and come round after seven frames. There are more (bug hunt
-// 2026-12-05): a burst-less line every fifth line with full bursts between
-// walks with period 2 for most phases of the frame's wrap (a pair of inverted
-// lines shown every other frame, 25 Hz); every sixth line with 3-state bursts
-// between, period 3 (every visible line killed: only the state walks); every
-// seventh, period 2 (visible); every eighth, period 5 (every line killed
-// again). The list is not closed. Such a frame is shown as
-// its own step of that walk, by the emulated frame's number: the lines crawl
-// (they stood still on one instant until 2026-12-05). [F] What a real
-// monitor does with that pattern is not known; this is the model's own
-// answer, followed frame by frame. Settled by: a video capture of the JVC
-// showing TEXT on every third line over full bursts. An odd number of burst-less lines
-// settles on this monitor (the Philips model cuts such a frame whole). The transient of a mode change,
-// a few frames on real iron, is not modelled. [F] settled by: a video
-// capture of a real monitor across a TEXT -> graphics switch.
+// a program repeats every frame is shown as the monitor has settled on it.
+// Some patterns never settle on the JVC model: TEXT on every third line over
+// full bursts walks with a period of seven frames, and others with 2, 3 or 5.
+// The list is not closed; the known ones:
+// docs/dev/video-colour-burst.md § Colour burst per scanline: the Apple's side and the pipelines
+// Such a frame is shown as its own step of that walk, by the emulated frame's
+// number: the lines crawl. [F] What a real monitor does with such a pattern
+// is not known; this is the model's own answer. Settled by: a video capture
+// of the JVC showing TEXT on every third line over full bursts.
+// An odd number of burst-less lines settles on the JVC model (the Philips
+// model cuts such a frame whole). The transient of a mode change, a few
+// frames on real iron, is not modelled. [F] settled by: a video capture of a
+// real monitor across a TEXT -> graphics switch.
 
 #ifndef POM2_BURST_MONITOR_H
 #define POM2_BURST_MONITOR_H
@@ -113,7 +106,7 @@ struct NtscColourKiller {
     bool observe(const LineBurst& b);
 };
 
-/// THE MONITOR'S ACTUAL DECODER (found 2026-12-04; it is not a TDA3560).
+/// THE MONITOR'S ACTUAL DECODER (not a TDA3560).
 /// [B] JVC service manual No. 51180 (Jan. 1997), TM-1010PN, schematic p. 12
 ///     and parts list, read on the page image (archive.org item
 ///     manual_TM1010PN_JVC): the chroma IC is IC303, a Panasonic **AN5625N**
@@ -133,27 +126,19 @@ struct NtscColourKiller {
 ///     path. The data sheet has NO text on how the killer decides, on its
 ///     delays, on how the identification sets the flip-flop, or on short
 ///     bursts.
-/// What that changes here: the STRUCTURE below stands (a detector on one
-/// capacitor, a killer, a flip-flop the identification corrects, a delay
-/// line, an A.C.C.) and so do the fitted numbers, which are measurements of
-/// this monitor; the Philips quotations are an ANALOGY from another maker's
-/// IC, good for what a PAL decoder of that generation does, not evidence for
-/// this one. Two things do not carry over as written: this IC has no 330 nF
-/// ident capacitor and no sandcastle (its burst gate is a pulse on pin 14);
-/// and the passive constants above (159 lines on the killer, ~1600 on the
-/// A.C.C.) are 15-32 times the fitted ones (4.9 lines, 110 lines) — the IC's
-/// own charge and discharge currents set the real rates, and they are not
-/// published. A leaky integrator at 159 lines with a clamp was worked
-/// through by hand against the measured transitions on 2026-12-04: for the
-/// killer to act 16 lines after full bursts stop, every threshold has to sit
-/// within 10 % under the clamp (the bleed is all that moves the capacitor
-/// under 2-state bursts); the correction and the release then follow each
-/// other within a line or two, and colour comes back after inverted lines
-/// exactly as fast as after killed ones — the photographs show it 8 lines
-/// later. (A random search of that model, 36 000 sets, found none that even
-/// holds the steady states: the region is that narrow.) So the passive RC
-/// alone does not explain the monitor either; what does is the maker's own
-/// identification circuit, from its patents (the constants' block below).
+/// The fitted numbers below are measurements of this monitor; the Philips
+/// quotations are an ANALOGY from another maker's IC, not evidence for this
+/// one, which has no 330 nF ident capacitor and no sandcastle (its burst gate
+/// is a pulse on pin 14). The passive constants above (159 lines on the
+/// killer, ~1600 on the A.C.C.) are 15-32 times the fitted ones (4.9 lines,
+/// 110 lines): the IC's own charge and discharge currents set the real rates,
+/// and they are not published. A clamped leaky integrator at 159 lines does
+/// not reproduce the photographs either (worked by hand: colour would return
+/// after inverted lines as fast as after killed ones, 8 lines too early; a
+/// random search of 36 000 sets found none that holds the steady states).
+/// What does is the maker's own identification circuit, from its patents (the
+/// constants' block below). The argument in full:
+/// docs/dev/video-colour-burst.md § Colour burst per scanline: the Apple's side and the pipelines
 /// [F] Settled by: the AN5625N's internal schematic (a Matsushita patent or
 ///     a chassis training manual), or a scope on pin 13 across a transition.
 ///
@@ -210,21 +195,14 @@ struct NtscColourKiller {
 ///     - 1-state bursts: grey down to visible line 8, the negated colour
 ///       rises over lines 9-12 and stays to the bottom — killed by line 16,
 ///       colour back at ~25, full at ~28.
-///     History of the fit. 2026-11-28: integrator 9 lines, thresholds 0.02 /
-///     0.03, saturation ramp 12 with a 0.75 floor (36 lines to kill: the top
-///     20 lines of such a picture stayed in colour). 2026-12-02: 6 lines,
-///     flip 0.06, on 0.05, off 0.04, ramp 10, floor 0.70 — the kill right,
-///     normal colour back 4.5-5.6 lines early after 1-state lines, the
-///     negated colour ending at once. 2026-12-04: no single-pole detector
-///     does better (ten variants; the kill must be fast from a weak drive and
-///     the release slow from a strong one), and the mechanism was the
-///     missing piece — the Schmitt trigger and recharge of the constants'
-///     block below, which held three of the four transitions; the fourth
-///     (the negated colour's three lines) came on 2026-12-05 with the fade
-///     of the cut, kCutLines. DEV § Colour burst per scanline.
+///     No single-pole detector holds these transitions (ten variants tried:
+///     the kill must be fast from a weak drive and the release slow from a
+///     strong one); the Schmitt trigger, the recharge and the fade of the cut
+///     (kCutLines) of the constants' block below do. The earlier fits and
+///     their residuals: same DEV.md section.
 /// [F] The values themselves are the IC's internal currents and external
-///     RCs. The external ones are known since 2026-12-04 (the block above);
-///     the internal currents are not. AccurApple's whole-frame killer
+///     RCs. The external ones are known (the block above); the internal
+///     currents are not. AccurApple's whole-frame killer
 ///     (gfx_tv3.rs @ 15ed7739, fitted to a Philips CM8802) is a different
 ///     monitor: this one's killer is per line. AppleWin @ 0aee064a (colour
 ///     off at once on 50 Hz) likewise.
@@ -273,8 +251,8 @@ inline PalMonitor palMonitorFromKey(const char* key)
 struct PalDecoderTuning;   // below PalDecoder: its defaults are PalDecoder's constants
 
 struct PalDecoder {
-    /// THE IDENTIFICATION, SINCE 2026-12-04: a Schmitt trigger and an active
-    /// recharge, not a mirror.
+    /// THE IDENTIFICATION: a Schmitt trigger and an active recharge, not a
+    /// sign flip of the stored value at the low crossing.
     /// [B, by analogy — a Matsushita patent, not a document that names the
     ///     AN5625N] JP H06-083456 B2 (Matsushita, 1987, "line identification
     ///     circuit"), the conventional circuit it starts from (its Fig. 2;
@@ -291,17 +269,14 @@ struct PalDecoder {
     ///     and one filtered node carries the killer's level and the
     ///     identification's.
     ///     So the correction comes at the END of a recharge, with the
-    ///     capacitor high — where this model used to correct at the low
-    ///     crossing and mirror the stored value. During the recharge the
-    ///     flip-flop is still wrong and the detector still pulls down: that
-    ///     is the long grey after inverted lines, which no single-pole
-    ///     detector gave (ten variants tried the same day, DEV).
+    ///     capacitor high. During the recharge the flip-flop is still wrong
+    ///     and the detector still pulls down: that is the long grey after
+    ///     inverted lines.
     /// The colour is MUTED during the recharge: the flip-flop is known wrong
-    /// until it ends. Without that the killer, which releases at kOn, let
+    /// until it ends. Without that the killer, which releases at kOn, lets
     /// the still-inverted colour back for about eight lines before the
     /// toggle at kIdentHigh — a second band of inverted colour that no
-    /// photograph shows (bug hunt 2026-12-04; the first fit of that day
-    /// measured only the half-rise of each colour and did not see it).
+    /// photograph shows. A fit on the half-rises alone does not see it.
     /// [F] that the IC mutes: no document says so; the photographs do (grey,
     ///     not inverted colour, between the two).
     /// [A] the same photographs as above, the four transitions in one count
@@ -309,35 +284,32 @@ struct PalDecoder {
     ///     model's figures without the A.C.C., which brings the first 0.1
     ///     line earlier):
     ///
-    ///         transition                         photographs   model   before
-    ///         1-state colour appears (line)      10.2          10.4    8.5
-    ///         colour back after 2-state lines     7.5           7.4    8.5
-    ///         negated colour ends after a run     2.7-4.2       3.2    0.5
-    ///         normal colour back after it        14.9-16.1     15.4   10.5
+    ///         transition                         photographs   model
+    ///         1-state colour appears (line)      10.2          10.4
+    ///         colour back after 2-state lines     7.5           7.4
+    ///         negated colour ends after a run     2.7-4.2       3.2
+    ///         normal colour back after it        14.9-16.1     15.4
     ///
     ///     with the killer acting by the first visible line 16 lines after
     ///     full bursts stop, and a trace of colour left on that line with a
     ///     15-line lead of 2-state bursts (gain 0.077 from the decoder, 0.079
     ///     with the A.C.C.) — the report that 15 does not suffice. With
     ///     burst-less lines instead, a 15-line lead leaves no trace (14 does).
-    ///     THE CUT IS A FADE (2026-12-05): cut by the killer or by a
-    ///     recharge, the colour goes down over kCutLines instead of on the
-    ///     line — the third transition, which ended at once (0.5) until
-    ///     then. It is a quantity of its own: in every fitted case the fade
-    ///     has finished when the colour returns, and the saturation voltage
-    ///     restarts from the bottom, so the three returns are untouched (the
-    ///     same figures to the hundredth), and the four TRANSITIONS hold when
-    ///     any one of the nine constants moves by 5 % (each by a line at
-    ///     most). The 16-line kill does NOT: kIdentLines x1.04 already leaves
-    ///     gain 0.08 on the first visible line with a 16-line lead (the other
-    ///     eight at +-5 % keep it). The killer itself acts about ten lines
-    ///     after the full bursts stop and the fade spends the margin it had,
-    ///     so by construction the kill sits on the edge the 15/16-line report
-    ///     describes. Making the saturation voltage itself fall
-    ///     slowly had met the figure only on a knife's edge (2026-12-04: the
-    ///     voltage then was not at the bottom when a short recharge ended,
-    ///     and the returns moved by whole lines), and so had letting the
-    ///     A.C.C. gain reach the identification (2026-12-05, tried and left).
+    ///     THE CUT IS A FADE: cut by the killer or by a recharge, the colour
+    ///     goes down over kCutLines — the third transition. It is a quantity
+    ///     of its own: in every fitted case the fade has finished when the
+    ///     colour returns, and the saturation voltage restarts from the
+    ///     bottom, so the three returns do not depend on it. The four
+    ///     TRANSITIONS hold when any one of the nine constants moves by 5 %
+    ///     (each by a line at most). The 16-line kill does NOT: kIdentLines
+    ///     x1.04 already leaves gain 0.08 on the first visible line with a
+    ///     16-line lead (the other eight at +-5 % keep it). The killer itself
+    ///     acts about ten lines after the full bursts stop and the fade
+    ///     spends the margin it had, so by construction the kill sits on the
+    ///     edge the 15/16-line report describes. Tried and left, both on a
+    ///     knife's edge: a saturation voltage that itself falls slowly (not
+    ///     at the bottom when a short recharge ends, so the returns move by
+    ///     whole lines), and the A.C.C. gain reaching the identification.
     /// [F] kCutLines is fitted to that one figure and to the 15/16-line
     ///     report; what in the IC makes it — the saturation control's
     ///     capacitor discharging is the likely reading — no document says.
@@ -354,7 +326,7 @@ struct PalDecoder {
     static constexpr float kSatThreshold   = 0.77f;   ///< chroma starts this far up
     static constexpr float kCutLines       = 6.5f;    ///< colour fades out over, lines
 
-    /// The A.C.C. (added 2026-12-02; independent of the constants above).
+    /// The A.C.C. (independent of the constants above).
     /// [B, by analogy — another maker's IC; the monitor's AN5625N has an "ACC
     ///     Det." block and an ACC filter on pin 10, with no description]
     ///     TDA3560 (Philips data book 1986) pin 5: "The A.C.C. is obtained by
@@ -370,9 +342,9 @@ struct PalDecoder {
     ///     picture — through the monitor's RGB clipping, a gain of ~1.0-1.1
     ///     at visible line 14-18, ~1.3-1.6 at line 51-54, ~1.9-2.2 at line
     ///     84 and ~2.2 from line ~150 to the bottom (the orange and violet
-    ///     bars; DEV § PAL colour encoder) — while the same bars on full
-    ///     bursts are flat. Cross-colour cannot do this: it has no mean over a
-    ///     bar and is the same on every line (DEV).
+    ///     bars; docs/dev/display-pal-encoder.md § PAL //e colour encoder) — while the
+    ///     same bars on full bursts are flat. Cross-colour cannot do this: it
+    ///     has no mean over a bar and is the same on every line.
     /// [F] The detector's own charge time (kAccDetectStates: a 1-state burst
     ///     reads 0.455 of a full one, the floor the bottom of the picture
     ///     settles on), the peak detector's leak and the loop's filter (the
@@ -454,10 +426,9 @@ struct PalDecoderTuning {
 ///     covers the sync; read on the bars' reflection in the bezel, the tube
 ///     being over-exposed): with the trap out the bars are 16-29 % brighter in
 ///     the camera's values, white unchanged. Through a tube gamma of 2.2-2.5
-///     that is a contrast of 0.44-0.74; 0.6 is its middle (0.5, a 1-2-1
-///     binomial, until 2026-12-04). Check: stripes at 0.8 / 0.2 on a gamma-2.2
-///     screen average 1.47 times the light of a flat 0.5, i.e. x1.19 in
-///     encoded values.
+///     that is a contrast of 0.44-0.74; 0.6 is its middle. Check: stripes at
+///     0.8 / 0.2 on a gamma-2.2 screen average 1.47 times the light of a flat
+///     0.5, i.e. x1.19 in encoded values.
 /// [F] One frequency, one monitor, an assumed gamma — not a response curve.
 ///     Settled by: a capture of the monitor's response to a 3.56 MHz pattern.
 inline constexpr float kTrapOutStripeContrast = 0.6f;
@@ -500,8 +471,8 @@ struct PhilipsTuning;   // below PhilipsCm8802: its defaults are its constants
 ///     / killer filter on pin 14 is 100 nF where the data sheet draws
 ///     22 nF); that the CM8802 shares that chassis is INFERRED from their
 ///     common user guide — no CM8802 schematic was found.
-/// THE MECHANISM, AS FAR AS THE DOCUMENTS GO (research of 2026-12-04; not
-/// what this struct runs — it runs the author's empirical rules above):
+/// THE MECHANISM, AS FAR AS THE DOCUMENTS GO (not what this struct runs — it
+/// runs the author's empirical rules above):
 /// [B] TDA4510 data sheet, block diagram (page image): a "gated ident.
 ///     demodulator" keyed by the burst gate, an "H/2 switch", then pin 14;
 ///     the PAL flip-flop is clocked by every line and receives "ident".
@@ -598,7 +569,8 @@ struct PhilipsTuning {
 ///     = 0.69 of the beat in B-Y and |sin| = 0.73 in R-Y.
 /// [A] Real PAL //e + JVC TM-1010PN, photographs: the texture is on exactly
 ///     the lines whose sync saw text, in the colours where the killer does
-///     not act, and has no mean over a bar (DEV § PAL colour encoder).
+///     not act, and has no mean over a bar
+///     (docs/dev/display-pal-encoder.md § PAL //e colour encoder).
 /// [F] kCrossColourGain — how much of a 3.56 MHz component the decoder's
 ///     chroma band-pass lets through, 0.87 MHz off its centre — and the
 ///     demodulator's low-pass (a 13-dot raised cosine, about 0.61 at the

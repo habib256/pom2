@@ -40,9 +40,8 @@
 // producer runs more than two leads ahead (a resume after pause), and snaps
 // back when every queued stamp is behind it (a worker stall that resynced).
 // Several DACs of one card share ONE such cursor (`fillTogether`, the MEGA
-// Audio's four): each anchoring on its own first write put two of them up to
-// a frame apart, one bus cycle replayed at two host instants (bug hunt
-// 2026-12-17).
+// Audio's four): each anchoring on its own first write would put two of them
+// up to a frame apart, one bus cycle replayed at two host instants.
 
 #ifndef POM2_DAC8_AUDIO_H
 #define POM2_DAC8_AUDIO_H

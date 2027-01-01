@@ -16,22 +16,16 @@
 
 // SocketCompat.h — the ONE place that answers "POSIX sockets or Winsock?".
 //
-// POM2's networking translation units — AiControlServer (+ _Listener.h),
-// SuperSerialTcpTransport, W5100HostSockets / W5100NameResolver,
-// SpTcpTransport, FujiNetNetDevice, TnfsClient, NatHostSockets (the
-// built-in NAT), adtpro/AdtUdpLink and HostAddresses — were written against
-// BSD sockets. Winsock2 is the same protocol stack behind
-// a gratuitously different API, and the differences are *silent* ones — code
-// that compiles clean against Winsock can still be wrong. The seven traps, all
-// of which this header exists to remove (the fifth is not Winsock's fault but
-// bit this port anyway — see closeHostSocket):
+// Every networking file of POM2 goes through it (list and design:
+// docs/dev/host-sockets.md § Host sockets (POSIX / Winsock)). Winsock's differences from BSD
+// sockets are *silent*: code that compiles clean against it can still be
+// wrong. The seven traps this header removes:
 //
 //   1. `SOCKET` IS UNSIGNED (`UINT_PTR`), and the failure value is
 //      `INVALID_SOCKET` = `(SOCKET)~0`, not -1. So `if (fd >= 0)` is
-//      ALWAYS TRUE on Windows and `fd = -1` marks a socket as *valid*
-//      with a huge handle. Every "is this open?" test in the POSIX idiom
-//      inverts its meaning without a single warning. Use `kInvalidSocket`
-//      and `isValidSocket()`; never compare a socket to 0 or -1.
+//      ALWAYS TRUE on Windows and `fd = -1` marks a socket as *valid*,
+//      without a single warning. Use `kInvalidSocket` and
+//      `isValidSocket()`; never compare a socket to 0 or -1.
 //   2. Errors do not go through `errno`. `WSAGetLastError()` carries them,
 //      the codes are different (`WSAEWOULDBLOCK`, not `EWOULDBLOCK`), and
 //      `strerror` cannot render them. Use `lastSocketError()` +
@@ -43,21 +37,15 @@
 //      first call, or every socket call fails with WSANOTINITIALISED.
 //      `ensureSocketStack()` does it once, thread-safely.
 //   5. (POM2's own, not Winsock's — see closeHostSocket.)
-//   6. `SO_REUSEADDR` MEANS SOMETHING ELSE ENTIRELY. On POSIX it only
-//      relaxes TIME_WAIT and a second LIVE bind to the same address still
-//      fails; on Winsock it lets any process bind an address another
-//      socket is already listening on, and the later binder collects the
-//      new connections. Setting it on Windows the way POSIX code does
-//      turns a loopback listener into something a local process can
-//      hijack. Use `setListenerBindPolicy()`, never the raw option.
-//   7. DATAGRAM ERRORS DESCRIBE THE PACKET, NOT THE SOCKET. Winsock's
-//      recvfrom fails an oversized datagram with WSAEMSGSIZE instead of
-//      truncating it, and surfaces an ICMP port-unreachable from an
-//      earlier sendto as WSAECONNRESET on an UNCONNECTED UDP socket —
-//      neither of which POSIX reports at all. Code that closes the socket
-//      on "any error but EWOULDBLOCK" therefore destroys a working UDP
-//      socket on Windows the first time a peer is unreachable. Classify
-//      with `errDatagramDiscard()` and turn the ICMP report off with
+//   6. `SO_REUSEADDR` MEANS SOMETHING ELSE: on Winsock it lets another local
+//      process hijack a live listener. Use `setListenerBindPolicy()` (which
+//      has the detail), never the raw option.
+//   7. DATAGRAM ERRORS DESCRIBE THE PACKET, NOT THE SOCKET: on Winsock an
+//      oversized datagram, or an ICMP port-unreachable from an earlier
+//      sendto, fails recvfrom on an UNCONNECTED UDP socket; POSIX reports
+//      neither. Code that closes on "any error but EWOULDBLOCK" destroys a
+//      working socket the first time a peer is unreachable. Classify with
+//      `errDatagramDiscard()` and turn the ICMP report off with
 //      `disableUdpConnReset()`.
 //
 // Not compiled under Emscripten: the browser has no usable BSD-socket API at
@@ -87,17 +75,13 @@ inline bool isValidSocket(socket_t s) { return s != kInvalidSocket; }
 // ─── Byte order + protocol selectors, available in BOTH builds ───────────
 //
 // The W5100's MACRAW/IPRAW framing goes through NetworkBackend, not through
-// a socket, so it is compiled even on Emscripten — yet it still has to build
-// big-endian IPv4 and Ethernet headers, and it still names a protocol in the
-// SnMR mode switch. Taking those from <arpa/inet.h> tied code that opens no
-// socket to the socket stack, and broke the WASM build for exactly that
-// reason (undeclared htons / SOCK_STREAM / IPPROTO_TCP).
-//
-// A 16-bit byte swap is arithmetic, not networking, so POM2 spells it out
-// rather than reaching for the platform header. `__BYTE_ORDER__` is a
-// GCC/Clang/Emscripten builtin; MSVC does not define it, and every Windows
-// target POM2 builds for is little-endian, so the swap branch is right there
-// too.
+// a socket, so it is compiled even on Emscripten, yet it builds big-endian
+// IPv4 and Ethernet headers and names a protocol in the SnMR mode switch.
+// Taking those from <arpa/inet.h> breaks the WASM build (undeclared htons /
+// SOCK_STREAM / IPPROTO_TCP), so POM2 spells the 16-bit swap out.
+// `__BYTE_ORDER__` is a GCC/Clang/Emscripten builtin; MSVC does not define
+// it, and every Windows target POM2 builds for is little-endian, so the swap
+// branch is right there too.
 #include "NetworkValues.h"   // byteSwap16 / hostToNet16 / the protocol selectors
 
 #if !POM2_HAS_SOCKETS
@@ -122,15 +106,10 @@ inline constexpr int kIpProtoUdp = 17;
 #  ifndef NOMINMAX
 #    define NOMINMAX
 #  endif
-// winsock2.h MUST precede windows.h — the ancient winsock.h that windows.h
-// pulls in otherwise redefines the same symbols and the build dies in a
-// wall of redefinition errors. WIN32_LEAN_AND_MEAN above is the other half
-// of that defence.
-//
-// If a TU pulled windows.h in FIRST, say so in one line instead of letting
-// the compiler emit fifty. `_WINSOCKAPI_` set without `_WINSOCK2API_` is
-// exactly that situation: winsock.h (v1) is already in, and including v2
-// on top of it cannot work.
+// winsock2.h MUST precede windows.h, which otherwise pulls in winsock.h (v1)
+// and redefines the same symbols; WIN32_LEAN_AND_MEAN above is the other half
+// of that defence. `_WINSOCKAPI_` without `_WINSOCK2API_` means v1 is already
+// in: say so in one line instead of fifty redefinition errors.
 #  if defined(_WINSOCKAPI_) && !defined(_WINSOCK2API_)
 #    error "windows.h was included before SocketCompat.h, so winsock v1 is \
 already in. Include SocketCompat.h first in this TU (or define \
@@ -181,14 +160,11 @@ inline bool isValidSocket(socket_t s) { return s != kInvalidSocket; }
 // ── Process-wide stack init ───────────────────────────────────────────
 
 /// Start the socket stack if the platform needs it (trap 4). Idempotent
-/// and thread-safe: the work happens inside a function-local static, whose
-/// initialisation the C++ runtime serialises. No matching WSACleanup —
-/// the counterpart would have to run after every socket everywhere is
-/// closed, and getting that wrong tears the stack down under a live
-/// connection. Windows reclaims the whole Winsock context at process exit
-/// anyway, so the shutdown call buys nothing and risks a real bug.
-/// Call it before the first socket() in each entry point; it costs one
-/// atomic load once the guard is initialised.
+/// and thread-safe (function-local static). Call it before the first
+/// socket() in each entry point; it costs one atomic load afterwards.
+/// No matching WSACleanup, on purpose: run too early it would tear the stack
+/// down under a live connection, and Windows reclaims the Winsock context at
+/// process exit anyway.
 inline void ensureSocketStack()
 {
 #ifdef _WIN32
@@ -236,13 +212,11 @@ inline bool errInProgress(int e)
 
 /// An accept() failure that says nothing about the LISTENING socket.
 ///
-/// These are per-connection or per-resource conditions: the pending client
-/// vanished before it could be accepted (ECONNABORTED/EPROTO — trivially
-/// triggered by any local process doing connect + SO_LINGER{1,0} + close), or
-/// the process/system momentarily has no descriptors (EMFILE/ENFILE) or no
-/// buffers (ENOBUFS/ENOMEM). The listener is still bound and still valid, so
-/// treating any of them as "the socket is gone" retires an accept loop for
-/// good over a condition that clears by itself.
+/// The pending client vanished before it could be accepted
+/// (ECONNABORTED/EPROTO — any local process can trigger it with connect +
+/// SO_LINGER{1,0} + close), or the process/system momentarily has no
+/// descriptors (EMFILE/ENFILE) or no buffers (ENOBUFS/ENOMEM). The listener
+/// is still valid: an accept loop must not retire over any of them.
 inline bool errTransientAccept(int e)
 {
 #ifdef _WIN32
@@ -308,11 +282,11 @@ inline bool errDatagramDiscard(int e)
 }
 
 /// The SEND side of the same question: a failed sendto() on a datagram
-/// socket that describes the DESTINATION, not the socket. Wider than the
-/// receive list (bug hunt 2026-10-23): EACCES (a subnet broadcast without
-/// SO_BROADCAST), EHOSTDOWN (macOS, ARP gave up), EPERM (a host firewall),
-/// ENOBUFS (transient), EADDRNOTAVAIL / EINVAL (a destination such as port
-/// 0). Each fell into "fault", which closed the guest's UDP socket.
+/// socket that describes the DESTINATION, not the socket, so the guest's UDP
+/// socket must stay open. Wider than the receive list: EACCES (a subnet
+/// broadcast without SO_BROADCAST), EHOSTDOWN (macOS, ARP gave up), EPERM (a
+/// host firewall), ENOBUFS (transient), EADDRNOTAVAIL / EINVAL (a
+/// destination such as port 0).
 inline bool errDatagramSendDiscard(int e)
 {
     if (errDatagramDiscard(e)) return true;
@@ -369,14 +343,11 @@ inline std::string lastSocketErrorText() { return socketErrorText(lastSocketErro
 /// use-after-close hazard the SSC worker documents at length.
 ///
 /// NAMED `closeHostSocket`, NOT `closeSocket`, AND THAT MATTERS (trap 5).
-/// W5100Device has a member `closeSocket(size_t)` — the chip-level CLOSE
-/// command for one of its four sockets. Inside that class, unqualified
-/// lookup finds the MEMBER first (class scope beats namespace scope) and
-/// stops; `socket_t` then converts to `size_t` without a murmur, so
-/// `closeSocket(s.fd)` compiles clean and recurses until the stack dies.
-/// It did exactly that, caught by uthernet2_w5100_smoke as a segfault
-/// with 74 000 identical frames. A name no plausible card would use for
-/// its own chip-level operation is what keeps that from coming back.
+/// W5100Device has a member `closeSocket(size_t)`, the chip-level CLOSE
+/// command. Inside that class unqualified lookup finds the MEMBER first and
+/// `socket_t` converts to `size_t` silently, so `closeSocket(s.fd)` would
+/// compile clean and recurse until the stack dies (uthernet2_w5100_smoke
+/// catches it). Keep a name no card would use for a chip-level operation.
 inline void closeHostSocket(socket_t& s)
 {
     if (!isValidSocket(s)) return;
@@ -402,7 +373,6 @@ inline void closeHostSocketValue(socket_t s)
 
 /// Half-close both directions, to wake a worker parked in recv()/accept()
 /// without closing the handle (which would open a close/reuse race).
-/// SHUT_RDWR and SD_BOTH are the same idea under different spellings.
 inline void shutdownBoth(socket_t s)
 {
     if (!isValidSocket(s)) return;
@@ -414,7 +384,7 @@ inline void shutdownBoth(socket_t s)
 }
 
 /// Half-close the sending side only: the peer reads end-of-stream, and
-/// what it still sends can be read. SHUT_WR and SD_SEND, same idea.
+/// what it still sends can be read.
 inline void shutdownSend(socket_t s)
 {
     if (!isValidSocket(s)) return;
@@ -530,11 +500,9 @@ inline iolen_t recvSocket(socket_t s, void* buf, std::size_t n)
 #endif
 }
 
-/// Look at what is waiting WITHOUT consuming it. The one use for this is a
-/// liveness probe: a readable socket that peeks 0 bytes has been closed by the
-/// peer, whereas one that peeks >0 has real data another thread is about to
-/// read — and MSG_PEEK is what lets the prober tell those apart without
-/// stealing the bytes.
+/// Look at what is waiting WITHOUT consuming it, for a liveness probe: a
+/// readable socket that peeks 0 bytes has been closed by the peer; one that
+/// peeks >0 has real data another thread is about to read.
 inline iolen_t recvPeekSocket(socket_t s, void* buf, std::size_t n)
 {
 #ifdef _WIN32
@@ -556,20 +524,15 @@ enum class WaitResult {
 
 /// Wait for one socket to become readable or writable.
 ///
-/// WINDOWS USES select(), NOT WSAPoll(), and the reason is the caller in
-/// W5100Device::poll(): it waits for WRITE on a socket with a non-blocking
-/// connect in flight, and it has to learn about a REFUSED connection, not
-/// just a successful one. On Winsock the documented channel for that is
-/// select()'s `exceptfds` — a failed connection attempt is signalled in
-/// the exception set, which is precisely why Winsock's select takes one.
-/// Folding the exception set into "ready" here lets the caller do what it
-/// does on POSIX: wake up, then ask getsockopt(SO_ERROR) which of the two
-/// happened. A readiness wait that can only report success would leave a
-/// guest polling SN_SR forever on a connection that was refused.
+/// WINDOWS USES select(), NOT WSAPoll(): W5100Device::poll() waits for WRITE
+/// with a non-blocking connect in flight and must learn about a REFUSED
+/// connection too, or the guest polls SN_SR forever. On Winsock the
+/// documented channel for that is select()'s `exceptfds`. It counts as
+/// "ready" here, so the caller does as on POSIX: wake, then ask
+/// connectResult() (SO_ERROR) which of the two happened.
 ///
-/// select() also sidesteps the FD_SETSIZE concern by construction: it is
-/// one socket per call, and a Winsock fd_set is an array of handles rather
-/// than a bitmask indexed by fd, so there is no descriptor-number ceiling.
+/// No FD_SETSIZE concern: one socket per call, and a Winsock fd_set is an
+/// array of handles, not a bitmask indexed by fd.
 inline WaitResult waitSocket(socket_t s, SocketWait dir, int timeoutMs)
 {
     if (!isValidSocket(s)) return WaitResult::Failed;
@@ -659,22 +622,17 @@ inline bool setSockOptInt(socket_t s, int level, int name, int value)
 /// the built-in NAT's sockets (NatHostSockets: TCP, and UDP on Winsock):
 /// *this process may re-bind its own port straight after a restart, and no
 /// other process may take it while we hold it*. Call it after socket() and
-/// before bind().
+/// before bind(). One intent, two options (trap 6):
 ///
-/// One intent, two options, because `SO_REUSEADDR` is not the same feature
-/// on the two families (trap 6):
-///
-///   POSIX   SO_REUSEADDR relaxes exactly one rule — a lingering TIME_WAIT
-///           from the previous run no longer blocks the bind. A second
-///           LIVE socket on the same address still gets EADDRINUSE, which
-///           is the half we want to keep.
-///   Winsock SO_REUSEADDR means "let anyone bind this address even while
-///           somebody is listening on it", and the later binder wins the
-///           new connections (MS: "Using SO_REUSEADDR"). On a listener the
-///           agent talks to, that is a hijack: another local process binds
-///           127.0.0.1:6503, serves the agent's requests, and collects the
-///           control token on the way past. SO_EXCLUSIVEADDRUSE is the
-///           documented spelling of the POSIX intent.
+///   POSIX   SO_REUSEADDR relaxes exactly one rule: a lingering TIME_WAIT
+///           from the previous run no longer blocks the bind. A second LIVE
+///           socket on the same address still gets EADDRINUSE.
+///   Winsock SO_REUSEADDR lets anyone bind an address somebody is listening
+///           on, and the later binder wins the new connections (MS: "Using
+///           SO_REUSEADDR"): another local process binds 127.0.0.1:6503,
+///           serves the agent's requests and collects the control token.
+///           SO_EXCLUSIVEADDRUSE is the documented spelling of the POSIX
+///           intent.
 ///   [B] Microsoft, "Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE": the
 ///           exclusive option refuses any other binder, but this process
 ///           itself cannot re-bind until every connection the old listener

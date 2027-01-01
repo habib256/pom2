@@ -24,9 +24,7 @@
 //   $CnFE = $17       status + read + WRITE ([B] ProDOS 8 TRM § 6.3.1,
 //                     bit 2 "The device can be written to") + two volumes
 //                     (bits 5-4 = 1: the count minus one, [B] ProDOS 8
-//                     TN #21). It once read $03, which advertises a
-//                     READ-ONLY device — untrue of a card whose ROM has
-//                     always carried a working WRITE_BLOCK.
+//                     TN #21). $03 would advertise a READ-ONLY device.
 //   $CnFF             ProDOS block driver entry offset (derived from the
 //                     assembled layout, not typed — see buildRom)
 //
@@ -34,19 +32,17 @@
 // ($42 command, $43 unit, $44/$45 buffer, $46/$47 block) into a byte-stream
 // read from three soft switches in the slot's device-select window.
 //
-// TWO drives since 2026-09-11, the AppleWin HDD card's shape (HDD1 / HDD2)
-// and the ceiling of a plain block device: ProDOS names a unit by slot and
-// ONE drive bit (bit 7 of $43), and ProDOS 8 2.4 remaps units 3+ onto other
-// slots only for a SmartPort card — which is what `SmartPortCard` is, with
-// up to eight HDV units. The driver entry latches that drive bit into $C0n6
-// before every call, and $CnFE advertises two volumes ($17).
+// TWO drives, the AppleWin HDD card's shape (HDD1 / HDD2) and the ceiling of a
+// plain block device: ProDOS names a unit by slot and ONE drive bit (bit 7 of
+// $43), and ProDOS 8 2.4 remaps units 3+ onto other slots only for a SmartPort
+// card — which is what `SmartPortCard` is, with up to eight HDV units. The
+// driver entry latches that drive bit into $C0n6 before every call.
 //
-// This is the SYNTHETIC-block model (AppleWin HardDisk.cpp lineage) — a
-// deliberate divergence from the MAME-faithful CffaCard (see DEV.md). Its
-// storage now lives in the shared pom2::Block512Backing (extracted 2026-05-24),
-// which CffaCard / AtaBlockDevice also use. Going forward this card's role is
-// ProDOS volume management + host-folder ↔ ProDOS bridging accessible from
-// POM2, while CffaCard owns hardware fidelity.
+// This is the SYNTHETIC-block model (AppleWin HardDisk.cpp lineage), a
+// deliberate divergence from the MAME-faithful CffaCard, which owns hardware
+// fidelity. This card's role is ProDOS volume management and host-folder ↔
+// ProDOS bridging. Both store in pom2::Block512Backing. Register contract:
+// docs/dev/storage-hdv-card.md § ProDOS hard disk card (HDV, synthetic block model).
 
 #ifndef POM2_PRODOS_HARD_DISK_CARD_H
 #define POM2_PRODOS_HARD_DISK_CARD_H
@@ -73,8 +69,7 @@ public:
     /// Construct with the slot number this card will be plugged into.
     /// The slot is baked into the slot ROM (the JMP operand at $Cn02, the
     /// unit number in the boot routine, the $C0n0-$C0n6 addresses in every
-    /// routine) so changing it after construction would require rebuilding
-    /// the ROM.
+    /// routine), so it cannot change after construction.
     explicit ProDOSHardDiskCard(int slot = kDefaultSlot);
     /// The last owner of both drives' writes: what the host's flush before
     /// destroying the card could not save goes to a rescue copy
@@ -89,17 +84,15 @@ public:
     bool romLayoutError() const { return romLayoutError_; }
 
     // ── The single-image API (ProDOSBlockCard) is DRIVE 1 ─────────────────
-    // Every caller that predates drive 2 — `hdv_path`, the HDV library, the
-    // host folder, the CLI auto-plug, the AI server — means the boot drive,
-    // and still gets it. The card-wide exceptions say so: `saveDirty`,
-    // `isBusy` and `tickActivityDecay` cover both drives. Drive 2 is reached
-    // through the bay interface (bay 1) or the `…Drive` forms below.
+    // Its callers (`hdv_path`, the HDV library, the host folder, the CLI
+    // auto-plug, the AI server) mean the boot drive. Card-wide exceptions:
+    // `saveDirty`, `isBusy` and `tickActivityDecay` cover both drives. Drive 2
+    // is reached through the bay interface (bay 1) or the `…Drive` forms below.
     bool loadImage(const std::string& path) override { return loadDrive(0, path); }
-    /// Two-phase mount, phase 2. Out-of-line and NOT a bare forward to the
-    /// backing store: this is the PRIMARY mount path (pom2::mountBlockCard),
-    /// so it owes everything `loadImage` does — including resetting the
-    /// firmware's block/byte cursor. Leaving them meant a mount that landed
-    /// mid-transfer kept the outgoing image's cursor over the incoming one.
+    /// Two-phase mount, phase 2. NOT a bare forward to the backing store: this
+    /// is the PRIMARY mount path (pom2::mountBlockCard), so it owes everything
+    /// `loadImage` does, including resetting the firmware's block/byte cursor
+    /// (a mount may land mid-transfer).
     bool adoptImage(pom2::Block512Backing::PreparedImage&& p) override
     { return adoptDrive(0, std::move(p)); }
     /// Replace the in-memory image with synthesised bytes (e.g. produced by
@@ -208,25 +201,24 @@ public:
     uint8_t deviceSelectRead(uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
     uint8_t slotRomRead(uint8_t low8) override;
-    // Side-effect-free view for the debugger (bug hunt 2026-11-18: without
-    // it the stepper read $00 here and F8 over a call into this ROM ran away).
+    // Side-effect-free view for the debugger: without it the stepper reads
+    // $00 here, and F8 over a call into this ROM runs away.
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override;
 
     // The slot page before the mounted media supply $CnFC-$CnFD.
     const std::array<uint8_t, 256>& firmware() const { return rom; }
     /// The page a SESSION was saved with, for a card being rebuilt for it: the
-    /// CPU may stand inside it, and 50 of its bytes moved after v1.3.2 (whose
-    /// sessions were refused until 2026-12-14). The registers behind it are the
-    /// same. False, nothing changed, when it is no page of this card.
+    /// CPU may stand inside it, and 50 of its bytes moved after v1.3.2. The
+    /// registers behind it are the same. False, nothing changed, when it is no
+    /// page of this card.
     bool installSessionFirmware(const std::vector<uint8_t>& page);
 
 
     /// Snapshot/rewind: 'HDV2'-tagged blob carrying the selected block,
     /// the byte cursor within it and the selected drive ('HDV1', without
     /// the drive, still loads as drive 1); 'HDV3' in the middle of a block
-    /// write, with the bytes gathered so far. A rewind mid-transfer used to
-    /// leave the live cursor under the restored firmware's loop — the rest
-    /// of the 512-byte stream came out of the wrong offset.
+    /// write, with the bytes gathered so far. The cursor travels so that a
+    /// rewind mid-transfer resumes the 512-byte stream at the right offset.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
     static constexpr std::size_t kSnapshotMaxBytes = 9 + kBlockBytes;

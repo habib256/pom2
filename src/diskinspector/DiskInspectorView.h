@@ -59,18 +59,14 @@ constexpr float kMinFadeSeconds = 0.25f, kDefaultFadeSeconds = 3.0f, kMaxFadeSec
 /// A stored value brought into it (NaN: the default).
 float clampFade(double seconds);
 
-/// The time the window fades its marks by: the machine's, with one
-/// exception. Paused, nothing fades; at the speed menu's pacing the fade
-/// follows the machine. But while a drive streams, the DISK TURBO runs ~50
-/// frames of machine time per window frame (1 000 000 cycles a tick,
-/// MainWindow::updateAutoTurbo) and keeps it up for 8 window frames after
-/// the last access (Block512Backing's busy hysteresis): a 3 s fade counted
-/// in machine time was over in three window frames, before the burst had
-/// even ended. That is what the owner saw — no trail on a 3.5" served by a
-/// SmartPort card, a black block map on a hard disk: every read they made
-/// ran under the turbo. So the time run under the turbo counts at the
-/// machine's normal rate here (`rate` = base budget / turbo budget), and a
-/// mark lasts ~3 s on screen as it does without one.
+/// The time the window fades its marks by: the machine's (paused, nothing
+/// fades; the speed menu's pacing scales it), except that time run under the
+/// DISK TURBO counts at the machine's normal rate (`rate` = base budget /
+/// turbo budget). The turbo runs ~50 frames of machine time per window frame
+/// (1 000 000 cycles a tick, MainWindow::updateAutoTurbo) and holds for 8
+/// window frames after the last access (Block512Backing's busy hysteresis):
+/// in machine time a 3 s fade would be over before the burst ended, leaving
+/// no trail on a SmartPort 3.5" and a black block map on a hard disk.
 class TrailTime {
 public:
     /// One window frame: the beam's clock now (a stamp, the unit every
@@ -184,10 +180,10 @@ constexpr uint32_t kBusyStamps = 200u * 1020u / 256u;    // ~0.2 s: "being acces
 constexpr uint32_t kHoldStamps = 250u * 1020u / 256u;    // ~0.25 s
 constexpr uint32_t kQuietStamps = 1000u * 1020u / 256u;  // ~1 s
 struct Follow { int shown = -1; int rival = -1; uint32_t rivalSince = 0; };
-/// A device's idle for `follow`, on the window's time (TrailTime): the disk
-/// turbo runs a second of machine time per window frame, and judged on
-/// machine time a hard disk read under it was stale before the next frame,
-/// so "Drive in use" never left the boot floppy.
+/// A device's idle for `follow`, on the window's time (TrailTime): on machine
+/// time a hard disk read under the disk turbo (a second of machine time per
+/// window frame) is stale before the next frame, and "Drive in use" would
+/// never leave the boot floppy.
 inline uint32_t idleOf(bool active, uint32_t lastAccess, const TrailTime& time)
 {
     return active ? 0u : time.age(lastAccess);

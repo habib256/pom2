@@ -16,13 +16,11 @@
 
 // TextScreenCapture — what the text screen SAYS, as host text.
 //
-// The point is testing. Validating a program's text output by comparing
-// pictures means a golden image per screen, a tolerance, and a diff nobody
-// can read; comparing `"ENTER SLOT# OF APPLESOFT CARD "` against a string is
-// one line. So this reads the 40- or 80-column text screen out of RAM and
-// hands back the characters, for the clipboard (File ▸ Copy screen text),
-// for `GET /screen/text` on the AI control server, and for
-// `pom2_headless --screen-text`.
+// Reads the 40- or 80-column text screen out of RAM and hands back the
+// characters, for the clipboard (File ▸ Copy screen text), for
+// `GET /screen/text` on the AI control server, and for
+// `pom2_headless --screen-text`: a test compares a string instead of a
+// golden image with a tolerance.
 //
 // **It reads RAM, not pixels.** No glyph matching, no character ROM, no
 // shader — so it is unaffected by the display pipeline, the CRT effects, the
@@ -89,9 +87,7 @@ inline char textScreenChar(std::uint8_t screenByte, bool altCharset)
                     ? (screenByte & 0x1F) + 0x40
                     : (screenByte & 0x7F));
     } else if (altCharset && screenByte >= 0x40 && screenByte <= 0x5F) {
-        // ALTCHAR puts MouseText here — arrows, a running man, a folder.
-        // There is no letter to report.
-        return '?';
+        return '?';   // MouseText: no letter to report
     } else if (altCharset && screenByte >= 0x60 && screenByte <= 0x7F) {
         // ALTCHAR shows the lowercase glyph of $E0-$FF, as inverse video.
         ascii = static_cast<std::uint8_t>((screenByte & 0x1F) + 0x60);

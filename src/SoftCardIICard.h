@@ -90,11 +90,11 @@ public:
     /// what it drives is inferred.
     void onReset() override { resetZ80(); }
     /// Power off and on: the card's DRAM does not keep the last session.
-    /// Left to the default (onReset), all of it survived a cold boot, so the
-    /// card's own firmware could take it for a warm start (bug hunt
-    /// 2026-11-17). [F] Real DRAM powers up in no known pattern; the state
-    /// of a freshly plugged card (all zero, the array's initialiser) stands
-    /// in for it; POM2 does not model the decay.
+    /// Left to the default (onReset) it would all survive a cold boot, and the
+    /// card's own firmware could take it for a warm start.
+    /// [F] Real DRAM powers up in no known pattern; the state of a freshly
+    /// plugged card (all zero, the array's initialiser) stands in for it; POM2
+    /// does not model the decay.
     void onPowerCycle() override { ram_.fill(0); z80_.powerOn(); onReset(); }
     void advanceCycles(int cycles) override;
     /// Refused outside [1e5, 1e9] Hz, the last clock kept: the Z80 owes

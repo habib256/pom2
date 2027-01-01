@@ -101,16 +101,16 @@ public:
     explicit MouseCoordinator(EmulationController& controller)
         : controller_(controller) {}
 
-    /// AppleWin wins the primary inspector selection, matching the former UI
-    /// alias precedence. Within a kind, the highest slot wins.
+    /// AppleWin wins the primary inspector selection. Within a kind, the
+    /// highest slot wins.
     Snapshot capture() const;
 
     /// Route to every live mouse card. Returns the number of cards updated.
     int routeHost(std::uint8_t rawX, std::uint8_t rawY, bool button);
     /// Move the host counter by a DELTA from the ONE counter every feeder
-    /// continues (the controller's last host pointer): a private counter in
-    /// the GUI undid the AI server's `/mouse` at the user's next click, and
-    /// jumped a freshly plugged card by up to 128 (bug hunt 2026-12-20).
+    /// continues (the controller's last host pointer). A private counter in
+    /// the GUI would undo the AI server's `/mouse` at the user's next click,
+    /// and jump a freshly plugged card by up to 128.
     /// `x`/`y` receive the counter routed.
     int routeHostDelta(int dx, int dy, bool button, std::uint8_t& x, std::uint8_t& y);
 

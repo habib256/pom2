@@ -14,13 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// DiskController_ImGui — minimal Disk II status panel. Shows whether a
-// boot PROM is loaded, whether a disk image is mounted, the current
-// track / motor state, and exposes Insert / Eject buttons.
-//
-// Read-only by design (matching DiskIICard's first-cut). The panel reads
-// snapshot state from DiskIICard via accessors under the caller's
-// stateMutex — no direct emulator-thread interaction.
+// DiskController_ImGui — the Disk II panel. It draws a `DriveSnapshot` the
+// host copied from DiskIICard under stateMutex and returns the user's actions
+// for the host to apply — no direct emulator-thread interaction.
 
 #ifndef POM2_DISK_CONTROLLER_IMGUI_H
 #define POM2_DISK_CONTROLLER_IMGUI_H
@@ -54,11 +50,9 @@ public:
         int         halfTrack     = 0;
         int         trackPos      = 0;
         std::string diskPath;
-        // Mirrors `DiskImage::getLastError()` for the active drive. Shown
-        // in red under the slot when no disk is currently loaded and the
-        // last insert attempt set an error. Lets the user see why a
-        // refused-format / corrupt-2IMG / wrong-size file didn't mount,
-        // instead of guessing.
+        // Mirrors `DiskImage::getLastError()` for the active drive: why the
+        // last insert was refused (format, corrupt 2IMG, wrong size…). Shown
+        // in red while no disk is loaded.
         std::string lastError;
         bool        turboWhileMotor = true;   // user toggle, persisted by host
         bool        turboActive     = false;  // currently boosting?

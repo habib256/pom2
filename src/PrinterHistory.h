@@ -16,11 +16,10 @@
 
 // PrinterHistory — completed printouts, kept across sessions.
 //
-// POM2 could already export a PDF, but it forgot everything the moment you
-// quit: the sheet stack lives in `ImageWriter` and is capped at 32 pages. This
-// is the durable half — every ejected sheet is written to disk as a PNG with
-// the metadata needed to make sense of it later (which printer, which ribbon,
-// what paper), and the panel can bring a past job back onto the platen.
+// The durable half of `ImageWriter`'s sheet stack (in memory, capped at 32
+// pages): every ejected sheet is written to disk as a PNG with its printer,
+// ribbon and paper, and the panel can bring a past job back onto the platen.
+// Traps → docs/dev/printer-history.md § Print history (`PrinterHistory`).
 //
 // ── Layout on disk ────────────────────────────────────────────────────────
 //
@@ -31,39 +30,21 @@
 //                                      POM2s sharing the store take turns
 //                                      (StoreLock, PrinterHistory.cpp)
 //
-// ── Why the index is not JSON ─────────────────────────────────────────────
+// The index is tab-separated, not JSON: POM2 has only a flat one-level JSON
+// extractor (AiControlJson.h), and a line format survives a truncated final
+// line and reads in a terminal. A tab or a newline in a field would corrupt a
+// record, so the only free-text field (the label) is sanitised on the way in.
+// Deliberately no thumbnails, no search, no compression beyond PNG's.
 //
-// The plan said JSON. POM2 has only a flat one-level JSON extractor (AiControlJson.h,
-// for the AI server's request bodies), not a document parser — and pulling one in to read an index of a few dozen lines
-// would be the tail wagging the dog. A tab-separated line format is trivial to
-// write, trivial to parse, survives a truncated final line, and a user can
-// read it in a terminal when something looks wrong. The one real cost is that
-// a field containing a tab or a newline would corrupt a record, so the only
-// free-text field (the label) is sanitised on the way in.
+// ── The writer thread ─────────────────────────────────────────────────────
 //
-// ── What this deliberately does not do ────────────────────────────────────
-//
-// No thumbnails, no search, no compression beyond PNG's. A printout history is
-// a few dozen pages; anything cleverer would be machinery in search of a
-// problem.
-//
-// ── Why there IS a thread ─────────────────────────────────────────────────
-//
-// The one piece of machinery here is a single background writer, and it earns
-// its place: `addPage` is reached from `MainWindow::pumpImageWriter` on the
-// ImGui RENDER thread, once per ejected sheet. Encoding a Letter page at the
-// default 144 dpi (1224×1584 → a 7.76 MB RGBA buffer) with stb's default
-// compression level measured 99-143 ms — six to eight dropped frames, and
-// `ImageWriter::tick` allows four ejects in one tick, so a form-feed catch-up
-// froze the UI for half a second. That is the same budget ImageWriter.h
-// defends when it explains why the spool drain was moved out of `queueBytes`.
-//
-// So the RGBA conversion and the PNG encode happen on the writer thread, while
-// the index and the in-memory page list are updated synchronously — the panel
-// sees the new row on the very next frame. A page still in the queue is served
-// straight from it by `loadRgba`, so browsing a sheet that was just ejected
-// works before its file exists. Nothing is lost on quit: the destructor drains
-// the queue before joining.
+// `addPage` runs on the ImGui RENDER thread (MainWindow::pumpImageWriter), once
+// per ejected sheet. Encoding a Letter page at the default 144 dpi (1224×1584,
+// 7.76 MB of RGBA) at stb's default compression level measured 99-143 ms, and
+// `ImageWriter::tick` allows four ejects in one tick. So the RGBA conversion
+// and the PNG encode happen on one background writer, while the index and the
+// page list are updated synchronously: the panel sees the row on the next
+// frame, and `loadRgba` serves a page still in the queue straight from it.
 
 #ifndef POM2_PRINTER_HISTORY_H
 #define POM2_PRINTER_HISTORY_H
@@ -98,16 +79,15 @@ struct HistoryPage {
 class PrinterHistory
 {
 public:
-    /// Largest number of pages kept. Older ones are deleted as new arrive —
-    /// a printout is a few hundred KB, and an unbounded store on a machine
-    /// left running is how an emulator ends up owning someone's disk.
+    /// Largest number of pages kept; older ones are deleted as new arrive. A
+    /// printout is a few hundred KB, and a machine left running must not
+    /// fill the disk.
     static constexpr size_t kMaxPages = 200;
 
     /// Pages accepted but not yet encoded. Past this `addPage` waits for the
-    /// writer instead of growing the queue — a Page is ~1.9 MB, and an
-    /// unbounded queue on a slow disk is the same "emulator owns your machine"
-    /// failure `kMaxPages` guards against, in RAM. Eight is comfortably above
-    /// the four sheets one `ImageWriter::tick` can eject.
+    /// writer instead of growing the queue: a Page is ~1.9 MB, and a slow disk
+    /// must not fill the RAM. Eight is comfortably above the four sheets one
+    /// `ImageWriter::tick` can eject.
     static constexpr size_t kMaxPending = 8;
 
     PrinterHistory() = default;
@@ -124,17 +104,17 @@ public:
     bool isOpen() const { return !dir_.empty(); }
     const std::string& dir() const { return dir_; }
 
-    /// Store one ejected sheet. `kJobGapSeconds` (PrinterHistory.cpp) decides whether this page
-    /// continues the previous job or starts a new one — sheets ejected back
-    /// to back are one print job, a sheet an hour later is not.
+    /// Store one ejected sheet. `kJobGapSeconds` (PrinterHistory.cpp) decides
+    /// whether it continues the previous job (sheets ejected back to back) or
+    /// starts a new one.
     bool addPage(const ImageWriter::Page& page, int model, int ribbon,
                  double paperW, double paperL, std::string& err);
 
     /// A sheet copied off the printer under ITS lock, stored later by
-    /// `addQueued` with no lock held. addPage does file work — a cross-process
-    /// lock of up to 2 s, the index rewritten durably, a wait on the encoder
-    /// queue — and ran under the printer's lock, which the CPU thread waits on
-    /// at its next strobe with the machine's lock held (bug hunt 2026-12-09).
+    /// `addQueued` with no lock held. Never call addPage under the printer's
+    /// lock: it does file work (a cross-process lock of up to 2 s, the index
+    /// rewritten durably, a wait on the encoder queue), and the CPU thread
+    /// waits on that lock at its next strobe with the machine's lock held.
     /// At most kMaxQueued wait; past that the oldest goes (returns false).
     static constexpr std::size_t kMaxQueued = 64;
     bool queuePage(ImageWriter::Page page, int model, int ribbon, double paperW, double paperL);
@@ -143,14 +123,13 @@ public:
     bool addQueued(std::string& err);
     std::size_t queuedPages() const { return queued_.size(); }
 
-    /// Newest first — which is the order a history is read in.
+    /// Newest first.
     const std::vector<HistoryPage>& pages() const { return pages_; }
     size_t size() const { return pages_.size(); }
 
-    /// Apply failures reported by the background encoder on the render
-    /// thread. Failed rows are removed from memory and the durable index, so
-    /// the panel never keeps pointing at a PNG that cannot exist. Returns
-    /// false once per failed batch and describes the dropped page(s).
+    /// Render thread: apply the background encoder's failures, removing the
+    /// failed rows from memory and from the durable index. Returns false once
+    /// per failed batch and describes the dropped page(s).
     bool pollWriteFailures(std::string& err);
 
     /// Decode a stored page back to RGBA for display or re-export.
@@ -175,9 +154,8 @@ private:
     struct Queued { ImageWriter::Page page; int model, ribbon; double paperW, paperL; };
     std::deque<Queued> queued_;   ///< queuePage → addQueued, UI thread
 
-    /// What `readIndex` found. The distinction is the whole of the orphan
-    /// sweep's safety: only a PARSED index says which PNGs are still
-    /// referenced, so only then may unreferenced ones be deleted.
+    /// What `readIndex` found. Only a PARSED index says which PNGs are still
+    /// referenced, so only then may the orphan sweep delete the others.
     enum class IndexState {
         Parsed,    ///< magic matched; `pages_` is the authoritative live set
         Missing,   ///< no index file at all (fresh store, or one deleted)
@@ -222,7 +200,7 @@ private:
 
     /// Guards `queue_` + `writerQuit_` ONLY. `pages_`, `dir_` and the counters
     /// stay single-threaded (render thread), which is why the panel can read
-    /// `pages()` without a lock the way it always has.
+    /// `pages()` without a lock.
     mutable std::mutex              qMtx_;
     /// Signals both directions: work for the writer, room for the producer.
     mutable std::condition_variable qCv_;
@@ -238,9 +216,8 @@ private:
     std::thread                     writer_;
     bool                            writerQuit_ = false;
     /// True between the writer thread's spawn and its exit — including an
-    /// exit through `ThreadGuard`'s exception barrier. Both waits below key
-    /// off it: a dead writer must fail the wait, not hang the render thread
-    /// forever on a queue nothing will ever drain.
+    /// exit through `ThreadGuard`'s exception barrier. Both waits key off it:
+    /// a dead writer must fail the wait, not hang the render thread.
     bool                            writerAlive_ = false;
 
     std::string              dir_;

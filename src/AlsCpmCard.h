@@ -15,10 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // AlsCpmCard — Advanced Logic Systems "The CP/M Card" (1982): a 6 MHz Z80B
-// with 64 KB of its own, running ALS's CP/M Plus. No emulator had it, and
-// this model was first read off ALS's own software (CP/M 3.01C,
-// CPM3.SYSTEM / ZBOOT / CPM3.SYS — disassembly notes in DEV.md § ALS "The
-// CP/M Card", from CARDS-011), grade [C], and its User's Guide § 5, [B].
+// with 64 KB of its own, running ALS's CP/M Plus. No emulator had it when
+// this model was written: it is read off ALS's own software, grade [C]
+// (CP/M 3.01C, CPM3.SYSTEM / ZBOOT / CPM3.SYS — disassembly notes in DEV.md
+// § ALS "The CP/M Card", CARDS-011), its User's Guide § 5, [B], and its
+// schematic, [B].
 //
 // THE SCHEMATIC. ALS's own, "CP/M CARD" rev A, 05-04-83, two sheets, in
 // github.com/mildstorm/TheCPMCard @ aa57c4ef (`CPM/CPM Card Schematic.pdf`;
@@ -101,13 +102,12 @@
 //  - **Real-time clock**: [B] phase 1 / 16384 (above), RST 30 in IM 0. The
 //    BIOS handler at $FB94 counts 60 ticks to the second [C], so CP/M
 //    Plus's clock GAINS about 4 % (62.29 / 60) on a real card, and here: the
-//    silicon is the reference (until 2026-12-04 this was a 60 Hz tick, the
-//    rate the BIOS counts, so the clock kept true time). The request is
+//    silicon is the reference, do not make it a 60 Hz tick. The request is
 //    cleared by the acknowledge cycle (z80IntAck), whatever the interrupt
 //    mode — the BIOS puts its vectors at both $0030 and $0038 of bank 1 and
-//    reads no port; until 2026-12-04 it was cleared only when the Z80 landed
-//    on $0030, so an IM 1 or IM 2 entry left it asserted for good. The
-//    Apple's /IRQ joins the tick on /INT, and every IN reads it on D0.
+//    reads no port. Clearing it only on a landing at $0030 would leave it
+//    asserted for good after an IM 1 or IM 2 entry. The Apple's /IRQ joins
+//    the tick on /INT, and every IN reads it on D0.
 //  - **Speed**: 6 MHz on its own RAM. An access to the Apple is a DMA cycle
 //    on the Apple's bus: it waits for the next bus-cycle edge and then takes
 //    that whole cycle (~0.98 µs) where its own 3 T-states would take 0.5 —
@@ -172,24 +172,21 @@ public:
     /// The bus RESET: the Z80 (its /RESET is the Apple's) and the bank latch
     /// (/CLR) — [B] sheets 1 and 2. NOT the clock: the CD4020's reset is
     /// grounded and the tick flip-flop's /CLR tied high, so a pending tick and
-    /// the tick's phase survive a Ctrl-Reset (until 2026-12-04 both were
-    /// cleared here).
+    /// the tick's phase survive a Ctrl-Reset.
     void onReset() override;
-    /// Power off and on: the card's DRAM does not keep the last session.
-    /// Left to the default (onReset), all of it survived a cold boot, so the
-    /// card's own firmware could take it for a warm start (bug hunt
-    /// 2026-11-17). [F] Real DRAM powers up in no known pattern; the state
-    /// of a freshly plugged card (all zero, the array's initialiser) stands
-    /// in for it; POM2 does not model the decay. [F] Nor is the power-up
+    /// Power off and on: the card's DRAM does not keep the last session, or
+    /// its own firmware could take a cold boot for a warm start (the default,
+    /// onReset alone, keeps it). [F] Real DRAM powers up in no known pattern;
+    /// the state of a freshly plugged card (all zero, the array's
+    /// initialiser) stands in for it; POM2 does not model the decay. [F] Nor is the power-up
     /// state of the CD4020 and of the tick flip-flop known: no request, and a
     /// tick one period after the next run, stand in.
     void onPowerCycle() override { ram_.fill(0); tickPending_ = false; nextTick_ = 0; z80_.powerOn(); onReset(); }
     /// The tick deadline is an absolute cycle: after a jump to a LOWER
-    /// counter no tick came until it climbed back. clockTicks re-arms from 0
-    /// — but only a deadline the counter can no longer be heading for (more
-    /// than one period ahead). A restore that brought its own deadline back
-    /// with the counter (a session, a rewind frame) keeps it: zeroing it
-    /// moved the next tick by up to a period on every session load.
+    /// counter no tick would come until it climbed back, so a deadline more
+    /// than one period ahead is zeroed and clockTicks re-arms it. One within
+    /// a period (a session, a rewind frame brought it back with the counter)
+    /// is kept: zeroing it would move the next tick by up to a period.
     void onTimeJump() override;
 
     bool dmaActive() const override { return enabled_; }

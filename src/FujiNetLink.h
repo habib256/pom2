@@ -16,15 +16,11 @@
 
 // FujiNetLink — the SmartPort command surface FujiNetCard talks to.
 //
-// The card issues SmartPort commands; it does not care that the far end is a
-// SLIP frame over loopback, a USB CDC device or, in a test, a table of canned
-// replies. SpOverSlipLink is the production implementation and keeps every
-// transport concern — framing, timeouts, the helper process, resync — to
-// itself.
-//
-// The shared wire vocabulary (SpCommand / SpError / SpDeviceType / SpDevice)
-// lives here rather than in the transport, because it belongs to the protocol
-// both sides speak.
+// The card issues SmartPort commands without knowing the far end: a SLIP frame
+// over loopback, a USB CDC device or, in a test, a table of canned replies.
+// SpOverSlipLink is the production implementation and keeps every transport
+// concern (framing, timeouts, the helper process, resync) to itself. The wire
+// vocabulary both sides speak (SpCommand, SpError, SpDevice…) lives here.
 
 #ifndef POM2_FUJINET_LINK_H
 #define POM2_FUJINET_LINK_H
@@ -54,10 +50,9 @@ enum SpCommand : uint8_t {
 /// own ([C] FujiNet firmware lib/bus/iwm/iwm.h `MAX_DATA_LEN 767` — :148,250
 /// @ v1.5.2 a42569f, :100 @ 3e27b25 and master 8fde0c2c — filled by
 /// Request::copy_payload's std::copy; the device's own code, FujiNet-PC being
-/// that firmware built for a PC): a guest asking for more used to have up to
-/// 64 KB of its RAM forwarded, i.e. guest-chosen bytes written past a buffer
-/// in a host process POM2 often started itself (bug hunt 2026-12-03). A
-/// STATUS list coming back is held to the same ceiling.
+/// that firmware built for a PC): without this ceiling a guest could have up to
+/// 64 KB of its RAM written past a buffer in a host process POM2 often started
+/// itself. A STATUS list coming back is held to the same ceiling.
 /// [B] Apple IIGS Firmware Reference (Addison-Wesley 1987) ch. 7 pp. 133,
 ///     135-136, 162, 164 (OCR) — 767 bytes is the SmartPort bus packet's own
 ///     limit: "All of the current implementations of the SmartPort utilizing

@@ -21,7 +21,7 @@
 // and the part of its scanner that places a line and picks a table.
 // [D] AppleWin @ d3c98bae, another emulator: this is PARITY WITH APPLEWIN,
 // not a model of a monitor. What is taken and what is deliberately not is
-// the pin table in DEV.md § AppleWin NTSC; the citations are inline in the
+// the pin table in docs/dev/display-applewin-ntsc.md § AppleWin NTSC (`ColorAppleWin`); the citations are inline in the
 // .cpp.
 //
 // Algorithm in three steps:

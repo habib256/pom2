@@ -20,23 +20,15 @@
 // register bank and the VIA control-bus decoder; THIS header owns what
 // happens on the audio thread — tone/noise/envelope generators, the
 // mixer, and the band-limiting that turns their 1-bit outputs into
-// samples.
-//
-// Extracted 2026-08-01. Until then MockingboardCard and PhasorCard each
-// carried a private, verbatim-duplicated copy (~130 lines, 4 differing
-// lines) and had already drifted apart: Phasor never gained the
-// cycle-stamped event queue, so every register write inside an audio
-// buffer collapsed to its last value. Duplicated synthesis meant every
-// audio fix had to be applied twice or one card silently regressed.
+// samples. One copy on purpose: duplicated per card, the synthesis drifts.
 //
 // ─── Rate model ──────────────────────────────────────────────────────
 //
 // The AY's CLOCK pin — pin 20 on the AY-3-8913 every slot card carries
 // (22 on the 8910; [B] GI 1982 Microelectronics Data Catalog p. 5-19, OCR:
-// "CLOCK (Input) pin 22 (AY-3-8910) pin 20 (AY-3-8913)"; until 2026-12-10
-// this said pin 22) — is wired to the slot's phase-0 line, so the chip
-// runs at the BUS clock — 1 022 727 Hz on NTSC, 1 015 625 Hz on PAL — and
-// not at an accelerated CPU clock (the card's `busHz()`, SlotBusClock.h).
+// "CLOCK (Input) pin 22 (AY-3-8910) pin 20 (AY-3-8913)") — is wired to the
+// slot's phase-0 line, so the chip runs at the BUS clock — 1 022 727 Hz on
+// NTSC, 1 015 625 Hz on PAL — and not at an accelerated CPU clock (the card's `busHz()`, SlotBusClock.h).
 // Tone, noise and envelope all derive from ONE base tick at clock/8
 // (~127.8 kHz); MAME allocates a single stream at exactly that rate
 // (`ay8910.cpp:1298 @ mame0289`, `stream_alloc(0, m_streams, master_clock / 8)`)
@@ -61,18 +53,12 @@
 // that one output sample spans, weighting the partial ticks at each end
 // by their true duration.
 //
-// That is not a cosmetic refinement. The previous code advanced the same
-// counters in the same integer ticks and then point-sampled the mixer
-// once per output sample, discarding the sub-sample edge position it had
-// just computed. Two consequences, both measured:
-//
-//   * Every square-wave edge snapped to the output grid (+/-22.7 us of
-//     jitter at 44.1 kHz) and everything above Nyquist folded back into
-//     the audible band — 7 % of total output power was inharmonic on an
-//     ordinary 4 kHz note. With box integration that falls to 0.5 %.
-//     (`tests/mockingboard_audio_quality_test.cpp`, test 1.)
-//   * At envelope periods below 2, whole envelope steps were never
-//     sampled at all.
+// Do not point-sample the mixer once per output sample. Both measured:
+//   * every square-wave edge snaps to the output grid (+/-22.7 us of jitter
+//     at 44.1 kHz) and folds back from above Nyquist: 7 % of the output power
+//     inharmonic on a 4 kHz note, against 0.5 % with box integration
+//     (`tests/mockingboard_audio_quality_test.cpp`, test 1);
+//   * at envelope periods below 2, whole envelope steps are never sampled.
 //
 // ─── DC ──────────────────────────────────────────────────────────────
 //
@@ -85,15 +71,12 @@
 // AC-couples through the card's output capacitor.
 //
 // MAME high-passes every speaker channel by default, and `DcBlocker` is
-// a verbatim port of that filter — see its own comment for the
-// coefficients. Until 2026-08-02 POM2 used a 1-POLE blocker at the same
-// 20 Hz corner and the comment here claimed it was "the equivalent". It
-// is not: MAME's is a 2-pole Butterworth biquad, which is maximally FLAT
-// in the passband where a 1-pole is already drooping. Measured on a
-// single tone at amplitude 15 (`mockingboard_audio_quality`, `testLowFrequencyResponse`),
-// the 1-pole cost 1.83 dB at 27.5 Hz, 0.53 dB at 55 Hz and 0.24 dB at
-// 82.5 Hz against 1.07 / 0.08 / 0.01 dB for MAME's — i.e. up to 0.8 dB
-// of bass thrown away below 80 Hz, on the AY's lowest two octaves.
+// a verbatim port of that filter, a 2-pole Butterworth at 20 Hz. A 1-pole
+// at the same corner is NOT equivalent, it droops where the Butterworth is
+// flat: measured on a single tone at amplitude 15 (`mockingboard_audio_quality`,
+// `testLowFrequencyResponse`) it costs 1.83 dB at 27.5 Hz, 0.53 dB at 55 Hz and
+// 0.24 dB at 82.5 Hz, against 1.07 / 0.08 / 0.01 dB for MAME's, on the AY's
+// lowest two octaves.
 
 #ifndef POM2_AY_PSG_SYNTH_H
 #define POM2_AY_PSG_SYNTH_H
@@ -168,7 +151,7 @@ struct ChipSynthState {
 
     uint16_t toneCounter[3]  = { 0, 0, 0 };
     /// High after a reset. [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:970-1010);
-    /// the 8913 [A], as applyEnvShape. [D] MAME starts them low, as POM2 did until 2026-12-30.
+    /// the 8913 [A], as applyEnvShape. [D] MAME starts them low.
     uint8_t  toneOut    [3]  = { 1, 1, 1 };
 
     uint16_t noiseCounter    = 0;
@@ -184,10 +167,10 @@ struct ChipSynthState {
     // circuit-notes/noise-start-after-reset.md): LOW for 17 shifts, first
     // high at clock 273-274 with R6 = 1, eight warm starts; the Ay8913
     // voicing does that. [F] A real 8910's level. Settled by: a scope on its
-    // channel A, noise only, after /RESET. Seeding this cache to 0 held the noise channel LOW for the
-    // first 2*NP-1 base ticks after every /RESET strobe (up to 61 ticks =
-    // 477 us at NP=31), clipping the attack of a drum hit fired straight
-    // after the reset a music driver issues at init.
+    // channel A, noise only, after /RESET. Seeded to 0, this cache would hold
+    // the noise LOW for the first 2*NP-1 base ticks after every /RESET strobe
+    // (up to 61 ticks = 477 us at NP=31) and clip the attack of a drum hit
+    // fired straight after the reset a music driver issues at init.
     uint8_t  noiseOut        = 1;
     uint8_t  noisePrescale   = 0;
 
@@ -237,9 +220,8 @@ struct ChipSynthState {
     ///     m_noise_value = 0;  m_count_noise = 0;  m_prescale_noise = 0;
     ///     for (int i = 0; i < AY_PORTA; i++) ay8910_write_reg(i, 0);
     ///
-    /// The tone and envelope halves were missing here until 2026-08-02,
-    /// so a chip that was mid-ramp when the driver strobed /RESET carried
-    /// its envelope step and its tone phase across the reset.
+    /// Tone and envelope included: a chip strobed mid-ramp must not carry its
+    /// envelope step or its tone phase across the reset.
     void resetGenerators()
     {
         noiseLfsr     = 1;
@@ -305,9 +287,9 @@ inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r, Voicing voicing 
     // (lvd2 @ cf8d14db, rtl/ay_model.v:659-726, `env_rst`; its envelope half
     // simulated 2026-12-14: 252-261 clocks at EP 16 whatever the old count);
     // [A] the 8913 measured (frozen-signal @ 189282fd, functional reference,
-    // Envelope). [D] MAME's `set_shape` leaves the counter running, as POM2
-    // did until 2026-12-14: a buzz bass, which rewrites R13 every note period,
-    // stepped at a random phase. The owner's ruling: the chips.
+    // Envelope). [D] MAME's `set_shape` leaves the counter running, not
+    // followed: a buzz bass, which rewrites R13 every note period, then steps
+    // at a random phase. The owner's ruling (2026-12-14): the chips.
     cs.envCounter = 0;
     // On the 8913 that clears the match divider too (bit 16 of the count).
     // Only reset changes tone/noise phase.
@@ -380,7 +362,7 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
             // forums.nesdev.org p=236734, 2019-03-29. [D] ayumi @
             // 07c08b48 ayumi.c:47-55 the same. [D] MAME ay8910.cpp:1077-1083
             // @ mame0289 keeps the remainder and toggles by the parity of the
-            // quotient, as POM2 did until then: not followed.
+            // quotient: not followed.
             cs.toneCounter[ch] = 0;
             cs.toneOut[ch] ^= 1;
         }
@@ -423,7 +405,7 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
         // (lvd2 @ cf8d14db, rtl/ay_model.v:687-697, :1220; simulated
         // 2026-12-14: 16 clocks a step at both); [D] ayumi @ 07c08b48
         // ayumi.c:187-189 clamps the same. [D] MAME does not and steps twice
-        // as fast, as POM2 did until then.
+        // as fast: not followed.
         const uint32_t period = r[11] | (r[12] << 8);
         bool fire;
         if constexpr (kEqualityCompare) {
@@ -507,7 +489,7 @@ inline float chipLevel(const ChipSynthState& cs, const uint8_t* r)
 /// `renderChipSample` without the normalisation. A sample that a register
 /// write falls inside is the SUM of its segments' integrals, which is what
 /// puts the write at its true sub-sample position instead of retro-applying
-/// it to the whole sample (bug hunt #19). `ticks == 0` contributes nothing.
+/// it to the whole sample. `ticks == 0` contributes nothing.
 template <bool kEqualityCompare>
 inline float integrateChipTicksImpl(ChipSynthState& cs, const uint8_t* r,
                                     float ticks)
@@ -605,8 +587,8 @@ struct DcBlocker {
         // Flush the tail. After a sound, the rounded recursion locks into a
         // zero-input limit cycle in the subnormal range (y1 = y2 ~ 6e-43
         // forever) and never reaches 0, and on x86 every operation on a
-        // subnormal costs ~100 cycles, on every sample, forever (bug hunt
-        // 2026-12-22). 1e-30 is ~25 orders of magnitude below one AY step.
+        // subnormal costs ~100 cycles, on every sample. 1e-30 is ~25 orders
+        // of magnitude below one AY step.
         if (std::fabs(y) < 1e-30f) y = 0.0f;
         x2_ = x1_; x1_ = x;
         y2_ = y1_; y1_ = y;

@@ -17,11 +17,9 @@
 // DiskLibrary_ImGui — unified browser over every disk image POM2 can
 // mount: 5.25" floppies (disks_5.4/), 3.5" Sony disks (disks_3.5/),
 // ProDOS HDV / 2IMG (hdv/) and the Floppy Emu's SD card (floppyemu/).
-// One panel, five tabs (All media, then one per group). Replaces the
-// per-card "Library:" child-list section (which each card duplicated)
-// with a single search-and-sort UI.
+// One panel, five tabs (All media, then one per group).
 //
-// Click semantics, parallel to what the per-card panels offered:
+// Click semantics:
 //   • 5.25" left-click  → insert into the primary DiskII card + cold boot
 //     5.25" right-click → context menu (per drive: insert + boot / insert only; eject)
 //   • 3.5"  left-click  → mount drive 1 + boot via the active path
@@ -35,11 +33,9 @@
 //   Every context menu also offers View contents, the favourite toggle and
 //   Write-protected.
 //
-// The Floppy Emu tab lists the same folder its OLED browses, so an image
-// on the SD card can be booted with one click instead of walked to with
-// PREV/NEXT/SELECT. The two disagree on purpose about WHERE an image
-// goes: the OLED honours the emulated device mode (that is what a Floppy
-// Emu *is*), a library click classifies the file like every other tab.
+// The Floppy Emu tab lists the same folder its OLED browses. The two disagree
+// on purpose about WHERE an image goes: the OLED honours the emulated device
+// mode, a library click classifies the file like every other tab.
 //
 // Filesystem scan happens here (mtime + size sniff for size-bucketed
 // dispatch). The "All media" tab searches the four cached groups together;
@@ -116,8 +112,8 @@ public:
         bool                     disk35ExternalProtected = false;
         bool                     disk35ExternalSecondProtected = false;
         /// Every mounted hard-disk volume: the dedicated block card's, each
-        /// SmartPort bay of HDV kind that holds an image (2026-09-08 — one
-        /// card answers for up to fourteen), the SmartPort 3.5" units past the
+        /// SmartPort bay of HDV kind that holds an image (one card answers for
+        /// up to fourteen), the SmartPort 3.5" units past the
         /// second, and every loaded bay of every other MountableMediaCard
         /// (Liron, DAN ][, SCSI, a second block card). `slot`/`bay` address an eject.
         struct HdvEntry {
@@ -144,8 +140,8 @@ public:
         // are ejected). Empty = no eject.
         std::string request525EjectPath;
         // Set by a header row, which names ONE drive: only that slot/drive is
-        // ejected. Every detached session disk has the same placeholder path,
-        // so a path match ejected all of them (-1 = match by path).
+        // ejected (-1 = match by path). Every detached session disk has the
+        // same placeholder path, so a path match would eject all of them.
         int         request525EjectSlot  = -1;
         int         request525EjectDrive = -1;
         // 3.5" Sony disk.
@@ -162,9 +158,8 @@ public:
         /// Index into CurrentlyMounted::hdvs; -1 = no eject.
         int         requestHdvEject      = -1;
         // Floppy Emu SD card (floppyemu/). The host routes these through the
-        // same insert-and-boot path a positional CLI disk takes, so the file
-        // decides the drive — a library click is file-driven, unlike the OLED
-        // panel where the DEVICE MODE decides.
+        // same insert-and-boot path a positional CLI disk takes: the file
+        // decides the drive.
         std::string requestFloppyEmuMountAndBoot;
         std::string requestFloppyEmuMountOnly;
         // Eject every loaded image at once (header-row "Eject All" button).
@@ -176,9 +171,8 @@ public:
         // not name the file, because the name it would pick could collide
         // with one of the user's.
         bool        requestNewBlankDisk  = false;
-        /// 0 = drive 1, 1 = drive 2. Drive 2 is the default: drive 1 usually
-        /// holds the disk you booted, and the one you format is the other
-        /// one — which is also what `INIT HELLO,D2` says.
+        /// 0 = drive 1, 1 = drive 2. Default drive 2: drive 1 usually holds the
+        /// disk you booted, and you format the other (`INIT HELLO,D2`).
         int         requestNewBlankDrive = 1;
         /// What is on the new diskette: 0 nothing at all (unformatted), 1 an
         /// empty DOS 3.3 data disk, 2 an empty ProDOS volume. The two
@@ -195,10 +189,9 @@ public:
         // Set by the "Mounted" header's lock: the path is the disk IN A
         // DRIVE, named as the drive shows it, and the host applies it through
         // StorageCoordinator::setDriveMediaNotch, as every drive-level tick
-        // does: a mount diverted to a copy beside its image shows the image
-        // but saves into the copy, and the copy is the disk to notch. Through
-        // setMediaNotch it notched the other program's image and left the
-        // guest's copy writable (bug hunt 2026-12-17).
+        // does, never setMediaNotch: a mount diverted to a copy beside its
+        // image shows the image but saves into the copy, and the copy is the
+        // disk to notch, not the other program's image.
         bool        toggleNotchThroughDrive = false;
         // Path whose favourite state the user flipped (right-click menu).
         // Empty = no change. The host owns the set and persists it.
@@ -209,10 +202,8 @@ public:
     /// Host-owned lists the panel renders but does not own.
     ///
     /// Favourites and recents live in `MainWindow` (persisted to `state.cfg`
-    /// as `library_favourites` / `library_recents`) rather than here, for the
-    /// same reason the mounted paths do: this panel has no Settings access and
-    /// no business acquiring one. It reports a toggle through `Result` and the
-    /// host decides what to keep.
+    /// as `library_favourites` / `library_recents`): this panel has no Settings
+    /// access and must not get one. It reports a toggle through `Result`.
     struct Lists {
         bool (*supportsCatalog)(const std::string&) = nullptr;
         std::vector<std::string> favourites;   ///< Any tab, matched by full path.
@@ -231,10 +222,9 @@ public:
     /// changed the folder the panel lists — a new blank diskette, say —
     /// because the panel has no way to know a file appeared.
     void requestRescan() { needsRescan_ = true; }
-    /// The folder the Floppy Emu's OLED browses (FloppyEmuDevice::sdRoot):
-    /// the tab lists it. It scanned a cwd-relative floppyemu/ instead, empty
-    /// in a packaged install whose SD folder is under the user's data (bug
-    /// hunt 2026-12-09).
+    /// The folder the Floppy Emu's OLED browses (FloppyEmuDevice::sdRoot), which
+    /// the tab lists. Never a cwd-relative floppyemu/: in a packaged install
+    /// the SD folder is under the user's data.
     void setFloppyEmuRoot(const std::string& root)
     {
         if (root != floppyEmuRoot_) { floppyEmuRoot_ = root; needsRescan_ = true; }
@@ -264,8 +254,7 @@ private:
     std::vector<Entry> hdv_;
     std::vector<Entry> floppyEmu_;
 
-    // UI state — survive between frames so search input / sort choice
-    // stick.
+    // UI state, kept between frames.
     char searchBuf_[128]   = "";
     char swapSearch_[128] = "";
     std::vector<DrivePicture> swapDrives_;
@@ -287,9 +276,7 @@ private:
     // Stashed for the duration of render() so the 5.25" context-menu callback
     // can enumerate every plugged DiskII card/drive as a mount target.
     const CurrentlyMounted* mounted_ = nullptr;
-    // Ditto for the host's favourite / recent lists, so the shared row
-    // renderer and the context menus can consult them without threading an
-    // extra parameter through every callback signature.
+    // Ditto for the host's favourite / recent lists (row renderer, menus).
     const Lists*            lists_   = nullptr;
 
     DiskLibraryHost host_;
@@ -306,21 +293,15 @@ private:
     bool isFavourite(const std::string& path) const;
 
     // ── Folder tree ───────────────────────────────────────────────────
-    // Built per frame from the filtered entry list. The first cut rendered
-    // folders as FLAT labels carrying their full prefix ("demo/French Touch
-    // Demos" as a sibling of "demo"), which is not a tree — it reads as a
-    // list of unrelated folders and gives no indentation to follow. This is
-    // a real nested structure: `demo` > `French Touch Demos`.
-    //
-    // `kids` is a std::map so siblings come out name-ordered without a
-    // separate sort, and folders render before files at each level.
+    // Built per frame from the filtered entry list, nested (`demo` > `French
+    // Touch Demos`). `kids` is a std::map so siblings come out name-ordered;
+    // folders render before files at each level.
     struct TreeNode {
         std::vector<const Entry*>      files;   // files directly in this dir
         std::map<std::string, TreeNode> kids;   // subdirectories, name-ordered
     };
 
-    /// Everything renderRow needs, bundled so the recursive tree walk doesn't
-    /// carry six parameters down every level.
+    /// Everything renderRow needs, for the recursive tree walk.
     struct RowContext {
         const std::vector<std::string>* markPaths;
         void (DiskLibrary_ImGui::*onLeftClick)(const std::string&, Result&);

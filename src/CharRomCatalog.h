@@ -28,12 +28,9 @@
 // downloads.reactivemicro.com — same content as the half of the 2764
 // the switch selects).
 //
-// Entries with kProfileMaskII* control whether the choice appears in the
-// dropdown for the active profile: a French //e ROM has no business
-// being offered on a II+ profile (2 KB layout, no mousetext / lowercase).
-// "Default" entries point to the profile's stock probe order so the user
-// can always revert to "whatever the profile would have loaded on its
-// own".
+// `charRomFitsProfile` decides what the dropdown offers on the active profile:
+// no French //e ROM on a II+ (2 KB layout, no mousetext / lowercase).
+// "Default" means the profile's stock probe order.
 
 #ifndef POM2_CHAR_ROM_CATALOG_H
 #define POM2_CHAR_ROM_CATALOG_H
@@ -58,9 +55,8 @@ enum class CharRomLocale : uint8_t {
 
     // Videx LOWER CASE CHIP (1980) — also 2 KB, also a II / II+ part, but
     // it DOES carry lowercase: it replaced the motherboard's character
-    // generator so a II/II+ could display lowercase at all. The renderer
-    // no longer folds a-z to A-Z on ROM size for exactly this reason; see
-    // `Memory::charRomHasLowercase()`.
+    // generator so a II/II+ could display lowercase at all. So the renderer
+    // must not fold a-z to A-Z on ROM size: `Memory::charRomHasLowercase()`.
     VidexLowerCase,
 
     // 4 KB IIe-class ROMs (lowercase + mousetext when Enhanced).
@@ -115,9 +111,8 @@ struct CharRomEntry {
     int           bank = 0;         // 4 KB bank inside an 8 KB two-set dump;
                                     // ignored for 2 KB / 4 KB parts
     /// The part's file size when it is not the class default (2 KB for a
-    /// II/II+, 4 KB for a IIe-class). The 8 KB two-set dumps say so here, or
-    /// the ROM Status panel paints a correct file red as "wrong size — a
-    /// different file, not a variant" (bug hunt 2026-09-16). 0 = default.
+    /// II/II+, 4 KB for a IIe-class); 0 = default. The 8 KB two-set dumps say so
+    /// here, or the ROM Status panel paints a correct file red as "wrong size".
     std::size_t   size = 0;
     /// Put the Enhanced US set's MouseText at $40-$5F once `path` is read.
     bool          addMouseText = false;
@@ -146,13 +141,11 @@ const CharRomEntry& charRomEntry(CharRomLocale l);
 const char* charRomLocaleKey(CharRomLocale l);
 CharRomLocale charRomLocaleFromKey(const std::string& key);
 
-/// Resolve a catalog entry's file under the same path-prefix probe the
-/// rest of the boot path uses (`roms/X`, `../roms/X`, `../../roms/X`)
-/// — POM2 is normally launched from `build/`, where the bare `roms/...`
-/// path the catalog stores doesn't exist. Returns the first existing
-/// candidate, or an empty string when the file is missing entirely.
-/// Pass `ProfileDefault` to get an empty string (caller should fall
-/// back to the profile probe order).
+/// Resolve a catalog entry's file under the boot path's prefix probe
+/// (`roms/X`, `../roms/X`, `../../roms/X`: POM2 may be launched from
+/// `build/`). Returns the first existing candidate, or an empty string when
+/// the file is missing — and for `ProfileDefault`, where the caller falls
+/// back to the profile probe order.
 std::string resolveCharRomPath(CharRomLocale l);
 std::string resolveCharRomPath(const std::string& catalogPath);
 

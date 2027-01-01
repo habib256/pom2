@@ -5,11 +5,10 @@
 // CrtPresets — the CRT glass settings PER MONITOR: a built-in preset for each
 // one, and on top of it only the fields the user changed.
 //
-// There was one set of `ntsc_*` values for every display mode. A green
-// monochrome tube and a colour composite set do not share a look, so tuning
-// one detuned the other, and the "look presets" the panel once had were
-// removed because one click overwrote the whole block (DEV § CRT Settings
-// panel UX). The fix for both is the same and it is LAYERS:
+// A green monochrome tube and a colour composite set do not share a look, so
+// one set of values for all would detune one while tuning the other, and a
+// preset that overwrites the whole block would lose the user's settings
+// (docs/dev/ui-crt-panel.md § CRT Settings window). Hence LAYERS:
 //
 //     value = the user's override for (this monitor, this field), if any
 //           ; else the monitor's preset.
@@ -29,9 +28,8 @@
 //     Settled by: photographs of each monitor at a known exposure, or a
 //     photometer.
 //
-// Pure policy, no GL and no settings file: same shape and same reason as
-// `AudioBufferPolicy.h` and `KeyChord.h`. The window reads and writes the
-// keys this file names.
+// Pure policy, no GL and no settings file, so a test can reach it. The window
+// reads and writes the keys this file names.
 
 #ifndef POM2_CRT_PRESETS_H
 #define POM2_CRT_PRESETS_H

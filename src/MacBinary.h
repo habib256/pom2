@@ -16,20 +16,19 @@
 
 // MacBinary — the 128-byte header legacy Mac downloads wrap a disk image in.
 // One predicate for the two loaders that unwrap it: DiskImage (5.25") and
-// Disk35Image (3.5", since 2026-11-07 — bug hunt 2026-11-01 round 4: only
-// the 5.25" loader stripped it, and a wrapped 800K image was refused).
+// Disk35Image (3.5").
 //
 // [B] MacBinary II standard (files.stairways.com/other/
-// macbinaryii-standard-info.txt, read as plain text by the bug hunt of
-// 2026-12-09): byte 0 = 0, byte 1 the name length 1..63, bytes 74 and 82
-// = 0; bytes 122/123 are 0 in MacBinary I, and in MacBinary II the
-// uploader's version (129 and up; MacBinary III writes 130) and the minimum
-// version needed (129). Only the declared name bytes are significant.
+// macbinaryii-standard-info.txt, read as plain text 2026-12-09): byte 0 = 0,
+// byte 1 the name length 1..63, bytes 74 and 82 = 0; bytes 122/123 are 0 in
+// MacBinary I, and in MacBinary II the uploader's version (129 and up;
+// MacBinary III writes 130) and the minimum version needed (129). Only the
+// declared name bytes are significant.
 // Byte 65 starts the Finder type immediately after a 63-byte name.
 // [D] AppleWin DiskImageHelper.cpp:1419-1436 @ d3c98bae accepts MacBinary
-// II only (122/123 == $81, name length < 120); this predicate said it
-// required 122-123 == 0, citing it, and refused every MacBinary II header.
-// All of it fits inside an ordinary image's first sector, and ordinary
+// II only (122/123 == $81, name length < 120).
+//
+// TRAP: all of it fits inside an ordinary image's first sector, and ordinary
 // images DO hit it by chance: a caller strips only when that turns an
 // unrecognised length into a recognised one.
 

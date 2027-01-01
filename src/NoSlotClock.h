@@ -19,9 +19,8 @@
 // NoSlotClock — Dallas DS1216E "SmartWatch" emulation.
 //
 // The DS1216E is a 28-pin socket that physically sits under a ROM chip
-// and intercepts reads to the underlying ROM. It is the canonical
-// "clock without using a slot" solution for the Apple //c (which has
-// no expansion slots) and for any //e/II+ owner short on slot count.
+// and intercepts reads to it: a clock that uses no slot, for the //c (which
+// has none) and for a //e/II+ owner short of them.
 //
 // [B] Protocol — read off Dallas's OWN `DS1216E SmartWatch ROM 64/256K` data
 // sheet, pp. 5-22..5-25 of the `1992 Dallas Semiconductor Product Data Book`
@@ -73,9 +72,9 @@
 //                   selected too.
 //
 // POM2 hooks this class into `Memory::memRead` / `memWrite` for those
-// windows when `nsclock_enable` is true (default on; the pass-through
-// path is a no-op for software that doesn't trigger the magic key).
-// Detail → DEV.md § No-Slot Clock.
+// windows when `nsclock_enable` is true (default on; a pass-through for
+// software that never walks the magic key).
+// Detail → docs/dev/card-no-slot-clock.md § No-Slot Clock (DS1216E SmartWatch).
 
 #include <cstddef>
 #include <cstdint>
@@ -105,36 +104,33 @@ public:
 
     /// The slot whose card ROM the chip ALSO sits under, or -1 for none.
     ///
-    /// The chip answers under the motherboard ROM on every machine (the
-    /// AppleWin placement: Monitor ROM on a II/II+, `$C300` + `$C800` on a
-    /// //e / //c). That is where the //e drivers and the DOS 3.3-era II+
-    /// patches look — and where NO ProDOS driver looks on a II+: SMT's 1991
-    /// `NS.CLOCK.SYSTEM` and a2stuff's rework both scan slot 3's
-    /// ROM, then slots 1 to 7 (`LDA $Cn00,Y` key walk, data on `$Cn04`), then
-    /// `$C800` under INTCXROM. On a real II+ the SmartWatch goes under a peripheral card's ROM: a
-    /// 28-pin one as it is, a 24-pin one (SSC, Videoterm) with its pins 1, 26, 27 and 28 joined
-    /// ([E] ReActiveMicro wiki, "No-Slot Clock"), which is exactly the case those drivers were
-    /// written for. `slot` names that card; `Memory` intercepts the slot's `$Cn00-$CnFF` reads
-    /// and writes only while a card is plugged there. Setting
-    /// `nsclock_slot`, default 1 (the fresh-install Grappler+).
+    /// The chip always answers under the motherboard ROM (windows above), where
+    /// the //e drivers and the DOS 3.3-era II+ patches look — and where NO
+    /// ProDOS driver looks on a II+: SMT's 1991 `NS.CLOCK.SYSTEM` and a2stuff's
+    /// rework both scan slot 3's ROM, then slots 1 to 7 (`LDA $Cn00,Y` key
+    /// walk, data on `$Cn04`), then `$C800` under INTCXROM. On a real II+ the
+    /// SmartWatch goes under a peripheral card's ROM: a 28-pin one as it is, a
+    /// 24-pin one (SSC, Videoterm) with its pins 1, 26, 27 and 28 joined
+    /// ([E] ReActiveMicro wiki, "No-Slot Clock"). `slot` names that card;
+    /// `Memory` intercepts its `$Cn00-$CnFF` reads and writes only while a card
+    /// is plugged there. Setting `nsclock_slot`, default 1 (the fresh-install
+    /// Grappler+).
     void setSlot(int slot)          { slot_ = (slot >= 1 && slot <= 7) ? slot : -1; }
     int  slot() const               { return slot_; }
     bool isEnabled() const          { return enabled_; }
 
     /// Called by `Memory::memReadSlowBody` for every read in the watched
-    /// windows (`$F800-$FFFF` on a ][ / ][+, `$C300-$C3FF` and
-    /// `$C800-$C8FF` on a //e / //c, and the `setSlot` card's
-    /// `$Cn00-$CnFF`). `romByte` is what the ROM/RAM
-    /// underneath would normally return. The intercept returns the
-    /// byte the CPU actually sees: pass-through except during clock-
-    /// readout phase, where D0 carries the next clock bit.
+    /// windows (above, and the `setSlot` card's `$Cn00-$CnFF`). `romByte` is
+    /// what the ROM/RAM underneath would return; the result is what the CPU
+    /// sees: pass-through except during clock readout, where D0 carries the
+    /// next clock bit.
     uint8_t interceptRead(uint16_t addr, uint8_t romByte);
 
     /// WRITE cycles drive the SAME DS1216E state machine — the key bit
     /// rides on A0 of the ADDRESS, R/W is irrelevant to the matcher
     /// (AppleWin `CNoSlotClock::Write(address)` calls the identical
     /// ClockRead/ClockWrite pair). Some NSC drivers feed the 64-bit key
-    /// with STA; with only the read hook they never unlocked the clock.
+    /// with STA and need this hook to unlock the clock.
     void interceptWrite(uint16_t addr)
     {
         uint8_t discard = 0xFF;
@@ -164,15 +160,12 @@ public:
     static constexpr uint64_t kMagicKey = 0x5CA33AC55CA33AC5ULL;
 
     /// Snapshot / rewind. The chip is a bit-serial state machine walked
-    /// across MANY CPU reads: a driver is typically 40-odd bits into the
-    /// 64-bit magic key, or halfway through shifting a BCD date out, when
-    /// a rewind frame is captured. Restoring RAM + PC without the matcher
-    /// cursor resumed the driver mid-sequence against a chip that had
-    /// silently moved (or reset) — the read-back date came out garbage and,
-    /// because a mismatched bit is sticky, the clock then stayed dead for
-    /// the session. `enabled_` is a USER setting and is deliberately not
-    /// carried. Self-describing (magic + version); an unrecognised or
-    /// truncated blob leaves the live chip untouched and returns false.
+    /// across MANY CPU reads, so the cursors must travel with RAM and PC: a
+    /// driver resumed mid-sequence against a moved chip reads a garbage date
+    /// and, a mismatched bit being sticky, leaves the clock dead. `enabled_`
+    /// is a USER setting and is deliberately not carried. Self-describing
+    /// (magic + version); an unrecognised or truncated blob leaves the live
+    /// chip untouched and returns false.
     void appendSnapshotState(std::vector<uint8_t>& out) const;
     /// commit=false only validates; live shifters/cursors remain unchanged.
     bool loadSnapshotState(const uint8_t* data, std::size_t len, bool commit = true);

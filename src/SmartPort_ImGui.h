@@ -21,11 +21,9 @@
 // out — MainWindow owns the SmartPortCard pointer and applies the
 // requested changes under the state mutex.
 //
-// Why a separate panel from `Disk35Controller_ImGui`: the existing
-// 3.5" panel drives the //c+ on-board pair of `Disk35Image` instances
-// owned by `EmulationController`. Slot-plugged Liron-class cards now
-// own their units independently (different concerns: on-board hub vs
-// slot-card chain), so they need their own UI surface.
+// Separate from `Disk35Controller_ImGui`, which drives the //c+ on-board pair
+// of `Disk35Image` instances owned by `EmulationController`; a slot-plugged
+// Liron-class card owns its units itself.
 
 #ifndef POM2_SMARTPORT_IMGUI_H
 #define POM2_SMARTPORT_IMGUI_H

@@ -29,8 +29,8 @@
 //      can be either the program as the disk stores it (what `get` writes)
 //      or the listing someone typed in an editor; only the second is text,
 //      and a stored program always holds $00 line terminators, so the two
-//      cannot be confused. Without this a listing went onto the disk as a
-//      file of type A whose bytes were ASCII — it catalogued, and RUN gave
+//      cannot be confused. Stored untokenized, a listing would be a file
+//      of type A whose bytes are ASCII: it catalogues, and RUN gives
 //      ?SYNTAX ERROR or worse. Only the EFFECTIVE type counts: `-t T` on a
 //      `.bas` listing stores text, `-t A` on a `.txt` listing tokenizes it.
 //

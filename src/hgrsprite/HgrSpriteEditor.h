@@ -25,12 +25,10 @@
 // colour) and stamps / exports the raw bytes on demand, non-destructively until
 // an explicit Stamp. Sibling of tmssprite/TmsSpriteEditor.
 //
-// Reuses the hgrpaint::IHgrPaintHost seam verbatim (Pom1HgrPaintHost already
-// implements it — poke / renderHgrPage / file I/O / textures) so no new host is
-// needed, the hgrpaint::HgrPaintModel for per-pixel plotting, and the pure
+// Reuses the hgrpaint::IHgrPaintHost seam verbatim (poke / renderHgrPage / file
+// I/O / textures), hgrpaint::HgrPaintModel for per-pixel plotting, and the pure
 // hgrsprite::HgrSpriteBlit for byte-level extract/stamp (unit-tested without
-// GL/ImGui). Unlike the paint editor the editor draws into its OWN 8 KB scratch
-// page, so it is non-destructive until you explicitly Stamp to the card.
+// GL/ImGui). Unlike the paint editor it draws into its OWN 8 KB scratch page.
 
 #ifndef HGRSPRITE_EDITOR_H
 #define HGRSPRITE_EDITOR_H
@@ -234,11 +232,11 @@ private:
     void beginStroke();
     void commitStroke();
     // Close a pencil/eraser drag before anything else edits the history
-    // (bug hunt 2026-11-01 round 3, PAINT-1). Ctrl+Z mid-drag used to undo
-    // the PREVIOUS group while this one stayed open: its recorded old values
-    // were then stale, and undoing it later wrote back pixels the first undo
-    // had removed. The paint editor's flushOpenStroke() is the model. The
-    // drag restarts on the next frame if the button is still held.
+    // (PAINT-1). Otherwise Ctrl+Z mid-drag undoes the PREVIOUS group, the
+    // open one's recorded old values go stale, and undoing it later writes
+    // back pixels the first undo removed. Same as the paint editor's
+    // flushOpenStroke(). The drag restarts on the next frame if the button is
+    // still held.
     void flushOpenStroke();
     bool recordPlot(int x, int y, hgrpaint::HgrColor c);   // one pixel
     void floodFill(int x, int y, hgrpaint::HgrColor c);

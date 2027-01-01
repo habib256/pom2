@@ -20,18 +20,7 @@
 // (https://github.com/Abdess/retrobios, bios/Apple/Apple II plus MAME's
 // card romsets under bios/Arcade).
 //
-// Since RetroBIOS PR #75 (merged 2026-09-14) the collection covers every
-// dump POM2 probes and can legally point a user at: the //c / //c+
-// firmware, the Liron and Workstation Card images, the ThunderClock+,
-// CFFA 65C02 and TransWarp EPROMs, and the European character
-// generators. It dropped 26 of them on 2026-10-20/22 ("copies only an
-// install provides" — POM2 0.9.9 did bundle them) and took them back with
-// PR #86 (merged 2026-11-05) once POM2 1.1.0 shipped no firmware at all;
-// that PR also added the DAN ][ EPROM, so from then until 2026-12-17 RetroBIOS
-// served the whole catalogue, on its `main` as at the pin. It does again since
-// its PR #90 (merged 2026-12-30), which brought the SSI-263A and UniDisk 3.5
-// dumps added that day.
-// What it still cannot
+// At the pin (below) RetroBIOS serves the whole catalogue. What it cannot
 // serve is alternate SPELLINGS of names
 // that are served (`342-0135-b.64.rom` and `342-0133-a.chr.rom` behind
 // the //e Unenhanced pair, ClockCard's markadev filename, the
@@ -46,9 +35,10 @@
 // userDataDir()/roms-replaced/. If that copy fails, nothing is replaced.
 //
 // Host-side only. HTTPS goes through the system `curl` so POM2 does not
-// grow a TLS dependency; the MAME zips left are read in-process
-// (`ZipMember.h`, stored and deflate — no host `unzip` / `tar`). The browser build has no helper processes: the fetch
-// returns a clear error and the panel greys the button.
+// grow a TLS dependency; zips are read in-process (`ZipMember.h`, stored and
+// deflate — no host `unzip` / `tar`). The browser build has no helper
+// processes: the fetch returns a clear error and the panel greys the button.
+// History of the sources: docs/dev/rom-fetch.md § ROM download and import.
 
 #ifndef POM2_ROM_FETCH_H
 #define POM2_ROM_FETCH_H
@@ -70,9 +60,8 @@ struct RomFetchEntry {
     const char* label;         ///< Shown in the panel while this item runs.
     std::size_t expectedSize;  ///< Reject the download on a mismatch. 0 = any.
     const char* url;           ///< raw.githubusercontent.com file or zip, or kPom2RomArchiveUrl (archive-only); null = import-only.
-    /// Single zip member to extract. Null when `url` is already the dump —
-    /// which, since RetroBIOS PR #75 published loose copies, is most
-    /// entries. The others live only inside MAME romsets: the mouse slot
+    /// Single zip member to extract. Null when `url` is already the dump
+    /// (most entries). The others live only inside MAME romsets: the mouse slot
     /// eprom, the Super Serial Card EPROM, the 1981 Grappler EPROM, the
     /// Apple Parallel Interface PROM, the unenhanced //e firmware, the four
     /// Videx Videoterm dumps (a2mouse.zip, a2ssc.zip, a2grappler.zip,
@@ -105,14 +94,11 @@ struct RomFetchEntry {
     const char*   expectedSha256;
     /// A LOCAL file of this size also counts as "already present", even
     /// though a fresh download must still match `expectedSize`. 0 = none.
-    /// The II+ firmware is the case that needs it, now the other way round:
-    /// RetroBIOS publishes the 20 KB dump (4 KB pad + the
-    /// $C000-$FFFF firmware), so that is what a fresh fetch must match — but
-    /// a tree holding the 12 KB six-chip image POM2 used to assemble out of
-    /// apple2p.zip has a legitimate II+ firmware too and must not be
-    /// overwritten. Without this field the "present is not the same as
-    /// CORRECT" re-check in romsToFetch() calls a working ROM missing on
-    /// every launch, and "Download missing ROMs" replaces it (bug hunt #10).
+    /// The II+ firmware needs it: RetroBIOS publishes the 20 KB dump (4 KB
+    /// pad + the $C000-$FFFF firmware), which a fresh fetch must match, but
+    /// the 12 KB six-chip image (apple2p.zip) is a legitimate II+ firmware
+    /// too. Without this field romsToFetch() calls that working ROM missing
+    /// on every launch, and "Download missing ROMs" replaces it.
     std::size_t   altPresentSize;
 };
 
@@ -120,26 +106,17 @@ struct RomFetchEntry {
 constexpr const char* kRetroBiosSourceUrl =
     "https://github.com/Abdess/retrobios/tree/main/bios";
 
-/// Every catalog URL is read at ONE pinned RetroBIOS commit, never `main`.
-/// On 2026-10-20/22 RetroBIOS dropped the loose copies POM2's PR #75 had
-/// added ("drop copies only an install provides") and moved several card
-/// romsets, and 26 of the 45 URLs answered 404 — so the Download button of
-/// the v1.0.0 release fetched 19 dumps out of 45. A commit is immutable:
-/// what it served the day the catalog was checked, it serves for good. The
-/// SHA-256 gate below still checks every byte. Moving the pin is a
+/// Every catalog URL is read at ONE pinned RetroBIOS commit, never `main`,
+/// which moves dumps and drops those a POM2 install provides (on
+/// 2026-10-20/22, 26 of the 45 URLs went 404 under the v1.0.0 release).
+/// A commit is immutable. The SHA-256 gate still checks every byte. Moving the pin is a
 /// deliberate act: point it at a commit where every URL resolves, then run
 /// the `rom_fetch_live` probe (it downloads the whole catalog).
 ///
-/// The pin, and why it moved:
-///   f71b0061  2026-09 → 2026-11-06. The last commit before the removal;
-///             from 2026-10-20 it was the only place 22 of the dumps existed.
-///   441d4129  2026-11-06 → 2027-01-01. The merge of PR #86, which restored them:
-///             a commit of RetroBIOS's `main` line, so the catalogue no
-///             longer hangs on history `main` had left behind. Two card
-///             romsets had moved meanwhile (a2mouse.zip and a2ssc.zip, from
-///             bios/Arcade/MAME to bios/Arcade/Arcade) and their URLs
-///             followed; the CCS 7710 PROMs and the DAN ][ EPROM gained a
-///             RetroBIOS source (romArchiveOnly).
+/// The pins (detail: docs/dev/rom-fetch.md § ROM download and import):
+///   f71b0061  2026-09 → 2026-11-06. The last commit before the removal.
+///   441d4129  2026-11-06 → 2027-01-01. The merge of PR #86, which restored
+///             the dumps on RetroBIOS's `main` line.
 ///   af046aa5  since 2027-01-01. The merge of PR #90: apple2p.rom with its
 ///             IRQ vector corrected (RELEASE-012), ssi263a.bin and
 ///             unidisk.bin. The 16-sector Disk II PROM is disk2-16boot.rom
@@ -151,12 +128,10 @@ constexpr const char* kRetroBiosSourceUrl =
 constexpr const char* kRetroBiosCommit    = POM2_RETROBIOS_COMMIT;
 constexpr const char* kRetroBiosRawPrefix = POM2_RETROBIOS_RAW;
 
-/// The PRIMARY source since 2026-10-29: POM2's own archive on archive.org,
+/// The PRIMARY source: POM2's own archive on archive.org,
 /// one zip holding every catalogued dump as `roms/<the name POM2 probes>`
-/// (`romArchiveMember`). Item `pom2_firm_202612` since 2026-12-17 (four dumps
-/// added: SC-01A, SSI-263A, UniDisk 3.5, SCSI Rev C); `pom2_firm_202611`
-/// from 2026-11-19 (the corrected ][+ dump, RELEASE-012); `pom2_firm` from 2026-11-01, after the
-/// first item (`pom2_roms_202610`) went dark on 2026-10-31. Fetched once per run; each member passes the same
+/// (`romArchiveMember`; earlier items: docs/dev/rom-fetch.md § ROM download and import).
+/// Fetched once per run; each member passes the same
 /// size / CRC32 / SHA-256 gate as a RetroBIOS download, so the archive does
 /// not have to be trusted — only to be right. Any entry it cannot supply
 /// (archive unreachable, member absent or not the expected dump) is fetched
@@ -168,8 +143,7 @@ const std::vector<RomFetchEntry>& romFetchCatalog();
 
 /// False for an IMPORT-ONLY entry (`url` null): a dump a card probes that no
 /// source serves. RomImport still identifies it; romsToFetch() skips it.
-/// None is since 2026-12-17: the three that were (SSI-263A, UniDisk 3.5, SCSI
-/// card) are in the archive. The predicate stays for the next one.
+/// None is today; the predicate stays for the next one.
 bool romDownloadable(const RomFetchEntry& e);
 
 /// True when `destRel` is catalogued for import but NO source can download
@@ -182,8 +156,7 @@ bool romImportOnly(const char* destRel);
 /// True when `e.url` IS the POM2 archive: a dump RetroBIOS has no copy of.
 /// Served from the archive's member like every other entry, but with no
 /// fallback — when the archive is down its error is the archive's, and
-/// RetroBIOS is not asked. Two are since 2026-12-17: the SSI-263A parameter
-/// ROM and the UniDisk 3.5 ROM.
+/// RetroBIOS is not asked. None is today.
 bool romArchiveOnly(const RomFetchEntry& e);
 
 /// The member of the POM2 archive that holds `e`: "roms/" + its file name.
@@ -209,8 +182,8 @@ bool zipUnpackedSizeWithinCap(const std::vector<std::uint8_t>& zip,
 
 /// Where a download or an import goes: POM2's own `roms/` — the first one
 /// in the search roots outside the per-user data dir, i.e. the `roms/`
-/// beside the binary in a portable package (which ships no firmware since
-/// 2026-10-29), ./roms in a source checkout, when `romsDirTakesDownloads`
+/// beside the binary in a portable package (which ships no firmware),
+/// ./roms in a source checkout, when `romsDirTakesDownloads`
 /// accepts it; else `userDataDir()/roms`, which is searched first and so is
 /// still what the machine loads (AppImage, .deb, macOS .app). Never creates
 /// anything — `fetchMissingRoms` does, when it runs.
@@ -273,16 +246,11 @@ using RomFetchProgress = std::function<void(int done, int total,
                                             const char* label)>;
 
 /// Polled between (and inside) downloads. Return true to abandon the run.
-/// Exists because the fetch is a background thread the panel's destructor
-/// JOINS: without a way to say stop, quitting mid-download blocked the whole
-/// application behind curl's 90-second `--max-time`.
+/// The fetch is a background thread the panel's destructor JOINS: without a
+/// way to say stop, quitting mid-download would block the whole application
+/// behind curl's 90-second `--max-time`.
 using RomFetchCancel = std::function<bool()>;
 
-/// Download every entry `romsToFetch()` lists into `destRoot` (typically
-/// writableRomsDir()): missing ones, and present ones that are not the
-/// expected dump. A present file is never destroyed — it is copied to
-/// userDataDir()/roms-replaced/ first, and left alone if that fails.
-/// Safe to call from a worker thread — no ImGui, no emulator lock.
 /// Which sources a run may use. Both by default; the live probe checks
 /// each one alone.
 struct RomFetchSources {
@@ -295,6 +263,11 @@ struct RomFetchSources {
                        std::string& err)> download;
 };
 
+/// Download every entry `romsToFetch()` lists into `destRoot` (typically
+/// writableRomsDir()): missing ones, and present ones that are not the
+/// expected dump. A present file is never destroyed — it is copied to
+/// userDataDir()/roms-replaced/ first, and left alone if that fails.
+/// Safe to call from a worker thread — no ImGui, no emulator lock.
 RomFetchResult fetchMissingRoms(const std::filesystem::path& destRoot,
                                 const RomFetchProgress& progress = {},
                                 const RomFetchCancel& cancelled = {},

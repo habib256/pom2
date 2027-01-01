@@ -23,7 +23,7 @@
 // readback + an IRQ edge per the configured mode).
 //
 // POM2's own code modelling the chip's protocol; the reference is the
-// silicon, through these sources (pin table: DEV.md § SSI263, "Pin table"):
+// silicon, through these sources (docs/dev/audio-ssi263.md § Pin table (re-audited 2026-11-29)):
 // [B] SSI 263A data sheet (Silicon Systems; reactivemicro.com mirror
 //     "SSI-263A Data Sheet.pdf"): the register formats, the four modes, the
 //     frame / phoneme duration formulas, D7 = inverted A/R on any read
@@ -156,8 +156,7 @@ public:
     //     outranks it.
     // [D] AppleWin's SSI263Synth @ 3f2fe6612d and Appletini ONE @ d225b751
     //     (ssi263_native_controller.sv; no SSI 263 model file changed up to
-    //     c2dc67d5) keep speaking at $FF, against that measurement; POM2's port of the
-    //     former did too until the bug hunt of 2026-12-20.
+    //     c2dc67d5) keep speaking at $FF, against that measurement.
     // [F] Why it is silent, and how abruptly it cuts.
     static constexpr uint8_t FILTER_FREQ_SILENCE = 0xFF;
 
@@ -193,26 +192,20 @@ public:
     /// D7 status when IRQ is disabled; an unacknowledged request is sticky.
     bool advance(int cycles);
 
-    /// Queue a control write on the AUDIO timeline — bug hunt #19.
-    ///
-    /// `write()` mutates the chip at CPU-NOW, and the audio thread rendered
-    /// a whole buffer from whatever state it happened to find at the
-    /// callback. On a Sound II, whose PSG side replays cycle-stamped events
-    /// through a jitter buffer, that put the SPEECH ahead of the music it
-    /// shares a card with by the whole buffer latency (~40 ms here), and
-    /// quantised every phoneme boundary to the CPU worker's chunk instead
-    /// of the cycle the driver actually wrote it on. A card that carries a
-    /// cycle cursor calls this in ADDITION to `write()`; the audio side
-    /// then applies each change at its own sample position.
-    ///
-    /// Caller holds the card mutex (the chip is not internally locked).
-    // Seed the replay bank BEFORE the first CPU-side write. Otherwise a
-    // first render can hear the producer's future CTL/amplitude immediately.
-    // Holds no lock; caller uses the card mutex as for the write/event pair.
+    /// Seed the replay bank BEFORE the first CPU-side write. Otherwise a
+    /// first render can hear the producer's future CTL/amplitude immediately.
+    /// Holds no lock; caller uses the card mutex as for the write/event pair.
     void prepareTimedPlayback();
     /// Seed the audio-side register bank from the CPU side, once (both
     /// primers go through it, so a new register cannot reach only one).
     void primeShadow();
+    /// Queue a control write on the AUDIO timeline, in ADDITION to `write()`
+    /// (which mutates the chip at CPU-NOW), from a card that carries a cycle
+    /// cursor: the audio side applies it at its own sample. Without it, a
+    /// Sound II's speech runs ahead of its cycle-stamped PSG music by the
+    /// buffer latency (~40 ms) and phoneme boundaries snap to the CPU
+    /// worker's chunk. Caller holds the card mutex (the chip has no lock).
+    /// See docs/dev/audio-mockingboard.md § Speech on the emuCycles timeline.
     void queuePlaybackEvent(uint8_t reg, uint8_t val, uint64_t cycle);
 
     /// Render `frameCount` samples, applying the queued playback events at
@@ -236,12 +229,6 @@ public:
     uint8_t rate()           const { return (rateInf_ & RATE_MASK) >> 4; }
     int     phonemeRemainingCycles() const { return phonemeRemainingCycles_; }
 
-    /// The CPU clock the phoneme timer is counted down in. The chip's own
-    /// oscillator is real time, so a phoneme lasts the same milliseconds
-    /// whatever the 6502 does — under a TransWarp (3.3x) or the //c+'s 4x
-    /// it therefore lasts 3.3x / 4x as many CPU cycles. Set by the owning
-    /// card from its machine clock (`setMachineCpuClock`); the power-on value is the NTSC nominal. Not
-    /// serialised: it is a property of the machine, not of the chip.
     /// XCK, the chip's own clock: the slot bus's phase 0 (1.0227 MHz NTSC,
     /// 1.0156 MHz PAL), which no accelerator raises. Sets the A/!R period
     /// (computePhonemeDurationCycles). [B] for a clone: T. Arnold's
@@ -255,6 +242,11 @@ public:
     /// image) p. 3 "Time Base": 800-1000 kHz with DIV2 low, twice that with
     /// DIV2 high; p. 4 pin 22: "≈1 or 2 MHz". [D] AppleWin's log formula.
     void    setXckHz(double hz) { if (hz > 0.0 && std::isfinite(hz)) xckHz_ = static_cast<int64_t>(hz + 0.5); }
+    /// The CPU clock the phoneme timer is counted down in. The chip's own
+    /// clock is real time, so under a TransWarp (3.3x) or the //c+'s 4x a
+    /// phoneme lasts 3.3x / 4x as many CPU cycles. Set by the owning card from
+    /// its machine clock (`setMachineCpuClock`); power-on value = NTSC
+    /// nominal. Not serialised: a property of the machine, not of the chip.
     void    setCpuClockHz(double hz);
 
     /// Direct peek into a register (no A/!R overlay) — for the UI panel.
@@ -326,10 +318,9 @@ public:
         // ~2^30 iterations on a corrupt large value, on the realtime thread.
         if (!(resampleAccum_ >= 0.0f && resampleAccum_ < 1.0f))
             resampleAccum_ = 0.0f;
-        // The queue is not in the blob. A
-        // restore that left it intact applied events from a future the
-        // blob had just abandoned. Re-prime from the latched registers
-        // on the next fillAudioTimed — the comment on aPrimed_ above.
+        // The queue is not in the blob: its events belong to the abandoned
+        // future. Re-prime from the latched registers on the next
+        // fillAudioTimed (aPrimed_).
         ctlEvents_.clear();
         aPrimed_ = false;
         anchorUniform_ = true;
@@ -353,9 +344,9 @@ public:
 
     /// The rate anchors (`anchorUniform_` .. `anchorSlot_`, below): where the
     /// last RATEINF re-timing left the phoneme period. Not in the snapshot —
-    /// a load starts the period uniform — so a second RATEINF write after a
-    /// restore re-cut the period another way and moved A/!R. A rewind frame
-    /// carries them beside the blob instead (the owning card's replay
+    /// a load starts the period uniform, and a second RATEINF write would then
+    /// re-cut it another way and move A/!R. So a rewind frame
+    /// carries them beside the blob (the owning card's replay
     /// pacing, SlotPeripheral::appendReplayPacing), and a session or an SDK
     /// state in its optional SSIPACE section (SessionSnapshot.h): the card
     /// records keep their layout. Uniform = nothing to carry.
@@ -385,10 +376,10 @@ public:
 
     /// The CPU cycle counter rolled back with no blob for this chip (a bare
     /// `setCycleCounter`, a card plugged after the snapshot): the queued
-    /// events belong to the abandoned timeline. Left in place, the in-order
-    /// playback held every new phoneme until the audio cursor caught up
-    /// with the old stamps, so speech stayed mute for the whole rewind
-    /// depth. Same re-prime as `loadSnapshot`; caller holds the card mutex.
+    /// events belong to the abandoned timeline. Left in place, they would hold
+    /// every new phoneme until the audio cursor reached the old stamps: speech
+    /// mute for the whole rewind depth. Same re-prime as `loadSnapshot`;
+    /// caller holds the card mutex.
     void invalidateTimeline()
     {
         ctlEvents_.clear();
@@ -397,9 +388,7 @@ public:
         nativeStale_.store(true, std::memory_order_relaxed);
     }
 
-    /// Total number of phonemes accepted via writes to $00 since reset.
-    /// Surfaces in the UI panel as a heartbeat for "the speech driver
-    /// is actively pushing data".
+    /// Phonemes accepted via writes to $00 since reset (the UI's heartbeat).
     uint32_t phonemeWriteCount() const { return phonemeWriteCount_; }
 
     /// Which sound the chip makes. `Recorded` is the 62 phoneme takes
@@ -430,7 +419,7 @@ public:
     }
     /// The settings value (`ssi263_voice`): "recorded", "formant", "native".
     /// Anything else — the key absent included — is "auto": the native voice
-    /// when its ROM is installed, else the recordings (DEV § SSI263, voices).
+    /// when its ROM is installed, else the recordings (docs/dev/audio-ssi263-voices.md § SSI 263 voices: native, recorded, formant).
     static Voice voiceFromSetting(const std::string& s)
     {
         if (s == "recorded") return Voice::Recorded;
@@ -444,8 +433,7 @@ public:
     }
     /// The parameter ROM may arrive AFTER start-up — ROM Status ▸ Import, a
     /// dump dropped on the window, a Rescan once the user copied it into
-    /// roms/ (2026-11-29; until then it was looked for once per process and an
-    /// import stayed unusable until a restart). This installs `romPath` when
+    /// roms/. This installs `romPath` when
     /// no table is installed yet (empty = not found: nothing to install), then
     /// re-resolves `voiceSetting` — "auto" turns into the native voice the
     /// moment the table is there. Live and thread-safe: the table is published
@@ -471,16 +459,10 @@ public:
 
     // ─── Audio render ─────────────────────────────────────────────────────
     /// Sum the chip's current audio output into `output` (does NOT
-    /// overwrite). Pulls samples from the 62-phoneme PCM blob in
-    /// `Ssi263PhonemeData.cpp` (ported from AppleWin), resampling
-    /// from the chip's native 22050 Hz to `sampleRate` and scaling
-    /// by the current amplitude register (R3 bits 3:0).
-    ///
-    /// State (the audio thread's playback cursor) lives in mutable
-    /// members so the call signature stays simple; the host card's
-    /// mutex serialises both audio-thread reads and CPU-thread
+    /// overwrite), in the effective voice; the recorded one resamples its
+    /// 22050 Hz takes to `sampleRate` and scales by amplitude (R3 bits 3:0).
+    /// The host card's mutex serialises audio-thread reads and CPU-thread
     /// register writes.
-    ///
     /// `pacing` is the speed menu's k, as for `fillAudioTimed`.
     void fillAudio(float* output, int frameCount, uint32_t sampleRate,
                    double pacing = 1.0);
@@ -617,10 +599,9 @@ private:
     /// True once an owner has queued a STAMPED playback event, i.e. this chip
     /// is rendered through `fillAudioTimed` at the audio cursor rather than
     /// through the untimed `fillAudio`. The three members above are then owned
-    /// by `applyPlaybackEvent` alone: letting `write()` also rewind them at
-    /// CPU-now moved the phoneme switch off the timeline the stamps build, so
-    /// a phoneme began ~40 ms early (the jitter buffer's lag) and then replayed
-    /// its first ~40 ms when the stamped copy arrived. Not serialised: it is a
+    /// by `applyPlaybackEvent` alone: were `write()` to rewind them at CPU-now
+    /// too, a phoneme would begin ~40 ms early (the jitter buffer's lag) and
+    /// replay those ~40 ms when the stamped copy arrived. Not serialised: it is a
     /// property of the WIRING, not of guest state, and the owner re-establishes
     /// it on its next queued store.
     bool   timedPlayback_   = false;

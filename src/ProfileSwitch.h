@@ -19,13 +19,12 @@
 // `MainWindow::applyProfile` is where nine profiles, a CLI flag, a menu and
 // the AI server all land, and it holds `stateMutex` across the character ROM,
 // the slot rebuild and the remount on purpose (CLAUDE.md; the main ROM is
-// read and validated before, unlocked). Its steps used to live inline in the window class, so
-// no test could reach the ones that lose data: the media snapshot around the
-// slot rebuild, the rewind clear, the video standard, the persisted key.
-// This is those steps with no ImGui and no GLFW; what only the window knows
-// — its card composer, the display, the title bar, the rebuild coordinator —
-// arrives through `ProfileSwitchHooks`, each called at the point the old
-// inline code did it. The order is the contract; see switchProfile().
+// read and validated before, unlocked). This is its steps with no ImGui and
+// no GLFW, so a test can reach the ones that lose data: the media snapshot
+// around the slot rebuild, the rewind clear, the video standard, the
+// persisted key. What only the window knows — its card composer, the
+// display, the title bar, the rebuild coordinator — arrives through
+// `ProfileSwitchHooks`. The order is the contract; see switchProfile().
 
 #ifndef POM2_PROFILE_SWITCH_H
 #define POM2_PROFILE_SWITCH_H

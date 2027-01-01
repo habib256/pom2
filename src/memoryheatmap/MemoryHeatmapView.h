@@ -21,7 +21,8 @@
 // `memory_heatmap` pins it.
 //
 // What comes from AppleWin FT (fenarinarsa's Debugger_Heatmap.cpp, branch
-// `extended_debugger` of github.com/Fr3nchT0uch/AppleWin):
+// `extended_debugger` of github.com/Fr3nchT0uch/AppleWin; the revision read and
+// every difference: docs/dev/debugger-heatmap.md § Memory heatmap: recording, cost, and the French Touch original):
 //   * one 256 x 256 map per 64 KB bank, MAIN and AUX side by side, $0000 at
 //     the BOTTOM (Apple's own memory-map figures put $FFFF on top); one row a
 //     page, the language card's $D000 bank 1 in the $C0-$CF rows;
@@ -34,8 +35,8 @@
 // What POM2 adds: the ROM / I/O column, DMA in its own colour, a "trail" of
 // what was touched since Clear, a cumulative mode, the names of the regions,
 // max-pooling when a byte is smaller than a pixel, a glow on fresh accesses,
-// where a byte sits on the screen. FT's own palette stays one click away
-// (Palette::Ft).
+// where a byte sits on the screen. FT's own palette is kept as the reference
+// (Palette::Ft) but not offered in the window.
 
 #ifndef POM2_MEMORY_HEATMAP_VIEW_H
 #define POM2_MEMORY_HEATMAP_VIEW_H
@@ -215,10 +216,10 @@ void markShown(const VideoSwitches& v, bool iie, Rails& main, Rails& aux0);
 
 // ── Layout and transform ───────────────────────────────────────────────────
 
-/// The canvas, in units of one byte: columns of 256 + a rail, side by side.
 /// The magnified pages as a mask (layoutMagGrids, Layout::pages).
 enum : unsigned { PageIo = 1u, PageZp = 2u, PageStack = 4u, AllPages = 7u };
 
+/// The canvas, in units of one byte: columns of 256 + a rail, side by side.
 struct Layout {
     static constexpr float kPlane = 256.0f;   // one row = one page, one unit a byte
     static constexpr float kRail = 9.0f;      // bank rail 3, gap 1, video rail 3, pad 2
@@ -280,15 +281,13 @@ void centreOn(Transform& t, const Layout& l, float w, float h, float cx, float c
 
 // ── Magnified grids (the ROM column's empty box) ──────────────────────────
 //
-// The ROM & I/O column has nothing below $C000: 192 rows of an empty box.
-// The map fills it with the pages a pixel a byte cannot show: 16 x 16 cells,
-// one a byte, in a hex dump's order ($x00 top left, +0..F across, $x0 down)
-// — the I/O page first, then the zero page, then the stack. Each cell is
-// coloured by compose(), as the map colours that byte. The grids are PART OF
-// THE MAP: laid out once in map units (layoutMagGridsOnMap, at the fit's
-// proportions), drawn through the view's transform (magGridToScreen) like
-// every byte — they zoom, pan and clip with it, and show in the minimap.
-// One struct for both spaces: screen pixels, or map units.
+// The ROM & I/O column has nothing below $C000: 192 empty rows, filled with
+// pages a pixel a byte cannot show: 16 x 16 cells, one a byte, in a hex
+// dump's order ($x00 top left, +0..F across, $x0 down), coloured by
+// compose(). The grids are PART OF THE MAP: laid out once in map units
+// (layoutMagGridsOnMap, at the fit's proportions) and drawn through the
+// view's transform (magGridToScreen), so they zoom, pan and clip with it and
+// show in the minimap. One struct for both spaces: screen pixels, map units.
 
 struct MagGrid {
     enum Kind : uint8_t { Io, ZeroPage, Stack };
@@ -346,10 +345,10 @@ std::vector<MagGrid> layoutMagGridsAlone(float x0, float y0, float x1, float y1,
 /// the mode, the fade, the four filters and Freeze read the same.
 HeatCell liftForGrid(const HeatCell& c);
 /// The grids in the MAP: layoutMagGrids (layoutMagGridsAlone over a whole
-/// canvas) over the layout's pages box as the fit transform `fit` draws them in a view whose top-left
-/// corner is (ox, oy) — so at the fit their cells are whole pixels — returned in
-/// map units. They depend on the box's shape at the fit and the UI scale,
-/// never on the zoom. None without a ROM & I/O column.
+/// canvas) over the layout's pages box as the fit transform `fit` draws them
+/// in a view whose top-left corner is (ox, oy) — so at the fit their cells
+/// are whole pixels — returned in map units. They depend on the box's shape
+/// at the fit and the UI scale, never on the zoom. None without a ROM & I/O column.
 std::vector<MagGrid> layoutMagGridsOnMap(const Layout& l, const Transform& fit, float ox, float oy,
                                          float fontPx);
 /// A grid in map units through a view's transform: screen pixels.
@@ -362,14 +361,14 @@ void magCellRect(const MagGrid& g, int index, float& ax, float& ay, float& bx, f
 // ── The toolbar's rows ─────────────────────────────────────────────────────
 //
 // The toolbar is ONE row when the window is wide, as many as it needs when it
-// is not (a tool window docked in a side column is ~490 pt wide). Its items
-// come in groups that stay together — the mode pair, the four kind chips, the
+// is not (a tool window docked in a side column is ~490 pt wide). Items come
+// in groups that stay together — the mode pair, the four kind chips, the
 // fade, the actions (Clear / Freeze / PNG / View), Go to with Back / Forward,
-// Fit — and a group that does not fit the room left on a row goes to the next
-// row. Before that, a shrinkable item (the Go to field) gives up width down
-// to its minimum. Only a group wider than a whole row is split, between its
-// items. The trailing run of `right` items of a row (Go to, Fit) is pushed
-// to the row's right edge, as the single wide row always had it.
+// Fit; a group that does not fit the room left goes
+// to the next row, after a shrinkable item (the Go to field) has given up
+// width down to its minimum. Only a group wider than a whole row is split,
+// between its items. The trailing run of `right` items of a row (Go to, Fit)
+// is pushed to the row's right edge.
 struct ToolItem {
     float width = 0;      // as drawn at its full size
     float gap = 0;        // before it: inside its group, or between groups

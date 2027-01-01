@@ -70,19 +70,12 @@ struct SlirpOptions {
     /// Let the guest reach the HOST's loopback interface through the virtual
     /// router at 10.0.2.2.
     ///
-    /// FALSE by default, and that is a change: libslirp's
-    /// `disable_host_loopback` was left at 0, so a CS8900A guest carrying its
-    /// own IP stack (IP65, Contiki — the whole reason the Uthernet I exists)
-    /// could open 10.0.2.2:<port> and slirp would re-open it as 127.0.0.1:<port>
-    /// on the host. POM2's own AI control server listens there and treats a
-    /// loopback client with no Origin as native, so /mem, /disk and /reset were
-    /// reachable from inside the emulated machine. This is the same boundary
-    /// W5100Device::setAllowLoopback draws for the Uthernet II, and the two
-    /// have to be drawn together or the escape simply moves to the other card.
-    ///
-    /// Nothing else changes: the LAN, the internet and the virtual DHCP/DNS
-    /// servers at 10.0.2.2-3 all keep working. Only the host's own private
-    /// services stop being addressable.
+    /// FALSE sets libslirp's `disable_host_loopback`. Left at 0, a CS8900A
+    /// guest with its own IP stack (IP65, Contiki) opens 10.0.2.2:<port> and
+    /// slirp re-opens it as 127.0.0.1:<port> on the host, where POM2's own AI
+    /// control server treats a loopback client with no Origin as native: /mem,
+    /// /disk and /reset from inside the emulated machine. The LAN, the
+    /// internet and the virtual DHCP/DNS servers at 10.0.2.2-3 keep working.
     ///
     /// TRUE opens the host's loopback and nothing more: 0/8, 169.254/16,
     /// 100.100.100.200 and 168.63.129.16 (clouds), 224/4 and 240/4 stay refused
@@ -94,10 +87,8 @@ struct SlirpOptions {
     /// DNS address, nothing else — DNS is dropped too ([C] libslirp v4.9.6
     /// src/udp.c:166-168, src/ip_icmp.c:374-379); host forwards still work
     /// (tcp_input.c:381-397).
-    /// FALSE, which is the behaviour POM2 has always had — a period network
-    /// client that cannot
-    /// reach the internet is not much of a network client. Exposed so a user
-    /// who wants the card present but inert has an answer short of unplugging.
+    /// FALSE by default: a network client wants the internet. TRUE is for a
+    /// user who wants the card present but inert, short of unplugging it.
     /// It reaches the Uthernet II's own TCP/UDP host sockets too
     /// (NetworkCardSettings.cpp configureUthernetII gives them no factory).
     bool restricted = false;

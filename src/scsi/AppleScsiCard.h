@@ -50,9 +50,9 @@ public:
     { out = slotByte(offset); return true; }
     uint8_t expansionRomRead(uint16_t offset) override;
     /// The same byte, no side effect (expansionRomRead has none): the
-    /// debugger's view of the $C800 window. Without it the listing showed
-    /// the empty mirror, $00 — BRKs — and Break on BRK stopped on every
-    /// instruction the card's firmware ran there (bug hunt 2026-12-16).
+    /// debugger's view of the $C800 window. Without it the listing shows the
+    /// empty mirror, $00, and Break on BRK stops on every instruction the
+    /// card's firmware runs there.
     bool peekExpansionRom(uint16_t offset, uint8_t& out) const override
     {
         out = offset < 1024 ? ram_[((bank_ >> 4) & 7) * 1024 + offset]

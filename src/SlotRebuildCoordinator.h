@@ -48,7 +48,7 @@ public:
         std::function<void()> resetPrinterCursor;
         /// Join FujiNet / SSC workers. MUST run with stateMutex released —
         /// `beginLocked` then destroys the cards, and a destructor join under
-        /// the lock freezes the window (hunt #21 leftover).
+        /// the lock freezes the window.
         std::function<void()> stopNetworkRuntime;
         std::function<void()> detachDisplayCard;
         std::function<void()> publishControlEndpoints;

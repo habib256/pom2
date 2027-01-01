@@ -27,13 +27,10 @@
 
 inline constexpr int POM2_CPU_CLOCK_HZ = 1022727;
 
-// Hard ceiling for the per-frame worker cycle budget (turbo). ONE constant
-// shared by the CLI `--speed` clamp and the AI server's POST /speed so the
-// two knobs cannot drift apart (the invariant used to be enforced by prose
-// pointing from one literal at the other). ~2 M ≈ 117× realtime covers every
-// legitimate turbo use; an unbounded budget freezes the UI for seconds per
-// frame while the worker holds the state lock, and stop()'s park guarantee
-// relies on frames staying bounded.
+// Hard ceiling for the per-frame worker cycle budget (turbo), shared by the
+// CLI `--speed` clamp and the AI server's POST /speed. ~2 M ≈ 117× realtime;
+// an unbounded budget freezes the UI for seconds per frame while the worker
+// holds the state lock, and stop()'s park guarantee relies on bounded frames.
 inline constexpr int POM2_MAX_CYCLES_PER_FRAME = 2'000'000;
 
 // ── The IWM's own clock ─────────────────────────────────────────────────
@@ -44,18 +41,15 @@ inline constexpr int POM2_MAX_CYCLES_PER_FRAME = 2'000'000;
 // 375), so 456 a line. POM2 counts seven everywhere, 0.22 % low, on the drive's side as well.
 // MAME's window constants (28 / 14 / 36 / 18 ticks) are in the same unit.
 //
-// It matters because of the 3.5" Sony drive, and only there. A 5.25" bit
-// cell is 4 µs ≈ 4 CPU cycles, so a state machine clocked in whole CPU
-// cycles has four samples per cell and enough room to place a window edge.
-// A Sony cell is 2 µs = **2.02 CPU cycles**: two samples, and a resync that
-// can only land on a cycle boundary is half a cell out. Measured
-// consequence, before this constant existed: ~4 address fields recovered per
-// revolution and zero complete sectors, while the same track decoded 12/12
-// with no IWM in the path (`tests/sony35_iwm_read_path_test.cpp`).
+// It matters only for the 3.5" Sony drive. A 5.25" bit cell is 4 µs ≈ 4 CPU
+// cycles, enough samples to place a window edge; a Sony cell is 2 µs = 2.02
+// CPU cycles, so a resync on a CPU-cycle boundary is half a cell out. Clocked
+// in CPU cycles, ~4 address fields a revolution and no complete sector decode,
+// against 12/12 with no IWM in the path (`tests/sony35_iwm_read_path_test.cpp`).
 //
 // So `IWMDevice`'s state-machine clock and `Sony35Drive`'s flux timeline are
-// both denominated in these ticks. Everything crossing back out to the rest
-// of POM2 — `tick()`, snapshots, the sound sinks — stays in CPU cycles.
+// both in these ticks. Everything crossing back out to the rest of POM2 —
+// `tick()`, snapshots, the sound sinks — stays in CPU cycles.
 inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 
 // ── Video standard (machine timing) ─────────────────────────────────────
@@ -77,168 +71,45 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // seconde"; p. 145 the master oscillator is 14.25045 MHz. (p. 157 still says
 // the counter resets at 262: left from the American text.)
 //
-// PAL clock provenance — DO NOT "fix" this toward MAME, it is already the
-// more accurate number (corrected 2026-07-30; the previous note here had
-// the reasoning backwards):
+// ── Which PAL clock: do NOT "fix" 1 015 625 toward MAME ─────────────────
 //
-// An Apple II scanline is 65 CPU cycles but 912 MASTER-clock periods, not
-// 910: 64 cycles of 14 periods plus one stretched "long cycle" of 16. That
-// long cycle is why the NTSC machine's line rate is the famously off-spec
-// 15 699.8 Hz (→ 59.92 Hz frame), and why its true long-cycle-AVERAGED CPU
-// clock is 14 318 180 / 912 × 65 = 1 020 484 Hz.
+// [B] Sather, `Understanding the Apple II` (1983), p. 3-3, Table 3.1 p. 3-4,
+// p. 3-12, p. 8-28 (page images): a line is 65 CPU cycles and 912 periods of
+// 14M, 64 cycles of 14 plus one "long cycle" of 16. 1.0227 MHz is the rate of
+// 64 cycles of 65; "the number of machine cycles per second" is 1.0205 MHz.
+// PAL here is that average: 15 625 Hz x 65 (912 x 15 625 = 14.25 MHz).
+// [A] Two real PAL //e: 1 015 650 Hz on a logic analyser (S. Champailler,
+// gitlab.com/wiz21/accurapple @ 69f45f3), ~1 015 300 Hz on a counter (afrb2,
+// applefritter node/33654 post #7, 2024-02-06).
+// [D] MAME's 1 016 966 (apple2e.cpp:1485 @ mame0289) is its NTSC figure, 0.13 %
+// high, scaled by the crystals; 14.25045 / 14 = 1 017 889 ignores the long
+// cycle. Diff a DIX capture against `apple2eefr`, never the NTSC-only
+// `apple2ee`, and expect ~0.13 % drift.
+// [B] Sather, Understanding the Apple IIe p. 3-17 (page image): discrete PAL
+// boards use a 14.25045 MHz crystal (1 015 657 Hz), the export hybrid
+// oscillator (Apple IIc) 14.25 MHz (1 015 625). [F] Which a given board runs
+// at, a //c PAL and a Europlus (a ][ on PAL timing takes the same figure)
+// included. Settled by: a counter with a stated timebase on phi0 or 14M.
 //
-// CONFIRMED IN PRINT 2026-11-01, where this used to be POM2's own derivation.
-// [B] Jim Sather, `Understanding the Apple II` (1983), p. 3-3, Table 3.1 p. 3-4, p. 3-12, p. 8-28 (page images):
-// "The normal 6502 machine cycle lasts 14 PERIODS or about .978
-// microseconds. The long cycle lasts 16 PERIODS or about 1.12 microseconds.
-// There are three frequencies involved here: the primary frequency at which
-// the 6502 is operated for 64 out of 65 cycles, 1.0227 MHz; the secondary
-// frequency at which the 6502 operates for 1 out of 65 cycles, .8949 MHz;
-// and the composite frequency which actually is the number of machine cycles
-// per second, 1.0205 MHz." Ch. 8 says 912 again from the other side: "560 out
-// of 912 14M periods are displayed in a horizontal cycle (remember the long
-// cycle)". And ch. 3 gives the long cycle its REASON, which is also why POM2
-// does not need to model the stretch: there are 3.5 COLOR REFERENCE cycles in
-// a scanner cycle, so the burst phase alternates 180° every cycle and would
-// alternate every LINE too, 65 being odd — "by delaying video shift timing
-// half a color reference period once every horizontal line, the same
-// beginning phase relationship occurs every horizontal line." POM2's renderer
-// restarts each line at the same phase, which is that effect; and a 6502
-// counting cycles sees 65 either way, because the long cycle is one cycle,
-// merely a longer one.
+// NTSC is NOT the same kind of number: 1 022 727 is the 64-of-65 rate, 0.22 %
+// above the average 1 020 484. So NTSC refreshes at 60.05 Hz against a real
+// 59.92, and its cycles→seconds conversions (audio queues, SSI263 phonemes,
+// the cassette) run 0.22 % fast. Kept: inaudible, every NTSC constant, test
+// and golden capture is calibrated on it, and the emulated beam counts
+// 65 × 262 cycles, not this.
+// Detail: docs/dev/clock-threading.md § CpuClock: provenance of the PAL and NTSC clock constants
 //
-// ── A DEFINITIONAL INCONSISTENCY POM2 KEEPS, now that both numbers are
-// ── sourced: NTSC below is the 64-of-65 frequency (1 022 727 = 14.31818/14,
-// Sather's "primary"), while PAL is the long-cycle AVERAGE (1 015 625). The
-// two lines are therefore not the same KIND of number. Sather's composite —
-// the one that "actually is the number of machine cycles per second" — is
-// 1 020 484 Hz for NTSC, so POM2's NTSC cycles→seconds conversions (audio
-// queues, SSI263 phoneme lengths, the cassette) run 0.22 % fast against real
-// hardware where the PAL ones do not. NOT changed: 0.22 % is inaudible, the
-// constant is documented in CLAUDE.md and pinned by a dozen tests, and the
-// emulated BEAM is unaffected — `advanceCyclesVideo` and `floatingBus` derive
-// the scanline from 65 × 262 = 17 030 cycles, not from this. What would be
-// gained by changing it is a correct wall-clock frame rate (59.92 Hz rather
-// than 60.05) and conversions that match the silicon on both standards.
-//
-// The PAL crystal 14.250450 MHz was chosen so that the SAME 912-period line
-// lands exactly on the PAL broadcast line rate: 912 × 15 625 = 14 250 000.
-// So for PAL the long-cycle average is simply 15 625 × 65 = 1 015 625 Hz —
-// the value below, accurate to 0.003 % of 14 250 450 / 912 × 65.
-//
-// Cross-check of the alternatives:
-//   * 14.25045/14 = 1 017 889 Hz is the NAIVE divider — it ignores the long
-//     cycle and is 0.22 % fast.
-//   * [D] MAME's `m_pal ? 1016966 : 1021800` (apple2e.cpp:1485 @ mame0289) is
-//     NOT long-cycle-averaged either:
-//     1016966/1021800 == 14250450/14318180, i.e. MAME scales its NTSC figure
-//     by the crystal ratio, and that NTSC figure is itself 0.13 % above the
-//     true 1 020 484. MAME's PAL number inherits the same 0.13 % error.
-//
-// MAME oracle for European //e PAL work is `apple2eefr` (enhanced France),
-// NOT the US `apple2ee`. Its `-listxml` screen reports the true PAL geometry:
-//   vtotal=312, refresh=50.146252 Hz, pixclock=14 237 524 Hz (≈14.2375 MHz),
-//   CPU W65C02 @ 1 016 966 Hz (= pixclock/14). Use that machine for
-//   like-for-like DIX / French Touch captures; `apple2ee` is NTSC-only.
-//
-// ── WHICH PAL CLOCK IS RIGHT? Four candidates, no settled answer ────────
-// This matters because DIX / French Touch is PAL-timed and beam-raced, so a
-// 0.1 % clock error walks a raster effect across the frame. Checked against
-// primary sources 2026-11-01 (do not "correct" POM2 toward MAME here):
-//
-//   1 015 625 Hz  POM2. The PAL LINE RATE derived exactly: 15 625 Hz
-//                 (625 lines x 25 Hz) x 65 cycles per line. No rounding.
-//   1 016 966 Hz  [D] MAME `A2PAL_1M_CLOCK`, apple2e.cpp:222-224 @
-//                 6676d572 (2026-09-02, after mame0289), under
-//                 `// FIXME: some of these values are probably wrong`; at
-//                 mame0289 the same value is a bare literal (apple2e.cpp:1485)
-//                 with no FIXME. Its NTSC sibling there is 1 021 800, not the
-//                 1 022 727 POM2 and everyone else use, which is a second
-//                 reason not to treat that block as an oracle.
-//   1 017 889 Hz  The crystal divided by 14 (14.250 450 MHz / 14), i.e. the
-//                 NTSC board's divider applied to the PAL part. [B] Apple's
-//                 French //e manual p. 145 (page image) prints this kind of
-//                 figure for phi0, 1.017989 MHz (a digit off: its own Q3,
-//                 2.03578 MHz, halves to 1.01789): the rate of 64 cycles of
-//                 65, Sather's "primary", not the cycles per second.
-//   ~1 015 300 Hz MEASURED on a real PAL //e — "1.0153 MHz on a good 12
-//                 digit counter using a 100 ms gating time"
-//                 [A] afrb2, applefritter "PAL IIe cassette interface"
-//                 (node/33654, post #7 "Scope tests", 2024-02-06).
-//   1 015 650 Hz  MEASURED on a real PAL //e rev B, logic analyser, 4 ns
-//                 samples — [A] S. Champailler's captures in AccurApple
-//                 (gitlab.com/wiz21/accurapple @ 69f45f3, AGPL: only the
-//                 numbers are used). composite/tests/logic_ana/lagr/
-//                 palhal2.csv, PAL/HAL-PHASE0: 1 015 649.5 Hz averaged over
-//                 57 whole lines, with ONE long cycle (16 periods of 14M
-//                 instead of 14) exactly every 65 cycles — 912 periods a
-//                 line. logic_ana/palhal2.csv (another capture, same name):
-//                 1 015 649.8 Hz over 23 lines; logic_ana/palhal.csv,
-//                 PAL/HAL-14M: 14 250 350 Hz, x 65/912 = 1 015 650.
-//                 Counted again on 2026-12-30 on the public copy at Software
-//                 Heritage (origin gitlab.com/wiz21/accurapple.git, revision
-//                 6add7ec1, 2025-01-26, older than 69f45f3); GitLab's
-//                 repository pages answer 404 since that day. The analyser's
-//                 timebase tolerance is not stated there.
-//
-// So the PAL board's divider is 912 crystal periods a line of 65 cycles
-// (64 x 14 + 16: the long cycle), and the nominal crystal gives
-// 14 250 450 x 65 / 912 = 1 015 657 Hz. POM2's 1 015 625 (the line rate
-// taken as exactly 15 625 Hz) is 25 ppm below the trace and 32 ppm below
-// that nominal figure — the board's line rate is 15 625.4 Hz, not 15 625.
-//
-// Distance from afrb2's counter reading: POM2 +0.032 %, MAME +0.164 %,
-// crystal/14 +0.255 %. So that reading
-// favours POM2's figure, by 5x over the MAME value cited above ([D], not an
-// oracle) — and it also says the PAL board does NOT simply divide its
-// crystal by 14, since 14.250 450/14 misses the measurement by the most.
-//
-// WHAT WE DO NOT KNOW: two //e boards now agree with POM2 — the trace to
-// 25 ppm (inside an unstated analyser tolerance), afrb2's counter to 0.03 %.
-// Whether the constant should be the nominal 1 015 657 is the open 32 ppm:
-// [F] for a given board, settled by a counter with a stated timebase on phi0.
-// Both figures exist: [B] Sather, Understanding the Apple IIe p. 3-17 (page
-// image) — discrete-oscillator PAL boards use a 14.25045 MHz crystal
-// (-> 1 015 657 Hz), and "Apple has developed a hybrid oscillator which is
-// used in the Apple IIc ... the export version ... is 14.25 MHz" (-> exactly
-// 1 015 625, POM2's figure). The AccurApple trace (14 250 350 Hz) is a
-// discrete board. The //c PAL is not measured; Sather puts it on the hybrid.
-// A ][ / ][+ on PAL timing takes the same figure. [B] Apple II Reference Manual
-// (1979) p. 10 (page image): the 50 Hz "Eurapple" modification "requires the
-// installation of a different main crystal". Sather's 50.32 Hz (UtA II p. 3-12,
-// page image) keeps the 14.31818 MHz one: jumpers alone. [A] (by report)
-// It is marked 14.250450: two taken from European Apple IIs (CVT, applefritter node/33137
-// #21, 2023-03-04), which ran at 14.2383-14.2472 MHz in that 7404 oscillator, rebuilt on
-// a test board with six different chips: 0.02 to 0.08 % under POM2's figure at 912
-// periods a line. [F] A given Europlus. Settled by: a counter on its 14M. Until then,
-// expect ~0.13 % drift when diffing a DIX capture against `apple2eefr`, and
-// do not move POM2's constant on the strength of that diff.
-//
-// Separately: POM2's NTSC clock (14.31818/14, the naive divider) is 0.22 %
-// FAST — the machine refreshes at 60.05 Hz of host time where a real NTSC
-// Apple II gives 59.92 Hz (a guest counts 17 030 cycles a frame either way). The
-// two standards are therefore NOT derived on the same basis; PAL is the
-// better-founded one. Left as-is because every NTSC-era timing constant, test
-// and golden capture in the tree is calibrated against 1 022 727.
-//
-// `cyclesPerFrame` is the CPU budget the worker runs per tick, and it is ONE
-// VIDEO FRAME — 65 × 262 = 17030 NTSC, 65 × 312 = 20280 PAL — paced at
-// `frameIntervalNs()` = frame / clock (16 651 560 ns, 19 968 000 ns), so a
-// guest sees exactly `cpuClockHz` and the machine refreshes at 60.054 Hz /
-// 50.080 Hz. The PAL figure is the real board's (50.081 Hz on the AccurApple
-// trace); a real NTSC Apple II runs at 59.92 Hz, because POM2's NTSC clock is
-// the 64-of-65 rate, not the long-cycle average (see above). Until 2026-11-07 it was
-// round(clock / nominal refresh) — 17045 / 20313 cycles every 16 667 / 20 000
-// µs — "intentionally decoupled" from the geometry. The decoupling had a
-// cost: each tick ended 15 (NTSC) / 33 (PAL) cycles further into the beam
-// than the last, so the phase went round every 19 s / 12.3 s, and once per
-// round a tick held TWO frame boundaries and the first of the two frames
-// was published and replaced before any vsync could show it — one dropped
-// frame per lap, and the live-RAM paint fallback (MemoryVideoLog) read RAM
-// at a rolling phase. The worker now also ends each tick ON a frame boundary
-// (EmulationController::workerLoop), carrying the last instruction's
-// overshoot, so a 1× tick holds exactly one frame. `refreshHz` stays the
-// nominal 60 / 50 for what it labels (rewind seconds, CRT decay, the UI).
+// `cyclesPerFrame` is the worker's budget per tick, ONE VIDEO FRAME (17030 /
+// 20280), paced at `frameIntervalNs()` = frame / clock, so a guest sees exactly
+// `cpuClockHz` and the refresh is 60.054 / 50.080 Hz (50.081 on the AccurApple
+// trace). A whole-frame budget ends each tick ON a frame boundary
+// (EmulationController::workerLoop), carrying the last instruction's overshoot,
+// so a 1x tick holds exactly one frame. Do not decouple the budget from the
+// geometry (a rounded clock / refresh): the phase then rolls, once a lap a tick
+// holds TWO frame boundaries and the first frame is replaced before any vsync
+// shows it, and the live-RAM paint fallback (MemoryVideoLog) reads RAM at a
+// rolling phase.
+// `refreshHz` is the nominal 60 / 50, a label (rewind seconds, CRT decay, UI).
 enum class VideoStandard { NTSC, PAL };
 
 struct VideoTiming {
@@ -270,8 +141,8 @@ static_assert(pom2FrameIntervalNs(POM2_TIMING_NTSC) == 16'651'560, "NTSC tick = 
 /// The worker's budget for the tick that starts at video cycle `videoNow`:
 /// a budget that is a whole number of frames is cut to end ON the frame
 /// boundary at or past `budget / 2` from now — absorbing the first tick's
-/// arbitrary phase and each tick's 0-6-cycle overshoot, which the tick loop
-/// used to throw away. Any other budget (a custom --speed) is returned as is.
+/// arbitrary phase and each tick's 0-6-cycle overshoot. Any other budget (a
+/// custom --speed) is returned as is.
 /// Pinned by `pal_timing`.
 inline constexpr int64_t pom2AlignedTickBudget(int64_t budget, int64_t frameCycles,
                                                uint64_t videoNow)
@@ -323,9 +194,8 @@ static_assert(POM2_TIMING_PAL.cyclesPerFrame ==
 //                => (.614/.615) x 1.510 = 1.507
 //
 // So a PAL Apple's picture is WIDER than its square pixels where an NTSC
-// one is much narrower — because 192 lines sit in a 312-line field, which
-// is why European machines showed those deep top and bottom borders. The
-// PAL number is [F]: a derivation, unverified against any measurement. Its
+// one is much narrower: 192 lines sit in a 312-line field. The PAL number is
+// [F]: a derivation, unverified against any measurement. Its
 // raster inputs: [B] ITU-R Rec. BT.470-6 (11/1998) Tables 1-1 and 1-2,
 // 625-line systems — line H = 64 us with a line-blanking interval of 12 us
 // (+0/-0.3), so 52 us active; field blanking 25 H + a, so 312.5 - 25 =
@@ -347,50 +217,32 @@ inline constexpr float measuredWindowAspect(VideoStandard standard)
 // column c in phi1 of hpos 25 + c, before the CPU's phi2, so an access AT
 // 25 + c is one column late — [A] French Touch's MAD EFFECT, code tuned on
 // the iron (ruling of 2026-11-08), read by replay in POM2 and not by a
-// capture: offsets 21..24 valid,
-// 25 not (Apple2Display::frameCycleToPos). One constant, so the two consumers
-// cannot drift apart again (bug hunt 2026-11-01: the log used 25).
+// capture: offsets 21..24 valid, 25 not (Apple2Display::frameCycleToPos). One
+// constant for both consumers, so they cannot drift apart.
 //
-// PRIMARY SOURCE, 2026-11-01 — [B] for where the window OPENS, not for this
-// constant (corrected 2026-12-03, below). Sather, *Understanding the Apple IIe*, p. 5-10
-// ("TEXT/LORES Scanning", the numbered considerations), says —
-//
-//     "HBL scanned memory begins $18 bytes before display scanned memory.
-//      The HBL base address can be computed from the displayed base address
-//      using this Applesoft program sequence:
-//          10 HBL = BASE-24
-//          20 IF INT(HBL/128)<>INT(BASE/128) THEN HBL = HBL+128"
-//
-// $18 = 24 is an ADDRESS offset: where the HBL scan starts. Read with the
-// rule below that the first HBL address is scanned twice, it puts the
-// 40-byte window at hpos 25 — the byte fetched at hpos h is BASE + (h - 25),
-// which is kBeamHblCycles (BeamPosition.h). The constant here is one less:
-// an access at hpos h first shows at the NEXT fetch. That one-cycle latency
-// is not in Sather; it rests on the MAD EFFECT replay above ([A], offsets
-// 21..24). The two 24s are equal by coincidence. The same pages give the
-// three other rules
-// POM2's scanner implements and had only second-hand through MAME/AppleWin
-// comments until now:
-//
-//   * the 128-byte wraparound (step 20 above, and p. 5-11: "Horizontal
-//     scanning wraps around at the 128-byte segment boundaries. Example: the
-//     address scanned before address $400 is $47F") — `Memory::floatingBus`;
+// [B] Sather, *Understanding the Apple IIe*, p. 5-10 ("TEXT/LORES Scanning"),
+// gives where the window OPENS, not this constant: "HBL scanned memory begins
+// $18 bytes before display scanned memory." $18 = 24 is an ADDRESS offset;
+// with the first HBL address scanned twice it puts the 40-byte window at hpos
+// 25 (kBeamHblCycles, BeamPosition.h): the byte fetched at hpos h is
+// BASE + (h - 25). The constant here is one less: an
+// access at hpos h first shows at the NEXT fetch, a latency that is not in
+// Sather and rests on the MAD EFFECT replay. The two 24s are a coincidence.
+// The same pages give the scanner rules of `Memory::floatingBus`:
+//   * "HBL = BASE-24", then +128 if that left BASE's 128-byte segment (p.
+//     5-11: "the address scanned before address $400 is $47F");
 //   * "The first address of HBL is always addressed twice consecutively,
-//     because H0-H5 is in the all zero state for two consecutive scans" —
-//     which is exactly what `h_state = h_clock - (h_clock > 0)` encodes,
-//     mapping h_clock 0 and 1 both to h_state 0;
+//     because H0-H5 is in the all zero state for two consecutive scans":
+//     `h_state = h_clock - (h_clock > 0)`;
 //   * "During VBL, V3 and V4 are both true... The VBL base addresses are
-//     equal to the FIRST 40 base addresses minus eight."
-//
-// And p. 5-11 confirms the two HIRES address equivalences POM2 ports from
-// MAME: "A13 is equivalent to (PAGE2 . 80STORE')'", "A14 is equivalent to
-// PAGE2 . 80STORE'", and "VA, VB, and VC are equivalent to A10, A11, and A12
-// in HIRES". The book is on archive.org, item Understanding_the_Apple_IIe
-// (page-image PDF plus a djvu OCR text); the asimov copy is a 375-page image
-// scan with no text layer, so render the page and read it — Table 5.1 and
-// Figure 5.5 are PDF pages 116-117 there. The quotations above were re-read
-// on the page images of archive.org's Understanding_the_Apple_IIe_text.pdf
-// (pp. 116-117, running heads 5-10 and 5-11) on 2026-12-22.
+//     equal to the FIRST 40 base addresses minus eight";
+//   * HIRES (p. 5-11): "A13 is equivalent to (PAGE2 . 80STORE')'", "A14 is
+//     equivalent to PAGE2 . 80STORE'", "VA, VB, and VC are equivalent to A10,
+//     A11, and A12 in HIRES".
+// Read on the page images of archive.org, item Understanding_the_Apple_IIe,
+// Understanding_the_Apple_IIe_text.pdf pp. 116-117 (2026-12-22), with Table
+// 5.1 and Figure 5.5; the asimov scan (375 pages) has no text layer. The
+// scanner against Sather's printed maps: docs/dev/memory-soft-switches.md § Soft switches: $C0xx, IOUDIS, VBLINT, Apple keys
 inline constexpr int kVideoAccessColumnOffset = 24;
 
 inline constexpr const VideoTiming& pom2VideoTiming(VideoStandard s)

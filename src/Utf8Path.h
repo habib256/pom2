@@ -148,10 +148,10 @@ inline std::string utf8OrWindows1252(std::string_view bytes)
 
 /// UTF-8 text -> an OS path (UTF-16 on Windows). Identity on POSIX.
 ///
-/// Never throws, whatever the text: `std::filesystem::u8path` throws on
-/// bytes that are not UTF-8 on Windows (MSVC and libstdc++ both), and a
-/// file name read from another program's file reached it from the UI
-/// thread, with nothing to catch it. On Windows a byte that is no part of a
+/// Never throws, whatever the text: on Windows `std::filesystem::u8path`
+/// throws on bytes that are not UTF-8 (MSVC and libstdc++ both), and the UI
+/// thread passes names read from another program's file with nothing to
+/// catch it. On Windows a byte that is no part of a
 /// well-formed sequence is read as Windows-1252 (utf8OrWindows1252's
 /// guess), and a surrogate spelt as three bytes (ED A0-BF xx, what utf8()
 /// writes for a lone surrogate of a Windows name) is that surrogate again,

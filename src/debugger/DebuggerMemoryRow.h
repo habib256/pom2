@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // DebuggerMemoryRow — the Debugger's "Memory" row: which bank the CPU READS
-// and which one it WRITES, region by region. It used to name the read bank
-// only, at $0200, $0400 and $2000 whatever the switches; with RAMRD and RAMWRT
-// apart the row said nothing of where a store lands (Grouik, 2026-12-31).
+// and which one it WRITES, region by region: with RAMRD and RAMWRT apart, the
+// read bank alone does not say where a store lands.
 //
 // $0200 stands for the RAM RAMRD / RAMWRT govern, $0200-$BFFF. The display
 // pages leave it only under 80STORE, when PAGE2 picks their bank instead:

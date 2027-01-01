@@ -16,17 +16,11 @@
 
 // SettingsList — packing a list of paths into one `state.cfg` value.
 //
-// The store is a flat `key=value` file with one entry per line, so a list
-// has to survive as a single value. Disk paths can contain spaces, commas,
-// semicolons and colons, so the separator must be a byte a path cannot hold:
-// 0x1F, ASCII unit separator.
-//
-// It lives in a header rather than in whichever .cpp happened to need it
-// first because the reader and the writer are now in two translation units
-// (MainWindow.cpp restores, MainWindow_Session.cpp persists) — and a
-// separator convention with two copies is a separator convention that can
-// disagree with itself, at which point the user's favourites list comes back
-// as one long path.
+// The store is a flat `key=value` file, one entry per line. Disk paths can
+// contain spaces, commas, semicolons and colons, so the separator is a byte
+// no path is expected to hold: 0x1F, ASCII unit separator. Shared by the
+// reader (MainWindow.cpp) and the writer (MainWindow_Session.cpp): two copies
+// of the convention could disagree and merge the user's list into one path.
 
 #ifndef POM2_SETTINGS_LIST_H
 #define POM2_SETTINGS_LIST_H

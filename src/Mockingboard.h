@@ -17,8 +17,8 @@
 // MockingboardCard — Sweet Microsystems Mockingboard A/C-compatible sound
 // card. Two 6522 VIAs, each driving an AY-3-8913 PSG (an 8910 on the
 // earliest boards; 3 tone channels + noise + envelope). The part's read-back
-// (`Ay3_8910::chip`) and its voicing (`ay::Voicing`) are separate choices. The cards plug into any free slot (4 by convention);
-// most software hard-codes slot 4. Ported in spirit from MAME
+// (`Ay3_8910::chip`) and its voicing (`ay::Voicing`) are separate choices.
+// Any free slot; most software hard-codes slot 4. Ported in spirit from MAME
 // `bus/a2bus/a2mockingboard.cpp` + `machine/6522via.cpp` + `sound/ay8910.cpp`,
 // but trimmed to the subset music drivers and SFX engines actually use.
 //
@@ -50,10 +50,9 @@
 // sheet 1: PB0, PB1 and PB2 as above. PB2 alone drives each AY reset.
 // T. Arnold's v1.0 clone (2010), sheet 1, adds D1/D2 to the reset paths.
 //
-// (Earlier POM2 had PB0=/RESET and PB2=BC1 — every INACTIVE strobe a
-// music driver emitted between LATCH and WRITE looked like /RESET-
-// asserted and wiped the AY bank, silencing Nox Archaist, Ultima IV
-// and Total Replay. Fixed 2026-05-14.)
+// Trap: with PB0 and PB2 swapped, every INACTIVE strobe between LATCH and
+// WRITE reads as /RESET and wipes the AY bank (silent Nox Archaist, Ultima IV
+// and Total Replay).
 //
 // [C] French Touch DIX b7a6f23, MENU/player_vgm.a: its slot-4 driver
 // writes ORB $00 then $04 at initialization. For both VIAs it drives
@@ -84,8 +83,7 @@
 // then synthesises n samples using its own (audio-thread-resident) tone /
 // noise / envelope state, replaying each write at its true sample offset.
 // The card is STEREO, as the hardware is: AY1 (VIA1) goes left, AY2 (VIA2)
-// right, each through its own DC blocker — the mono fold-down this comment
-// used to describe went away with the stereo bus on 2026-08-01.
+// right, each through its own DC blocker.
 //
 // What's NOT modelled (deliberate, scope-bounded omissions):
 //
@@ -98,9 +96,8 @@
 //     unused; some Phasor / SuperMusicSynth boards use them for
 //     channel routing but those are out of scope here.
 //
-// (T2 one-shot phase-2 mode IS modelled since the Via6522 extraction —
-// see Via6522.h; Echo+/Ultima IV speech drivers and French Touch demos
-// rely on it.)
+// (T2 one-shot phase-2 mode IS modelled, see Via6522.h; Echo+/Ultima IV
+// speech drivers and French Touch demos rely on it.)
 
 #ifndef POM2_MOCKINGBOARD_H
 #define POM2_MOCKINGBOARD_H
@@ -220,12 +217,10 @@ public:
     bool isMuted() const;
 
     /// Emulated CPU clock, for the audio thread's emuCycles replay cursor.
-    /// MUST follow the video standard: under PAL the CPU produces
-    /// 1 015 625 cycles/s, and a cursor advancing at the NTSC nominal
-    /// outruns the producer by 0.7 % — every queued AY write then lands
-    /// at the START of its buffer instead of its true sample offset,
-    /// silently undoing the sub-buffer timing on exactly the PAL demos
-    /// (French Touch / DIX) that need it. Wired from
+    /// MUST follow the video standard: under PAL (1 015 625 cycles/s) a
+    /// cursor at the NTSC nominal outruns the producer by 0.7 %, and every
+    /// queued AY write lands at the START of its buffer instead of its true
+    /// sample offset (PAL demos such as French Touch / DIX need it). Wired from
     /// `EmulationController::setVideoStandard`, same as the speaker and
     /// cassette, AND from `applyAcceleratorClock` — so under a TransWarp
     /// or the //c+'s 4x this is the ACCELERATED clock, and under the speed
@@ -266,10 +261,10 @@ public:
 
     /// The card decodes no DEVICE SELECT: $C0(8+n)X is open bus, the
     /// floating video byte — [D] MAME's ayboard base ends its `read_c0nx` on
-    /// `return get_open_bus();` (a2mockingboard.cpp:48 @ a2b6ba2d; $FF at mame0289), and CLAUDE.md's standing rule says the
-    /// same. A hard $FF (the base class default) froze the floating bus for
-    /// any guest sampling it through this window: VBL detection by comparing
-    /// successive reads never sees a change.
+    /// `return get_open_bus();` (a2mockingboard.cpp:48 @ a2b6ba2d;
+    /// $FF at mame0289). A hard $FF (the base class default) would freeze the
+    /// floating bus for a guest sampling it through this window: VBL
+    /// detection by comparing successive reads never sees a change.
     uint8_t deviceSelectRead(uint8_t) override { return openBus(); }
     /// The Mockingboard 4c: the //c-class build of this card, on the
     /// machine's internal expansion connector, answering at $C400-$C4FF.
@@ -330,7 +325,7 @@ public:
     ///    function only on its entry from INACTIVE — that also yields the
     ///    "mono" FT describe. The two differ only for a sequence that leaves
     ///    one AY open while it drives the other; settled by the read-back
-    ///    test written up in DEV.md § Mockingboard 4c. Whether the 4c+ (//c
+    ///    test written up in docs/dev/audio-mockingboard-4c.md § Mockingboard 4c and 4c+ (one 6522). Whether the 4c+ (//c
     ///    Plus) behaves the same is also [F] — POM2 seats the same model.
     void setMockingboard4c(bool on);
     bool isMockingboard4c() const { std::lock_guard<std::mutex> lk(mtx); return mb4c_; }
@@ -428,20 +423,12 @@ public:
     uint32_t getAyCommandCount(int chip, int cmd) const;
 
     /// Capture everything the diagnostic panel shows, under ONE acquisition
-    /// of the card mutex (bug hunt #19).
-    ///
-    /// The panel used to assemble its view one accessor at a time:
-    /// `peekViaRegister` (9 per VIA) + `getAyRegister` (16 per chip) +
-    /// `snapshotSsi263` = **51 separate locks of `mtx` per rendered frame**
-    /// on the Mockingboard, 82 on the Phasor — the same mutex the realtime
-    /// audio thread takes on every callback and the CPU thread takes on
-    /// every MMIO access. Two costs, and the second is the real defect:
-    ///   * the panel interleaved with the running machine 51 times a frame,
-    ///     at 60 Hz, on the lock that gates audio rendering;
-    ///   * the values it displayed came from 51 DIFFERENT machine states, so
-    ///     VIA1 and VIA2 — or an AY register bank and the IFR that explains
-    ///     it — never described the same instant. A timing investigation was
-    ///     reading a composite that never existed.
+    /// of the card mutex. Never assemble a panel from the accessors above:
+    /// each locks `mtx`, which the realtime audio thread takes on every
+    /// callback and the CPU thread on every MMIO access (51 locks per rendered
+    /// frame here, 82 on the Phasor), and the values would
+    /// come from different machine states (VIA1 and VIA2, or an AY bank and
+    /// the IFR that explains it, not of the same instant).
     struct Diagnostics {
         struct Chip {
             uint8_t  via[16];      ///< indexed by VIA register number
@@ -515,19 +502,16 @@ private:
     // and the externally driven `advanceCycles()` catch up to "now"
     // (`cpu_->getCycleCountNow()`) before touching state, so a detection
     // routine that writes T1 and reads IFR a few cycles later sees the
-    // up-to-date IFR instead of the stale batch-slice value. See the
-    // DEV.md § Mockingboard, "Lazy timer sync", for the Nox Archaist / Skyfox /
-    // Broadside detection-failure class this fixes.
+    // up-to-date IFR, not the stale batch-slice value (Nox Archaist, Skyfox
+    // and Broadside detection). docs/dev/audio-mockingboard.md § Mockingboard: 6522s, bus, interrupts, clocks, "Lazy timer sync".
     uint64_t lastSyncCycle_ = 0;
     /// Slot-bus (phase 0) time the VIAs have reached: `lastSyncCycle_`
     /// converted by `busClock_`, so it runs at the STOCK rate whatever the
     /// accelerator does. AY writes are stamped with it and the audio thread
-    /// replays them at the bus clock times the speed menu's pacing. Stamped
-    /// in CPU cycles and replayed at the clock in force at PLAYBACK time,
-    /// a backlog made at one speed was
-    /// played at another — under the //c+ Zip a bell's tail came out 4x
-    /// sharp (bug hunt 2026-10-23). Ratio 1 (no accelerator): equal to
-    /// `lastSyncCycle_`, cycle for cycle.
+    /// replays them at the bus clock times the speed menu's pacing. Never
+    /// stamp in CPU cycles: a backlog made at one speed would be played at
+    /// another (under the //c+ Zip, a bell's tail 4x sharp). Ratio 1 (no
+    /// accelerator): equal to `lastSyncCycle_`, cycle for cycle.
     uint64_t busNow_ = 0;
     /// A small step back of the CPU-side sync point (see syncToCpuCycleAt):
     /// take the same span off bus time, so the two stay equal at ratio 1.
@@ -560,17 +544,12 @@ private:
 
     // ── emuCycles-stamped AY register-write queue ──────────────────────
     //
-    // The audio thread used to snapshot both register banks ONCE per
-    // audio buffer, so every write inside one buffer window collapsed to
-    // the last value: an arpeggio or fast envelope written at ~1 ms
-    // intervals came out quantised to the ~10 ms buffer (notes merged or
-    // dropped). That is the emuCycles violation — CPU→audio events must
-    // carry a CPU-cycle stamp, not land at buffer granularity.
-    //
     // The CPU thread stamps each accepted AY register store with the
     // VIA's synced cycle; the audio thread replays them at their exact
     // sample offset inside the buffer (same cursor idiom as
-    // SpeakerDevice::audioCpuCursor, including the catch-up snap).
+    // SpeakerDevice::audioCpuCursor, including the catch-up snap). One bank
+    // snapshot per buffer would quantise an arpeggio or fast envelope written
+    // at ~1 ms intervals to the ~10 ms buffer.
     struct AyRegEvent {
         uint64_t cycle;
         uint8_t  chip;
@@ -578,16 +557,13 @@ private:
         uint8_t  val;
     };
     /// Pseudo-register marking an AY /RESET strobe (VIA PB2 low) in the
-    /// event stream. A wholesale bank wipe carries no per-register write
-    /// to stamp, so before 2026-08-02 the audio thread learned about it
-    /// out-of-band through `ayResetCount_` — i.e. at CPU-NOW, ~40 ms
-    /// ahead of the replay cursor, after which the still-queued pre-reset
-    /// writes replayed on top and resurrected the note. Stamping it like
-    /// any other write puts the silence exactly where the driver put it.
+    /// event stream. The wipe must be stamped like any other write: learned
+    /// out-of-band (`ayResetCount_`) it would land at CPU-NOW, ~40 ms ahead of
+    /// the replay cursor, and the still-queued pre-reset writes would replay
+    /// on top and resurrect the note.
     static constexpr uint8_t kRegAyReset = 0xFF;
     /// Fixed capacity, allocated once: this queue is spliced on the
-    /// REALTIME audio thread, where the deque this replaces called the
-    /// allocator on every block boundary (bug hunt #19, `AyEventRing.h`).
+    /// REALTIME audio thread, which must not allocate (`AyEventRing.h`).
     pom2::AyEventRing<AyRegEvent> ayEvents_{kMaxAyEvents};   // guarded by mtx
     std::atomic<uint64_t>  latestAyEventCycle_{0};
     /// Hard cap so a paused audio device can't grow the queue without
@@ -604,10 +580,9 @@ private:
     /// `latestAyEventCycle_` backwards, so the cursor's own re-anchor
     /// follows them down — but `pending` still holds events stamped in
     /// the pre-rewind FUTURE, and the render loop consumes strictly
-    /// front-ordered, so those block every write behind them and the AY
-    /// bank freezes. Measured silence before this counter existed: 0.49 s
-    /// / 2.00 s / >3 s for rewind depths of 0.5 / 2 / 5 s, bounded only
-    /// by `kMaxAyEvents`.
+    /// front-ordered, so those would block every write behind them and freeze
+    /// the AY bank (measured without this counter: 0.49 s / 2.00 s / >3 s of
+    /// silence for rewinds of 0.5 / 2 / 5 s, bounded only by `kMaxAyEvents`).
     uint32_t ayQueueGen_ = 0;
     /// Did the CHIPS go with the last timeline break? See
     /// invalidateAyTimeline(). Audio thread reads it under `mtx`.
@@ -626,8 +601,8 @@ private:
     std::unique_ptr<pom2::aymusic::Capture> ayCapture_;
     std::unique_ptr<pom2::aymusic::Capture> inspectorTrace_;
     /// A capture's stamps must only go forward, but a rewind or a snapshot
-    /// load moves `busNow_` back (bug hunt 2026-11-19): the offset absorbs
-    /// each jump, so the file plays on from where it was. Guarded by `mtx`.
+    /// load moves `busNow_` back: the offset absorbs each jump, so
+    /// the file plays on from where it was. Guarded by `mtx`.
     uint64_t ayCaptureOffset_ = 0;
     uint64_t ayCaptureLast_   = 0;
     /// The stamp a capture writes "now" at, never behind its last one.
@@ -642,18 +617,17 @@ private:
     /// The bus "now" at an instruction boundary, synced. Caller holds `mtx`.
     uint64_t syncedBusNow();
 
+    pom2::AyInspector inspector_[2];
     /// Queue one cycle-stamped AY event (register store or `kRegAyReset`)
     /// for the audio thread. Caller must hold `mtx`.
-    pom2::AyInspector inspector_[2];
     void queueAyEvent(int chip, uint8_t reg, uint8_t val);
-    /// Drop both sides of the event stream and bump `ayQueueGen_`.
-    /// Caller must hold `mtx`.
-    /// Declare the cycle-stamped event stream discontinuous. Caller holds
-    /// `mtx`. `resetChips` says whether the CHIPS went with it: true for a
-    /// card reset or a queue overflow, false for a rewind / snapshot
-    /// restore, where the registers are restored and the generators must
-    /// keep running — re-seeding them there re-attacked every envelope the
-    /// guest had not re-triggered, once per seek of a scrub.
+    /// Declare the cycle-stamped event stream discontinuous: drop both sides
+    /// of it and bump `ayQueueGen_`. Caller holds `mtx`. `resetChips` says
+    /// whether the CHIPS went with it: true for a card reset or a queue
+    /// overflow, false for a rewind / snapshot restore, where the registers
+    /// are restored and the generators must keep running — re-seeding them
+    /// would re-attack every envelope the guest had not re-triggered, once per
+    /// seek of a scrub.
     void invalidateAyTimeline(bool resetChips = true, bool resetCursor = true);
 
     // Cross-thread guard. CPU thread takes it for VIA reads/writes and

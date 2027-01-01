@@ -4,8 +4,7 @@
 
 // DiskFormatMap — which parts of a 5.25" track a stock DOS 3.3 RWTS would
 // read, for the Disk Inspector's "Formats" picture: the flux of standard
-// sectors in the density colours, everything else in warm ones, the way the
-// flux imagers show a copy-protected disk.
+// sectors in the density colours, everything else in warm ones.
 //
 // A track's flux (DiskImage::fluxEvents, LSS cycles of 0.5 µs) becomes bit
 // cells (one per 4 µs, the interval rounded), the cells become disk bytes
@@ -81,9 +80,9 @@
 // sectors behind other marks, and the 10-sector 4-and-4 layouts of SSG and
 // Nibbles Away II, are found by what they hold (SectorFields.h, with their
 // sources). A disk with its own 6-and-2 table is not named: a track alone does
-// not say which table it is. And RW18, the 18-sector routine of Roland Gustafsson that Broderbund's titles load. It
-// stays NonStandard (orange), with its track and sector; Damaged if its data
-// field is whole but its checksum fails.
+// not say which table it is. RW18, the 18-sector routine of Roland Gustafsson
+// that Broderbund's titles load, stays NonStandard (orange), with its track and
+// sector; Damaged if its data field is whole but its checksum fails.
 //   [C] Measured on the woz-a-day images (4am), not read in a document: nine of
 //       the local set hold it, 1 817 sectors (Airheart, Prince of Persia and its
 //       demo, Tetris, The Last Ninja, Wings of Fury, Where in the USA is Carmen

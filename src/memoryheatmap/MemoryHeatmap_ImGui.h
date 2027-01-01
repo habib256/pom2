@@ -24,31 +24,15 @@
 // MemoryHeatmap_ImGui — Tools ▸ Memory Heatmap (UI-022).
 //
 // AppleWin FT's memory heatmap (fenarinarsa, MemoryHeatmapView.h) in a
-// window of its own, live while the machine runs: the ROM / I/O column, MAIN
-// and AUX (any RamWorks bank) side by side, one pixel a byte, $0000 at the
-// bottom, FT's colours, rails, background and Monitoring-card bars. And what
-// a window allows:
-//
-//   * one toolbar row: the mode, the four kinds as coloured chips (they are
-//     the legend), the fade, Clear / Freeze / PNG, a View popup with every
-//     other choice, Go to with Back / Forward;
-//   * zoom (wheel, +/-) down to the byte, its hex value in its cell and the
-//     debugger's labels where they fall; drag to pan; Home to fit; a minimap
-//     while zoomed in; below a pixel a byte the map is MAX-POOLED (the
-//     hottest byte of each pixel wins), fresh accesses glow;
-//   * a status line, always: the byte under the pointer (or the selection)
-//     as a breadcrumb, its bank, label, value, where it shows on the screen
-//     (text row / column, hi-res line / byte / dots) and its last accesses;
-//   * click: select — the inspector shows everything about the byte; arrows
-//     move it; shift-drag: a range to break on in its bank; double-click or
-//     Enter: the listing; right click: BP / BPMR / BPMW / Watch;
-//   * the hottest bytes since Clear (a click jumps there); French Touch's
-//     $C066-$C069 section / IRQ timings (FT's two bars) and POM2's own
-//     interrupt load per frame;
-//   * in the ROM column's empty box below $C000, the I/O page, the zero page
-//     and the stack magnified 16 x 16, a cell a byte — part of the map: they
-//     zoom, pan and show in the minimap with it, and are hovered, clicked
-//     and right-clicked like it.
+// window of its own, live while the machine runs: MAIN, AUX (any RamWorks
+// bank) and the ROM / I/O column side by side, one pixel a byte, $0000 at the
+// bottom; the I/O page, zero page and stack magnified 16 x 16 as part of the
+// map. Below a pixel a byte the map is MAX-POOLED (the hottest byte of each
+// pixel wins). Mouse and keys: arrows move the selection; shift-drag: a range
+// to break on in its bank; double-click or Enter: the listing; right click:
+// BP / BPMR / BPMW / Watch; Home: fit.
+// Every feature and drawing rule: DEV.md
+// § Memory heatmap (`MemoryHeatmap`, `MemoryHeatmapView`, `MemoryHeatmap_ImGui`, UI-022)
 //
 // The recording (MemoryHeatmap) is attached only while this window is DRAWN:
 // closed, collapsed, a hidden dock tab or kiosk mode, it costs the emulator

@@ -14,29 +14,23 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Universal CRT effect stack (Phase 3 of the display layering refactor).
+// Universal CRT effect stack. NtscPostProcessor only demodulates a 1-bit
+// composite SIGNAL into RGB (ColorCompositeOE); this pass takes the RGBA
+// output of ANY colour pipeline (that one, MAME LUT NTSC, Chat Mauve RGB card,
+// monochrome phosphor, AppleWin) and applies the glass: barrel geometry,
+// brightness/contrast/saturation, phosphor persistence, scanlines, shadow mask.
 //
-// Where NtscPostProcessor demodulates a 1-bit composite SIGNAL into RGB and
-// does nothing else since the Phase-4 split (ColorCompositeOE only), this
-// pass takes an already-RGBA framebuffer — the output of ANY colour pipeline
-// (MAME LUT NTSC, Chat Mauve RGB-card, monochrome phosphor, AppleWin) — and
-// applies the same composable post-effect layers on top: barrel geometry,
-// brightness/contrast/saturation, phosphor persistence, scanlines and a
-// shadow mask. This is what makes "effect layers, on any mode" possible:
-// effects stop being welded to the OE shader.
+// pom2::NtscParams is shared with the OE demod path, so one "CRT Settings"
+// panel drives both. Hue is applied here too. Sharpness is a spatial
+// unsharp-mask/soften (centre-neutral at 0.5): the demod stage's
+// chroma-bandwidth meaning has none on an RGB framebuffer. palMode, textSharp
+// and mixedText are the renderer's and ignored here. Which knob acts on which
+// display mode: CrtPanelPolicy.h.
 //
-// It reuses pom2::NtscParams so the one "CRT Settings" panel drives both the
-// OE demod path and this universal stack. Hue is applied here too (a chroma
-// rotation works fine on already-decoded RGB). Sharpness is honoured as a
-// spatial unsharp-mask/soften (centre-neutral at 0.5) since the demod-stage
-// chroma-bandwidth meaning has none on an RGB framebuffer; only palMode,
-// textSharp and mixedText are genuinely the renderer's and stay ignored
-// here. Which knob acts on which display mode: CrtPanelPolicy.h.
-//
-// Safety: opt-in. MainWindow only routes the framebuffer through this while
-// the "CRT effects" switch (top of CRT Settings) is on; if the shader fails to
-// compile / GL entry points are missing, the stack stays not ready and the
-// caller presents the raw framebuffer unchanged (graceful passthrough).
+// Opt-in: MainWindow routes the framebuffer through this only while the "CRT
+// effects" switch (top of CRT Settings) is on. If the shader fails to compile
+// or GL entry points are missing, the stack stays not ready and the caller
+// presents the raw framebuffer unchanged.
 
 #ifndef POM2_CRT_EFFECT_STACK_H
 #define POM2_CRT_EFFECT_STACK_H
@@ -54,10 +48,9 @@ namespace pom2 {
 /// is what one EMULATED frame keeps of the previous one at the machine's own
 /// refresh (60 Hz NTSC, 50 Hz PAL); the pass itself runs once per HOST present,
 /// so it is raised to the frames of the machine this present spans,
-/// `dtSeconds * refreshHz`. Without it the afterglow was 2-2.4x shorter on a
+/// `dtSeconds * refreshHz`. Without it the afterglow is 2-2.4x shorter on a
 /// 120/144 Hz panel. Wall time, not the emulated frame index: a paused machine
-/// still fades like a tube does (the 2026-09-08 MonoWhite fix's lesson: a frozen
-/// history kept erased dots lit).
+/// still fades like a tube does (a frozen history keeps erased dots lit).
 inline float crtRetention(float p, float dtSeconds, float refreshHz)
 {
     if (!(p > 0.0f) || !(dtSeconds > 0.0f) || !(refreshHz > 0.0f)) return 0.0f;
@@ -88,13 +81,10 @@ public:
     bool initialize();
 
     void setParams(const NtscParams& p) { params = p; }
-    /// Host time since the previous present, and the emulated machine's
-    /// refresh rate (crtRetention). The defaults keep one pass = one frame.
     /// The pass about to run is on host frame `frame` (ImGui's count). When
     /// the previous one ran earlier than the frame before, the persistence
-    /// history is a stale picture — the screen was hidden behind another tab,
-    /// or the CRT switch was off — and it flashed back at 40 % (bug hunt
-    /// 2026-12-09): the history starts over instead.
+    /// history is a stale picture (the screen was hidden behind another tab,
+    /// or the CRT switch was off) that would flash back: it starts over.
     void notePassFrame(int frame)
     {
         if (lastPassFrame_ >= 0 && frame - lastPassFrame_ > 1) firstFrame = true;
@@ -102,6 +92,8 @@ public:
     }
     /// The next source's dot clock (crtBandwidthCutoff), 0 = the Apple's.
     void setSourceDotClock(double hz) { srcDotHz_ = hz; }
+    /// Host time since the previous present, and the emulated machine's
+    /// refresh rate (crtRetention). The defaults keep one pass = one frame.
     void setFramePacing(float dtSeconds, float refreshHz)
     {
         dtSeconds_ = std::clamp(dtSeconds, 0.0f, 0.1f);
@@ -115,38 +107,25 @@ public:
     // analytically anti-aliased (no barrel moiré). Returns a GL texture name
     // (dstW × dstH), or 0 when not ready.
     //
-    // [F] Known limit, HiDPI: MainWindow passes the screen widget's size in
-    // ImGui units (MainWindow_Screen.cpp, `dstW`/`dstH`). ImGui's GLFW
-    // backend takes io.DisplaySize from glfwGetWindowSize and the ratio to
-    // glfwGetFramebufferSize as io.DisplayFramebufferScale
-    // (imgui_impl_glfw.cpp ImGui_ImplGlfw_GetWindowSizeAndFramebufferScale @
-    // b334d19b, the imgui_pin.env commit; that ratio is forced to 1 on X11).
-    // What a unit is therefore depends on the host:
-    // - macOS (Retina) and Wayland at 2x: POINTS. The window is half the
-    //   framebuffer each way and ImGui stretches the result 2x, so the pass
-    //   works at half the physical resolution on each axis: 80-column text
-    //   and DHGR (560 wide) are minified by the box filter in a window under
-    //   560 points (1120 physical pixels) and then stretched; the scanlines'
-    //   anti-alias (scanAA) reaches 0 at a 2x window, where the screen has 4
-    //   physical pixels a source row, and the mask's fade (maskAA) is judged
-    //   against points too.
-    // - Windows and X11 at 200 %: physical pixels. POM2 sets no
-    //   GLFW_SCALE_TO_MONITOR, the window is as large as its framebuffer,
-    //   and the UI is enlarged in pixels by MainWindow::setDpiScale
-    //   (main.cpp, ImGui_ImplGlfw_GetContentScaleForWindow) — the pass
-    //   already renders at the screen's resolution.
-    // - The browser: CSS pixels. The canvas's backing store is kept in CSS
-    //   pixels (main.cpp, the Emscripten canvas fit), DisplayFramebufferScale
-    //   is 1, and on a HiDPI screen it is the browser's compositor that
-    //   stretches the whole canvas, UI included.
-    // Kept on purpose on macOS and Wayland: the per-monitor presets have no
-    // photograph or measurement behind them (CrtPresets.h) and were set at
-    // this resolution, and rendering at physical pixels costs 4x the
-    // fragments and changes how finely the mask and the scanlines are drawn
-    // — the owner's call. Settled by: the presets re-tuned against a render
-    // at ImGui's DisplayFramebufferScale, compared side by side on a 2x
-    // macOS screen. In the browser that render would change nothing: the
-    // canvas itself would have to be sized in device pixels first.
+    // [F] Known limit, HiDPI: dstW/dstH are the screen widget's size in ImGui
+    // units (MainWindow_Screen.cpp), from glfwGetWindowSize; the ratio to the
+    // framebuffer is io.DisplayFramebufferScale (imgui_impl_glfw.cpp
+    // ImGui_ImplGlfw_GetWindowSizeAndFramebufferScale @ b334d19b, the
+    // imgui_pin.env commit; forced to 1 on X11). A unit is therefore:
+    // - macOS (Retina) and Wayland at 2x: a POINT. The pass works at half the
+    //   physical resolution on each axis and ImGui stretches the result 2x
+    //   (scanAA and maskAA are judged against points too).
+    // - Windows and X11 at 200 %: a physical pixel, the screen's resolution.
+    // - The browser: a CSS pixel; the compositor stretches the canvas.
+    // Kept on purpose on macOS and Wayland, the owner's call: the per-monitor
+    // presets have no photograph or measurement behind them (CrtPresets.h)
+    // and were set at this resolution, and physical pixels cost 4x the
+    // fragments and change how finely the mask and the scanlines are drawn.
+    // Settled by: the presets re-tuned against a render at
+    // DisplayFramebufferScale, compared side by side on a 2x macOS screen (in
+    // the browser the canvas would first have to be sized in device pixels).
+    // See docs/dev/display-crt-glass.md § CRT glass pass (`CrtEffectStack`), "Glass-pass
+    // rules".
     unsigned int process(unsigned int srcTex, int srcW, int srcH,
                          int dstW, int dstH);
 
@@ -231,10 +210,9 @@ private:
     bool createTextures(int w, int h);
     // w/h clamped to what this GL implementation can actually allocate.
     int  clampTexDim(int v) const;
-    // Delete every GL object this stack owns. Called from the destructor —
-    // the pass is torn down while the context is still current (~MainWindow
-    // runs before glfwTerminate), and `= default` there leaked a program, a
-    // VAO, a VBO and up to three textures + FBOs per instance.
+    // Delete every GL object this stack owns. Called from the destructor: the
+    // context is still current there (~MainWindow runs before glfwTerminate),
+    // and a defaulted destructor would leak them all.
     void destroyGL();
     // Run the bandwidth pre-pass over `srcTex` (srcW x srcH). Returns the
     // filtered texture, or 0 when the filter is inactive / unavailable — in

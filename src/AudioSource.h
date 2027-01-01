@@ -65,15 +65,12 @@ public:
     /// (not AudioDevice) so it survives source list reshuffles and
     /// avoids a parallel-vector lookup on the audio thread.
     std::atomic<float> lastBufferPeak{0.0f};
-    /// Discontinuities this source produced, per second (2026-09-09): the
-    /// count of frame-to-frame jumps larger than kClickThreshold in its own
-    /// output, published once a second by AudioDevice::mixSources and shown
-    /// next to the meter in the Audio panel. A "crackle" report is a source
-    /// with a number here; a 1-bit speaker legitimately has one (every
-    /// toggle is a step), a sampled or synthesised source should read 0.
-    /// Measured per source so the user can name the culprit instead of
-    /// guessing it by ear — which is how a report blamed the printer for
-    /// what was not the printer.
+    /// Discontinuities this source produced, per second: the count of
+    /// frame-to-frame jumps larger than kClickThreshold in its own output,
+    /// published once a second by AudioDevice::mixSources and shown next to
+    /// the meter in the Audio panel, so a "crackle" names its source. A 1-bit
+    /// speaker legitimately has some (every toggle is a step); a sampled or
+    /// synthesised source should read 0.
     std::atomic<float> clicksPerSecond{0.0f};
     static constexpr float kClickThreshold = 0.10f;
     // Audio-thread scratch for the tally above (mixSources only).
@@ -82,18 +79,16 @@ public:
 
     /// Stereo placement for the MONO path, -1 = hard left, 0 = centre,
     /// +1 = hard right. A balance law, not a constant-power one: the
-    /// centre position is unity on both channels, so making the bus
-    /// stereo did not change the level of any existing mono source.
+    /// centre position is unity on both channels, so a mono source keeps
+    /// its level on the stereo bus.
     /// Ignored by sources that implement `fillAudioBufferStereo`.
     std::atomic<float> pan{0.0f};
 };
 
 /// Optional mixin for sources whose synthesis depends on the host audio
 /// rate. AudioDevice::addSource auto-calls setSampleRate(actualSampleRate)
-/// on any source that also inherits this — defensive against forgetting
-/// the explicit call after a hot-plug. Existing call sites keep their
-/// manual setSampleRate; the auto path just guarantees the source is
-/// configured before the first fillAudioBuffer.
+/// on any source that also inherits this, so a hot-plugged source is
+/// configured before its first fillAudioBuffer even without an explicit call.
 class RateAware
 {
 public:

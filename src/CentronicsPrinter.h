@@ -85,8 +85,8 @@ public:
     void dropPending() { pending_ = false; }
     /// The held byte, for the owning card's snapshot. It travels with the
     /// ACK latch that waits on it: a rewind that restored the latch without
-    /// it left the guest waiting on an ACK no byte would give, or printed a
-    /// byte from the abandoned future (bug hunt 2026-09-29).
+    /// it would leave the guest waiting on an ACK no byte will give, or print
+    /// a byte from the abandoned future.
     bool    hasPending() const  { return pending_; }
     uint8_t pendingByte() const { return pendingByte_; }
     void restorePending(bool held, uint8_t byte)

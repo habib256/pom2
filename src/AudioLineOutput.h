@@ -3,16 +3,18 @@
 //
 // AudioLineOutput — one audio OUTPUT of the host used as a signal line, not
 // as the emulator's loudspeaker: a stream of its own, mono samples queued by
-// one thread and played in order, silence when the queue is empty. A stream
-// of its own is NOT a socket of its own: opened on the same output device as
-// the emulator's (the system's default, typically), the system mixes the two
-// and the emulated machine's sound goes down the same cable. Whoever plays a
-// signal through this keeps the emulator quiet meanwhile
-// (AdtAudioLink::Config::onPlaying, which the ADTPro Server window uses to
-// mute POM2's own Apple II while a tape plays). The ADTPro Server's
-// cassette transport plays the Apple II's cassette IN through it
-// (adtpro/AdtAudioLink.h). Same backend as AudioDevice (miniaudio), same
-// callback rule as AudioCaptureDevice.h (SampleRing.h). Not in the browser.
+// one thread and played in order, silence when the queue is empty. The ADTPro
+// Server's cassette transport plays the Apple II's cassette IN through it
+// (adtpro/AdtAudioLink.h).
+//
+// Trap: on the same output device as the emulator's (typically the system's
+// default), the system mixes the two and the emulated machine's sound goes
+// down the same cable. Whoever plays a signal keeps the emulator quiet
+// meanwhile (AdtAudioLink::Config::onPlaying: the ADTPro Server window mutes
+// POM2's own Apple II with it while a tape plays).
+//
+// Same backend as AudioDevice (miniaudio), same callback rule as
+// AudioCaptureDevice.h (SampleRing.h). Not in the browser.
 
 #ifndef POM2_AUDIO_LINE_OUTPUT_H
 #define POM2_AUDIO_LINE_OUTPUT_H

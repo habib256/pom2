@@ -21,17 +21,11 @@
 // itself a port of Spiro Trikaliotis' VICE CS8900 model). Line citations below
 // are [D], against that file @ mame0289; POM2 is GPL-3.0, which GPL-2.0+ permits.
 //
-// Chip model in one paragraph
-// ---------------------------
-// The CS8900A exposes just 16 bytes of I/O space (mapped straight onto a
-// slot's $C0nX device-select window by UthernetCard) and hides everything
-// else behind a 4 KB indirect register file called the **PacketPage**.
-// The host sets a PacketPage pointer at $C0nA/B, then reads or writes the
-// data window at $C0nC/D; setting bit 15 of the pointer makes it
-// auto-increment. Frames are not DMA'd anywhere — a received frame is
-// deposited at PacketPage $0400 and read out a byte at a time through the
-// RXTXDATA window at $C0n0/1, and a frame to send is written into that
-// same window after arming TxCMD/TxLength.
+// The chip shows 16 bytes of I/O space (the slot's $C0nX window, mapped by
+// UthernetCard) and keeps the rest in a 4 KB indirect register file, the
+// **PacketPage**, reached through the pointer and data window below. There is
+// no DMA: a received frame is put at PacketPage $0400 and read out through
+// RXTXDATA; a frame to send is written there after arming TxCMD/TxLength.
 //
 // I/O space map ([B] DS271F2 §4.10 Table 18 p. 75; [D] MAME `cs8900a.cpp:50-70 @ mame0289`):
 //
@@ -97,10 +91,9 @@ public:
     /// §4.1.1 p.41: a 4-Kbyte PacketPage that holds the registers and the
     /// frames; [F] the exact receive capacity is not stated. A 4096-ENTRY
     /// queue is ~6 MB of host memory and minutes of backlog. When the chip
-    /// runs out of room it drops the frame ARRIVING — it has nowhere to put
-    /// it — and counts it in RxMISS ([B] DS271F5 §4.4.14 p.61). Dropping
-    /// the OLDEST instead, as the entry cap did, hands the guest packets whose
-    /// senders gave up long ago and reorders every stream on the link.
+    /// runs out of room it drops the frame ARRIVING and counts it in RxMISS
+    /// ([B] DS271F5 §4.4.14 p.61). Dropping the OLDEST instead would hand the
+    /// guest packets whose senders gave up long ago and reorder every stream.
     static constexpr size_t kMaxFrameQueueBytes = 4096;
 
     Cs8900aDevice();
@@ -209,8 +202,7 @@ private:
     /// The internal decoder can see an explicit FCS. Host backends omit it.
     std::vector<uint8_t> outgoingFrame(bool internal = false) const;
     /// Decode CC_RXCTL into the filter booleans ([D] `cs8900a.cpp:802-814 @ mame0289`).
-    /// Shared by the register write and by reset(), which used to leave them
-    /// carrying the PREVIOUS configuration.
+    /// Shared by the register write and by reset(), which must refresh them too.
     void     decodeReceiveControl(uint16_t content);
     /// Build the next Interrupt Status Queue word from the event registers
     /// ([B] DS271F5 §4.4.5 p.53, §5.1 p.78). See the definition.
@@ -225,13 +217,10 @@ private:
     void sideEffectsReadPp (uint16_t ppAddress, bool oddAddress);
     /// LineST as the physical link stands now (LinkOK = a backend that moves frames).
     uint16_t lineStatus() const;
-    /// Read-to-clear, applied AFTER the word has been fetched.
-    ///
-    /// The event registers clear when read ([B] DS271F2 §4.4.3.3 p. 50, text), but a
-    /// 16-bit register is fetched as two 8-bit accesses and `read()` calls
-    /// sideEffectsReadPp BEFORE readRegister — clearing there would hand the
-    /// driver a zeroed half of the very word it is reading. So the clear runs
-    /// on the way out, on the high half.
+    /// Read-to-clear, applied AFTER the word has been fetched, on the high half.
+    /// The event registers clear when read ([B] DS271F2 §4.4.3.3 p. 50, text),
+    /// but a word is two 8-bit accesses and `read()` calls sideEffectsReadPp
+    /// BEFORE readRegister: clearing there would hand the driver a zeroed half.
     void sideEffectsAfterReadPp(uint16_t ppAddress, bool oddAddress);
 
     // [D] MAME `cs8900a.cpp:1013-1247 @ mame0289` — register-range decode.
@@ -297,7 +286,7 @@ private:
     /// POM2's own bookkeeping and must not move with it.
     uint64_t rxMissReported_ = 0;
     /// A RxStatus read staged a frame the guest has not read RxEvent for yet
-    /// (sideEffectsReadPp; the ISQ no longer sets it). That frame is already in the
+    /// (sideEffectsReadPp; not set by the ISQ). That frame is already in the
     /// PacketPage (rxState_ GOT_FRAME, RxStatus, RxEvent), so the flag is
     /// chip state: in the rewind blob since version 3 and in the witness.
     bool     isqStagedFrame_ = false;

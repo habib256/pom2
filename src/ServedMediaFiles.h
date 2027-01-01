@@ -21,23 +21,23 @@
 // (AdtServer.h) that hands .po / .hdv images to a REAL Apple II over a
 // serial cable, UDP or the sound card — or to the Apple II inside POM2,
 // through its serial card, network card or cassette sockets
-// (AdtMachineTransport.h, AdtGuestUdpBackend.h, AdtCassetteLine.h; they
-// claim too since 2026-12-08, AdtVolumeClaim.h) — and writes the Apple's blocks into the files themselves. A
-// served file is in no drive, so "one image, one drive"
-// (`pom2::imageMountedElsewhere`, MediaMount.h) did not see it: while the
-// server served foo.po, any mount — a drive's picker, a drop, the Disk
-// Library, `--mount`, the AI control server, a session's reopened disks —
-// put foo.po in a drive, and two writers owned one file. In ONE process
-// nothing caught it afterwards either: the server records its block writes
-// as this process's own (`VsDriveProtocol::noteOwnBlockWrite`), so a
-// drive's commit took them for its own and wrote its view of the disk over
-// them, and the server's memory copy never saw the drive's writes.
+// (AdtMachineTransport.h, AdtGuestUdpBackend.h, AdtCassetteLine.h, which
+// claim through AdtVolumeClaim.h) — and writes the Apple's blocks into the
+// files themselves. A served file is in no drive, so "one image, one drive"
+// (`pom2::imageMountedElsewhere`, MediaMount.h) cannot see it by itself, and
+// a mount would make two writers of one file. In ONE process nothing would
+// catch it afterwards: the server records its block writes as this process's
+// own (`VsDriveProtocol::noteOwnBlockWrite`), so a drive's commit would take
+// them for its own and write its view of the disk over them, and the
+// server's memory copy would never see the drive's writes.
 //
 // A `ServedMediaFileHold` is the server's claim, for as long as it serves:
 //
 //   * an entry in this process's table (`servedMediaFiles`), which
 //     `imageMountedElsewhere` reads: every mount that obeys "one image, one
-//     drive" refuses the file and names the server. Whatever the volume's
+//     drive" (a drive's picker, a drop, the Disk Library, `--mount`, the AI
+//     control server, a session's reopened disks) refuses the file and names
+//     the server. Whatever the volume's
 //     "Read only" tick — the rule refuses a second mount whatever its
 //     protection, and a drive writing under a read-only server's memory
 //     copy would hand the real Apple stale blocks;
@@ -48,10 +48,9 @@
 //   * a second `MediaFileLock`, on a name no drive ever locks (the path +
 //     `kServedLockSuffix`), which says "served" where the first says only
 //     "held": two POM2 windows may mount one image (MediaFileLock.h), so
-//     the first lock refuses no mount, and until 2026-12-04 a POM2 window
-//     mounted what `pom2_adt` or another window was serving. Every mount
-//     that obeys "one image, one drive" now asks `mediaFileServedElsewhere`
-//     and refuses. Taken on the path's text and on its canonical form, and
+//     the first lock refuses no mount. Every mount that obeys "one image,
+//     one drive" asks `mediaFileServedElsewhere`, and refuses what
+//     `pom2_adt` or another window serves. Taken on the path's text and on its canonical form, and
 //     asked for the same two ways, so a server that named the file through
 //     a link is seen by a mount that named it directly, through another
 //     link, or (on a case-insensitive volume) in another case.
@@ -201,10 +200,9 @@ inline bool mediaFileServed(const std::string& path, std::string* server = nullp
 /// `mediaFileServed` first, which also names the server. Asked on the
 /// path's text and on the IMAGE's canonical form, which is where `hold`
 /// takes its second lock: `mediaFileLockedElsewhere` canonicalises the
-/// lock name, and "foo.po.pom2-served" is no file, so a link's name or a
-/// case-flipped name was never resolved to the image it names — a mount
-/// through another link, or another case on a case-insensitive volume,
-/// passed (bug hunt 2026-12-22). File I/O: never with `stateMutex` held,
+/// lock name, and "foo.po.pom2-served" is no file, so by itself it never
+/// resolves a link, or another case on a case-insensitive volume, to the
+/// image it names. File I/O: never with `stateMutex` held,
 /// except where the caller already reads image files under it (the
 /// restore's `dropDuplicateMounts`). False whenever it cannot tell.
 inline bool mediaFileServedElsewhere(const std::string& path)

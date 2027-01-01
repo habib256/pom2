@@ -15,11 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // M68705P3 — Motorola MC68705P3 microcontroller. Port of MAME (@ mame0289)
-// `src/devices/cpu/m6805/m6805.cpp` + `m68705.cpp` HMOS variant, stripped
-// of the MAME machine-config plumbing and condensed into a single self-
-// contained class for use by the Apple II Mouse Card (which embeds a
-// real 68705P3 + 6821 PIA per Apple's original schematic, mirrored by
-// MAME `bus/a2bus/mouse.cpp`).
+// `src/devices/cpu/m6805/m6805.cpp` + `m68705.cpp`, HMOS variant, for the
+// Apple II Mouse Card (a real 68705P3 + 6821 PIA per Apple's original
+// schematic, mirrored by MAME `bus/a2bus/mouse.cpp`).
 //
 // [B] Motorola 1984 MCU data book p. 3-831 — memory map (11-bit, $0000-$07FF):
 //
@@ -91,9 +89,8 @@ public:
     /// deliberately NOT serialized.
     /// PC(2) + S/A/X/CC(4) + RAM(112) + 3 ports × (latch/ddr/input)(9) +
     /// timer(4) + pending_interrupts(2) + irq_line(1) + icount(4) = 138.
-    /// The register group is FOUR bytes, not three — the old 137 let a
-    /// short blob past the loader's length guard, which then read one
-    /// byte past the caller's buffer.
+    /// The loader's length guard relies on it: too small a figure would let
+    /// it read past the caller's buffer.
     static constexpr size_t kSnapshotBytes =
         2 + 4 + 112 + 3 * 3 + 4 + 2 + 1 + 4;
     void   appendSnapshotState(std::vector<uint8_t>& out) const;
@@ -146,19 +143,15 @@ public:
     uint8_t getPortLatch(int port) const { return ports[port].latch; }
     uint8_t getPortDdr(int port)   const { return ports[port].ddr; }
 
-    /// Fired every time a port latch or DDR is written by the firmware.
-    /// Lets the host (the Mouse Card's PIA bridge) sample the new pin
-    /// state synchronously.
+    /// Fired every time the firmware writes a port latch or DDR, so the host
+    /// (the Mouse Card's PIA bridge) samples the new pins synchronously.
     using PortWriteFn = std::function<void(int port)>;
     void setPortWriteCallback(PortWriteFn fn) { portWriteCb = std::move(fn); }
 
-    /// Fired just BEFORE the firmware reads a port — lets the host
-    /// drive a fresh input value into the chip before the read composes
-    /// its result. The Apple II Mouse Card uses this for Port B, where
-    /// each read of PB by the MCU's firmware triggers a quadrature-edge
-    /// computation in `mcu_port_b_r()` ([D] MAME mouse.cpp:316-340 @
-    /// mame0289, per-call edge synthesis). Returns the byte to use as the input
-    /// pin level for that port.
+    /// Fired just BEFORE the firmware reads a port; returns the input pin
+    /// levels for that port. The Mouse Card uses it for Port B, where each
+    /// read triggers a quadrature-edge computation in `mcu_port_b_r()`
+    /// ([D] MAME mouse.cpp:316-340 @ mame0289, per-call edge synthesis).
     using PortReadFn = std::function<uint8_t(int port)>;
     void setPortReadCallback(PortReadFn fn) { portReadCb = std::move(fn); }
 
@@ -250,9 +243,7 @@ private:
     bool    timerMor_    = false;         // TIMER_MOR vs TIMER_PGM
     uint8_t timerSource_ = kSrcClock;     // m6805_timer::timer_source
 
-    // Interrupts. The 68705 latches IRQ requests internally — once
-    // asserted, the request stays pending until the CPU services it,
-    // even if the external line is released.
+    // Interrupts, latched until serviced (see setIrq).
     uint16_t pending_interrupts = 0;     // bitfield: bit 0 = /INT, bit 1 = TIMER
     bool     irq_line_state     = false; // current external level (true = asserted)
 

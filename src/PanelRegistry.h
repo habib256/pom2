@@ -22,22 +22,9 @@
 // live machine — is its card plugged (greys the row), what does its label read
 // when the label carries a slot number, and how does it draw.
 //
-// Everything the UI used to keep as a parallel list is a view of this:
-//
-//   visible(PanelId::Debugger)          // was `bool showDebugger`, ×40 members
-//   for (const PanelInfo& p : catalog)  // the menus, the palette
-//   forEachPersisted(...)               // settings load + save
-//   drawAll()                           // was 43 renderXxxWindow() calls
-//   hideAll()                           // the WASM chrome-light block
-//
-// ── Ownership ────────────────────────────────────────────────────────────
-// The registry owns the flags, in one `std::array<bool, PanelId::Count>`
-// indexed by the enumerator. `MainWindow` kept them as ~40 `bool showXxx`
-// members until 2026-08-23; `show(PanelId::X)` is the same `bool&`, reachable
-// by a name the compiler checks against the catalog.
-//
-// ── Threading ────────────────────────────────────────────────────────────
-// UI thread only. A panel's visibility is not emulator state.
+// The registry owns the flags, indexed by PanelId; the menus, the palette, the
+// settings load/save and the browser's chrome-light startup are all views of it.
+// UI thread only: a panel's visibility is not emulator state.
 
 #ifndef POM2_PANEL_REGISTRY_H
 #define POM2_PANEL_REGISTRY_H
@@ -54,12 +41,9 @@ namespace pom2 {
 class PanelRegistry {
 public:
     /// What a panel can do that only the running machine knows.
-    /// Every member carries a default initialiser, including the three
-    /// std::functions that obviously default to empty. That is not
-    /// decoration: callers brace-initialise only the fields they mean
-    /// (`RT{ title }`, `RT{ title, available }`), and without the defaults
-    /// each of those is a -Wmissing-field-initializers warning — nine of
-    /// them, drowning out the real ones on the way to -Werror.
+    /// Every member needs its default initialiser, the std::functions too:
+    /// callers brace-initialise only the fields they mean (`RT{ title }`),
+    /// which is otherwise a -Wmissing-field-initializers warning.
     struct Runtime {
         /// Runtime label, when the static title is not the whole story (a slot
         /// number, "no card plugged"). Empty → the catalog's title.
@@ -69,11 +53,10 @@ public:
         std::function<bool()> available = {};
         /// Draws the panel. Called only while it is visible.
         std::function<void()> draw = {};
-        /// Called every frame, open or closed (nine panels today,
-        /// MainWindow_Panels.cpp). The first was one that has to
-        /// see its own CLOSE: the //e keyboard latches Open-Apple / Solid-Apple,
-        /// and a latch that outlives the window showing it as down is a key the
-        /// guest holds forever with nothing left to release it. Such a panel
+        /// Called every frame, open or closed (the panels that ask for it:
+        /// MainWindow_Panels.cpp). For a panel that has to see its own CLOSE:
+        /// the //e keyboard latches Open-Apple / Solid-Apple, and a latch that
+        /// outlives its window is a key the guest holds forever. Such a panel
         /// keeps its own visibility guard and does its teardown on the edge.
         bool drawAlways = false;
         /// Offered nowhere in the UI — not greyed, absent. For a panel whose
@@ -91,7 +74,7 @@ public:
             visible_[index(p.id)] = p.defaultOpen;
     }
 
-    // ── Visibility: the storage the 40 `bool showXxx` members used to be ──
+    // ── Visibility ───────────────────────────────────────────────────────
     bool& visible(PanelId id) { return visible_[index(id)]; }
     bool  visible(PanelId id) const { return visible_[index(id)]; }
 
@@ -118,14 +101,10 @@ public:
     void forEachPersisted(
         const std::function<void(const char* key, bool& flag)>& fn);
 
-    /// Draw every visible panel, in catalog order. Replaces the block of
-    /// ~43 `if (showXxx) renderXxxWindow()` calls, whose order was the order
-    /// somebody happened to add them in.
+    /// Draw every visible panel (and the drawAlways ones), in catalog order.
     void drawAll();
 
-    /// Close every panel. Used by the browser build's chrome-light startup,
-    /// which used to be 28 hand-written assignments and therefore missed
-    /// every panel added after it was written.
+    /// Close every panel: the browser build's chrome-light startup.
     void hideAll();
 
     /// Panels with no `draw` — i.e. declared in the catalog and drawn by

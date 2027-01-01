@@ -7,12 +7,12 @@
 // leaves eof() true and bad() false, as the end of the file does. [D] LLVM
 // llvmorg-19.1.0 libcxx/include/fstream, basic_filebuf::underflow: it takes
 // fread's short count and never asks ferror; measured on macOS 15
-// (2026-12-23). `if (f.bad())` after a read loop was therefore a guard that
-// never fired there, and state.cfg came back as its first 4 KB, which the next
-// save wrote over the whole file. C stdio does report it: ferror().
+// (2026-12-23). `if (f.bad())` after a read loop never fires there: state.cfg
+// can come back as its first 4 KB, which the next save writes over the whole
+// file. C stdio does report it: ferror().
 //
-// So: one handle, fread to the end, ferror. No size is taken first. A size
-// read apart from the contents raced a second POM2's save, and a pipe
+// So: one handle, fread to the end, ferror. No size is taken first: read apart
+// from the contents it races a second POM2's save, and a pipe
 // (`pom2_dos33 … put /dev/stdin X.TXT`) has none.
 //
 // Use it for anything that is then stored, saved back, hashed or run.

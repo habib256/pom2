@@ -40,10 +40,10 @@
 //     programs under Casso's `Apple2/Demos/Mockingboard/Speech/` are made
 //     for that), compared band by band.
 //
-// Three things changed in the port. Casso's three one-pole coefficients were
-// bare per-sample constants, so the timbre moved with the host's sample
-// rate; they are corner frequencies here (the values those constants gave at
-// 44.1 kHz). The chip PROTOCOL stays `Ssi263`'s: this class is told which
+// Three differences from Casso. Its three one-pole coefficients are bare
+// per-sample constants, so the timbre moves with the host's sample rate; they
+// are corner frequencies here (the values those constants give at 44.1 kHz).
+// The chip PROTOCOL stays `Ssi263`'s: this class is told which
 // phoneme is sounding and at what register values, and decides nothing about
 // requests, durations or power-down. And the state is audio-only: nothing
 // here is in a snapshot, a rewind simply restarts the filters.
@@ -104,7 +104,7 @@ private:
     float  noiseLp_ = 0;
     // double: at deep slow motion the render rate reaches tens of MHz and
     // the input term (1-b-c)·in falls under a float state's resolution —
-    // the resonators locked at a constant (bug hunt 2026-12-08).
+    // float resonators lock at a constant.
     double resY1_[3] = {0, 0, 0}, resY2_[3] = {0, 0, 0};
     double fricY1_ = 0, fricY2_ = 0;
     float  fricLp_[3] = {0, 0, 0};

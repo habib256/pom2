@@ -24,12 +24,11 @@
 // II/II+/IIe run with `Memory::iicProfile_ == nullptr` — a single
 // `if (iicProfile_)` branch on the hot path, **zero virtual calls** on
 // those profiles. See MemoryProfile_IIcClass for the implementation and
-// DEV.md § Memory.
+// docs/dev/memory-bus.md § MemoryProfile (//c-class strategy).
 #pragma once
 
-#include <cstddef>   // size_t — <cstdint>/<vector> happen to drag it in on
-                     // libstdc++ 14, but not on Debian bookworm's 12; the
-                     // Raspberry Pi release build caught the difference.
+#include <cstddef>   // size_t — libstdc++ 12 (Debian bookworm, the Raspberry
+                     // Pi release build) does not get it from <cstdint>/<vector>
 #include <cstdint>
 #include <vector>
 
@@ -59,7 +58,7 @@ public:
     /// Returns true when the external SmartPort port CLAIMED the write —
     /// Memory then keeps it from the slot-6 Disk II, exactly as on the read
     /// side: the bus's packet bytes are not flux, and a DiskIICard that
-    /// saw them spliced them into the 5.25" under its head (bug hunt 3).
+    /// sees them splices them into the 5.25" under its head.
     virtual bool ioWriteIWM(uint16_t addr, uint8_t value, uint64_t cyc) = 0;
 
     // $C100-$CFFF under INTCXROM. Returns true + `out` for //c+ MIG
@@ -76,7 +75,8 @@ public:
     virtual bool languageCardRomRead(uint16_t addr, uint8_t& out) = 0;
 
     // Façade forwards from Memory::setIWM / setSmartPortHub /
-    // setIWMAuthoritative (kept for test/back-compat — see DEV.md).
+    // setIWMAuthoritative (kept for test/back-compat — see
+    // docs/dev/memory-bus.md § MemoryProfile (//c-class strategy)).
     virtual void setIwm(pom2::IWMDevice* iwm) = 0;
     virtual void setSmartPortHub(pom2::SmartPortHub* hub) = 0;
     virtual void setIwmAuthoritative(bool on) = 0;

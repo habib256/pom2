@@ -18,18 +18,15 @@
 // tune's own time base. Every loader in aykeys/ (PT3 player, VGM and YM
 // readers) produces one; the audio engine (AyKeysEngine) consumes one.
 //
-// Why a timeline and not a live player on the audio thread: the loaders are
-// fed files from the internet, and the PT3 player is a few hundred lines of
-// pointer chasing through them. Rendering the whole tune to register writes
-// on the UI thread, once, keeps every byte of that parsing off the audio
-// thread — the engine only walks a sorted array — and makes the result
-// immutable, so it can be handed across threads without a lock.
+// Why not a live player on the audio thread: the loaders parse untrusted files.
+// Rendering the whole tune to register writes once, on the UI thread, keeps
+// that parsing off the audio thread (the engine only walks a sorted array) and
+// makes the result immutable, so it crosses threads without a lock.
 //
 // Time is in TICKS at `tickRate` per second: 44 100 for a VGM (its sample
 // clock), the frame rate for a PT3 (50) or a YM (its header's rate). The
 // engine turns a tick into a device sample from the absolute tick, never by
-// accumulating a per-frame step, so a 50 Hz tune at 48 kHz (960 samples a
-// frame) and a 60 Hz one at 44.1 kHz (735) both play with no drift.
+// accumulating a per-frame step, so nothing drifts.
 
 #ifndef AYKEYS_AY_TIMELINE_H
 #define AYKEYS_AY_TIMELINE_H
@@ -77,9 +74,9 @@ inline constexpr double kAtariStClockHz    = 2000000.0;
 inline constexpr double kAmstradCpcClockHz = 1000000.0;
 /// The highest source clock a tune may declare. Host-side bound, not a chip
 /// fact: the fastest of the family runs a few MHz (a YM2149 input 8 MHz,
-/// halved by its pin 26), and the synth steps every chip tick per sample, so
-/// a header of 4.29 GHz on the "As written" target took 30 times real time on
-/// the audio thread (bug hunt 2026-12-09).
+/// halved by its pin 26), and the synth steps every chip tick per sample: a
+/// header of 4.29 GHz on the "As written" target would take 30 times real time
+/// on the audio thread.
 inline constexpr double kMaxAyClockHz = 40000000.0;
 
 /// Where a timeline's `clockHz` came from.

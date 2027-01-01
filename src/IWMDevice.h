@@ -27,24 +27,18 @@
 //     flux transition stream from the disk image instead of the
 //     32-cycle nibble gate of the original Disk II.
 //
-// The //c+ alt firmware (bank 1, see DEV.md § Storage) drives this
+// The //c+ alt firmware (bank 1, see docs/dev/storage-mount.md § The outgoing medium) drives this
 // controller for its Sony 3.5" drives (internal and on the rear port); the
 // 5.25" data path stays DiskIICard's, which keeps its own IWM mode and
 // handshake shadows. The Liron, the Apple II 3.5 Disk Controller Card and
 // the UniDisk 3.5's own processor each run one more instance.
 //
-// Why a separate device rather than expanding `DiskIICard`?
-//   * The IWM state machine is genuinely different from the Disk II
-//     LSS (P6 PROM) — different timing, different mode dispatch,
-//     flux instead of nibbles. Trying to overlay it on the existing
-//     LSS path would tangle two state machines that share no edges.
-//   * MAME models the IWM as a standalone device that plugs into the
-//     Apple II main board; mirroring that structure makes the port
-//     line-for-line traceable to `mame/src/devices/machine/iwm.cpp`.
-//   * Wiring this device behind the //c+ profile's $C0E0-$C0EF slot
-//     mux (the equivalent of [D] MAME `apple2e.cpp:2850-2853 @ mame0289` where
-//     `m_isiicplus && slot == 6` routes to `m_iwm`) is a thin shim
-//     that doesn't disturb the II / II+ / //e Disk II path.
+// Why not part of `DiskIICard`: the state machine shares no edges with the
+// Disk II LSS (P6 PROM: other timing, other mode dispatch, nibbles not flux),
+// and a standalone device stays traceable line for line to MAME's. The //c+
+// profile's $C0E0-$C0EF slot mux routes to it (the equivalent of [D] MAME
+// `apple2e.cpp:2850-2853 @ mame0289`, where `m_isiicplus && slot == 6` routes
+// to `m_iwm`); the II / II+ / //e Disk II path is undisturbed.
 //
 // Time model: callers pass CPU cycles; the state machine runs in IWM
 // ticks of the 7.16 MHz FCLK, POM2_IWM_TICKS_PER_CPU_CYCLE (7) per CPU
@@ -126,14 +120,13 @@ public:
     /// the active floppy to one of the two Sony 3.5" drives. Passing
     /// nullptr returns the IWM to the 5.25" path.
     void setSony35(class Sony35Drive* drive);
-    /// Detach the 3.5" drive WITHOUT touching the 5.25" binding.
-    /// MAME ends `recalc_active_device` with an unconditional
-    /// `m_iwm->set_floppy(m_cur_floppy)`, nullptr included; POM2 splits the
-    /// two form factors across two setters, so the hub had no way to say
-    /// "no 3.5" drive is selected" — `setSony35(nullptr)` would also drop
-    /// `disk_`, which DiskIICard owns. Without this the IWM kept the LAST
-    /// Sony attached while the hub routed to a 5.25" drive (or to nothing),
-    /// and `flushWrite` spliced the burst into that drive's cells.
+    /// Detach the 3.5" drive WITHOUT touching the 5.25" binding: the hub's
+    /// way to say "no 3.5" drive is selected" (`setSony35(nullptr)` would
+    /// also drop `disk_`, which DiskIICard owns). MAME ends
+    /// `recalc_active_device` with an unconditional
+    /// `m_iwm->set_floppy(m_cur_floppy)`, nullptr included. Skip this and the
+    /// LAST Sony stays attached while the hub routes elsewhere, and
+    /// `flushWrite` splices the burst into that drive's cells.
     void releaseSony35();
     Sony35Drive* getSony35() const { return sony_; }
 
@@ -154,12 +147,11 @@ public:
     /// `cpuCycles`: the CPU's counter. The IWM keeps the CRYSTAL's time:
     /// each CPU span is converted (setStockSpan), so the bit-cell walker,
     /// the platter's position and the drive-disable delay run at the 7M
-    /// clock whatever an accelerator does, in both directions. Fed CPU
-    /// cycles directly, the //c+'s 4 MHz walked the disk 3.9x fast once its
-    /// slot-6 slow window lapsed (bug hunt 2026-12-09); a Zip set BELOW the
-    /// stock clock ($C05D = $84, 0.6667 MHz) made the 1 s drive-disable
-    /// delay last 1.5 s until the crystal's time was also allowed to run
-    /// ahead of the CPU's (2026-12-22). Exactly the CPU counter without one.
+    /// clock whatever an accelerator does, in both directions: fed CPU
+    /// cycles directly, the //c+'s 4 MHz walks the disk 3.9x fast once its
+    /// slot-6 slow window lapses and ends the 1 s drive-disable delay about
+    /// 4x early, and a Zip set BELOW the stock clock ($C05D = $84,
+    /// 0.6667 MHz) stretches that delay to 1.5 s. Without an accelerator it is exactly the CPU counter.
     void tick(uint64_t cpuCycles)
     {
         // `now_` is the CPU's count minus the cycles an accelerator ran past
@@ -168,9 +160,8 @@ public:
         // over CPU time not seen before, netted so at most one is non-zero.
         // Callers tick slightly out of order — an access stamped inside an
         // instruction, then the frame's tick at its start — so the clock
-        // follows the CPU back and forth exactly as it always did with no
-        // accelerator; counting each step forward again drifted (bug hunt
-        // 2026-12-10: the //c corpus titles changed).
+        // follows the CPU back and forth; counting each step forward again
+        // would drift (it changes the //c corpus titles).
         if (!cpuAnchored_) {
             lastCpu_ = cpuCycles;
             cpuAnchored_ = true;
@@ -213,9 +204,8 @@ public:
 
     /// Stock-clock cycles in a CPU span (Memory::stockCyclesBetween): fewer
     /// than the span above the stock clock, more below it. The drive-disable
-    /// delay follows the 7M crystal (IWMDriveTimer.h). At 4 MHz it was
-    /// counted in CPU cycles and ran out about 4x early once the slot-6 slow
-    /// window lapsed. Unset = no accelerator. The span is truncated to whole
+    /// delay follows the 7M crystal (IWMDriveTimer.h; why: see tick).
+    /// Unset = no accelerator. The span is truncated to whole
     /// cycles, call by call, with no remainder kept: a tick every few CPU
     /// cycles (a $C0Ex polling loop with the slot's slow-down off) drops a
     /// fraction of a crystal cycle each time, so the crystal's time runs a
@@ -228,13 +218,12 @@ public:
     /// its **emuCycles timestamps**. Every one of `now_`, `lastSync_`,
     /// `nextStateChange_`, `syncUpdate_`, `asyncUpdate_`, `revStart35_`,
     /// `fluxWriteStart_` and `delayDeadline_` is an absolute crystal-time
-    /// stamp. Leaving them out of the snapshot meant a rewind rolled the
-    /// machine's `cycleCounter` backwards while the IWM kept its old,
-    /// larger `lastSync_`; `sync()`'s `while (nextSync > lastSync_)` walker
-    /// then did nothing and the IWM sat **frozen until emulated time
-    /// caught back up** to where it had been. Reachable on every //c-class
-    /// profile: `ioReadIWM` ticks the IWM on each $C0E0-$C0EF access even
-    /// in shadow mode, where the 5.25" data itself comes from DiskIICard.
+    /// stamp. Without them a rewind rolls the machine's `cycleCounter` back
+    /// while the IWM keeps a larger `lastSync_`, and `sync()`'s walker sits
+    /// **frozen until emulated time catches back up**. This matters on every
+    /// //c-class profile: `ioReadIWM` ticks the IWM on each $C0E0-$C0EF
+    /// access even in shadow mode, where the 5.25" data itself comes from
+    /// DiskIICard.
     ///
     /// `fluxWrite_` is 64 K entries (512 KB) for MAME parity, but only the
     /// first `fluxWriteCount_` are live — usually zero. Only those are
@@ -249,9 +238,9 @@ public:
     /// While set, `setSony35` / `setFloppy` / `releaseSony35` only REBIND:
     /// no sync, no flush of the write window, no revolution re-anchor, no
     /// motor edge. A restore re-points the IWM at the drive the blob names,
-    /// and that is not a wiring event — flushing there wrote the restored
-    /// in-flight window into the drive and emptied it (bug hunt 2026-09-16,
-    /// `card_snapshot_catalog`). `loadSnapshotState` sets it around its own
+    /// and that is not a wiring event: flushing there would write the
+    /// restored in-flight window into the drive and empty it
+    /// (`card_snapshot_catalog`). `loadSnapshotState` sets it around its own
     /// callbacks; a controller that retargets after the load holds it too: the
     /// Liron across its whole restore, the Disk II around its last re-point,
     /// where it puts back the value it found (`restoring`: its session
@@ -289,8 +278,7 @@ public:
     /// (`iwm.cpp:335-361 @ mame0289 window_size` / `half_window_size`), in IWM ticks.
     /// Pure functions of `mode_` + the Q3 clock flag. Public so the smoke
     /// test can diff all four rows against upstream: a slip in a row Apple
-    /// firmware never selects (0x18 carried 18 instead of 16 until the
-    /// 2026-09-07 audit) is invisible from every other angle.
+    /// firmware never selects (0x18) is invisible from every other angle.
     uint64_t windowSize()     const;                        // [B] IWM spec rev 19 p. 4; Q3 [D] MAME iwm.cpp:349 @ mame0289
     uint64_t halfWindowSize() const;                        // [B] the same page; Q3 [D] MAME iwm.cpp:335 @ mame0289
 
@@ -442,11 +430,10 @@ private:
     /// `motorOff` follows MAME's polarity: true = enable dropped.
     void notifyMonW(bool motorOff);
 
-    /// Fire the host devsel callback with `value`. Cached so we only
-    /// fire the callback when devsel transitions. MAME-faithful
-    /// timing requires firing at three extra moments POM2 originally
-    /// missed: device_reset (cb(0)), MODE_DELAY entry in non-timer
-    /// mode (cb(1 or 2)), and update_timer_tick exit (cb(0)).
+    /// Fire the host devsel callback with `value`, only when devsel
+    /// transitions. MAME's timing also fires it at device_reset (cb(0)),
+    /// MODE_DELAY entry in non-timer mode (cb(1 or 2)) and
+    /// update_timer_tick exit (cb(0)).
     void fireDevsel(uint8_t value);
 
     bool     isSync() const { return !(mode_ & 0x02); }     // [D] MAME iwm.cpp:330 @ mame0289

@@ -53,8 +53,8 @@ namespace pom2 {
 /// key in ThanksPictures.cpp, whose table gives the file and the size, and
 /// pic/credits/README.txt the source and licence. A picture that is not
 /// the author's or French Touch's is followed by a note crediting it.
-/// The pictures are spread through the whole roll (2026-12-08), about one
-/// every screenful, so that it stays something to watch to the end. A name may carry what the
+/// The pictures are spread through the whole roll, about one every screenful,
+/// so that it stays something to watch to the end. A name may carry what the
 /// person did after a '|': "Name|role" — the window draws the role dimmer,
 /// beside the name. A role is written only where a source gives one; a name
 /// alone under a heading is credited for what the heading says.
@@ -77,8 +77,7 @@ inline constexpr CreditLine kThanksCredits[] = {
     // SmartPort are held against, and their requests made the debugger and
     // the developer tools what they are. The logo is theirs: the group's
     // original logo, sent by Grouik for these credits on 2026-11-29
-    // (pic/french_touch_logo.png). It replaced the 280x64 one from the DIX
-    // repository, and the "from DIX" line under it went on 2026-12-02.
+    // (pic/french_touch_logo.png).
     {1, "French Touch"},
     {4, "frenchtouch"},
     {2, "their demos, tuned on real Apple IIs, are POM2's reference"},

@@ -24,10 +24,9 @@
 // CPU thread → audio thread coupling
 // ----------------------------------
 // The Disk II card lives on the CPU thread; the audio mixer pulls
-// fillAudioBuffer() on miniaudio's callback thread. Coupling is a tiny
-// mutex-guarded command queue (motor on/off, step, click). Events are
-// rare (<100/s during a full 0→34 seek; ~2/s during typical reads), so
-// a lock-free SPSC ring would be over-engineered.
+// fillAudioBuffer() on miniaudio's callback thread. Coupling is a
+// mutex-guarded command queue: events are rare (<100/s during a full 0→34
+// seek; ~2/s during typical reads), so a lock-free ring is not needed.
 //
 // Step / seek decision (after [D] MAME floppy.cpp:1516-1600 @ mame0287; own thresholds)
 // ---------------------------------------------------------------
@@ -115,11 +114,10 @@ public:
     /// the door opening, the door closing, and the carriage hitting the
     /// track-0 stop. Optional and independent — each one that is found in
     /// `dir` (`525_door_open.wav`, `525_door_close.wav`, `525_head_stop.wav`)
-    /// gives the MAME bank a voice it otherwise lacks; a missing one leaves
-    /// that event silent, as it always was. Nothing here is shipped: the
-    /// only known source is OpenEmulator's Shugart SA400 set, whose licence
-    /// is not stated for the recordings, so `tools/install_drive_extras.py`
-    /// fetches them onto the user's machine and they stay there
+    /// adds its voice to the MAME bank; a missing one leaves that event
+    /// silent. Never shipped: the only known source is OpenEmulator's Shugart
+    /// SA400 set, no licence stated for the recordings, so
+    /// `tools/install_drive_extras.py` fetches them onto the user's machine
     /// (`roms/floppy_extras/`, never packaged). Returns how many loaded.
     int loadExtras(const std::string& dir);
     bool hasExtra(int which) const
@@ -152,19 +150,17 @@ public:
     void setSampleRate(uint32_t hz) override;
 
     /// Emulated CPU clock (Hz) that `step()`'s `emuCycles` stamps are
-    /// measured against. The step-cadence classifier turns a cycle delta into
-    /// milliseconds to pick a seek sample, and it used the compile-time NTSC
-    /// constant — 0.7 % wrong on the three PAL profiles, which is inaudible
-    /// but is also exactly the mistake `setVideoStandard` fans out to every
-    /// other cycle-stamped audio consumer. Defaults to the NTSC nominal.
+    /// measured against: the step-cadence classifier turns a cycle delta into
+    /// milliseconds to pick a seek sample. Fanned out by `setVideoStandard`
+    /// like every cycle-stamped audio consumer's (the NTSC constant is 0.7 %
+    /// off on the PAL profiles). Defaults to the NTSC nominal.
     void setCpuClock(double hz);
     double cpuClockHz() const { return cpuClockHz_.load(std::memory_order_relaxed); }
     /// The speed menu's pacing k (HostPacing.h), from the controller's clock
-    /// fan-out beside setCpuClock. The drive is part of the machine, so its
-    /// noise obeys the same law as every sound source: the step cadence is
-    /// classified in EMULATED milliseconds and every sample plays k times
-    /// faster — at x2 the motor hums and a seek buzzes an octave up, a tape
-    /// played fast. 1 (the default, x1, MAX, the disk turbo) changes nothing.
+    /// fan-out beside setCpuClock. The drive is part of the machine: the step
+    /// cadence is classified in EMULATED milliseconds and every sample plays
+    /// k times faster (x2: an octave up). 1 (the default, x1, MAX, the disk
+    /// turbo) changes nothing.
     void setHostPacing(double k);
     double hostPacing() const { return hostPacing_.load(std::memory_order_relaxed); }
 
@@ -173,13 +169,11 @@ public:
     /// spin/start sample pair. Called from DiskIICard when the spindle
     /// truly turns on / off (after MODE_DELAY expires for spin-down).
     void motor(bool on, bool withDisk) override;
-    /// The debugger's Step Back / Run Back re-execute history to find their
-    /// landing point: thousands of instructions in no time, whose head
-    /// steps and motor switches would come out as a burst of clicks and a
-    /// spindle in the wrong state. While suspended, everything is dropped
-    /// except the motor's LAST state, which is sent when the suspension
-    /// ends — only if it differs from what the device was last told, so a
-    /// spinning drive does not restart its spin-up sample. CPU thread.
+    /// For the debugger's Step Back / Run Back, whose replay would come out as
+    /// a burst of clicks. While suspended, everything is dropped except the
+    /// motor's LAST state, sent when the suspension ends — only if it differs
+    /// from what the device was last told, so a spinning drive does not
+    /// restart its spin-up sample. CPU thread.
     void setSuspended(bool on);
     /// Head moved. `newTrack` is the destination track (0..39: quarter-track 159 / 4) — we
     /// derive the step rate from inter-call cadence (in **emulated**
@@ -272,10 +266,10 @@ private:
     std::atomic<bool> viiReady_{false};
     std::atomic<Bank> bank_{Bank::Mame};
     /// Bumped by setBank, with the bank itself in bit 0 (1 = VirtualII).
-    /// The audio thread takes both from this ONE load: read from `bank_`
-    /// separately, a switch landing between the two loads ran one buffer
-    /// of the new bank on the old voices, and the clear on the next buffer
-    /// then threw away whatever that buffer had drained — a MotorOn among it.
+    /// The audio thread takes both from this ONE load: with `bank_` read
+    /// separately, a switch between the two loads runs one buffer of the new
+    /// bank on the old voices, and the clear on the next buffer throws away
+    /// what that buffer drained (a MotorOn, say).
     /// A new value drops the in-flight voices, the spindle excepted (see
     /// fillAudioBuffer).
     std::atomic<uint32_t> bankGen_{0};
@@ -303,25 +297,19 @@ private:
     std::atomic<bool> suspended_{false};
     bool heldMotor_ = false, heldMotorOn_ = false, heldWithDisk_ = false;
     bool toldMotorOn_ = false, toldWithDisk_ = false;   // last motor state queued
-    /// Hard cap on the CPU→audio queue. `drainCommands` is the ONLY consumer
-    /// and it runs on the miniaudio callback, so on a host with no audio
-    /// device (headless, WASM before the first user gesture, a machine whose
-    /// output failed to open) nothing ever drains it — while samples still
-    /// load unconditionally, so `motor`/`step`/`click` keep pushing. A
-    /// DOS 3.3 disk copy is ~80 phase steps per seek; a long session grew
-    /// this without bound. 4096 commands is ~40 s of the busiest real seek
-    /// traffic and ~64 KB, i.e. far past any audible backlog: past the cap we
-    /// drop the OLDEST, because what a listener needs is the head of the
-    /// mechanism NOW, not a minute-old spin-up.
+    /// Hard cap on the CPU→audio queue. `drainCommands`, the ONLY consumer,
+    /// runs on the miniaudio callback, so with no audio device (headless, WASM
+    /// before the first user gesture, a failed open) nothing drains it while
+    /// `motor`/`step`/`click` keep pushing (~80 phase steps per seek of a
+    /// DOS 3.3 disk copy). 4096 commands is ~40 s of the busiest real seek
+    /// traffic and ~64 KB; past it the OLDEST is dropped, because a listener
+    /// needs the state of the mechanism now.
     static constexpr size_t kMaxCommands = 4096;
     /// Push under `cmdMtx_`, enforcing `kMaxCommands` by dropping oldest.
     void pushCommandLocked(const Cmd& c);
-    /// Audio-thread-only scratch that `drainCommands` swaps `cmdQueue_`
-    /// into. A local `std::vector<Cmd>` there allocated on every buffer
-    /// that carried a command and freed at the end of the callback — a
-    /// malloc/free pair on the realtime thread. Cleared (not destroyed)
-    /// after each drain so the capacity survives. Never touched by the
-    /// producer threads.
+    /// Audio-thread-only scratch that `drainCommands` swaps `cmdQueue_` into:
+    /// a local vector would malloc/free on the realtime thread. Cleared (not
+    /// destroyed) after each drain so the capacity survives.
     std::vector<Cmd>   cmdScratch_;
 
     // ─── Audio-thread state ─────────────────────────────────────────────
@@ -329,12 +317,10 @@ private:
     // Audio thread only: the "now" of the seek timeout and the motor-off hold.
     std::atomic<uint64_t> audioFrameCounter_{0};
     /// Host output rate. Written by `setSampleRate` (main/UI thread, when
-    /// AudioDevice negotiates or re-negotiates the device) and read by
-    /// every seek/spin cadence computation inside `fillAudioBuffer` on the
-    /// audio-callback thread — a cross-thread scalar, hence atomic like
-    /// `audioFrameCounter_` and `volume_` beside it. Relaxed: it carries no
-    /// other state, and a callback that renders one buffer at the previous
-    /// rate is inaudible. Pinned by the static_assert in the constructor.
+    /// AudioDevice negotiates or re-negotiates the device), read by the audio
+    /// callback, hence atomic. Relaxed: it carries no other state, and one
+    /// buffer at the previous rate is inaudible. Pinned by the static_assert
+    /// in the constructor.
     std::atomic<uint32_t> outputSampleRate_{44100};
     uint32_t hostSampleRate() const
     {
@@ -344,13 +330,8 @@ private:
     // Spin state.
     bool   audioMotorOn_ = false;
     bool   audioWithDisk_ = false;
-    // Wall-clock hold-off for motor-off transitions. POM2's
-    // diskTurboWhileMotor bumps the emulated CPU to ~60 MHz during disk
-    // I/O, which compresses the controller's 1-sec emulated spin-down
-    // delay to ~17 ms wall-clock. Without this hold-off the sound system
-    // would receive MotorOff before the start sample even finished —
-    // user hears "click, click, silence" instead of recognisable motor
-    // whirr. Counts in audio frames (wall-clock), not CPU cycles.
+    // Wall-clock hold-off for motor-off transitions, in audio frames, not CPU
+    // cycles: see kMotorOffHoldMs.
     bool     pendingMotorOff_  = false;
     uint64_t motorOffDeadline_ = 0;
     // start_{empty,loaded} one-shot.
@@ -363,13 +344,11 @@ private:
     int    endIdx_ = -1;
     double endPos_ = 0.0;
 
-    // Step / seek state. `lastStepCycle_` is the emulated CPU cycle at
-    // the previous step event — used to measure inter-step cadence in
-    // MAME-compatible emulated time. `seekTimeoutFrame_` stays in
-    // wall-clock audio frames because the seek loop's timeout marks
-    // when the audio thread should stop the seek sample, which is a
-    // real-time event — its LENGTH is emulated time, kSeekTimeoutMs / k
-    // of the host's (setHostPacing).
+    // Step / seek state. `lastStepCycle_` is the emulated CPU cycle of the
+    // previous step: cadence is measured in emulated time. `seekTimeoutFrame_`
+    // is in wall-clock audio frames (stopping the sample is a real-time
+    // event), but its LENGTH is emulated time: kSeekTimeoutMs / k of the
+    // host's (setHostPacing).
     int      stepSampleIdx_ = -1;
     double   stepPos_  = 0.0;
     double   stepPitch_ = 1.0;
@@ -378,14 +357,11 @@ private:
     uint64_t seekTimeoutFrame_ = 0;
     bool     anyStepSeen_ = false;
 
-    // The step voice that was just replaced, fading out (2026-09-08). Every
-    // transition of the step voice — a seek class switch, seek → landing
-    // click, a click retriggered mid-decay, click → seek — used to reset the
-    // cursor to frame 0 of the new sample with the old one cut mid-wave: a
-    // hard discontinuity, up to 0.047 full-scale, the "crackle" a file
-    // manager's scattered block reads produced twice per burst (pinned by
-    // `floppy_sound_crackle`). The outgoing voice now keeps playing for
-    // kFadeFrames with a linear ramp to zero while the new one starts.
+    // The step voice that was just replaced: it keeps playing for kFadeFrames
+    // with a linear ramp to zero while the new one starts. Any transition
+    // (seek class switch, seek → landing click, click retriggered mid-decay,
+    // click → seek) that cuts the old voice mid-wave is a discontinuity of up
+    // to 0.047 full-scale, an audible crackle. Pinned by `floppy_sound_crackle`.
     int      fadeIdx_    = -1;
     double   fadePos_    = 0.0;
     double   fadePitch_  = 1.0;
@@ -488,18 +464,17 @@ private:
 
     /// Time thresholds, in ms. kSeekJoinMs (the "still seeking" gap) matches
     /// the slowest seek sample pickSeekSample() can supply (20 ms sample,
-    /// usable up to ~50 ms): gaps beyond it are genuinely isolated steps, so
-    /// classifying them as seek only to fall through to a click (the old
-    /// 50–100 ms dead band) was inconsistent. kSeekTimeoutMs (leave-seek)
-    /// must be STRICTLY GREATER than kSeekJoinMs, else a steady stream at the
-    /// max joined cadence trips the timeout between steps → a spurious
-    /// mid-seek "landing" click. (Previously both were 100 → overlap.)
+    /// usable up to ~50 ms): gaps beyond it are genuinely isolated steps.
+    /// kSeekTimeoutMs (leave-seek) must be STRICTLY GREATER than kSeekJoinMs,
+    /// else a steady stream at the max joined cadence trips the timeout
+    /// between steps → a spurious mid-seek "landing" click.
     static constexpr double kSeekJoinMs    = 50.0;
     static constexpr double kSeekTimeoutMs = 100.0;
-    /// Wall-clock hold after motor(false) before the spin loop yields
-    /// to spin_end. Decouples audible motor duration from emulated CPU
-    /// speed — at 60× turbo the controller's 1-sec emulated spin-down
-    /// delay is only ~17 ms wall-clock, far too short to hear the loop.
+    /// Wall-clock hold after motor(false) before the spin loop yields to
+    /// spin_end. diskTurboWhileMotor runs the emulated CPU at ~60 MHz during
+    /// disk I/O, which shrinks the controller's 1-sec emulated spin-down to
+    /// ~17 ms wall-clock: MotorOff would land before the start sample ended
+    /// ("click, click, silence" instead of a motor).
     static constexpr double kMotorOffHoldMs = 800.0;
 };
 

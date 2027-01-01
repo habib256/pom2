@@ -50,7 +50,7 @@
 // a rewind during disk I/O restores the drive head and writable non-WOZ
 // Disk II nibble buffers; irreversible writes invalidate the ring. The AI-control
 // `/snapshot` path passes false, keeping its documented "disk/slot state
-// deliberately excluded" (DEV.md § Snapshot) file contract — an archival snapshot
+// deliberately excluded" (docs/dev/state-snapshot.md § Machine snapshot (`.pom2snap`)) file contract — an archival snapshot
 // can outlive a media swap, where a stale head position would mismatch.
 // restoreMachineState applies SLOTn and PACEn only on its trusted rewind
 // path; transactional external loads reject them to protect host-backed
@@ -84,11 +84,10 @@ struct RestoreResult {
 };
 
 /// Apply the CPU / MEM / MEX sections found in `r` to `cpu` + `mem`.
-/// Tolerant by design (mirrors the original AI-control loader):
+/// Tolerant by design:
 ///   • CPU: the transactional path refuses any length but 16 or 17, and a
 ///     duplicate; the rewind path (transactional=false) applies a section of
-///     16 bytes or more and skips a shorter one (the "round 10 #3" over-read
-///     hardening).
+///     16 bytes or more and skips a shorter one (an over-read otherwise).
 ///   • MEM honoured only at exactly 0x10000 bytes, restored through
 ///     Memory::restoreMainRam so the ROM mirror is preserved.
 ///   • MEX bounded to 16 MiB; an oversized section aborts the restore with

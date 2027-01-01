@@ -113,8 +113,8 @@ struct DebugAddress {
 /// $E000-$FFFF (`lc2:$E000`, `aux0lc1:$F000`) comes back as the card's one
 /// shared 8 KB there, segment 0 — the cell every access reaches whichever
 /// $D000 bank is selected (Memory::debugBank). Kept as spelt, such a
-/// breakpoint or watch never stopped (bug hunt 2026-12-16), while
-/// writePhysicalRam wrote the shared cell.
+/// breakpoint or watch would never stop, while writePhysicalRam writes the
+/// shared cell.
 inline DebugAddress physicalCell(DebugAddress at)
 {
     if ((at.bank.kind == DebugBank::Language || at.bank.kind == DebugBank::AuxLanguage) &&
@@ -144,9 +144,8 @@ inline DebugAddress physicalCell(DebugAddress at)
 /// $E000-$FFFF or at $D000-$DFFF with its bank (lc1 / lc2), and an AuxA15
 /// address unless physicalCell() hands it back unchanged. A breakpoint, a
 /// watchpoint or a session key that names no cell could never stop
-/// (`main:E000`, `lc1:0800`, `lc0:D000` were stored and listed until the
-/// bug hunt of 2026-12-19), and kind AuxA15 is not one a stored key may
-/// have (SessionDebugger.cpp), so the Debugger refuses it. ROM, slot and
+/// (`main:E000`, `lc1:0800`, `lc0:D000`), and kind AuxA15 is not one a
+/// stored key may have (SessionDebugger.cpp), so the Debugger refuses it. ROM, slot and
 /// I/O kinds are not narrowed: several addresses carry them.
 inline bool namesCell(DebugAddress at)
 {

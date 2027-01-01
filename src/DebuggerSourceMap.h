@@ -12,8 +12,7 @@
 #include <vector>
 namespace pom2 {
 /// The largest .p2map text the importer takes. The cc65 and ACME converters
-/// stop at it too: they wrote 263 MB from a 5 MB file before this one
-/// refused it (bug hunt 2026-12-09).
+/// stop at it too: a 5 MB input can expand to 263 MB.
 inline constexpr std::size_t kMaxSourceMapBytes = 4u * 1024 * 1024;
 class DebuggerSourceMap {
 public:
@@ -91,7 +90,7 @@ private:
     static void appendCells(const Entry& row,std::vector<Entry>& out) {
         // A language card bank named at $E000-$FFFF is the card's shared
         // 8 KB (physicalCell): a row spelt `lc2:$DFF0-$E00F` is cut at
-        // $E000 and its upper piece kept under lc0, or it was never found.
+        // $E000 and its upper piece kept under lc0, or no lookup finds it.
         const auto kind=row.start.bank.kind;
         if ((kind==DebugBank::Language || kind==DebugBank::AuxLanguage) && row.end>=0xE000) {
             if (row.start.addr<0xE000) {

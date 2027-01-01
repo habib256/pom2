@@ -53,9 +53,9 @@
 // images): p. 4-2 "Failsafe Input Circuits (Shorts and Opens)"; p. 3-14 "For
 // the 7710 to send data, the RTS line, pin 4, must be high", else "Install a
 // handshake line ... or a jumper". Fail-safe is the 75154 with its threshold
-// pins open; the schematic p. 4-3 does not draw those pins. The line
-// is infinitely fast: TDRE is always set outside master reset (clear in it). Bytes from the host wait in a
-// queue and arrive one at a time.
+// pins open; the schematic p. 4-3 does not draw those pins.
+// The line is infinitely fast: TDRE is always set outside master reset (clear
+// in it). Bytes from the host wait in a queue and arrive one at a time.
 
 #ifndef POM2_CCS7710_CARD_H
 #define POM2_CCS7710_CARD_H

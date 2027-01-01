@@ -160,8 +160,7 @@ struct PaneChoice {
 
 /// The Page Monitor opens SPLIT, the displayed page beside the page not
 /// displayed (owner, 2026-11-29) — the double-buffering pair a demo coder
-/// watches. A user who turns the
-/// split off keeps it off (the window's settings).
+/// watches. A user who turns the split off keeps it off (the window's settings).
 inline constexpr bool       kDefaultSplit = true;
 inline constexpr PaneChoice kDefaultPaneA{PaneFollow::OnScreen,     0, false};
 inline constexpr PaneChoice kDefaultPaneB{PaneFollow::NotDisplayed, 0, true};

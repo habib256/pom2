@@ -16,27 +16,22 @@
 
 // Two-phase media mount — read the file unlocked, install it under the lock.
 //
-// The problem this exists to remove: `stateMutex` is taken by the CPU worker
-// for every 4096-cycle chunk AND by the UI thread to paint every frame, so
-// anything slow held inside it freezes the machine and the window together —
-// including the button that would cancel it. Mounting a disk used to do all of
-// its file I/O in there, because `DiskIICard::insertDisk(path)` reads, decodes
-// and installs in one call and gave the caller no way to split it.
-//
-// Measured on a warm cache, so these are optimistic floors:
+// `stateMutex` is taken by the CPU worker for every 4096-cycle chunk AND by
+// the UI thread to paint every frame, so file I/O inside it freezes the
+// machine and the window together. Measured on a warm cache (optimistic
+// floors):
 //     read of a 32 MB image            12.8 ms   (0.6 of a 20 ms PAL frame)
 //     write of 4 MB + one fsync        30.1 ms   (1.5 frames; a commit does two)
 //
-// The shape here is the fix: phase 1 reads and decodes into a detached image
-// with no lock held, phase 2 takes the lock only to swap the finished object
-// in. Call sites become one line, which also keeps this out of MainWindow.cpp
-// — the god-object the file-size ratchet is now holding still.
+// Phase 1 reads and decodes into a detached image with no lock held; phase 2
+// takes the lock only to swap the finished object in.
+// (`DiskIICard::insertDisk(path)` does both in one call: not under the lock.)
 //
 // One case deliberately keeps its cost: if the OUTGOING medium has unsaved
-// changes, DiskIICard::installDisk still flushes it inline and still refuses
-// the swap when that flush fails. Losing somebody's only copy of a disk to
-// save a frame is not a trade worth making. Images are writable by default,
-// subject to media protection; a clean outgoing medium needs no flush.
+// changes, DiskIICard::installDisk flushes it inline and refuses the swap
+// when that flush fails, rather than lose the only copy of a disk. Images are
+// writable by default, subject to media protection; a clean outgoing medium
+// needs no flush.
 
 #ifndef POM2_MEDIA_MOUNT_H
 #define POM2_MEDIA_MOUNT_H
@@ -79,12 +74,8 @@ std::vector<MountedImageLocation> mountedImageLocations(EmulationController& ctr
 /// outgoing medium's write-back failed and the swap was refused.
 ///
 /// A SUCCESSFUL mount clears the rewind ring, and so do the two block-device
-/// helpers below. That is the "a rewind may never cross a media change" half
-/// of CLAUDE.md's storage rule: `StorageCoordinator` had always cleared on its
-/// own mounts and these raw helpers had not, so the AI control server, the
-/// CLI and every GUI button that called them left the ring spanning the swap
-/// (bug hunt 4 #7/#8). It happens in its own lock scope after the swap — the
-/// state lock is non-recursive.
+/// helpers below: a rewind may never cross a media change. It happens in its
+/// own lock scope after the swap — the state lock is non-recursive.
 ///
 /// **Caller contract**: `card` must stay alive and plugged for the whole call.
 /// The two phases take `stateMutex` separately, and a profile switch nulls and
@@ -152,7 +143,7 @@ std::vector<std::string> mountedImagePaths(EmulationController& ctrl);
 /// other than the target, whose current medium is `targetPath` (empty = the
 /// target is empty). Two mounted copies of one image each write their own
 /// view of the disk back into the same file, which ends up a volume neither
-/// copy ever held (bug hunt 2026-09-16). Also true for a file a mounted disk
+/// copy ever held. Also true for a file a mounted disk
 /// saves into beside its image — a diverted mount's `.guest-…` copy, a
 /// refused save's `.recovered.woz` (`pom2::heldMediaSideFiles`) — until that
 /// disk is ejected, whatever the target — and for a file this process's ADT
@@ -169,12 +160,12 @@ bool imageMountedElsewhere(EmulationController& ctrl, const std::string& path,
 /// The same rule for a caller that addresses its target by slot: `slot < 0`
 /// names an on-board //c+ 3.5" drive (`index` 0/1), otherwise `index` is the
 /// Disk II drive or media bay whose current medium is the one being replaced.
-/// Used by StorageCoordinator's own mount commands (bug hunt 2026-09-17).
+/// Used by StorageCoordinator's own mount commands.
 bool imageMountedElsewhereAt(EmulationController& ctrl, int slot, int index,
                              const std::string& path, std::string& error);
 
 /// One FOLDER, one bay — the same rule for a host directory served as a
-/// synthesised ProDOS volume (bug hunt 2026-11-01 round 2, MED-1). Two bays
+/// synthesised ProDOS volume. Two bays
 /// serving one tree each keep their own snapshot: after the first guest
 /// write each flush sees the other's output as host-newer and copies it to
 /// `.pom2-conflicts/` for ever, and two decodes interleave their writes.
@@ -200,9 +191,8 @@ void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings);
 /// Mount `path` into a ProDOS block device (CFFA, the synthetic HDV card)
 /// without holding `stateMutex` across the file read.
 ///
-/// This is the big one: an HDV is up to 32 MiB, the largest single stall the
-/// tree had. Measured warm-cache floor for the inline form, 12.8 ms — most of
-/// a PAL frame, with the machine and the window both stopped.
+/// An HDV is up to 32 MiB: 12.8 ms at least if read inline (see the header
+/// comment).
 ///
 /// Same caller contract as mountDiskII: UI thread only, because the two
 /// phases take the lock separately and a profile switch destroys card
@@ -221,9 +211,9 @@ bool mountSmartPortUnit(EmulationController& ctrl, SmartPortUnit& unit,
 /// locked capture (`MountableMediaCard::prepareEjectBay` →
 /// `Block512Backing::takeWriteBack`) will fill, sized from the bay's
 /// `MediaBayInfo::unsavedBlocks` plus some slack and TOUCHED here, so its
-/// page faults happen while the machine runs. The capture into a fresh
+/// page faults happen while the machine runs. A capture into a fresh
 /// vector — 30 MiB of it after a volume copy or a format of a 32 MiB HDV —
-/// held `stateMutex` for 3-5 ms on a desktop and 33 ms on a CI virtual
+/// holds `stateMutex` for 3-5 ms on a desktop and 33 ms on a CI virtual
 /// machine, the memcpy itself a fraction of that (storage_lock_budget D,
 /// 2026-11-01). Hand the result to phase 1 through
 /// `PendingWriteBack::dirtyBytes`. Empty when the bay has nothing to write

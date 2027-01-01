@@ -47,29 +47,21 @@
 //
 // Slot ROM ($Cs00-$CsFF, s=6 → $C600-$C6FF): POM2's own page, assembled for
 // this slot (DiskIIBootRom.h; DiskIIBootRom13.h while a 13-sector disk is
-// mounted), unless loadBootRom installs Apple's "P5A" 341-0027-A. Apple's
-// 256-byte boot PROM. The PROM autodetects its slot via the standard
-// JSR-$FF58 / TSX / LDA $0100,X trick, then steps the head to track 0,
-// reads the first sector via the address-field/data-field state machine,
-// and JMPs to the loaded boot1 at $0801.
+// mounted), unless loadBootRom installs Apple's 256-byte "P5A" 341-0027-A.
+// Apple's PROM autodetects its slot via JSR $FF58 / TSX / LDA $0100,X, then
+// steps the head to track 0, reads the first sector and JMPs to boot1 at $0801.
 //
-// Head stepping: real Disk II hardware pulls the head magnet coils in a
-// 4-phase rotational pattern. The head's mechanical position is at any
-// quarter-track offset; each phase magnet has a "well" at a quarter-track
-// position at twice the phase number, mod 8 (phase 0 at 0, 1 at 2, 2 at 4,
-// 3 at 6: one phase is a half track). With one magnet
-// energized the head settles at that magnet's well; with two adjacent
-// magnets energized the head settles between them; opposing magnets
-// (0+2 or 1+3) cancel and the head holds. State is held in
-// *quarter-tracks* (0..159 = 40 tracks × 4, kQuarterTrackMax) so disks with quarter-track
-// copy protection step accurately. The same algorithm is what MAME's
-// `apple2_floppy_image_device` uses (see its phase-to-target lookup).
+// Head stepping: each phase magnet has a "well" at a quarter-track position
+// of twice the phase number, mod 8 (phase 0 at 0, 1 at 2, 2 at 4, 3 at 6: one
+// phase is a half track). One magnet energized: the head settles in its well;
+// two adjacent: between them; opposing (0+2 or 1+3): they cancel and the head
+// holds. State is in quarter-tracks (0..159 = 40 tracks × 4, kQuarterTrackMax)
+// for quarter-track copy protection. Same algorithm as MAME's
+// `apple2_floppy_image_device` (its phase-to-target lookup).
 //
-// Timing: at 1.0227 MHz with 4 µs bit cells, the LSS shift register
-// outputs one nibble every ~32 CPU cycles. We accumulate cycles via
-// advanceCycles() and step the track-buffer cursor accordingly. Reads of
-// $C0nC return the latched nibble; between two nibbles bit 7 reads clear
-// (byteReady), so a `BPL` loop waits for the next one.
+// Timing: at 1.0227 MHz with 4 µs bit cells, one nibble every ~32 CPU cycles.
+// Reads of $C0nC return the latched nibble; between two nibbles bit 7 reads
+// clear (byteReady), so a `BPL` loop waits for the next one.
 
 #ifndef POM2_DISK_II_CARD_H
 #define POM2_DISK_II_CARD_H
@@ -106,31 +98,24 @@ public:
     /// absolute, X = slot×16 — and only Apple's P5A, when loadBootRom
     /// installs it, finds its slot at run time (`JSR $FF58 / TSX`).
     explicit DiskIICard(int slot = kDefaultSlot);
-    /// Flushes both drives' pending write-back (see `flushPendingWrites`)
-    /// so tearing the card down — process exit, profile switch — can't
-    /// drop writes the user opted in to.
+    /// Flushes both drives' pending write-back (`flushPendingWrites`), so
+    /// process exit or a profile switch drops no guest write.
     ~DiskIICard();
     void rescueUnsavedMedia() override;
 
     int getSlot() const { return slot_; }
 
-    /// Inject the host CPU pointer so the LSS can resolve the precise
-    /// sub-instruction cycle of every $C0EX MMIO access. Without this,
-    /// the LSS treats every MMIO access as happening at the START of the
-    /// instruction, when in reality (per MAME's per-cycle state machine)
-    /// the data fetch of `LDA $C0EC` happens on the 4th cycle (sub-cycle
-    /// 3) and the LSS state at that exact moment is what software sees.
-    /// Cycle-precise copy-protection schemes (Spiradisc, Locksmith, some
-    /// Sirius / Sierra titles) rely on this. Stock DOS / ProDOS RWTS
-    /// doesn't notice the difference. Safe to leave unset (nullptr) —
-    /// behaviour falls back to instruction-aligned access timing.
+    /// Host CPU pointer, so the LSS resolves the sub-instruction cycle of
+    /// every $C0EX access: the data fetch of `LDA $C0EC` is on the 4th cycle
+    /// (sub-cycle 3; per MAME's per-cycle state machine). Cycle-precise copy
+    /// protections (Spiradisc, Locksmith, some Sirius / Sierra titles) rely on
+    /// it; stock DOS / ProDOS RWTS does not. nullptr is safe: every access is
+    /// then timed at the START of its instruction.
     void setCpu(M6502* cpu) { cpu_ = cpu; }
 
-    /// Inject the mechanical-sound source (head step, motor spin-up/down,
-    /// disk insert/eject click). Optional — when nullptr the card is
-    /// silent on the floppy-sound side (the data path is unchanged).
-    /// Sound calls are sparse (mutex-guarded command queue inside the
-    /// source) so this stays cheap even on read-heavy workloads.
+    /// Mechanical-sound source (head step, motor spin-up/down, insert/eject
+    /// click). Optional: nullptr = silent, data path unchanged. Calls are
+    /// sparse and go to a mutex-guarded command queue inside the source.
     void setFloppySound(FloppySoundSink* fs) { sound_ = fs; }
 
     /// Force every drive's head back to track 0 and reset the LSS state.
@@ -143,10 +128,8 @@ public:
             trackPos[d]         = 0;
         }
         cycleAccum = 0;
-        // The //c / //c+ on-board IWM caches (image, quarter-track); every
-        // other head-moving path re-pushes it. Without this the IWM kept
-        // reading the pre-boot quarter-track after the UI's "Boot disk"
-        // shortcut yanked the head back to 0.
+        // The //c / //c+ on-board IWM caches (image, quarter-track): every
+        // path that moves a head must re-push it.
         pushIwmFloppy();
     }
 
@@ -169,16 +152,12 @@ public:
     bool loadLssRom13(const std::string& path);
 
     /// Load the 256-byte Disk II Logic State Sequencer PROM (Apple part
-    /// 341-0028-A, "P6"). When loaded, the card switches to a cycle-
-    /// accurate bit-level LSS that drives Q6/Q7 and the data register
-    /// per the PROM's state-table — a faithful port of MAME's
-    /// `wozfdc.cpp lss_sync()`. Without this PROM, reads fall back to
-    /// the simplified 32-cycle byteReady gate (which is good enough for
-    /// stock DOS 3.3 / ProDOS RWTS but not for software like Copy II
-    /// Plus that scans for sync-gap-shifted byte boundaries).
-    /// `selectBitLss = false` only fills the table: WOZ media (which force
-    /// the bit-level path) can be read, nibble media keep the legacy gate —
-    /// what the card did with its embedded default before 2026-10-29.
+    /// 341-0028-A, "P6") and switch the card to the bit-level LSS, a port of
+    /// MAME's `wozfdc.cpp lss_sync()`. Without it, nibble media use the
+    /// 32-cycle byteReady gate: good enough for stock DOS 3.3 / ProDOS RWTS,
+    /// not for software like Copy II Plus that scans for sync-gap-shifted byte
+    /// boundaries. `selectBitLss = false` only fills the table: WOZ media
+    /// (which force the bit-level path) use it, nibble media keep the gate.
     bool loadLssRom(const std::string& path, bool selectBitLss = true);
     bool hasLssRom() const { return p6RomLoaded; }
     struct SessionRestore {
@@ -209,11 +188,11 @@ public:
     bool sessionIdentityAccepts(const std::vector<uint8_t>& saved) const;
     /// The session form: the runtime blob, then each drive's media record.
     /// `compactSurfaces` (every session since 2026-11-30): a drive whose
-    /// runtime blob carries its writable nibble surface — the rewind's copy —
-    /// marks it 2 and leaves the surface out, because the media record right
-    /// after holds the same tracks; `prepareSessionState` puts it back from
-    /// there. False writes both copies, the form released POM2s wrote and
-    /// the SDK state keeps (Pom2Core_Snapshot.cpp).
+    /// runtime blob would carry its writable nibble surface marks it 2 and
+    /// leaves it out, since the media record right after holds the same
+    /// tracks; `prepareSessionState` puts it back from there. False writes
+    /// both copies: the older sessions' form, which the SDK state keeps
+    /// (Pom2Core_Snapshot.cpp).
     bool appendSessionState(std::vector<uint8_t>& out, std::string& error,
                             bool compactSurfaces = true) const;
     void appendSdkTiming(std::vector<uint8_t>& out) const;
@@ -231,37 +210,27 @@ public:
     /// `live`: the drive that holds the same copy now (DiskImage.h).
     static bool bindSdkBacking(SessionRestore& prepared, const std::string& backing, int drive = 0,
                                const DiskImage* live = nullptr);
-    /// Is the bit-level LSS actually driving the head right now? Distinct
-    /// from `hasLssRom()`: a mounted WOZ forces the bit-level path (through
-    /// POM2's own sequencer when there is no `diskii_p6.rom`), and with
-    /// neither the card runs the legacy 32-cycle gate. The
-    /// Abstraction Levels panel reports exactly this difference — it is the
-    /// L0-vs-fallback line for the whole 5.25" stack.
+    /// Is the bit-level LSS driving the head right now? Distinct from
+    /// `hasLssRom()`: a mounted WOZ forces the bit-level path (through POM2's
+    /// own sequencer when there is no `diskii_p6.rom`); otherwise, without the
+    /// PROM, the card runs the legacy 32-cycle gate. It is the L0-vs-fallback
+    /// line of the 5.25" stack in the Abstraction Levels panel.
     bool usingBitLss() const { return useBitLss; }
 
-    /// Number of drives the controller models. The Disk II Interface
-    /// has two slots in the daisy chain (drive 1 = images[0], drive 2 =
-    /// images[1]).
+    /// Drive 1 = images[0], drive 2 = images[1].
     static constexpr int kDriveCount = 2;
 
-    /// True iff `drive` is a valid 0-based drive index. Used by the per-drive
-    /// getters below to reject an out-of-range index instead of indexing the
-    /// fixed-size images[]/headQuarterTrack[]/trackPos[] arrays out of bounds.
+    /// True iff `drive` is a valid 0-based drive index.
     static constexpr bool validDrive(int drive) {
         return drive >= 0 && drive < kDriveCount;
     }
 
-    /// Insert / eject a disk image. The single-arg variants target
-    /// drive 1 (= index 0) for backwards compatibility with existing UI
-    /// and test call sites; pass an explicit drive index (0 or 1) for
-    /// the two-arg form.
-    ///
-    /// insertDisk() reads and decodes the file INLINE, so a caller holding
-    /// `stateMutex` holds it across the whole file read — 12.8 ms for a 32 MB
-    /// image with a warm cache, most of a PAL frame, during which the CPU
-    /// worker and the UI paint are both blocked. Callers on the UI thread
-    /// should use the two-phase form below instead; this one stays for the
-    /// single-threaded callers (CLI, headless, tests) where it reads better.
+    /// Insert a disk image; the single-arg form targets drive 1 (index 0).
+    /// Reads and decodes the file INLINE: a caller holding `stateMutex` blocks
+    /// the CPU worker and the UI paint for the whole read (12.8 ms for a 32 MB
+    /// image with a warm cache, most of a PAL frame). For single-threaded
+    /// callers (CLI, headless, tests); the UI thread uses the two-phase form
+    /// below.
     bool insertDisk(int drive, const std::string& path);
     bool insertDisk(const std::string& path) { return insertDisk(0, path); }
 
@@ -277,30 +246,22 @@ public:
     bool finishReload(int drive, const ReloadRequest& request, DiskImage&& prepared,
                       std::string& error);
 
-    /// Mount `path` and then ERASE the mounted surface: the drive holds a
-    /// diskette that has never been formatted — no address fields anywhere
-    /// — rather than the formatted-to-zeros disk a zero-filled image
-    /// nibblizes into. See `DiskImage::eraseSurface` for what that means on
-    /// the surface and why the container cannot express it on its own.
+    /// Mount `path`, then ERASE the mounted surface: a diskette never
+    /// formatted, with no address field anywhere, not the formatted-to-zeros
+    /// disk a zero-filled image nibblizes into (`DiskImage::eraseSurface`).
+    /// The unformatted state is the MOUNTED medium's and lasts until the guest
+    /// writes; once it has formatted the disk, `flushPendingWrites()` decodes
+    /// the new tracks into `path` as an ordinary image.
     ///
-    /// The file is still what write-back lands in: once the guest formats
-    /// the disk, `flushPendingWrites()` decodes the freshly written tracks
-    /// into `path` as an ordinary image. The unformatted state is the
-    /// MOUNTED medium's, and lasts until the guest writes.
-    ///
-    /// Returns false if the mount failed, or if the medium refuses the
-    /// erase (physically write-protected, or a WOZ — say it with a TMAP
-    /// of $FF instead).
+    /// False if the mount failed, or if the medium refuses the erase
+    /// (physically write-protected, or a WOZ: use a TMAP of $FF instead).
     bool insertBlankDisk(int drive, const std::string& path);
 
     /// ── Two-phase mount ──────────────────────────────────────────────────
     /// Phase 1, to be called WITHOUT `stateMutex`: read and decode `path`
-    /// into a detached image. This is the expensive half — all of the file
-    /// I/O lives here and none of it touches card state, so nothing needs
-    /// serialising against the CPU worker.
-    ///
-    /// Returns false with `error` filled in if the file cannot be used; the
-    /// caller should report it and NOT proceed to phase 2.
+    /// into a detached image. All of the file I/O is here, and none of it
+    /// touches card state. False with `error` filled in if the file cannot be
+    /// used: report it and do NOT proceed to phase 2.
     /// `forcedOrder` (STORAGE-006) bypasses the DOS/ProDOS sniff for a plain
     /// 143 360-byte sector image; null = auto-detect.
     static bool prepareDisk(const std::string& path, bool writeBackEnabled,
@@ -308,22 +269,17 @@ public:
                             const DiskImage::SectorOrder* forcedOrder = nullptr);
 
     /// Phase 2, to be called WITH `stateMutex` held: take over an image
-    /// prepared by phase 1. Cheap — a move plus the LSS re-anchor — with one
-    /// documented exception: if the OUTGOING medium has unsaved changes it is
-    /// still flushed inline here, and a failed flush still refuses the swap.
-    /// That is deliberate. Moving the flush out of the lock would mean either
-    /// swapping before knowing whether the old medium could be written (which
-    /// loses the user's changes when it cannot) or handing the dirty image
-    /// back for the caller to commit (which loses them if the caller drops
-    /// it). Latency is worth less than the only copy of somebody's disk. The
-    /// case is rare in practice: the floppy autosave writes a dirty medium
-    /// about a second after the drive goes quiet, so the outgoing disk is
-    /// usually clean and the swap takes the fully unlocked path.
+    /// prepared by phase 1. Cheap (a move plus the LSS re-anchor), except that
+    /// an OUTGOING medium with unsaved changes is flushed inline here, and a
+    /// failed flush refuses the swap. Deliberate: flushing outside the lock
+    /// means swapping before knowing whether the old medium could be written,
+    /// or trusting the caller with the only copy of the user's changes. Rare:
+    /// the autosave writes a dirty medium about a second after the drive goes
+    /// quiet.
     ///
-    /// A drive the controller is writing to takes the change all the same,
-    /// as a person's hands would long after the sector ended: the write ends
-    /// with the change, on the outgoing disk (`endWriteForMediaChange`), and
-    /// the incoming one starts clean.
+    /// A drive the controller is writing to takes the change all the same:
+    /// the write ends with it, on the outgoing disk (`endWriteForMediaChange`),
+    /// and the incoming one starts clean.
     bool installDisk(int drive, DiskImage&& prepared);
 
 private:
@@ -341,30 +297,27 @@ private:
 public:
     /// Eject `drive`, saving its write-back first. ONE-PHASE: the save runs
     /// inline, so a caller holding `stateMutex` freezes the machine and the
-    /// window for the whole read-modify-write + rename. Composed from the
-    /// three-step form below — kept for single-threaded callers (CLI, tests,
-    /// `Pom2Core`) that have no lock to get out from under.
+    /// window for the whole read-modify-write + rename. For single-threaded
+    /// callers (CLI, tests, `Pom2Core`); composed from the steps below.
     bool ejectDisk(int drive);
     bool ejectDisk() { return ejectDisk(0); }
 
     /// ── Two-phase eject ──────────────────────────────────────────────────
-    /// The mirror of `prepareDisk` + `installDisk`. Mount got its split in
-    /// v0.8.5 (`MediaMount.h`); eject kept doing a full sector re-encode plus
-    /// a write and two fsyncs with `stateMutex` held — the lock the CPU worker
-    /// takes every 4096 cycles and the UI thread takes to paint every frame.
+    /// The mirror of `prepareDisk` + `installDisk` (`MediaMount.h`): a sector
+    /// re-encode, a write and two fsyncs must not run under `stateMutex`,
+    /// which the CPU worker takes every 4096 cycles and the UI every frame.
     ///
     /// Phase 1, WITH the lock: splice the in-flight write burst in, lift the
     /// whole medium out (a move — no syscall) and leave the bay empty. Returns
     /// null when there was nothing to write back; the bay is emptied either
     /// way. A `DiskImage` is ~242 KB, hence the heap.
     ///
-    /// The drive stays RESERVED for as long as the returned payload lives:
-    /// any install into it is refused until the caller has dropped the
-    /// payload (committed) or handed it back (`restoreEjected`). Without the
-    /// reservation, a disk mounted into the drive while phase 2 ran — the AI
-    /// control server inserts from its own thread — made a failed commit's
-    /// `restoreEjected` refuse, and the caller then destroyed the only copy of
-    /// the guest's unsaved writes (bug hunt 2026-09-16).
+    /// The drive stays RESERVED for as long as the returned payload lives: any
+    /// install into it is refused until the caller drops the payload
+    /// (committed) or hands it back (`restoreEjected`). Otherwise a disk
+    /// mounted meanwhile (the AI control server inserts from its own thread)
+    /// would leave a failed commit nowhere to put the only copy of the guest's
+    /// unsaved writes.
     std::shared_ptr<DiskImage> takeEjectWriteBack(int drive);
 
     /// Phase 2, with NO lock held: write the lifted medium out. Static — by
@@ -372,18 +325,14 @@ public:
     static bool commitEjectWriteBack(DiskImage& pending, std::string& error);
 
     /// Phase-2 FAILURE undo, with the lock held: put the medium back so the
-    /// user can fix the cause and retry, which is what the inline path always
-    /// did. Refuses (returns false) if something was mounted into the bay
-    /// while phase 2 ran unlocked — that disk wins, and the caller reports the
-    /// loss rather than silently overwriting it.
+    /// user can fix the cause and retry. False if something was mounted into
+    /// the bay meanwhile: that disk wins, and the caller reports the loss.
     bool restoreEjected(int drive, std::shared_ptr<DiskImage> pending);
 
-    /// Persist any pending write-back for both drives WITHOUT ejecting.
-    /// insertDisk / ejectDisk already flush on the swap, but shutdown and
-    /// profile switching tear the card down through neither — so a session's
-    /// worth of guest writes used to die with the process even with
-    /// write-back enabled. A no-op when write-back is off or the medium is
-    /// physically write-protected.
+    /// Persist any pending write-back for both drives WITHOUT ejecting, for
+    /// shutdown and profile switches, which go through neither insertDisk nor
+    /// ejectDisk. A no-op when write-back is off or the medium is physically
+    /// write-protected.
     bool flushPendingWrites();
     /// The same for one drive: fold the in-flight burst in, then save
     /// `drive` if it is dirty. False (with `getLastError(drive)` set) on an
@@ -391,10 +340,7 @@ public:
     /// sector being written is saved as `flushOutgoingForSwap` saves it.
     bool flushDrive(int drive);
 
-    // All per-drive getters bound-check `drive` (0..kDriveCount-1) and return
-    // a safe default out of range — insertDisk/ejectDisk already validate, so
-    // these match that contract instead of indexing images[]/headQuarterTrack[]
-    // out of bounds.
+    // Per-drive getters return a safe default when `drive` is out of range.
     bool isDiskLoaded(int drive = 0) const {
         return validDrive(drive) && images[drive].isLoaded();
     }
@@ -449,19 +395,16 @@ public:
     /// bus clock (HeadTrail.h) — the Disk Inspector's trail. Host-side only.
     pom2::HeadTrail& headTrail(int drive) { return headTrail_[validDrive(drive) ? drive : 0]; }
     bool hasUnsavedChanges(int drive = 0) const { return validDrive(drive) && images[drive].hasUnsavedChanges(); }
-    /// Both drives, for the background autosave (MediaAutosave.h). A burst
-    /// the controller has not folded into the image yet is simply picked up
-    /// by the next capture: nothing is retired that was not captured. But no
-    /// capture is taken while the controller is WRITING to the drive: the
-    /// sequencer folds a burst into the image every 30 transitions, so the
-    /// surface then holds part of a sector — a sector image refused the save
-    /// ("no longer decodes") and left a stray `.recovered.woz`, a WOZ or a
-    /// .nib saved the torn sector. A FORCED capture (POST /disk/sync, the
-    /// save before a mount into the other drive) took it all the same, since
-    /// the quiet period that keeps the timed one off a running write does
-    /// not apply to it (bug hunt 2026-12-01). See DriveAutosave.
     pom2::MediumPersistence persistence(int drive = 0) const
     { return validDrive(drive) ? images[drive].persistence() : pom2::MediumPersistence{}; }
+    /// Both drives, for the background autosave (MediaAutosave.h). A burst not
+    /// yet folded into the image is picked up by the next capture: nothing is
+    /// retired that was not captured. No capture, not even a FORCED one (POST
+    /// /disk/sync, the save before a mount into the other drive), is taken
+    /// while the controller is WRITING to the drive: the sequencer folds a
+    /// burst in every 30 transitions, so the surface holds a torn sector, which
+    /// a sector image refuses to save ("no longer decodes", leaving a stray
+    /// `.recovered.woz`) and a WOZ or .nib would save. See DriveAutosave.
     std::vector<pom2::AutosavedMedium*> autosavedMedia() override
     {
         std::vector<pom2::AutosavedMedium*> result;
@@ -533,41 +476,46 @@ private:
     DriveAutosave driveAutosave_[kDriveCount]{{*this, 0}, {*this, 1}};
 
 public:
-    /// PHYSICAL write-protect of the medium (WOZ INFO+2 / 2IMG WP flag) —
-    /// distinct from the write-back opt-in. The UI needs both to tell the
-    /// user *why* the guest is seeing a write-protected disk.
     /// The notch on the disk in `drive` (MediaNotch.h): the file's read-only
     /// bit, re-applied here after the user flipped it. Per DRIVE — it is the
     /// disk's property, unlike the card-wide write-back flag below.
     void setDriveHostWriteProtected(int drive, bool on) {
         if (validDrive(drive)) images[drive].setHostWriteProtected(on);
     }
+    /// PHYSICAL write-protect of the medium (WOZ INFO+2 / 2IMG WP flag, or the
+    /// notch), distinct from the card-wide write-back policy. The UI needs both
+    /// to say *why* the guest sees a write-protected disk.
     bool isFileWriteProtected(int drive = 0) const {
         return validDrive(drive) && images[drive].isFileWriteProtected();
     }
     /// Total nibble write flushes (across both drives) since last reset.
-    /// Used by the dos33_save smoke test to confirm SAVE actually
-    /// exercised the write pipeline (vs. erroring out before any write).
+    /// For the dos33_save smoke test: proof that SAVE reached the write
+    /// pipeline rather than erroring out before any write.
     uint64_t getWriteFlushCount() const { return writeFlushCount; }
 
-    /// Bind the //c / //c+ on-board IWM. When set, DiskIICard pushes
-    /// `setFloppy(image, qt)` updates to the IWM on every disk insert /
-    /// eject / drive-select / seek, so the standalone IWMDevice state
-    /// machine (MAME `iwm.cpp` port, see `IWMDevice.{h,cpp}`) can walk
-    /// the same flux stream as DiskIICard. Non-owning pointer set by
-    /// EmulationController.
+    /// Bind the //c / //c+ on-board IWM (non-owning, set by
+    /// EmulationController). The card then pushes `setFloppy(image, qt)` on
+    /// every insert / eject / drive-select / seek, so IWMDevice (MAME
+    /// `iwm.cpp` port) walks the same flux stream.
     void setIWM(pom2::IWMDevice* iwm) {
         iwm_ = iwm;
         pushIwmFloppy();
     }
 
-    /// Machine-class flag for the IWM-only $C0nE/$C0nF register hooks (mode
-    /// register + write handshake). A real wozfdc has neither, so on a II/II+/
-    /// //e a `STA $C08F,X` must not latch guest data and a `$C0nE` read must
-    /// fall through to the plain Disk II path. Defaults to ON (the //c and //c+
-    /// boot through these hooks and the standalone tests build the card by
-    /// hand); `SlotCardFactory` and `Core::attachDiskII` turn it off for
-    /// every profile with physical slots. Bug hunt #3 M10.
+    /// Machine-class flag for the IWM register hooks: $C0nC with Q7 high (write
+    /// handshake), $C0nE (status with the mode echo) and $C0nF (mode latch)
+    /// with Q6 high. Right on the 32 KB //c (rev 0/3/4) and the //c+, whose
+    /// firmware drives slot 6 as an IWM and reaches this card whenever
+    /// `IIcClassProfile::ioReadIWM` falls through to it. Wrong on a II/II+/
+    /// //e, where a `STA $C08F,X` must not latch guest data nor a $C0nE read
+    /// echo it: [D] MAME's `wozfdc_device` has no mode register and reads $FF
+    /// at every odd offset (wozfdc.cpp:204-216 @ mame0289). A protection
+    /// reading $C0nE under Q6 there would get `wpt | iwmMode`, whatever the
+    /// guest last stored.
+    /// The card cannot tell the machine class itself (`setIWM` is bound on
+    /// every profile): `SlotCardFactory` and `Core::attachDiskII` turn the flag
+    /// off for every profile with physical slots. Default ON, for the
+    /// hand-built cards of the standalone tests.
     void setIwmHost(bool on) { iwmHost_ = on; }
     bool iwmHost() const { return iwmHost_; }
 
@@ -582,9 +530,8 @@ public:
     }
     bool isWriteBackEnabled() const { return writeBackEnabled; }
 
-    /// The mounted image in `drive`. Same escape hatch as
-    /// `SmartPort35Unit::image()` — the Disk II panel and the media
-    /// contract talk to the leaf through the card.
+    /// The mounted image in `drive` (an invalid index gives drive 1), for the
+    /// Disk II panel and the media contract; cf. `SmartPort35Unit::image()`.
     DiskImage& driveImage(int drive) {
         return images[validDrive(drive) ? drive : 0];
     }
@@ -597,8 +544,8 @@ public:
     uint8_t deviceSelectRead (uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
     uint8_t slotRomRead(uint8_t low8) override;
-    // Side-effect-free view for the debugger (bug hunt 2026-11-18: without
-    // it the stepper read $00 here and F8 over a call into this ROM ran away).
+    // Side-effect-free view for the debugger: without it the stepper reads $00
+    // here and F8 over a call into this ROM runs away.
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override
     {
         out = (serving13_ ? bootRom13 : bootRom)[low8];
@@ -606,9 +553,9 @@ public:
     }
 
     void    advanceCycles(int cycles) override;
-    /// The motor-off delay is the controller's 556 timer, real time: under
-    /// a Zip or TransWarp it ran out ~4x early in accelerated CPU cycles.
-    /// `motorOffDelay` counts STOCK bus cycles, converted here.
+    /// The motor-off delay is the controller's 556 timer, real time:
+    /// `motorOffDelay` counts STOCK bus cycles, converted here, or it would
+    /// run out ~4x early under a Zip or TransWarp.
     void    setCpuClock(double hz) override { motorClock_.setCpuClock(hz); syncFluxClock(); }
     /// The machine's clock wins over the paced one (SlotPeripheral.h,
     /// STORAGE-015): the platter, the sequencer and the 556 keep the
@@ -624,26 +571,23 @@ public:
         for (DiskImage& img : images) img.setFluxClockHz(motorClock_.busHz());
     }
     void    onReset() override;
-    /// Power-on also clears the IWM mode shadow: IWMDevice::reset() zeroes
-    /// its own on a cold boot, and this copy of the same register kept its
-    /// bits (bit 2 = no 1 s motor coast) into the next machine.
+    /// Power-on also clears the IWM mode shadow, in step with
+    /// IWMDevice::reset() (bit 2 = no 1 s motor coast).
     /// [B] IWM Specification rev 19 (Apple, 1982-09-24) p. 8 (OCR): "All
     /// eight mode bits are reset to 0 by /RESET low"; also Apple IIc
     /// Technical Reference 2nd ed. (1987) Table 11-14 p. 326, IWM pin 23.
     /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0) agrees.
     void    onPowerCycle() override { iwmMode = 0; onReset(); }
     /// A hard reset zeroes the IWM's mode register (IWMDevice::reset, from
-    /// EmulationController::hardReset) and used to leave this copy of it:
-    /// bit 2 set by the previous program kept the 5.25" motor from coasting
-    /// under the next one. Ctrl-Reset reaches the IWM on a plain //c.
-    /// On the //c+ the MIG issues the reset separately.
-    /// [B] IWM Specification rev 19 p. 8 (OCR) — mode bits 0 after /RESET.
-    /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0) agrees.
+    /// EmulationController::hardReset), and this copy must follow: a stale
+    /// bit 2 keeps the 5.25" motor from coasting. Ctrl-Reset reaches the IWM on
+    /// a plain //c; on the //c+ the MIG issues the reset separately.
+    /// Evidence: onPowerCycle.
     void    onIwmReset() override { iwmMode = 0; }
 
-    // Rewind/snapshot: serialize the mechanical + LSS runtime state (head
-    // position, motor, phase magnets, data register, sequencer, timing) so a
-    // rewind doesn't leave an in-progress read on the wrong nibble. The
+    // Rewind/snapshot: the mechanical + LSS runtime state (head position,
+    // motor, phase magnets, data register, sequencer, timing), so that a
+    // rewind does not leave an in-progress read on the wrong nibble. The
     // boot/P6 PROMs are NOT captured; the writable nibble tracks of a loaded,
     // unprotected, non-WOZ disk ARE (D2S1 v2+, with the image's identity hash
     // since v3), so a rewind undoes nibble writes. See DiskIICard.cpp.
@@ -658,10 +602,9 @@ public:
     void loadFramingTail(const uint8_t* data, std::size_t len,
                          const bool mediaApplied[]);
     /// Size of the D2S1 FIXED header (magic + version + the scalar body),
-    /// before the optional per-drive nibble captures. `appendSessionState`
-    /// used to carry it as a literal `83`, which silently pointed into the
-    /// middle of the body the day a field was added — that is how adding
-    /// it, never retype it.
+    /// before the optional per-drive nibble captures. Use this name, never a
+    /// literal: a literal points into the middle of the body as soon as a
+    /// field is added.
     static constexpr std::size_t kSnapFixedBytes =
         5 +                     // magic(4) + version(1)
         4 + 1 +                 // activeDrive + active
@@ -683,9 +626,9 @@ public:
     /// Beside the blob in a rewind frame, when there is any: the last head
     /// step, still cancellable for kStepperResponseCycles, and the phase
     /// lines each drive last received, where the latch alone does not give
-    /// them back. Without them a replay kept a step the run had cancelled,
-    /// the head a half track off (bug hunt 2026-12-23). A session carries
-    /// this part alone (appendStepPacing) in its D2STEP section.
+    /// them back. Without them a replay keeps a step the run cancelled, the
+    /// head a half track off. A session carries this part alone
+    /// (appendStepPacing) in its D2STEP section.
     /// Then, only while a sector image is being written, the copy its
     /// unfinished sector would be restored from (appendPreWriteRecord): a few
     /// hundred bytes for a sector.
@@ -706,9 +649,7 @@ private:
     std::array<uint8_t, 2> drivePhasesFromLatch() const;
     void refreshEnabledDrivePhases();
     int slot_;
-    /// Optional CPU pointer for sub-instruction cycle resolution at MMIO
-    /// access points. See `setCpu()` doc above.
-    M6502* cpu_ = nullptr;
+    M6502* cpu_ = nullptr;   ///< optional, see setCpu()
     FloppySoundSink* sound_ = nullptr;
     std::array<DiskImage, kDriveCount> images{};
     /// The outgoing medium of a two-phase eject, while its commit is pending
@@ -728,17 +669,14 @@ private:
     std::array<uint8_t, 256> bootRom13{};
     bool bootRom13Loaded = false;
 
-    // Atomic: read by the UI thread (updateAutoTurbo's disk-activity poll)
-    // while the worker writes it from soft-switch handling — same reason
-    // Block512Backing::isBusy is atomic. Relaxed-equivalent plain ops are
-    // fine (a one-frame-late turbo decision is harmless; the flag carries
-    // no dependent data).
+    // Atomic: the UI thread reads it (updateAutoTurbo's disk-activity poll)
+    // while the worker writes it from soft-switch handling. It carries no
+    // dependent data; a one-frame-late turbo decision is harmless.
     std::atomic<bool> motorOn { false };
-    // MAME `wozfdc_device::active` — MODE_IDLE / MODE_ACTIVE / MODE_DELAY.
-    // MODE_DELAY: a motor-off ($C0E8) command does NOT stop the drive
-    // immediately; `delay_timer` holds the LSS active for ~1 second of
-    // CPU cycles before the head transitions to MODE_IDLE. A fresh
-    // motor-on ($C0E9) during the delay cancels it (back to MODE_ACTIVE).
+    // MAME `wozfdc_device::active`. MODE_DELAY: a motor-off ($C0E8) does NOT
+    // stop the drive at once; the LSS stays active for `motorOffDelay` (about
+    // a second) before MODE_IDLE. A motor-on ($C0E9) during the delay cancels
+    // it (back to MODE_ACTIVE).
     enum ActiveMode { MODE_IDLE = 0, MODE_ACTIVE, MODE_DELAY };
     ActiveMode active = MODE_IDLE;
     int  motorOffDelay = 0;     // STOCK bus cycles (see setCpuClock)
@@ -763,7 +701,7 @@ public:
     /// never reached it. A real 5.25" write sends its first sync byte to
     /// $C0nF with Q6 already high, so the idle gate on that write is the
     /// only thing keeping this at 0 across an RWTS write
-    /// (`dos33_save_smoke`, `docs/audits/parite-iwm-2026-11-01.md`).
+    /// (`dos33_save_smoke`, `docs/archive/parite-iwm-2026-11-01.md`).
     uint8_t iwmModeRegister() const { return iwmMode; }
 private:
     /// The spindle stops now: the end of the 556 / IWM countdown, or an
@@ -774,43 +712,35 @@ private:
     bool writeMode = false;     // Q7 latch: false=read, true=write
     bool loadMode  = false;     // Q6 latch: false=shift, true=load
 
-    // IWM (Apple Integrated Wozniak Machine) register shadows. The
-    // Apple //c / //c+ internal firmware drives slot 6 as an IWM, not
-    // as a Disk II / wozfdc. The four "real" registers MAME tracks
-    // ([D] iwm.cpp:49-52 @ mame0289) plus the data path are unified into the LSS
-    // state above; the bits that diverge from a plain Disk II are:
+    // IWM register shadows: the //c / //c+ firmware drives slot 6 as an IWM,
+    // not as a Disk II. The four registers MAME tracks ([D] iwm.cpp:49-52 @
+    // mame0289) and the data path live in the LSS state; what diverges from a
+    // plain Disk II:
     //
     //   * mode   — written by `STA $C0EF` when Q6 is already high
     //              and the motor is off. [B] IWM spec rev 19 pp. 7, 9 (page
     //              images) gives the decode and the D0-D4 echo in status.
     //              [D] MAME `iwm.cpp:296-309 mode_w` @ mame0289 agrees.
-    //   * whd    — write-handshake register. Returned by reads of
-    //              $C0EC when Q7 is high + Q6 is low (control = 0x80;
-    //              MAME `iwm.cpp:130 @ mame0289`). [B] IWM spec rev 19 pp. 7, 9
-    //              (page images): bits 0-5 read as ones, bit 6 = write state,
-    //              cleared by an underrun, bit 7 = buffer ready. Bit 7 = "ready" (1 = idle/OK),
-    //              bit 6 = "in write mode" (set on Q7 rising edge,
-    //              cleared on idle — `iwm.cpp:216 / 232 / 95 @ mame0289`). Cold
-    //              value 0xBF (`iwm.cpp:69 @ mame0289`); we mirror that so the
-    //              //c+ alt firmware's `BIT $C0EC / BPL` ready loop
-    //              at `$C8A6-$C8A9` falls through on the first read.
-    //
-    // Existing Disk II smoke tests don't read $C0EC under Q7=1 (write
-    // mode reads are atypical for the standard Disk II boot), so
-    // returning whd there is a no-op for them.
+    //   * whd    — write-handshake register, read at $C0EC with Q7 high and Q6
+    //              low (control = 0x80; [D] MAME `iwm.cpp:130 @ mame0289`).
+    //              [B] IWM spec rev 19 pp. 7, 9 (page images): bits 0-5 read
+    //              as ones, bit 6 = write state, cleared by an underrun,
+    //              bit 7 = buffer ready (1 = idle/OK). [D] MAME sets bit 6 on
+    //              the Q7 rising edge and clears it on idle
+    //              (`iwm.cpp:216 / 232 / 95 @ mame0289`); cold value 0xBF
+    //              (`iwm.cpp:69 @ mame0289`), mirrored here so the //c+ alt
+    //              firmware's `BIT $C0EC / BPL` ready loop at `$C8A6-$C8A9`
+    //              falls through on the first read.
     uint8_t iwmMode = 0;
     bool    iwmHost_ = true;   // see setIwmHost()
     // Read as | $3F. In an asynchronous burst bits 3-0 count the bits left.
     uint8_t iwmWhd  = 0xBF;
-    // Writable by default (2026-09-08): a peripheral writes unless the user
-    // protects it, and the protection is visible and editable in every media
-    // panel. Forwarded to DiskImage on toggle.
+    // See setWriteBackEnabled(), which forwards it to both images.
     bool writeBackEnabled = pom2::mediaWritableByDefault();
     uint8_t writeLatch = 0xFF;         // latched data nibble for next bit-cell flush
 
-    // Head stepper. phaseOn[i] = magnet i currently energized. The phase
-    // signals are controller state and shared between the two drives —
-    // only the selected drive's head physically moves in response.
+    // phaseOn[i] = magnet i energized: the controller's latch, shared by the
+    // two drives; only the selected drive's head moves.
     std::array<bool, 4> phaseOn{};
     // The phase lines each DRIVE acts on: the latch while that drive is
     // enabled, what it last saw once it is not (MAME's per-floppy `m_phases`).
@@ -843,10 +773,8 @@ private:
     int trackPos[kDriveCount] = {0, 0};
     int cycleAccum = 0;       // CPU cycles since the last nibble advance
 
-    // LSS shift-register model (legacy 32-cycle gate). While a new
-    // nibble is assembling, the data register's bit 7 reads as 0
-    // (intermediate shift state), so the host CPU's `LDA $C0EC ; BPL
-    // loop` busy-wait holds until the full byte is in.
+    // Legacy 32-cycle gate: while a nibble is assembling, bit 7 reads as 0, so
+    // the guest's `LDA $C0EC ; BPL` loop holds until the full byte is in.
     uint8_t dataLatch = 0;
     bool    byteReady = false;
 
@@ -927,19 +855,15 @@ private:
 
     // ── MAME wozfdc cycle bookkeeping ───────────────────────────────────
     //
-    // MAME's `wozfdc_device::cycles` is the absolute LSS-cycle counter
-    // (clock = 2× CPU clock; one PROM lookup per LSS cycle). The CPU side
-    // calls `lss_sync()` whose loop runs from `cycles` up to a `cycles_limit`
-    // computed from `time_to_cycles(machine().time())`. POM2 doesn't have
-    // a global emu time; we recover the equivalent via `cpuCycleTotal` —
-    // a running STOCK bus-cycle counter (the 6502's cycles converted through
-    // `motorClock_`, so an accelerator does not spin the disk faster) that
-    // `advanceCycles(n)` bumps before calling `lss_sync(0)`. The LSS limit
-    // is `cpuCycleTotal*2 + extra`.
+    // `lssCycle` is MAME's `wozfdc_device::cycles`: the absolute LSS-cycle
+    // counter (2× the stock bus clock, one PROM lookup per LSS cycle).
+    // `cpuCycleTotal` stands in for MAME's machine time: a running STOCK
+    // bus-cycle counter (the 6502's cycles converted through `motorClock_`, so
+    // an accelerator does not spin the disk faster) that `advanceCycles(n)`
+    // bumps before `lssSync(0)`. lssSync runs up to `cpuCycleTotal*2 + extra`.
     //
-    // A port of MAME's algorithm on LSS cycles instead of attotime; POM2
-    // adds the per-revolution anchor roll, the noise of a flux-less track,
-    // the empty drive and its own sequencer (lssSync).
+    // POM2 adds to MAME's algorithm the per-revolution anchor roll, the noise
+    // of a flux-less track, the empty drive and its own sequencer (lssSync).
     uint64_t lssCycle       = 0;
     uint64_t cpuCycleTotal  = 0;
     // Not state: in no snapshot, session or rewind frame (headTrail()).
@@ -957,26 +881,19 @@ private:
     // `(lssCycle - revolutionStartLssCycle[d]) mod track_period_lsscycles`,
     // computed inside `DiskImage::getNextTransition`.
     //
-    // Why per-drive: MAME's `revolution_start_time` lives on the
-    // `floppy_image_device`, not on the `wozfdc_device`. When the user
-    // does `$C0EA / $C0EB` to switch drives mid-spin, each drive's disk
-    // remembers its own angular position; the previously-selected drive's
-    // disk does NOT freeze when the controller looks away. POM2 used to
-    // collapse this into the single global `lssCycle`, which fell apart
-    // when a head step on the active drive made the new track's period
-    // differ from the old one (the modulo wrap suddenly snapped angular
-    // position to a stale slot). See `DiskImage::getNextTransition` for
-    // the angular-position computation.
+    // Per drive, as in MAME (it lives on the `floppy_image_device`, not on the
+    // `wozfdc_device`): each disk keeps its own angular position across a
+    // `$C0EA / $C0EB` switch mid-spin. One global anchor fails when a head step
+    // changes the track period: the modulo snaps the angle to a stale slot.
     static constexpr int64_t kNeverRev = -1;
     int64_t revolutionStartLssCycle[kDriveCount] = { kNeverRev, kNeverRev };
 
     /// [D] MAME `floppy_image_device::m_stopped_position`, added by
     /// `bc9aec5a` (2026-10-03, "Resume the disk at its stopped angular
-    /// position when the motor restarts"). Until then upstream re-anchored
-    /// the revolution on the motor-on instant, and POM2 ported that: the
-    /// disk TELEPORTED to angular zero on every spin-up, which no spindle
-    /// does. Per drive, like the anchor; captured when the motor stops,
-    /// consumed when it starts, zeroed by a reset (upstream `device_reset`).
+    /// position when the motor restarts"): without it the disk teleports to
+    /// angular zero on every spin-up, which no spindle does. Per drive, like
+    /// the anchor; captured when the motor stops, consumed when it starts,
+    /// zeroed by a reset (upstream `device_reset`).
     /// `docs/audits/parite-floppy-2026-11-01.md`, constat 1.
     int64_t stoppedPosition[kDriveCount] = { 0, 0 };
 
@@ -995,11 +912,10 @@ private:
 
     uint64_t writeFlushCount = 0;
 
-    /// Recompute the card-wide latches derived from the currently mounted
-    /// media: `serving13_` (13-sector boot PROM at $Cn00) and `useBitLss`
-    /// (WOZ / 13-sector force the bit-level LSS). Called from BOTH
-    /// insertDisk and ejectDisk — they describe the mounted set, so an
-    /// eject has to be able to clear them again.
+    /// Recompute the card-wide latches derived from the mounted media:
+    /// `serving13_` (13-sector boot PROM at $Cn00) and `useBitLss` (WOZ /
+    /// 13-sector force the bit-level LSS). Called on insert AND eject: an
+    /// eject has to be able to clear them.
     void refreshMediaDerivedState(bool warnMissing13Rom);
 
     /// Splice the in-flight LSS write burst into the ACTIVE drive's image and
@@ -1142,8 +1058,7 @@ private:
     ///
     /// The release: two adjacent magnets hold a head on a quarter track, and
     /// a program can only drop them one after the other; the one left alone
-    /// for a few cycles does not get the rotor moving. Until 2026-12-12 the
-    /// head followed it, half a step away.
+    /// for a few cycles does not get the rotor moving.
     /// [B] Sather, Understanding the Apple IIe p. 9-13, footnote (page
     ///     image): two adjacent phases on settle the head "approximately
     ///     midway between them"; they "must be turned off in rapid sequence
@@ -1182,15 +1097,11 @@ private:
     // is loaded.
     void legacyAdvance(int cycles);
 
-    // //c / //c+ on-board IWM. Non-owning. When set, DiskIICard
-    // forwards floppy + head-position changes via `iwm_->setFloppy`
-    // so the IWM state machine stays in lock-step with the active
-    // drive. This mirroring has NO upstream counterpart: [D] MAME's
-    // `phases_w` (`apple2e.cpp:725-731` @ tag `mame0289`) only calls
+    // See setIWM(). Pushing on a head step has NO upstream counterpart: [D]
+    // MAME's `phases_w` (`apple2e.cpp:725-731` @ tag `mame0289`) only calls
     // `seek_phase_w`, and `set_floppy` happens solely in
-    // `recalc_active_device` (778) on a DRIVE change, never on a head
-    // step. POM2 needs it because it splits the 5.25" path
-    // (DiskIICard) from the IWM, which upstream does not
+    // `recalc_active_device` (778) on a DRIVE change. POM2 needs it because it
+    // splits the 5.25" path (DiskIICard) from the IWM, which upstream does not
     // (`docs/audits/parite-apple2e-2026-11-01.md`).
     pom2::IWMDevice* iwm_ = nullptr;
     void pushIwmFloppy();
@@ -1198,12 +1109,11 @@ private:
     // ── MAME wozfdc API ─────────────────────────────────────────────────
     //
     // Ports of `wozfdc_device::lss_start()`, `lss_sync(extra)`, and
-    // `control(offset)` ([D] wozfdc.cpp:236-329, :346-437 @ mame0289): the full Disk II
-    // controller behaviour as MAME models it: per-LSS-cycle PROM lookup,
-    // per-cycle WRITE_DATA toggle detection, and flux event splicing on
-    // mode transitions. Where the schematic says otherwise they diverge on
-    // purpose, and say so at the definition (lssStart: Q6/Q7 and the state
-    // bits at enable).
+    // `control(offset)` ([D] wozfdc.cpp:236-329, :346-437 @ mame0289):
+    // per-LSS-cycle PROM lookup, per-cycle WRITE_DATA toggle detection, flux
+    // event splicing on mode transitions. Where the schematic says
+    // otherwise they diverge on purpose, and say so at the definition
+    // (lssStart: Q6/Q7 and the state bits at enable).
     void lssStart();
     /// MOTOR ON low ("DRIVES OFF"): the sequencer's six flip-flops clear,
     /// the data register holds (DiskIICard_Sequencer.cpp has the wiring).
@@ -1217,10 +1127,8 @@ private:
     ///
     /// On a Disk II the write-enable line and stepper phase 1 share the
     /// analog card's write gate, so an energized phase 1 inhibits the write
-    /// current no matter what the sequencer is doing — the interlock that
-    /// stops a head in motion from scribbling across the surface. POM2
-    /// checked the write-protect half (`DiskImage::writeFlux` bails on a
-    /// physically protected medium) and not the phase half.
+    /// current whatever the sequencer does — the interlock that stops a head
+    /// in motion from scribbling across the surface.
     /// [B] Sather, Understanding the Apple II (1983), p. 9-13 (archive.org
     ///     OCR text): "if phase-1 is left on, the drive will behave as if a
     ///     write protected disk is installed."
@@ -1247,29 +1155,21 @@ private:
     /// phase 1 gives $FF at $C0E8 and clearing it reads $7F at $C0E2.
     /// See diskii_drives_off. The Floppy Emu in the same capture gave $FF
     /// on release. This is separate from the write-inhibit circuit above.
-    /// [D] MAME
-    /// `floppy_image_device::wpt_r()` (floppy.cpp:803-806 @ f34f0250):
+    /// [D] MAME `floppy_image_device::wpt_r()` (floppy.cpp:803-806 @
+    /// f34f0250) has the expression of `writing_disabled` above,
+    /// `m_wpt || (m_phases & 2)`: the write gate and the sense line are one
+    /// signal on the analog card. A guest that probes with phase 1 energized
+    /// must see "protected", since its write current is gated off; RWTS drops
+    /// all four phases before it asks, so stock DOS never shows a mismatch.
     ///
-    ///     return m_wpt || (m_phases & 2);
-    ///
-    /// Same wire, same expression as `writingInhibited()` above, and that is
-    /// the point: the write gate and the sense line are one signal on the
-    /// analog card. POM2 modelled the inhibit half and left the sense half
-    /// reading the medium's flag alone (bug hunt 4 #12), so a guest that
-    /// probed with phase 1 still energized was told "writable" and then had
-    /// its write current silently gated off. RWTS drops all four phases
-    /// before it asks, which is exactly why the divergence went unnoticed.
-    ///
-    /// An empty drive has no medium to inhibit anything: it reads write-
-    /// ENABLED at every site, whatever the host's write policy (see
-    /// senseWriteProtect below) — the measurement is at the $C0nE gate in
-    /// DiskIICard.cpp ([A] AppleWin issue #1433). Until 2026-12-03 the
-    /// register hooks added `!isLoaded()` and disagreed with the sequencer.
+    /// An empty drive reads write-ENABLED at every site, register hooks and
+    /// sequencer alike, whatever the host's write policy: the measurement is at
+    /// the $C0nE gate in DiskIICard.cpp ([A] AppleWin issue #1433).
     bool senseWriteProtect() const {
-        // The MEDIUM's sense, not the write gate: writingInhibited() folds in
-        // the host's write policy (`!writeBackEnabled`), which an EMPTY drive
-        // must not report — it read "protected" under
-        // POM2_MEDIA_WRITE_DEFAULT=protected, i.e. under every ctest.
+        // Not writingInhibited(): that folds in the host's write policy
+        // (`!writeBackEnabled`), which an EMPTY drive must not report. It would
+        // read "protected" under POM2_MEDIA_WRITE_DEFAULT=protected, i.e.
+        // under every ctest.
         const DiskImage& img = images[activeDrive];
         return (drivePhases_[activeDrive] & 0x2) != 0 ||
                (img.isLoaded() && img.isWriteProtected());
@@ -1302,31 +1202,13 @@ private:
     void    iwmLatchNibble();
     uint8_t iwmTakeNibble();
 
-    // ── The IWM register hooks answer only on an IWM host (was a known divergence until 2026-09-07) ──
-    //
-    // $C0nC (Q7 high), $C0nE (Q6 high) and $C0nF (Q6 high) are answered
-    // below as IWM registers — write-handshake, status-with-mode-echo, and
-    // the mode latch. That is right on the 32 KB //c (rev 0/3/4) and the
-    // //c+, whose firmware drives slot 6 as an IWM and reaches this card
-    // whenever `IIcClassProfile::ioReadIWM` falls through to it. It is wrong
-    // on a ][+ / //e: [D] MAME's `wozfdc_device` has no mode register at all and
-    // reads $FF at every odd offset (wozfdc.cpp:204-216 @ mame0289), so a protection that reads
-    // $C0nE under Q6 gets `wpt | iwmMode` — and `iwmMode` is whatever the
-    // guest last wrote through `STA $C08F,X`.
-    //
-    // Gated on `iwmHost_` (2026-09-07): the card cannot tell the machine class
-    // by itself (`setIWM` is bound on every profile), so the flag is
-    // pushed in by `SlotCardFactory`, which knows the profile, and defaults
-    // to on for hand-built cards.
-
 public:
-    /// Debug-only: dump the last N $C0EC reads with their cycle stamp +
-    /// byte value to stderr. Intended for `hero_probe` / boot-dump
-    /// diagnostics — set `POM2_DEBUG_DISK_READS=1` to enable capture.
+    /// Debug-only, for `hero_probe` / boot-dump diagnostics: dump the last N
+    /// $C0EC reads (cycle stamp + byte) to stderr. Captured only with
+    /// `POM2_DEBUG_DISK_READS=1`.
     void dumpRecentReads(size_t maxEntries = 256) const;
 private:
     // Ring of (cpuCycleTotal, lssData, qt) at each $C0EC read.
-    // Populated only when `POM2_DEBUG_DISK_READS=1`.
     struct ReadLog {
         uint64_t cycle;
         uint8_t  data;
@@ -1336,13 +1218,11 @@ private:
     mutable size_t               readLogCursor_ = 0;
     static constexpr size_t      kReadLogCap    = 4096;
 
-    /// MAME `wozfdc_device::control()` cases 0xa/0xb — drive_select
-    /// switch. When the motor is on (`active != MODE_IDLE`), MAME calls
-    /// `floppy->mon_w(true)` on the old drive (commits in-flight writes,
-    /// remembers its angle) and `floppy->mon_w(false)` on the new drive,
-    /// which resumes at the angle it stopped at (MAME bc9aec5a). POM2's
-    /// equivalent: flush the write window to the old drive, remember its
-    /// angle, anchor the new one at its own; `lssCycle` keeps running.
+    /// MAME `wozfdc_device::control()` cases 0xa/0xb. With the motor on
+    /// (`active != MODE_IDLE`): flush the write window to the old drive and
+    /// remember its angle (MAME `mon_w(true)`), then anchor the new drive at
+    /// the angle it stopped at (`mon_w(false)`, MAME bc9aec5a); `lssCycle`
+    /// keeps running.
     /// No-op if `newDrive == activeDrive`.
     void selectDrive(int newDrive);
 

@@ -6,9 +6,8 @@
 // Ethernet II, ARP, IPv4, ICMP echo, UDP and TCP.
 //
 // The built-in network (BuiltinNatBackend.h) is the far side of the wire for
-// a guest that carries its own IP stack. It has to take the guest's frames
-// apart and put replies together; this file is that and nothing else — no
-// socket, no clock, no policy.
+// a guest that carries its own IP stack. Here its frames are taken apart and
+// the replies put together: no socket, no clock, no policy.
 //
 // Parsers return false for anything truncated, malformed or failing its
 // checksum; the caller drops the frame, as a real host's stack would. Fields

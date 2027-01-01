@@ -4,11 +4,9 @@
 // the 5.25" `DiskImage` and the 3.5" `Disk35Image`, wherever they are mounted
 // (Disk II drives, the //c+ Sony drives, SmartPort / Liron 3.5" units).
 //
-// Block devices already autosave (`Block512Backing_WriteBack.cpp`); a floppy
-// only reached its host file on eject, swap, quit or profile switch, so
-// anything that inspected the file while the disk was in the drive — a test,
-// a script, a second program, a user's backup — saw the stale bytes, and a
-// crash lost the whole session's writes. This is the same policy for them:
+// Same policy as block devices (`Block512Backing_WriteBack.cpp`), so a test,
+// a script, a second program or a backup reads current bytes while the disk
+// is in the drive, and a crash does not lose the session's writes:
 //
 //   * a guest write bumps the medium's write serial;
 //   * once the medium has been QUIET for `kQuiet` (a DOS SAVE is one burst
@@ -32,12 +30,10 @@
 //
 // External change. A mounted image is a FILE, and the user's other tools
 // (a file utility, a script, a second emulator, a sync client restoring an
-// older copy) can rewrite it while it sits in the drive. Every commit used to
-// replace the file with the mount's view of it, so whatever the other program
-// wrote was lost without a word — and for a sector format, whose commit lays
-// the guest's dirty tracks over the file's current bytes, the result was a
-// disk made of two unrelated states (a catalog track from one, the data it
-// names from the other). So a commit first checks that the file is still the
+// older copy) can rewrite it while it sits in the drive. An unchecked commit
+// would lose that program's work, and for a sector format, whose commit lays
+// the guest's dirty tracks over the file's current bytes, make a disk of two
+// unrelated states. So a commit first checks that the file is still the
 // one this process knows (`MediaFileStamp`): the bytes the mount read, or the
 // bytes a commit of ours left there. When it is not, the file is LEFT ALONE
 // and the guest's complete version goes to a sibling
@@ -115,14 +111,13 @@ struct MediaFileStamp {
     std::uint64_t  hash  = 0;
     /// The file system of the FOLDER the file was in (`mediaVolumeId` of
     /// `mediaFolderOf`), because that is what is compared later. Not the
-    /// file's own: the two can differ with nothing wrong. [B] Linux
+    /// file's own: the two can differ with nothing wrong, and a file that
+    /// is gone would then never be written again. [B] Linux
     /// v6.12 Documentation/filesystems/overlayfs.rst: "While directories will
     /// report an st_dev from the overlay-filesystem, non-directory objects
     /// may report an st_dev from the lower filesystem or upper filesystem".
-    /// Until 2026-12-23 it was the file's, and there a file that was gone
-    /// was never written again. Meaningful even
-    /// when `known` is false: a diverted hard disk keeps its image's volume
-    /// for the copy it writes beside it (`volumeOnly`).
+    /// Meaningful even when `known` is false: a diverted hard disk keeps its
+    /// image's volume for the copy it writes beside it (`volumeOnly`).
     bool           volumeKnown = false;
     std::uint64_t  volume      = 0;
 
@@ -164,12 +159,11 @@ inline bool mediaVolumeId(const std::filesystem::path& p, std::uint64_t& id)
 }
 
 /// Whether the folder that holds (or held) `path` is still on the file system
-/// the file was on (`was`). The case it exists for (bug hunt 2026-12-22): a
-/// Linux static mount point (`/mnt/usb` from fstab) whose volume dropped —
-/// the image is gone, the empty directory stays, and it now belongs to the
-/// ROOT file system. A save that recreated the image there, or a copy
-/// beside it, landed on the wrong disk, was reported saved, and was hidden
-/// under the volume once it came back. False too when the folder cannot be
+/// the file was on (`was`). The case it exists for: a Linux static mount
+/// point (`/mnt/usb` from fstab) whose volume dropped — the image is gone,
+/// the empty directory stays and belongs to the ROOT file system. A save or
+/// a copy made there lands on the wrong disk, reads as saved, and is hidden
+/// under the volume once it comes back. False too when the folder cannot be
 /// looked at; true when `was` names no volume (a payload assembled by hand).
 /// Asked only about an image that is GONE: a volume mounted again can come
 /// back under another id, and an image that is there needs no other proof
@@ -194,12 +188,11 @@ inline bool mediaFolderOnItsVolume(const std::string& path, const MediaFileStamp
 /// Whether `copy` — a diverted mount's `.guest-` file, not there (yet) — may
 /// be made in its folder. Yes when `image`, the file the mount was diverted
 /// from, can still be found under its own name: whatever holds it is mounted,
-/// and the copy goes beside that name. The folder's volume alone refused such
-/// a copy for ever (2026-12-23): an image mounted through a link to another
-/// volume (the copy goes beside the LINK), or a volume mounted again under a
-/// new id. With the image gone too, the volume decides, as for the image
-/// (so a copy beside a link to another volume, deleted along with the image, is
-/// refused there and left to the rescue).
+/// and the copy goes beside that name. The folder's volume alone would refuse
+/// for ever an image mounted through a link to another volume (the copy goes
+/// beside the LINK), or a volume mounted again under a new id. With the image
+/// gone too, the volume decides, as for the image (so a copy beside
+/// a link to another volume, deleted along with the image, is refused there and left to the rescue).
 inline bool mediaCopyFolderUsable(const std::string& copy, const std::string& image,
                                   const MediaFileStamp& was)
 {
@@ -278,7 +271,7 @@ inline MediaFileStamp stampMediaFile(const std::string& path,
 /// that could not be looked at (ELOOP, EACCES): `stampMediaFile` says "not
 /// known" for all of them alike, but only a vanished file may be written
 /// again whole; the others are no file this process recognises and are
-/// never replaced (bug hunt 2026-12-22).
+/// never replaced.
 inline bool mediaFileIsGone(const std::string& path)
 {
     namespace fs = std::filesystem;
@@ -402,8 +395,8 @@ inline std::string divertedSiblingFor(const std::string& path)
     std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
     const std::string base = pom2::stemWithRoom(pom2::utf8(p.stem())) + ".guest-" + stamp;
     // A million names: the directory runs out of room long before the loop
-    // does, so the unchecked `-x` name below is not reached in practice (it
-    // was after 999, and a diverted commit then replaced an existing file).
+    // does, so the UNCHECKED `-x` name below, which could replace an existing
+    // file, is not reached in practice.
     for (int n = 1; n < 1000000; ++n) {
         fs::path candidate = p.parent_path() /
             pom2::fsPath(base + (n > 1 ? "-" + std::to_string(n) : std::string()) +
@@ -419,8 +412,8 @@ inline std::string divertedSiblingFor(const std::string& path)
 /// as written by the mount that owns `holder`, for as long as that mount
 /// lives. "One image, one drive" then refuses to mount it elsewhere: a second
 /// drive saving into the file its first mount also writes is the two-views
-/// hazard that rule exists for, and the first mount's next save replaced
-/// whatever the second had written (bug hunt 2026-12-01). No file I/O: safe
+/// hazard that rule exists for: the first mount's next save replaces
+/// whatever the second wrote. No file I/O: safe
 /// under `stateMutex`. An expired or empty `holder` holds nothing.
 inline void holdMediaSideFile(const std::string& path, const std::weak_ptr<const void>& holder)
 {
@@ -439,9 +432,9 @@ inline void holdMediaSideFile(const std::string& path, const std::weak_ptr<const
 
 /// The reverse of `holdMediaSideFile`, for a side file its mount ABANDONS:
 /// another program rewrote it, so the mount carries on under a fresh name
-/// and never writes this one again. Left held, it stayed refused by "one
-/// image, one drive" — as a mount's own copy — until that mount died,
-/// although it is now the other program's file (bug hunt 2026-12-01).
+/// and never writes this one again. Left held, it would stay refused by "one
+/// image, one drive" until that mount dies, although it is now the other
+/// program's file.
 /// Only `holder`'s hold goes; an empty `holder` (a commit that was given
 /// none, whose hold was taken at collect time by `noteDiversion`) releases
 /// every hold on `path`: a side file belongs to one mount (its lineage).
@@ -485,10 +478,9 @@ inline uint64_t nextMediaCaptureSeq()
 /// Counts the moments a mounted medium began saving into a file other than
 /// the one its settings key names: a floppy's first `.guest-…` sibling
 /// (`MediaAutosave::noteDiversion`), a hard disk's copy once it exists
-/// (Block512Backing.cpp). The keys used to learn of it only at the next
-/// Apply, machine switch or clean quit, so a crash in between relaunched on
-/// the other program's file. The host compares it once a frame and rewrites
-/// the media keys when it moved (`StorageCoordinator::persistMediaDiversions`).
+/// (Block512Backing.cpp). The host compares it once a frame and rewrites the
+/// media keys when it moved (`StorageCoordinator::persistMediaDiversions`),
+/// so a crash does not relaunch on the other program's file.
 inline std::atomic<uint64_t>& mediaDiversionEpoch()
 {
     static std::atomic<uint64_t> epoch{0};
@@ -506,7 +498,7 @@ using MediaCommitWrite =
 
 /// One key per FILE, whatever its spelling: a symlink, "a/../b", a relative
 /// path. What this process wrote (`own`) is found again under another
-/// spelling of the same copy (bug hunt 2026-11-25). A relative path still
+/// spelling of the same copy. A relative path still
 /// resolves against the working directory of the moment: an SDK host passes
 /// absolute paths (docs/SDK.md).
 inline std::string mediaPathKey(const std::string& path)
@@ -719,14 +711,14 @@ inline MediaSideFileState mediaSideFileStateLocked(const std::string& path, uint
     // Write-protected since this mount wrote it by something other than
     // POM2's own notch (a chmod, another tool): the file is not ours to
     // replace either. A chmod moves neither the time nor the size, so the
-    // test below read it as untouched, and the atomic replace carried the
-    // read-only mode over onto new contents (a rename does not ask the
-    // target). POM2's notch is different: it protects the drive in the same
-    // step, so what still arrives are writes the guest made BEFORE the tick
-    // — the ones a notched image takes too (pinned by media_notch). Read as
-    // a stranger's, they went to a fresh copy, writable, which the settings
-    // then named: the disk the user had just protected came back writable
-    // at the next rebuild or launch.
+    // stamp test below cannot see it, and the atomic replace would put new
+    // contents there, read-only mode carried over (a rename does not ask the
+    // target). POM2's notch is different: it protects
+    // the drive in the same step, so what still arrives are writes the guest
+    // made BEFORE the tick — the ones a notched image takes too (pinned by
+    // media_notch). Sent to a fresh, writable copy instead, they would bring
+    // the disk the user just protected back writable at the next rebuild or
+    // launch.
     if (!it->second.notched && pom2::mediaFileIsReadOnly(path))
         return MediaSideFileState::Stranger;
     const MediaFileStamp& mine = it->second.stamp;
@@ -773,7 +765,7 @@ inline void noteMediaSideFileNotch(const std::string& path, bool notched)
 /// write describes a file that is gone: forgotten, so that mediaFileIsOurs's
 /// "has this process written since the mount?" is not answered from another
 /// mount's history (a backup put back with an older date, then remounted,
-/// had every save diverted — bug hunt 2026-12-03, second pass).
+/// would have every save diverted).
 inline void forgetStaleOwnMediaStamp(const std::string& path, const MediaFileStamp& mounted)
 {
     if (!mounted.known) return;
@@ -803,11 +795,9 @@ inline bool mediaFileIsOurs(const std::string& path, const MediaFileStamp& mount
     // The file as it was AT MOUNT stops being ours once this process has
     // written it since: found like that again, it was put back from outside
     // (a backup restored with its date, a sync client's older version), and
-    // patching the guest's dirty blocks onto it cross-links the volume —
-    // the very case this test exists for, accepted for the whole life of
-    // the mount until 2026-12-03 (commitMediaInOrder has the floppies'
-    // half). "Since" is read off the two dates: this function is not told
-    // which mount wrote.
+    // patching the guest's dirty blocks onto it cross-links the volume
+    // (commitMediaInOrder has the floppies' half). "Since" is read off the
+    // two dates: this function is not told which mount wrote.
     const bool atMount = !own.known || own.mtime < mounted.mtime;
     return fileMatchesMediaVersion(path, now, own, atMount ? mounted : MediaFileStamp{});
 }
@@ -834,12 +824,11 @@ inline bool isOwnMediaWrite(const std::string& path, const MediaFileStamp& now)
 }
 
 /// For a file POM2 CREATED (a diverted hard disk's copy): whether it is still
-/// exactly what a commit of this process last wrote there. There is no
-/// mount-time stamp to fall back on — `mediaFileIsOurs` with an unknown
-/// `mounted` waves everything through, which let a diverted HDV merge its
-/// blocks into whatever another program had put at the copy's path (bug
-/// hunt 2026-12-01). A missing file is "ours" (the caller decides what to do
-/// with a copy that is gone); one this process never wrote is not.
+/// exactly what a commit of this process last wrote there. Do not use
+/// `mediaFileIsOurs` for it: there is no mount-time stamp, and an unknown
+/// `mounted` waves everything through, so a diverted HDV would merge its
+/// blocks into another program's file at the copy's path. A missing file is
+/// "ours" (the caller decides what to do with a copy that is gone); one this process never wrote is not.
 inline bool mediaFileIsOurOwnWrite(const std::string& path)
 {
     MediaFileStamp now = stampMediaFile(path, /*withHash=*/false);
@@ -894,11 +883,10 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
     // Another POM2's save of this image waits, or this one for it: the check
     // below, the write and the stamp are one step for both. Taken BEFORE the
     // commit-order mutex, as a hard disk's commit takes it (Block512Backing.cpp:
-    // the file lock, then `mediaFileIsOurs`, which takes that mutex): taken
-    // after it, a floppy commit waited for the file lock with the mutex held
-    // while a hard-disk commit of the same file waited for the mutex with the
-    // file lock held, for `kWait` (10 s), then wrote without the lock (bug
-    // hunt 2026-12-16, pass 2; pinned by media_file_lock).
+    // the file lock, then `mediaFileIsOurs`, which takes that mutex): in the
+    // other order a floppy and a hard-disk commit of the same file wait for
+    // each other for `kWait` (10 s), then one writes without the lock
+    // (pinned by media_file_lock).
     const MediaCommitLock turn(pathKey);
     std::lock_guard<std::mutex> lk(order.m);
     auto& mount = order.mounts[key];
@@ -915,7 +903,7 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
     // the image was read from (mediaFolderOnItsVolume: an empty mount point):
     // nothing is written — neither the image again nor a copy beside it —
     // the commit fails, the medium stays dirty and the save is retried until
-    // the volume is back (bug hunt 2026-12-22). The rescue at quit skips the
+    // the volume is back. The rescue at quit skips the
     // folder meanwhile (noteMediaFolderOffVolume). A sibling that is gone
     // while the image is there is no such case (mediaCopyFolderUsable).
     const auto refusedOffVolume = [&](const std::string& name) {
@@ -927,10 +915,9 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         target = mount.divertedTo;
         if (refusedOffVolume(target)) return false;
         // The sibling is a file like any other: another program can rewrite
-        // it while this mount still saves there. It was replaced whole on
-        // every commit, unchecked (bug hunt 2026-12-01). Changed from
-        // outside → leave it, and carry on in a fresh sibling. A sibling that
-        // is gone is simply written again: recreating it loses nothing.
+        // it while this mount still saves there. Changed from outside →
+        // leave it, and carry on in a fresh sibling. A sibling that is gone
+        // is simply written again: recreating it loses nothing.
         if (mediaSideFileStateLocked(target, lineage) == MediaSideFileState::Stranger) {
             // Abandoned for good (the new name is chosen below, before the
             // write): no longer this mount's, so no longer held by it.
@@ -947,17 +934,13 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         // The file as it was AT MOUNT is ours only until this mount has
         // written it once. After that, a file that looks like the mount-time
         // one again was put back from outside (a backup restored with its
-        // date, a sync client's older version) — exactly the case this check
-        // exists for — and until 2026-12-03 it was taken as ours for the
-        // whole life of the mount: the next commit laid the guest's dirty
-        // tracks over the restored base (a sector image: catalog from now,
-        // data from then), or replaced the restore whole.
+        // date, a sync client's older version): a commit would lay the
+        // guest's dirty tracks over the restored base, or replace it whole.
         const bool atMount = mount.landed == 0 || !own.known;
-        // Gone: nobody else's, so no diversion, and written again whole. A
-        // sector image used to pre-fill from the missing file and fail every
-        // retry until the rescue copy at quit, where a WOZ, a .nib and a 3.5"
-        // were recreated (owner, 2026-12-17: "comme les woz et les 3,5"). A
-        // hard disk still refuses (Block512Backing: an unplugged stick).
+        // Gone: nobody else's, so no diversion, and written again whole — a
+        // sector image like a WOZ, a .nib and a 3.5" (owner's ruling,
+        // 2026-12-17). A hard disk refuses (Block512Backing: an unplugged
+        // stick comes back).
         // Gone means NOTHING there (mediaFileIsGone): a FIFO, a socket or a
         // stat error is "not known" too, and is diverted like a stranger's
         // file — a commit never replaces a file it does not recognise.
@@ -1093,9 +1076,8 @@ public:
             observedSerial_ = writeSerial_;
             // Nothing owed and nothing in flight: whatever saved the medium
             // (an explicit flush, a Liron flushAll, saveDirty) settled the
-            // old failure. Only a successful AUTOSAVE collect used to clear
-            // it, so the medium read "error" and /disk/sync failed for a
-            // disk that was fully saved (bug hunt 2026-09-29).
+            // old failure. Left set, the medium would read "error" and
+            // /disk/sync fail for a disk that is fully saved.
             if (!inFlight_) { error_.clear(); retryAt_ = {}; failures_ = 0; }
             return false;
         }

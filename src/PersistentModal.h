@@ -9,10 +9,9 @@
 // ClosePopupsOverWindow (imgui.cpp, FocusWindow, at the docking-branch
 // commit in imgui_pin.env). POM2 focuses windows by itself during its first
 // frames (the Apple II screen, the drive rack, a card's monitor, the
-// Debugger at a stop), so a modal opened on the first frame — the
-// first-launch ROM download offer — was closed before it was ever drawn,
-// and since only its buttons record the answer, it was closed again at the
-// next launch, and the next (bug hunt pass 5, 2026-12-17).
+// Debugger at a stop), so a modal opened once on the first frame (the
+// first-launch ROM download offer) is closed before it is ever drawn, at
+// every launch, since only its buttons record the answer.
 //
 // keepModalRequested() re-opens such a modal on every frame until the
 // caller says it was answered. Call it at the same ID-stack level as the
@@ -20,9 +19,9 @@
 //
 // It waits while ANOTHER popup is open at that level: OpenPopup() at the
 // root replaces whatever popup is open there, so re-opening the kept modal
-// over a one-shot modal opened after it (a card shortcut's confirmation, a
-// layout dialog) closed that one for ever (bug hunt pass 9, 2026-12-17).
-// The kept modal comes back once the other is answered.
+// would close for ever a one-shot modal opened after it (a card shortcut's
+// confirmation, a layout dialog). The kept modal comes back once the other
+// is answered.
 #ifndef POM2_PERSISTENT_MODAL_H
 #define POM2_PERSISTENT_MODAL_H
 

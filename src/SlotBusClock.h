@@ -18,23 +18,21 @@
 // clock (phase 0), for a card whose chips hang off that line rather than
 // off the CPU.
 //
-// Why it exists (bug hunt 2026-09-29, round three). The Mockingboard's and
-// the Phasor's 6522s are clocked by the slot's phase-0 line, and so are
-// their AYs' pin-20 CLOCK. An accelerator (TransWarp, the //c+'s on-board
-// 4x) speeds the 6502 up; it does not speed phase 0 up. [D] MAME
-// a2mockingboard.cpp:153-206 @ mame0289 clocks the 6522s and AYs at a
-// fixed 1 022 727 Hz literal (NTSC phase 0, even on its PAL machines),
-// whatever the CPU does. POM2 handed those
-// cards the ACCELERATED clock through `setCpuClock` and ticked the VIAs
-// once per CPU cycle, so under a TransWarp every AY note came out 3.5x
-// sharp and every VIA-T1-paced tune played 3.5x fast.
+// The Mockingboard's and the Phasor's 6522s are clocked by the slot's phase-0
+// line, and so are their AYs' pin-20 CLOCK. An accelerator (TransWarp, the
+// //c+'s on-board 4x) speeds the 6502 up; it does not speed phase 0 up.
+// `setCpuClock` hands a card the ACCELERATED clock: AYs run from it would play
+// 3.5x sharp under a TransWarp, and VIAs ticked once per CPU cycle would play
+// T1-paced tunes 3.5x fast. [D] MAME a2mockingboard.cpp:153-206
+// @ mame0289 clocks the 6522s and AYs at a fixed 1 022 727 Hz literal (NTSC
+// phase 0, even on its PAL machines), whatever the CPU does.
 //
 // The card keeps the CPU clock for what IS measured in CPU cycles (its
 // emuCycles replay cursor) and asks this divider how many bus ticks a
 // span of CPU cycles is worth. The bus clock comes from
 // `SlotPeripheral::setStandardClock`; until that is called the divider
-// follows the CPU clock (ratio 1), which is the pre-fix behaviour and what
-// a hand-built card in a test expects.
+// follows the CPU clock (ratio 1), which is what a hand-built card in a test
+// expects.
 //
 // Not thread-safe: the owner guards it with its own card mutex.
 
@@ -62,10 +60,10 @@ public:
     /// remainder is carried, so a long run of short spans (one per MMIO
     /// access) sums to exactly what one long span would. Ratio 1 — every
     /// machine without an accelerator — returns its input untouched, and
-    /// keeps the remainder of an accelerated stretch: dropped there (until
-    /// 2027-01-01), each 1 MHz window of a TransWarp or a Zip lost part of a
-    /// tick, and a 6522 timer drifted 33 lines against the beam in 3000
-    /// frames of a game that reads a paddle once a frame.
+    /// keeps the remainder of an accelerated stretch: dropped there, each
+    /// 1 MHz window of a TransWarp or a Zip loses part of a tick, and a 6522
+    /// timer drifts 33 lines against the beam in 3000 frames of a game that
+    /// reads a paddle once a frame.
     uint64_t busTicks(uint64_t cpuCycles)
     {
         if (ratio_ == 1.0) return cpuCycles;
@@ -87,8 +85,8 @@ public:
     /// clock, > 1 under one set below it (a Zip at $C05D = $84).
     double ratio() const { return ratio_; }
     /// The carried remainder: machine state under an accelerator. A restore
-    /// that kept the live one ran a 6522 timer one tick off the timeline it
-    /// restored (a netplay rollback on a //c Plus at 4 MHz, 2026-11-24).
+    /// that keeps the live one runs a 6522 timer one tick off the timeline it
+    /// restored (seen in a netplay rollback on a //c Plus at 4 MHz).
     double fraction() const { return frac_; }
     void setFraction(double f) { frac_ = (f >= 0.0 && f < 1.0) ? f : 0.0; }
     /// The bus clock in Hz (the CPU clock while no bus clock was given).
@@ -100,9 +98,10 @@ private:
     // first and the machine's right after, and a card that feeds both into
     // this divider passes through bus/paced on the way. When the speed
     // menu's k times the accelerator's multiplier is exactly 1 (a FASTChip at
-    // 2.00 MHz under 50 % slow motion), that transient ratio was 1 and wiped
-    // up to a tick of 6522 / 6840 phase — at that pacing and not at x1, a
-    // difference the guest could see (the host-pacing law, CLAUDE.md).
+    // 2.00 MHz under 50 % slow motion), that transient ratio is 1: dropping
+    // the carry there would wipe up to a tick of 6522 / 6840 phase, at that
+    // pacing and not at x1, which the guest could see (the host-pacing law,
+    // CLAUDE.md).
     // A machine whose ratio has always been 1 has no remainder to keep.
     void recompute()
     {

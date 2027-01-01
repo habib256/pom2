@@ -18,10 +18,9 @@
 // by the SSI263 speech synth. Data lives in `Ssi263PhonemeData.cpp`
 // (313 KB of int16 PCM, ported verbatim from AppleWin
 // `source/SSI263Phonemes.h` @ d591dd006b — no licence header; AppleWin
-// is GPL-2.0-or-later; AppleWin removed the file at 3f2fe6612d);
-// this header just exposes the lookup table + the data
-// pointer so `Ssi263::fillAudio` can pull samples without dragging
-// the full literal array through every consumer's preprocessor pass.
+// is GPL-2.0-or-later; AppleWin removed the file at 3f2fe6612d).
+// `Ssi263::fillAudio` pulls the samples; the array stays out of this header
+// so that its consumers do not preprocess it.
 
 #ifndef POM2_SSI263_PHONEME_DATA_H
 #define POM2_SSI263_PHONEME_DATA_H

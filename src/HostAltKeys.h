@@ -44,21 +44,20 @@
 // (`hgrpaint::layout::keysAreText`). On a macOS AZERTY layout Option types
 // [ ] { } | \ ~, and each of them pressed fire in the running program.
 //
-// NOT ImGui's WantCaptureKeyboard (the 2026-12-05 morning form): it is also
-// true while the left mouse button is held on an ImGui window (a press that
-// began on the Apple II Screen is excepted since 2026-12-12,
-// MainWindow_Screen.cpp), because ImGui::Image has no item id
-// and the click goes through StartMouseMovingWindow, which sets ActiveId even
-// on a NoMove window — and for any active widget or open modal. A mouse
-// program's Open-Apple + click then saw the key released under the click.
+// NOT ImGui's WantCaptureKeyboard: it is also true for any active widget or
+// open modal, and while the left mouse button is held on an ImGui window
+// (ImGui::Image has no item id, so the click goes through
+// StartMouseMovingWindow, which sets ActiveId even on a NoMove window; a press
+// that began on the Apple II Screen is excepted, MainWindow_Screen.cpp). A
+// mouse program's Open-Apple + click would see the key released under the click.
 //
 // The state is LEVEL-driven, not edge-driven: leaving the typing state with
 // an Alt still held publishes it again on the next frame (macOS sends no
-// auto-repeat for a modifier, so waiting for a new press left it up), and a
-// reset requested by F11 / F12 publishes the physical
-// Alts BEFORE the reset is issued — Open-Apple + Ctrl + Reset (the //e cold
-// boot) and Solid-Apple + Ctrl + Reset (the self-test) work from the
-// Debugger's text fields too. That reset hold lasts until the Alt is
+// auto-repeat for a modifier, so waiting for a new press would leave it up),
+// and a reset requested by F11 / F12 publishes
+// the physical Alts BEFORE the reset is issued — Open-Apple + Ctrl + Reset
+// (the //e cold boot) and Solid-Apple + Ctrl + Reset (the self-test) work from
+// the Debugger's text fields too. That reset hold lasts until the Alt is
 // released, so the ROM's RESET handler reads it whenever it gets there.
 //
 // Every entry point returns the two levels to push and whether either
@@ -71,11 +70,8 @@
 namespace pom2 {
 namespace hostalt {
 
-/// The caller's predicate, held here so a test pins it: text is being typed
-/// when an ImGui text field is active (`io.WantTextInput`) or an editor said
-/// this frame that its keys are text. Deliberately NOT WantCaptureKeyboard
-/// (header comment): a mouse button held on the Apple II screen is not
-/// typing.
+/// The caller's predicate, held here so a test pins it. Deliberately NOT
+/// WantCaptureKeyboard (header comment).
 constexpr bool typingText(bool wantTextInput, bool editorKeysAreText)
 {
     return wantTextInput || editorKeysAreText;

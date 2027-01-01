@@ -16,24 +16,16 @@
 
 // ImageWriterPdf — multi-page PDF export of ImageWriter sheets.
 //
-// One concern: serialise a stack of `ImageWriter::Page` rasters into a
-// single self-contained PDF file, one PDF page per sheet, each at its
-// true physical size (`w/dpi` x `h/dpi` inches → PDF points).
+// A stack of `ImageWriter::Page` rasters becomes one self-contained PDF, one
+// PDF page per sheet, each at its true physical size (`w/dpi` x `h/dpi`
+// inches → PDF points). PDF, not the PostScript of the reference
+// implementation (greg-kennedy/ImageWriter): few modern hosts open a bare .ps.
 //
-// Why PDF-from-raster and not PostScript: the reference implementation
-// (greg-kennedy/ImageWriter) emits PostScript with an ASCII85 image per
-// page, but a bare .ps is a dead end on most modern hosts while every
-// viewer opens PDF. The cost difference is small once the page raster
-// exists — a PDF is the same "one image per page" idea plus an xref
-// table.
-//
-// Encoding: each sheet is embedded as an 8-bit /Indexed /DeviceRGB image
-// — the ImageWriter raster is already exactly that (one byte per pixel in
-// the `yyyxxxxx` ribbon/intensity encoding, palette recovered via
-// `ImageWriter::indexToRgb`) — compressed with /FlateDecode using stb's
-// `stbi_zlib_compress` (already in-repo for PNG export; a zlib stream is
-// what FlateDecode consumes). No new dependency, ~6x smaller than the
-// equivalent RGB and ~30x smaller than uncompressed.
+// Encoding: each sheet is an 8-bit /Indexed /DeviceRGB image, which the
+// raster already is (one byte per pixel in the `yyyxxxxx` ribbon/intensity
+// encoding, palette from `ImageWriter::indexToRgb`), compressed for
+// /FlateDecode by stb's `stbi_zlib_compress`: no new dependency, ~6x smaller
+// than the equivalent RGB and ~30x smaller than uncompressed.
 
 #ifndef POM2_IMAGEWRITER_PDF_H
 #define POM2_IMAGEWRITER_PDF_H

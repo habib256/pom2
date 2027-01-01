@@ -16,37 +16,15 @@
 
 // PanelCatalog — the ONE list of POM2's dockable panels.
 //
-// ── Why this file exists ─────────────────────────────────────────────────
-// Every panel used to be described in six places at once, and the count is
-// the argument: 32 lines to load its visibility, 32 to save it, 38 to offer
-// it in the command palette, 38 more to dispatch that command, 37 menu rows,
-// and a 28-assignment block that hides "every" panel on the browser build.
-// Six hand-kept lists over 38 panels, none of them checkable against the
-// others. The predictable failures had all already happened:
-//
-//   * seven panels were in the palette but had no settings key, so the user
-//     opened them and they were gone next launch;
-//   * the WASM chrome-light block hid 28 of the 39, silently missing every
-//     panel added after it was written;
-//   * the Help menu attached ROM Status's tooltip to the Abstraction Levels
-//     row (two IsItemHovered blocks after the same MenuItem), so one row
-//     showed the wrong tip and the other showed none.
-//
-// So the panel's *identity* — id, title, where it lives in the menu bar, the
-// settings key, the tooltip, the shortcut — is declared here, once, as data.
-// `PanelRegistry` binds each entry to its `bool` and its optional runtime
-// bits (a label carrying a slot number, an availability predicate), and the
-// menus, the palette, the palette's dispatch and the settings round-trip are
-// all *derived* from that. Adding a panel is one row here plus one bind call.
-//
-// This is deliberately a table and not a self-registration mechanism: the
-// command palette's own header makes the point for its non-panel commands and
-// it holds here too — the value is that you can read the whole UI surface in
-// one place. Self-registration scatters it back across 40 translation units.
-//
-// ── What is NOT here ─────────────────────────────────────────────────────
-// The panels' rendering. Each panel still draws itself where it always did;
-// this file says what a panel *is*, not what it looks like.
+// A panel's identity (id, title, menu group, settings key, tooltip, shortcut)
+// is declared here, once, as data. `PanelRegistry` binds each entry to its
+// `bool` and its optional runtime bits (a label carrying a slot number, an
+// availability predicate); the menus, the palette and its dispatch, the
+// settings round-trip and the browser build's "hide all" are all DERIVED from
+// that, never listed by hand. Adding a panel is one row here plus one bind call.
+// Deliberately a table, not self-registration: the whole UI surface reads in
+// one place. Rendering is not here; each panel draws itself.
+// → docs/dev/ui-panel-registry.md § Panel registry
 
 #ifndef POM2_PANEL_CATALOG_H
 #define POM2_PANEL_CATALOG_H
@@ -74,12 +52,10 @@ enum class PanelGroup {
     Help,           ///< Help menu
 };
 
-/// Every panel, as a compile-time handle. The ORDER here is irrelevant —
-/// correspondence with the table below is by the explicit `PanelId` field in
-/// each row, not by position, and `panelInfo()` looks it up. That is the
-/// difference between two lists that must be kept in step (the thing this
-/// whole file exists to stop) and one list with a typed index into it: a
-/// missing or duplicated row is a compile error, not a runtime surprise.
+/// Every panel, as a compile-time handle. The ORDER here is irrelevant (but
+/// the Memory Viewers are consecutive): correspondence with the table below is
+/// by the explicit `PanelId` field in each row, and a missing or duplicated
+/// row is a compile error.
 enum class PanelId : std::size_t {
     DiskLibrary, SlotConfig,
     Media, Drives, FloppyEmu, Cassette, DiskII, Disk35, Hdv, SmartPort, FujiNet,
@@ -108,18 +84,14 @@ static_assert(static_cast<std::size_t>(PanelId::MemViewer8) -
               "the eight Memory Viewers are consecutive enumerators");
 
 struct PanelInfo {
-    /// The compile-time handle. Everything that HOLDS a panel — the
-    /// visibility array, `MainWindow::show()`, every call site that used to
-    /// name a `bool showXxx` member — uses this, so a typo is a compile
-    /// error rather than a panel that silently never opens.
+    /// The compile-time handle, used by everything that HOLDS a panel (the
+    /// visibility array, `MainWindow::show()`), so a typo is a compile error.
     PanelId id;
     /// Command id: the string the palette dispatches and any future key
     /// binding names. It may not change once shipped, even when the title
     /// does — the enumerator above is for code, this is for config.
     const char* command;
-    /// The one label. Menus and the palette both use it, which is the point:
-    /// they used to carry different wordings for the same window ("Disk II
-    /// drive" in the palette, "Disk II (slot 6)" in the menu).
+    /// The one label, for the menus and the palette alike.
     const char* title;
     PanelGroup  group;
     /// Settings key for "was it open last time", or nullptr for a panel that
@@ -264,9 +236,6 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "Depth, colour pop, fill, anti-alias, mono, per-colour depth." },
 
 // ── Tools ▸ Debugging and memory ──────────────────────────────────────────
-// These five were the panels with no settings key: opening one and finding
-// it gone next launch was not a decision, it was six lists disagreeing.
-// They persist like the rest now.
 { PanelId::MemViewer, "panel.memviewer", "Memory viewer", PanelGroup::Tools,
   "show_memviewer", nullptr,
   "Memory as hex and Apple II text, or as the Debugger's listing that stays\n"
@@ -369,10 +338,9 @@ inline constexpr PanelInfo kPanelCatalog[] = {
 };
 // clang-format on
 
-// ── The one check that makes the two halves one list ────────────────────
-// Every PanelId has exactly one row, and every row names a real PanelId. A
-// forgotten row, a duplicate, or a copy-pasted enumerator is a build failure
-// here rather than a menu entry that toggles the wrong window.
+// Every PanelId has exactly one row, and every row names a real PanelId: a
+// forgotten row, a duplicate or a copy-pasted enumerator fails the build
+// rather than giving a menu entry that toggles the wrong window.
 constexpr bool panelCatalogIsComplete()
 {
     if (sizeof(kPanelCatalog) / sizeof(kPanelCatalog[0]) != kPanelCount) return false;

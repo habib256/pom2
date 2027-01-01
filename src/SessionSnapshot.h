@@ -52,7 +52,7 @@ bool readDiskIIPreWriteSection(const std::vector<uint8_t>& core,
 /// machine snapshot: where the last RATEINF re-timing left the phoneme of an
 /// SSI263 (Ssi263::getAnchors, the card's replay pacing), which no card
 /// record holds. Without it the next re-timing, or a phone changed while
-/// A/!R is low, moved the request of the restored chip. Written only while
+/// A/!R is low, would move the request of the restored chip. Written only while
 /// one is re-timed; an older POM2 skips it.
 void appendSpeechPacingSection(Memory& memory, std::vector<uint8_t>& core);
 /// Each slot's entry (empty: none), checked against the card seated there.
@@ -62,11 +62,10 @@ bool readSpeechPacingSection(const std::vector<uint8_t>& core, Memory& memory,
 void applySpeechPacing(Memory& memory, const std::array<std::vector<uint8_t>, 8>& perSlot);
 /// The refusal for a card in the //e AUXILIARY slot (SlotBus slot 0) that a
 /// session cannot carry — every one but the Premium SoftCard //e, which is
-/// kind 37 since 2026-11-29 (SessionCardsCpu.h). Shared with SessionMachine's
-/// outgoing check, which has to refuse BEFORE the teardown: `SlotBus::clear()`
-/// empties slot 0 too, so `restoreSession`'s own guard ran on a bus the card
-/// had already been destroyed on and passed — the documented "no unsupported
-/// device is silently omitted" (docs/session-format.md) was broken for exactly
-/// the one device the refusal names.
+/// kind 37 (SessionCardsCpu.h). Shared with SessionMachine's outgoing check,
+/// which has to refuse BEFORE the teardown: `SlotBus::clear()` empties slot 0
+/// too, so `restoreSession`'s own guard would pass on a bus the card has
+/// already been destroyed on, breaking "no unsupported device is silently
+/// omitted" (docs/session-format.md).
 std::string slotZeroRefusal(SlotPeripheral* card);
 }

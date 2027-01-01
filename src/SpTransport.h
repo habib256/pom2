@@ -35,13 +35,10 @@
 //                      first USB serial port itself and drops a frame split
 //                      across two reads (COMConnection.cpp).
 //
-// This mirrors the split the FujiNet AppleWin fork uses (`devrelay/service/
-// Connection.h` + `TCPConnection` / `COMConnection`), for the same reason:
-// the protocol code should be written once.
+// Same split as the FujiNet AppleWin fork (`devrelay/service/Connection.h` +
+// `TCPConnection` / `COMConnection`).
 //
 // ── Threading contract ────────────────────────────────────────────────────
-//
-// Two threads touch a transport, and they do different jobs:
 //
 //   * The LINK WORKER calls `pollForPeer()` — accept a TCP connection, or
 //     open the serial device once it appears. Worker thread only.
@@ -53,24 +50,18 @@
 // timeout (250 ms by default), so the worker never waits long to tear down a
 // dead peer.
 //
-// ── …and a THIRD thread that must never wait on it ────────────────────────
-//
-// The UI thread polls `isOpen()` / `describe()` / `lastError()` every frame to
-// draw the FujiNet panel, and it does so WHILE HOLDING EmulationController's
-// stateMutex. If those status reads took the I/O mutex they would block for a
-// whole read timeout whenever a peer went silent — and because the CPU worker
-// needs stateMutex for every budget slice, the emulated machine would drop to
-// a fraction of speed with audible underruns for as long as the dead peer sat
-// there. So status is published SEPARATELY from I/O: atomics where one value
-// suffices, and a `statusMtx_` that is never held across a syscall.
+// A THIRD thread, the UI's, polls `isOpen()` / `describe()` / `lastError()`
+// every frame WHILE HOLDING stateMutex, so it must never wait on the I/O
+// mutex: a silent peer would keep stateMutex held for a whole read timeout and
+// starve the CPU worker. Status is published SEPARATELY from I/O: atomics
+// where one value suffices, and a `statusMtx_` never held across a syscall.
 //
 // `shutdown()` is the ONE method that must be callable from any thread: it
-// wakes a `pollForPeer()` parked in a wait. It therefore may not take the I/O
-// mutex either — a read in flight is exactly when it is called. Destroying the
+// wakes a `pollForPeer()` parked in a wait. It may not take the I/O mutex
+// either — a read in flight is exactly when it is called. Destroying the
 // transport (and closing the listening socket / device) is only legal once the
-// worker has been joined — the same rule SuperSerialCard documents at length,
-// for the same reason (close + recv on one fd from two threads is a
-// use-after-free).
+// worker has been joined, as in SuperSerialCard: close + recv on one fd from
+// two threads is a use-after-free.
 
 #ifndef POM2_SP_TRANSPORT_H
 #define POM2_SP_TRANSPORT_H
@@ -104,21 +95,14 @@ public:
     /// the link. Blocking, but only ever called with small buffers.
     virtual bool writeAll(const uint8_t* p, std::size_t n) = 0;
 
-    /// Whole-call budget for the next `writeAll`, in milliseconds.
+    /// Whole-call budget for the next `writeAll`, in milliseconds. The session
+    /// layer sets it from its own budget before every write, so that the write
+    /// and read halves share one bound: the CPU thread holds stateMutex
+    /// throughout (the panel allows 5 s of read timeout).
     ///
-    /// The header above promises every transport call is bounded by the
-    /// caller's timeout, and the read half keeps that promise. The write half
-    /// did not: it carried its own fixed 2000 ms deadline, so one SmartPort
-    /// call against a peer that had stopped reading cost 2 s of write plus up
-    /// to `timeoutMs()` of read — with the panel's 5 s maximum, seven seconds
-    /// of the CPU thread holding the emulator's stateMutex, from a single
-    /// `$C0xx` access. The session layer sets this from its own budget before
-    /// every write so the two halves share one bound.
-    ///
-    /// Every transport honours it: a tty output queue drains at the line
+    /// Every transport must honour it: a tty output queue drains at the line
     /// rate, so a board that stops taking bytes parks the writer exactly the
-    /// way a TCP peer that stops reading does (bug hunt #11 — the serial
-    /// transport used to call this a no-op).
+    /// way a TCP peer that stops reading does.
     virtual void setWriteDeadlineMs(int /*ms*/) {}
 
     /// Read up to `n` bytes, waiting at most `timeoutMs` for the first one.
@@ -132,9 +116,8 @@ public:
     /// read, and must not block.
     ///
     /// Without it a peer that closes between two SmartPort calls is invisible:
-    /// nothing probes the socket, so `isOpen()` stays true forever, the panel
-    /// keeps naming a dead peer, and a replacement sits unaccepted in the
-    /// listen backlog until the guest happens to issue a call.
+    /// `isOpen()` stays true, the panel names a dead peer, and a replacement
+    /// waits in the listen backlog until the guest issues a call.
     virtual bool checkPeerAlive() { return isOpen(); }
 
     /// Drop the current peer but stay ready to acquire another one. Never
@@ -218,9 +201,7 @@ private:
     std::atomic<int>    writeDeadlineMs_{2000};
     /// Serialises I/O against peer teardown: held for the whole of
     /// readSome/writeAll, so dropPeer() cannot close a descriptor another
-    /// thread is inside recv() on (the use-after-close hazard
-    /// SuperSerialCard documents). Both are bounded by the caller's timeout,
-    /// so the wait is short.
+    /// thread is inside recv() on.
     mutable std::mutex  mtx_;
     /// Guards the descriptor's LIFETIME, and unlike mtx_ is never held across
     /// a wait. `shutdown()` cannot take mtx_ (a read in flight is precisely
@@ -267,10 +248,8 @@ public:
     /// the permission case, which is the most likely first-contact failure
     /// on Linux ("add your user to the dialout group").
     ///
-    /// BY VALUE, under the lock. Handing out a `const std::string&` raced the
-    /// worker thread, which rewrites this string every poll: when the text
-    /// changed length the reader's copy-construct could follow a pointer into
-    /// a block the writer had just freed.
+    /// BY VALUE, under the lock: the worker rewrites this string every poll,
+    /// so a `const std::string&` would race it.
     std::string lastError() const
     { std::lock_guard<std::mutex> lk(statusMtx_); return lastError_; }
 
@@ -282,9 +261,7 @@ public:
     void        dropPeer() override;
     void        shutdown() override;
     std::string describe() const override;
-    /// NOT a no-op: a tty output queue drains at the line rate, so a board
-    /// that stops taking bytes parks the writer exactly the way a TCP peer
-    /// that stops reading does. Bug hunt #11.
+    /// NOT a no-op: see SpTransport::setWriteDeadlineMs.
     void        setWriteDeadlineMs(int ms) override
     { if (ms > 0) writeDeadlineMs_.store(ms); }
 
@@ -292,10 +269,8 @@ private:
     std::atomic<int>   writeDeadlineMs_{1000};
     std::atomic<int>   baud_;
     mutable std::mutex mtx_;          ///< guards port_ — HELD ACROSS I/O
-    /// Guards the panel-facing strings. Short-held by construction: the UI
-    /// thread reads describe()/lastError()/path() every frame with stateMutex
-    /// held, and must never be parked behind a read timeout. Lock order is
-    /// always mtx_ → statusMtx_.
+    /// Guards the panel-facing strings; short-held by construction (see the
+    /// header comment). Lock order is always mtx_ → statusMtx_.
     mutable std::mutex statusMtx_;
     /// Mirrors port_.isOpen() so isOpen() needs no lock at all.
     std::atomic<bool>  open_{false};

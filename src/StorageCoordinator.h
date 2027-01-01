@@ -48,8 +48,7 @@ class SmartPortCard;
 
 /// The ONE definition of a Disk II path settings key: `disk_path_slot<N>`
 /// for drive 1, `disk_path_slot<N>_drive2` for drive 2. Exported for the
-/// tests that write it; every hand-rolled copy of the "_drive2" rule so far
-/// has been a bug.
+/// tests that write it: never hand-roll the "_drive2" rule.
 std::string diskIIPathSettingKey(int slot, std::size_t drive);
 
 class StorageCoordinator
@@ -134,7 +133,7 @@ public:
         std::vector<DiskIISnapshot> diskII;
         /// The legacy HDV policy has one primary synthetic HDV target.
         std::optional<SlotMediumSnapshot> primaryHdv;
-        /// Its drive 2 (2026-09-11), persisted under the `_drive2` keys.
+        /// Its drive 2, persisted under the `_drive2` keys.
         std::optional<SlotMediumSnapshot> primaryHdvDrive2;
         /// CFFA is multi-instance and therefore restored by slot.
         std::vector<CffaSnapshot> cffa;
@@ -236,9 +235,8 @@ public:
                                  const RebuildSnapshot& snapshot) const;
 
     /// The media keys rewritten for the live machine, after a mounted disk
-    /// began saving to a copy beside its image (`pom2::mediaDiversionEpoch`).
-    /// The background autosave finds most of those, and the keys went on
-    /// naming the other program's file until the next Apply or clean quit.
+    /// began saving to a copy beside its image (`pom2::mediaDiversionEpoch`);
+    /// until then they name the other program's file.
     /// The slot media as `persistRebuildSettings` writes them, plus the
     /// path key of each diverted //c+ on-board 3.5" drive. Takes the lock
     /// for the capture only and saves the settings file with it released.
@@ -255,8 +253,8 @@ public:
                              std::string& error) const;
 
     /// A card with mountable bays and no keyspace of its own (the Liron, the
-    /// DAN ][, the Apple SCSI card), whose bays live under `genericBayKey`; null for anything else.
-    /// The SmartPort, CFFA and ProDOS HD cards keep the keys they always had.
+    /// DAN ][, the Apple SCSI card), whose bays live under `genericBayKey`;
+    /// null for anything else: SmartPort, CFFA and ProDOS HD have their own keys.
     static MountableMediaCard* genericMediaCard(SlotPeripheral* peripheral);
     /// `media_slotN_bayK` — append `_path` / `_writeback`.
     static std::string genericBayKey(int slot, int bay);
@@ -310,11 +308,11 @@ public:
     /// its tick is changed. A bay's own flag is for image files.
     static void applyFolderSync(SlotPeripheral& card, const std::string& label, const Settings& settings);
     static void noteFolderSync(SlotPeripheral& card, const std::string& path, Settings& settings);
-    /// Chain length of a card that lets the user pick it
-    /// (`MountableMediaCard::bayCountChoices` — the Liron's 2 to 14 units, even counts).
-    /// Refuses to shrink over a loaded bay rather than hiding a medium the
-    /// guest can no longer reach; persisted as `media_slot<N>_bays`. The
-    /// guest sees the new chain at its next INIT scan, i.e. the next boot.
+    /// Chain length of a card that lets the user pick it (the Liron's 2 to 14
+    /// units, even counts: `MountableMediaCard::bayCountChoices`). Refuses to
+    /// shrink over a loaded bay, whose medium the guest could no longer reach;
+    /// persisted as `media_slot<N>_bays`. The guest sees the new chain at its
+    /// next INIT scan, i.e. the next boot.
     MediaCommandResult setMediaBayCount(EmulationController& controller,
                                         Settings& settings, int slot,
                                         int count) const;
@@ -371,24 +369,21 @@ public:
     /// when it is relative — the same path one or two directories up, since a
     /// relative path saved from the repo root is reloaded from `build/` or
     /// `build/tests/` (POM2 run from the IDE, a test binary). Empty when none
-    /// is a regular file. Every bay kind resolves through this one rule; the
-    /// Disk II, HDV and CFFA restores used to skip the `../` probes the
-    /// SmartPort and generic bays made (ARCH-006).
+    /// is a regular file. Every bay kind resolves through this one rule (ARCH-006).
     static std::string resolvePersistedMediaPath(const std::string& path);
-    /// A legacy `*_writeback = false` key (the pre-notch per-drive opt-out)
-    /// becomes the notch on the disk(s) it protected, once; returns the
+    /// migrateLegacyWriteBack: a legacy `*_writeback = false` key (the
+    /// pre-notch per-drive opt-out) becomes the notch on the disk(s) it protected, once; returns the
     /// flag to keep — the default when every file took the notch, the old
     /// `false` when the host refused (with a warning). No-op under a
     /// protected process default. Shared with the on-board 3.5" restore.
     /// `key` (the settings key read) makes it once PER PROCESS: the restore
-    /// re-runs on every profile switch and Slot Apply, the store still says
-    /// `false` until quit, and re-notching a disk the user had unprotected
-    /// meanwhile was silent (bug hunt 2026-10-16).
-    /// The keys migrated in this process. The quit rewrites the Disk II, HDV
-    /// and CFFA flags from the live cards; a SmartPort unit's and a generic
-    /// bay's have no such writer, so their `false` stayed in the store and
-    /// re-notched the disk at EVERY launch (bug hunt 2026-12-20):
-    /// persistRebuildSettings writes these back `true`.
+    /// re-runs on every profile switch and Slot Apply while the store still
+    /// says `false`, and must not re-notch a disk the user has unprotected.
+    /// migratedLegacyWriteBackKeys: the keys migrated in this process.
+    /// persistRebuildSettings writes them back `true`, because a SmartPort
+    /// unit's and a generic bay's flags have no other writer at quit (Disk II,
+    /// HDV and CFFA flags are rewritten from the live cards) and their `false`
+    /// would re-notch the disk at every launch.
     static std::vector<std::string> migratedLegacyWriteBackKeys()
     {
         auto& m = pom2::legacyWriteBackMigration();   // MediaWritePolicy.h
@@ -403,25 +398,22 @@ public:
         EmulationController& controller, Settings& settings,
         int drive, bool onboard = false) const;
 
-    /// Route an HDV either to the preferred dedicated block card or, when
-    /// `smartPortOnly` is true/no block card exists, to SmartPort unit 0 —
-    /// or, with no SmartPort card, to the first Liron's unit 0
-    /// (mountHdvOnLiron).
-    /// The SmartPort unit-type replacement follows the same flush-before-
-    /// destroy rule as the 3.5-inch command.
-    /// An HDV mounted from the library ADDS a volume (2026-09-08): the
-    /// dedicated block card while it has a free drive (a ProDOS HD card has
-    /// two), else the SmartPort card's first free bay among the units it
-    /// answers for (an empty bay is given the HDV type first; with nothing
-    /// loaded on the chain, an empty non-HDV unit 1 is retyped and takes it;
-    /// with no SmartPort card, the first empty unit of a Liron, DAN ][ or
-    /// SCSI card — hardDiskBaySlot). Fails, mounting nothing, when every unit holds
-    /// an image — the message says how many and what to do. Defined in
-    /// StorageCoordinator_HdvBays.cpp.
+    /// An HDV mounted from the library ADDS a volume: the dedicated block
+    /// card while it has a free drive (a ProDOS HD card has two), else the
+    /// SmartPort card's first free bay among the units it answers for (an
+    /// empty bay is given the HDV type first; with nothing loaded on the
+    /// chain, an empty non-HDV unit 1 is retyped and takes it; with no
+    /// SmartPort card, the first empty unit of a Liron, DAN ][ or SCSI card —
+    /// hardDiskBaySlot). Fails, mounting nothing, when every unit holds an
+    /// image; the message says how many and what to do. Defined in StorageCoordinator_HdvBays.cpp.
     RoutedMediaCommandResult mountHdvIntoFreeBay(EmulationController& controller,
                                                  Settings& settings,
                                                  const std::string& path) const;
 
+    /// Route an HDV either to the preferred dedicated block card or, when
+    /// `smartPortOnly` is true/no block card exists, to SmartPort unit 0 —
+    /// or, with no SmartPort card, to the first Liron's unit 0
+    /// (mountHdvOnLiron). Flushes before replacing a unit, as mountDisk35.
     RoutedMediaCommandResult mountHdv(
         EmulationController& controller, Settings& settings,
         const std::string& path, bool smartPortOnly) const;
@@ -495,14 +487,14 @@ public:
         autoSmartPortSlot_ = -1;
     }
 
-    /// Settings keys of the 2026-09-11 chains: drive 1 / drive 2 of the
-    /// ProDOS HD card (`hdv_path`, `hdv_path_drive2`, …), and the length of
-    /// a user-sized chain (`media_slotN_bays`).
+    /// Settings keys: drive 1 / drive 2 of the ProDOS HD card (`hdv_path`,
+    /// `hdv_path_drive2`, …), and the length of a user-sized chain
+    /// (`media_slotN_bays`).
     static std::string hdvDriveKey(const char* base, int drive);
     static std::string bayCountKey(int slot);
 
     /// The lowest slot holding a Liron card, or -1. A boot target for HDV and
-    /// 3.5" images alike (2026-09-11: its chain carries both), after the
+    /// 3.5" images alike (its chain carries both), after the
     /// dedicated cards and the SmartPort card. Topology only: the caller holds
     /// the lock or is the UI thread, like every topology read.
     static int lironSlot(const SlotBus& bus);

@@ -18,10 +18,10 @@
 // `vidhd`: the Apple IIgs Super Hi-Res modes (320 × 200 and 640 × 200, 16
 // palettes of 16 colours out of 4096) on a machine with no IIgs in it, the
 // IIgs text and border colours, and the card's own Control Panel choices.
-// Began as a port of AppleWin's partial model (source/VidHD.cpp + the SHR
-// scanner in source/NTSC.cpp `updateScreenSHR`, :1866-1895 @ d3c98bae); no
-// MAME device exists. DEV.md § VidHD has the register table with a grade
-// per bit, and the questions for a card owner.
+// Derived from AppleWin's partial model (source/VidHD.cpp + the SHR scanner
+// in source/NTSC.cpp `updateScreenSHR`, :1866-1895 @ d3c98bae); no MAME
+// device exists. docs/dev/card-vidhd.md § VidHD card (Super Hi-Res) has the register table with a
+// grade per bit, and the questions for a card owner.
 //
 // Sources, by grade (quotations below are exact):
 //   [B] VidHD Manual 1.2 (Blue Shift: B. Wiser, J. Brooks, 2023; a digital
@@ -99,63 +99,31 @@
 //
 // The text colours: SCREENCOLOR's high nibble is the text, its low nibble
 // the background; BORDERCOLOR's low nibble the border, a band around the
-// picture in the screen window (MainWindow_Screen.cpp). What backs that:
-//   [B] Manual 1.2 p. 6 (above) and p. 4 "Screen Colors": "The color
-//       selection also works on the Apple II and Apple IIe, even though
-//       those Apple II models don't normally allow color options for text
-//       modes." Manual 1.1 (2019, firmware 1.15) lists the same registers.
-//   [B] J. Brooks, comp.sys.apple2, "VidHD - Saving Parameters?",
-//       2019-10-17: on a IIe, "write a little startup program ... which
-//       pokes the desired settings into $C0xx for text color, border,
-//       language font, etc."
-//   [C] a2stuff/prodos-drivers `textcolors` README @ f7405756 — software
-//       that relies on it.
-//   [D] AppleWin VidHD.cpp:29-31 @ d3c98bae — "Not supported yet: ... IIgs
-//       SCREEN & BORDER COLOR"; izapple2 cardVidHD.go:44-49 @ 9d8aafa5 — not
-//       implemented either. A gap in their models, not a counter-reading.
-//   [C] The SHADES are the firmware's (colourTable): `ColorIndex_ColorTable_GS`
-//       in firmware 1.15, 18 ARGB1555 words — the sixteen IIgs colours, then
-//       Green P31 and Amber P3, the Control Panel's two phosphor choices;
-//       `ColorIndex_ColorTable_GS_GRAY` the same in grey for HDTV Black &
-//       White. [C] The Control Panel writes Text / Background / Border into
-//       the same register image a guest's $C022 / $C034 write lands in
-//       (`Video_Report`, va 0x409844, 0x409b18, 0x409a50 — earlier POM2
-//       comments called these "file offsets"; they are virtual addresses),
-//       the border as (reg & $F0) | index. [C] A guest's $C022 (case va
-//       0x412230): text = `ColorIndex_ColorTable_GS`[D >> 4], background =
-//       [D & 15] (the table at va 0x4264f8, via [sp+0x80]), `..._GS_GRAY` in
-//       HDTV Black & White (va 0x412634); $C034 (case va 0x4120d4): border
-//       = [D & 15]. [F] The 5-to-8-bit expansion of each component (bit
-//       replication) is POM2's: the firmware hands an ARGB1555 framebuffer
-//       to the Allwinner H5's display engine (DE2.0) and never widens it
-//       itself (e.g. va 0x40c850) — the engine may shift instead (at most 7
-//       levels darker). Settled by: the DE2.0 spec's UI-channel input-format
-//       section. Until 2026-12-05 POM2 used Apple TN IIgs #63's master
-//       colours ([B] for the IIgs only).
-//   [C]+[B] $C022 and $C034 are followed ALONG THE BEAM, one value per
-//       scan line (the value in force when the beam reaches the line's first
-//       visible byte): the card draws "one 'beam position' ... every 980ns
-//       bus cycle" ([B] Brooks 2018), and the KansasFest 2022 slides call
-//       one colour the limit "without scanline tricks". [F] Inside a line
-//       the card may change colour at the byte; POM2 does not.
-//   [F] The MIXED band tinted like full-screen text: the manual says only
-//       "text graphics modes"; assumed from the IIgs the card copies ([D]
-//       MAME apple2video.cpp:788-793, :1208-1210 @ mame0289).
+// picture in the screen window (MainWindow_Screen.cpp).
+//   [B] Manual 1.2 p. 6 (above) and p. 4 "Screen Colors": they work on a IIe.
+//   [C] The shades are firmware 1.15's `ColorIndex_ColorTable_GS`; [F] their
+//       5-to-8-bit expansion is POM2's (settled by: the Allwinner DE2.0
+//       spec's UI-channel input-format section).
+//   [C]+[B] Followed ALONG THE BEAM, one value per scan line (the value in
+//       force at the line's first visible byte); [F] inside a line the card
+//       may change colour at the byte, POM2 does not.
+//   [F] The MIXED band is tinted like full-screen text.
+// Detail: docs/dev/card-vidhd.md § VidHDCard: evidence for the text and border colours
 // These colours exist on the card's HDMI output only; POM2's one screen
 // stands for that monitor while the card is plugged.
 //
 // The pause ($C06E): [C] firmware 1.15 `Video_Simulate` (va 0x411954 /
-// 0x411d1c / 0x411960 — virtual addresses, not the "file offsets" earlier
-// comments called them): a write with bit 0 set stores the mask, one with bit
+// 0x411d1c / 0x411960): a write with bit 0 set stores the mask, one with bit
 // 0 clear is ignored; while bit n (n = the card's own slot) is set the card
 // ignores every bus access — its picture and its copy of video memory freeze,
 // and a RESET packet too (the pause test runs first, va 0x411960) — until a
-// write clears that bit ($01). The mask powers up at $01 (va 0x41132c). POM2 freezes the whole picture (holdsPicture) and ignores
-// the card's own registers; [F] it does not model the card's COPY of video
-// memory, so at resume the picture shows RAM as it is, where the card would
-// show its stale copy until the bytes are rewritten.
+// write clears that bit ($01). The mask powers up at $01 (va 0x41132c).
+// POM2 freezes the whole picture (holdsPicture) and ignores the card's own
+// registers; [F] it does not model the card's COPY of video memory, so at
+// resume the picture shows RAM as it is, where the card would show its stale
+// copy until the bytes are rewritten.
 //
-// NOT modelled (DEV.md § VidHD, docs/backlog/display.md): SHADOW's meaning;
+// NOT modelled (docs/dev/card-vidhd.md § VidHD card (Super Hi-Res), docs/backlog/display.md): SHADOW's meaning;
 // $C068's and $C02B's (latched, a session carries them, nothing acts on
 // them — [C] firmware 1.15: $C068 case va 0x411f58, bit 6 PAGE2, bit 5
 // RAMRD, bit 4 RAMWRT, the IIgs STATEREG order; $C02B case va 0x4121bc, bit
@@ -226,10 +194,10 @@ public:
     ///     (linear video memory forced). The card enables "IIGS display
     ///     registers" ([B] manual p. 6); [D] SuperDuperDisplay
     ///     MemoryManager.cpp @ b49a4916 takes bit 7 alone too.
-    /// [D] AppleWin VidHD.h @ d3c98bae `IsSHR` asks bits 7 AND 6 — POM2 did
-    ///     the same until 2026-12-05. No program known writes one without the
-    ///     other ($C1 everywhere: Total Replay @ be5ce928 `fx.shr.fadein.a`,
-    ///     `ui.attract.shr.a`), so the two readings differ only for $81.
+    /// [D] AppleWin VidHD.h @ d3c98bae `IsSHR` asks bits 7 AND 6. No program
+    ///     known writes one without the other ($C1 everywhere: Total Replay
+    ///     @ be5ce928 `fx.shr.fadein.a`, `ui.attract.shr.a`), so the two
+    ///     readings differ only for $81.
     /// [C] Firmware 1.15 takes bit 7 alone too: the $C029 case (va
     ///     0x4121ec) stores bit 7 as the SHR flag, bit 6 OR bit 7 as the
     ///     linear flag, bit 5 as DHGR mono, bits 1-4 as the extended text
@@ -260,8 +228,9 @@ public:
     void setPanelBackground(int index);
     void setPanelBorder(int index);
 
-    /// The card's colour `index` (0-17) as 0xAABBGGRR: the firmware's table
-    /// (header). `grey`: its HDTV Black & White twin.
+    /// The card's colour `index` (0-17) as 0xAABBGGRR, from the firmware's
+    /// table: the sixteen IIgs colours, then Green P31 and Amber P3. `grey`:
+    /// its HDTV Black & White twin.
     static uint32_t colourTable(int index, bool grey = false);
     /// The sixteen IIgs colour numbers, as the card shows them.
     static uint32_t iigsColour(uint8_t index) { return colourTable(index & 0x0F); }
@@ -280,15 +249,16 @@ public:
     /// (type & $87) are 0 runs a reset routine (dispatch va 0x411974 →
     /// 0x411d00 → bl 0x40a370; once per run of such packets, va
     /// 0x40a370-0x40a388; the same routine runs at start-up, va 0x4114b0).
-    /// It (va 0x40a38c-0x40a47c) clears NEWVIDEO's fields and $C021's flag (va 0x40a3ec: with them
-    /// both of the panel's "Monochrome" choices), $C02B's language, the display switch
-    /// images and $C036's; sets the text to GS[15] on GS[0] (the $C022 image
-    /// to $F0, so a panel phosphor is lost), the border to black, sixteen
-    /// palette words to $8000; keeps the $C06E pause, the Video Mode, the scan-lines and the 50/60
-    /// Hz bit. A paused card ignores it (va 0x411960). [B] VidHD Manual 1.2, Firmware History,
-    /// 1.15 item 4: "Fixed a bug which caused Ctrl-Reset on PAL machines to
-    /// incorrectly switch VidHD to 60 Hz mode" — the card does act on
-    /// Ctrl-Reset, and keeps the rate, as the routine does.
+    /// It (va 0x40a38c-0x40a47c) clears NEWVIDEO's fields and $C021's flag
+    /// (va 0x40a3ec: with them both of the panel's "Monochrome" choices),
+    /// $C02B's language, the display switch images and $C036's; sets the text
+    /// to GS[15] on GS[0] (the $C022 image to $F0, so a panel phosphor is
+    /// lost), the border to black, sixteen palette words to $8000; keeps the
+    /// $C06E pause, the Video Mode, the scan-lines and the 50/60 Hz bit.
+    /// [B] VidHD Manual 1.2, Firmware History, 1.15 item 4: "Fixed a bug which
+    /// caused Ctrl-Reset on PAL machines to incorrectly switch VidHD to 60 Hz
+    /// mode" — the card does act on Ctrl-Reset, and keeps the rate, as the
+    /// routine does.
     /// [F] That a type-0 packet IS the bus /RESET: the packet format is the
     /// card's PSoC 5 program (`CreatorProgramBytes_dat`, va 0x426898), not
     /// read. POM2 keeps the colours until that is settled (owner's call).
@@ -298,8 +268,7 @@ public:
     void    onReset() override { if (!paused()) newVideo_ = 0; }
     /// A power-off loses everything — "VidHD keeps its Control Panel
     /// settings only for the current session" ([B] manual p. 3) — so the
-    /// colours come back white on black, black border (bug hunt 2026-11-18:
-    /// a text theme followed the next boot for good).
+    /// colours come back white on black, black border.
     void    onPowerCycle() override;
     /// A rewind or a snapshot load: the beam record belongs to a timeline
     /// that is gone.

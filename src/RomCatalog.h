@@ -18,21 +18,17 @@
 //
 // Neither the repo nor a desktop package carries any firmware (2026-10-29,
 // packaging/bundle.manifest); dumps are downloaded or imported into
-// writableRomsDir() (RomFetch.h). A missing or mis-named dump there is still why "it doesn't boot"
-// or "that card won't plug". The probe order
-// for the MACHINE firmware + character generator already lives in
-// `SystemProfile.h` (`romProbeOrder` / `charRomProbeOrder`) and the ROM
-// Status panel reads it straight from there — one source of truth, so a new
-// profile shows up without touching this file.
+// writableRomsDir() (RomFetch.h). The MACHINE firmware + character generator
+// probe order lives in `SystemProfile.h` (`romProbeOrder` / `charRomProbeOrder`),
+// which the ROM Status panel reads directly: a new profile needs no edit here.
 //
-// What is NOT expressible there is the peripheral side: each card probes its
-// own candidates at its own plug site — SlotCardFactory.cpp, the cards' own
-// files (ClockCard.cpp and the others that load their ROM themselves),
-// UniDiskProcessor.cpp, CharRomCatalog.cpp for the cards' character sets. This
-// table names those, in the same order the code tries them, with what the
-// dump is and what happens when it is absent — that last column is the one
-// that matters, because most card ROMs are optional and degrade rather than
-// fail.
+// This table is the peripheral side. Each card probes its own candidates at its
+// own plug site — SlotCardFactory.cpp, the cards' own files (ClockCard.cpp and
+// the others that load their ROM themselves), UniDiskProcessor.cpp,
+// CharRomCatalog.cpp for the cards' character sets — so keep the candidates here
+// in the order that code tries them: a name missing here makes the panel call
+// "missing" a dump the card is using. Most card ROMs are optional and degrade
+// rather than fail, which `whenMissing` says.
 //
 // `size` is the only hard check: a Disk II PROM is 256 bytes and a Grappler+
 // EPROM is 4 KB, full stop, so a mismatch is a wrong file, not a variant.
@@ -49,8 +45,8 @@
 
 namespace pom2 {
 
-/// What a missing dump does to the machine — the distinction the ROM Status
-/// panel used to flatten into one red "missing" (TODO G5-15).
+/// What a missing dump does to the machine, shown by the ROM Status panel
+/// (TODO G5-15).
 enum class RomMissingEffect {
     Degraded,     ///< the card still works, one level down (a synthetic stub, a legacy path)
     Unavailable,  ///< the card refuses to plug
@@ -303,10 +299,8 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
         { "Other cards", "ThunderClock+ slot ROM (Thunderware)",
           { "roms/thunderclock_u9_v1.3.bin", "roms/thunderclock_u9.bin",
             "roms/thunderclock.rom",
-            // ClockCard::tryLoadDump probes this fourth name too — the
-            // upstream markadev filename. Missing here, the panel called a
-            // dump the card was actually USING "missing", which is the one
-            // thing this table exists not to do.
+            // The upstream markadev filename, which ClockCard::tryLoadDump
+            // probes too.
             "roms/Thunderware_REV_1.3_ROM_U9.bin" }, 0, 0, "",
           "The clock card runs its synthetic ROM — ProDOS still reads the "
           "date, but the real firmware entry points are absent.",

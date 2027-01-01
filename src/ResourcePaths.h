@@ -17,19 +17,10 @@
 // ResourcePaths — one place that knows where POM2's bundled read-only
 // assets (roms/, fonts/, roms/floppy_samples/, …) live at runtime.
 //
-// Historically every asset-loading site repeated the same idiom:
-//   probe `roms/X`, then `../roms/X`, then `../../roms/X`
-// which only works when the current working directory is the repo root
-// (dev: run_emulator.sh) or one/two levels below it (dev: launched from
-// build/). That breaks the moment POM2 is *installed* or *bundled* and
-// launched by an absolute path with an unrelated CWD — exactly what a
-// release does (AppImage, .deb → /usr/bin/POM2, a desktop launcher, or a
-// portable tarball double-clicked from a file manager).
-//
-// This helper adds executable-relative and FHS-install search roots on
-// top of the legacy CWD-relative ones, so the same `findResource("roms/
-// apple2.rom")` call resolves in dev, in a portable bundle, and in an
-// FHS install — without any call site having to know which.
+// Never probe `roms/X`, `../roms/X` by hand: that works only from the repo root
+// or build/, and a release (AppImage, .deb, a desktop launcher, a portable
+// tarball) starts with an unrelated CWD. `findResource("roms/apple2.rom")`
+// resolves in dev, in a portable bundle and in an FHS install.
 
 #ifndef POM2_RESOURCE_PATHS_H
 #define POM2_RESOURCE_PATHS_H
@@ -123,12 +114,10 @@ std::string findFirstResource(const std::vector<std::string>& candidates);
 /// and must be called with no machine lock held.
 ///
 /// Why this exists beside findFirstResource: a probe order is a list of
-/// FALLBACKS, and "the first file that exists" is not "the first that
-/// loads". A 0-byte or half-copied `apple2e.rom` used to select the //e and
-/// then fail, with a valid `apple2p.rom` sitting next in the list; a bad
-/// `apple2c-32Kv0.rom` refused the //c while `apple2c-16K.rom` was fine
-/// (bug hunt 2026-11-18 round 2). A path that already failed is not tried
-/// twice (several candidates may resolve to the same file).
+/// FALLBACKS, and the first file that exists may not load. A 0-byte or
+/// half-copied `apple2e.rom` must not hide the valid `apple2p.rom` next in the
+/// list. A path that already failed is not tried twice (several candidates may
+/// resolve to the same file).
 std::string findFirstResourceThat(
     const std::vector<std::string>& candidates,
     const std::function<bool(const std::string& path)>& loads);

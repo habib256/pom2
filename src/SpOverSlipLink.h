@@ -37,11 +37,9 @@
 //
 // Every request is an 11-byte header, optionally followed by data; every
 // response is a 2-byte header, optionally followed by data. The header's
-// first byte is always the REQUEST SEQUENCE NUMBER, which exists for one
-// specific failure: an Apple II reset after a request was sent but before its
-// response was read leaves that response sitting in a TCP or USB buffer, so
-// the NEXT call would read somebody else's answer. Matching the number on the
-// way back is what makes a guest reset survivable.
+// first byte is always the REQUEST SEQUENCE NUMBER: an Apple II reset between
+// a request and its response leaves that response in a TCP or USB buffer, and
+// matching the number keeps the NEXT call from reading it as its own.
 //
 //   off  0    request sequence number
 //   off  1    command number
@@ -63,8 +61,7 @@
 // stateMutex (`enumerateDevices`) — blocking, bounded by
 // `timeoutMs()` (250 ms by default for local calls; TNFS operations get 5 s,
 // a call to the peer's N: device 6 s).
-// See docs/fujinet_plan.md § 9 for why
-// blocking there is the right answer and not a compromise.
+// Why blocking there is right: docs/archive/fujinet_plan.md § 9.
 //
 // The worker thread only acquires and releases peers, and enumerates devices
 // when one appears. Calls from the two threads serialise on `callMtx_`, so
@@ -102,19 +99,15 @@ public:
     static constexpr int kMinTimeoutMs     = 50;
     static constexpr int kMaxTimeoutMs     = 5000;
 
-    /// Ceiling on the INIT enumeration sweep.
-    ///
-    /// This was 8, and 8 is wrong for the device POM2 exists to talk to. A
-    /// FujiNet's SmartPort chain is not "up to eight drives": it is the disks
+    /// Ceiling on the INIT enumeration sweep. Must exceed 8: a FujiNet's
+    /// SmartPort chain is the disks
     /// (4 on v1.5.2 a42569f, 8 on HEAD 3e27b25), then CPM, CLOCK, NETWORK,
     /// the Fuji control device, PRINTER, MODEM ([C] FujiNet firmware v1.5.2
     /// lib/device/iwm/fuji.cpp:1339-1354 + src/main.cpp:428-432, added with
-    /// push_front; 10 devices against v1.5.2, live 2026-12-04). With the sweep
-    /// stopping at 8 the enumeration saw eight FUJINET_DISK_* units and
-    /// nothing else, and — because the guest's "how many devices?" call is
-    /// answered locally from that count — the guest never probed past unit 8
-    /// either. Every non-disk FujiNet function was therefore invisible to
-    /// guest software: NETCAT got as far as "NETWORK NOT FOUND".
+    /// push_front; 10 devices against v1.5.2, live 2026-12-04). The guest's
+    /// "how many devices?" call is answered locally from this count, so a
+    /// device past the ceiling is invisible to it (NETCAT: "NETWORK NOT
+    /// FOUND").
     ///
     /// The sweep stops at the unit whose INIT answers $FF (the last device,
     /// registered) or any other non-zero status, so
@@ -232,8 +225,7 @@ private:
     void enumerateDevices();
     /// Peer teardown. TWO forms on purpose: `transact()` discovers the loss
     /// while it already holds `callMtx_`, and std::mutex is not recursive —
-    /// taking it again there deadlocks the CPU thread with the emulated 6502
-    /// parked mid-SmartPort-call, which is as bad as it sounds.
+    /// taking it again there deadlocks the CPU thread.
     /// On the worker the peer is detached here and closed gracefully by
     /// workerLoop(), which holds no lock; on any other thread the close is
     /// immediate and abrupt.
@@ -243,15 +235,12 @@ private:
     /// by `callMtx_` — transact() holds it for the whole exchange, and
     /// peerLostLocked() is only ever reached with it held.
     ///
-    /// This exists because a bounded stall repeated without bound is not
-    /// bounded. `transact()` waits up to `timeoutMs_` (250 ms default for
-    /// local calls, 5 s for TNFS operations) inside
-    /// a SmartPort call, on the CPU thread, holding the emulator's stateMutex
-    /// — so a peer that ACCEPTS writes but never answers used to cost that
-    /// much per call, for every call, forever: a ProDOS boot became a string
-    /// of quarter-second freezes with the FujiNet panel's own Stop button
-    /// unreachable, because drawing it needs the same mutex. A write failure
-    /// already declared the peer lost; a silence did not.
+    /// A bounded stall repeated without bound is not bounded: each call waits
+    /// out its budget on the CPU thread with stateMutex held, so a peer that
+    /// ACCEPTS writes but never answers would freeze the machine, and the
+    /// panel's own Stop button with it. Enough silences in a row
+    /// (kMaxConsecutiveTimeouts, .cpp) therefore declare the peer lost, as a
+    /// write failure does.
     unsigned consecutiveTimeouts_ = 0;
     void handlePeerLost();   ///< callMtx_ must NOT be held
 
@@ -267,20 +256,17 @@ private:
     /// and only that mutex keeps the two apart (see stop()).
     std::unique_ptr<SpTransport> transport_;
 
-    /// Guards the transport POINTER for the status readers, and nothing else.
+    /// Guards the transport POINTER for the status readers, and nothing else:
+    /// unlocked, stop() destroying the transport is a use-after-free in
+    /// `isConnected()` (the CPU thread, on every guest
+    /// SmartPort access), `describe()` and `lastError()` (the UI thread,
+    /// every frame).
     ///
-    /// `isConnected()` / `describe()` / `lastError()` dereferenced `transport_`
-    /// with no lock at all while `stop()` reset it under `callMtx_` — a
-    /// use-after-free reachable from the CPU thread (FujiNetCard asks
-    /// isConnected() on every guest SmartPort access) and from the UI thread
-    /// every frame.
-    ///
-    /// A SECOND mutex rather than `callMtx_`, and that is the point: callMtx_
-    /// is held for a whole request/response exchange, so a status reader
-    /// taking it would park the UI thread — and through the emulator's
-    /// stateMutex the CPU worker with it — for a full call budget behind a
-    /// silent peer. The three methods this guards call only `isOpen()` /
-    /// `describe()` / `lastError()`, which are documented never to block, so
+    /// Not `callMtx_`: that one is held for a whole request/response
+    /// exchange, so a status reader taking it would park the UI thread — and
+    /// through stateMutex the CPU worker — for a full call budget behind a
+    /// silent peer. The readers call only `isOpen()` / `describe()` /
+    /// `lastError()`, which never block, so
     /// this mutex is never held across a syscall. `stop()` takes callMtx_
     /// first (excluding transact) and this one second (excluding the readers)
     /// before destroying the transport; lock order is callMtx_ → transportMtx_

@@ -17,31 +17,28 @@
 // AlfMusicCard — ALF Products' "Apple Music II", sold from 1983 as the
 // "Music Card MC1" (catalog `alf`): three Texas Instruments SN76489N PSGs,
 // nine voices, stereo. The third kind of card a2heaven's MEGA Audio
-// emulates (its User's Guide v0.01 p. 5). Evidence table: DEV.md § A.L.F.
+// emulates (its User's Guide v0.01 p. 5). Full evidence table:
+// docs/dev/card-alf-music.md § A.L.F. Apple Music II.
 //
-// The sources, and where they disagree with MAME's a2alfam2.cpp — the
-// primary documents win (CLAUDE.md: a lower grade never overrules a higher):
+// Where the primary documents disagree with MAME's a2alfam2.cpp, they win:
 //
 //  * Clock — [B] the AM-II schematic (Apple II Documentation Project,
 //    "ALF AM-II - Circuit diagram.jpg", also in the 1983 manual § 10): slot
-//    pin 37 Q3, through a 74LS02 inverter, to CLK of every 76489. Q3 runs
-//    at twice phase 0, so the chips count at 2 x the bus clock and
-//    f = 2 * bus / (32 D). [B] ALF's own formula agrees: "Any frequency
-//    63920/D Hz" (Music Cards MC1 & MC16, 1983, § 7) — 63920 x 32 =
-//    2 045 440 Hz = 14.31818 MHz / 7 — and so does its range: "the lowest
-//    note on the MC1 is the C two octaves below middle C" (§ 2; 63920/1023
-//    = 62.5 Hz, so C2 is the first C). [D] MAME a2alfam2.cpp @ mame0289
-//    (f34f0250) :93-101 clocks them at 1 020 484 Hz (phase 0), which plays
-//    the card ONE OCTAVE LOW and reaches a C1 the manual says is not there.
+//    pin 37 Q3, through a 74LS02 inverter, to CLK of every 76489, so
+//    f = 2 * bus / (32 D). [B] ALF's formula agrees: "Any frequency 63920/D
+//    Hz" (Music Cards MC1 & MC16, 1983, § 7; 63920 x 32 = 2 045 440 Hz), and
+//    so does its range: "the lowest note on the MC1 is the C two octaves
+//    below middle C" (§ 2; 63920/1023 = 62.5 Hz, so C2 is the first C). [D]
+//    MAME a2alfam2.cpp @ mame0289 (f34f0250) :93-101 clocks them at
+//    1 020 484 Hz (phase 0): ONE OCTAVE LOW.
 //    [B] Sather, Understanding the Apple II (1983) ch. 3, pp. 3-4/3-5 and
 //    3-12/3-13 (archive.org djvu OCR): Q3 is one of the "2 MHz signals",
 //    "only one of every 130 cycles is elongated" (7 periods of 14M normally,
-//    9 in the long one) — two Q3 cycles per 6502 cycle, the long one
-//    included. So "Q3 = 2 x phase 0" is exact counted in cycles, and POM2
-//    takes 2 x its own stock bus clock (2 045 454 Hz NTSC = 14.31818 MHz / 7,
-//    63 920.5 x 32). The real NTSC average is 2 x 14.31818 MHz x 65/912 =
-//    2 040 968 Hz: the 0.22 % comes from POM2's global unstretched timebase
-//    (1 022 727 Hz), not from this card; ALF's 63920/D is unstretched too.
+//    9 in the long one), so Q3 = 2 x phase 0 is exact counted in cycles.
+//    POM2 takes 2 x its own stock bus clock (2 045 454 Hz NTSC = 14.31818
+//    MHz / 7). The real NTSC average is 2 x 14.31818 MHz x 65/912 =
+//    2 040 968 Hz: the 0.22 % is POM2's global unstretched timebase
+//    (1 022 727 Hz), not this card; ALF's 63920/D is unstretched too.
 //  * Ports — [B] schematic: a 74LS138 decodes A0-A2 under write-and-DEVSEL;
 //    Y0 -> chip B2 -> LEFT, Y1 -> chip C2 -> RIGHT, Y2 -> chip D2 ->
 //    MIDDLE (both sides), Y3 -> a fourth chip position "Not available in

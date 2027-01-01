@@ -14,16 +14,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Keyboard — the Apple II keyboard latch and the host paste FIFO, split out
-// of the Memory god-object (TODO P2, "one concern per file").
+// Keyboard — the Apple II keyboard latch and the host paste FIFO.
 //
 // The hardware is a single-byte latch: $C000 reads `key | strobe`, $C010
 // clears the strobe (the byte stays latched — KEYIN re-polls until a fresh
 // key arrives). POM2 adds a host paste FIFO behind it: pasted text lands one
 // byte at a time, promoted into the latch by the next `readLatch()` once the
 // strobe is clear — and, after a Return, once the line is taken
-// (pasteHeld / MemoryPaste.cpp) — so the ROM's own strobe-and-poll loop clocks it out at
-// exactly the rate it consumes.
+// (pasteHeld / MemoryPaste.cpp) — so the ROM's own strobe-and-poll loop clocks
+// it out at the rate it consumes.
 //
 // Threading: writers (the GLFW key callback on the UI thread, the AI-control
 // HTTP thread, the clipboard path) serialise on `mtx_`. The CPU worker's hot
@@ -34,28 +33,21 @@
 // in their low 7 bits. Pinned by `input_io_smoke`, `paste_smoke` and
 // `ui_worker_contention`.
 //
-// **Absent from the desktop snapshots, sessions and rewind ring** (reviewed 2026-09-06).
-// It is NOT absent everywhere: appendSdkState / loadSdkState carry the latch, its
-// flags and the paste FIFO in the SDK / libretro save state (Pom2Core_Snapshot.cpp),
-// in a .pom2rec's start levels (EmulationController_Input.cpp) and in Step Back's
-// per-frame replay (EmulationController_TimeTravel.cpp). For the desktop paths: both the
-// latch and the FIFO are HOST INPUT in flight, not machine state:
+// **Absent from the desktop snapshots, sessions and rewind ring**: the latch
+// and the FIFO are HOST INPUT in flight, not machine state ("the machine goes
+// back, the user's hands do not").
+//   * Restoring the latch would re-deliver a key the guest already consumed (a
+//     RETURN taken twice) or drop one pressed during a scrub; restoring the
+//     FIFO would re-type text already received, or swallow the rest.
+//   * Both live behind `mtx_`, while a restore holds `stateMutex`: the two
+//     lock domains do not serialise, so a captured value can be stale.
+// After a restore the guest sees what the host has typed since, and nothing it
+// already read.
 //
-//   * The latch is the last key the USER pressed. Restoring it would
-//     re-deliver a keystroke the guest already consumed — a rewind past a
-//     RETURN would make the restored machine take that RETURN a second time,
-//     which is the opposite of "the machine goes back, the user's hands do
-//     not". Conversely it would drop a press the user made during a scrub.
-//   * The paste FIFO is a queue the user started from the host; rewinding it
-//     would re-type text the guest already received, and running it forward
-//     would silently swallow the rest.
-//   * Both live behind `mtx_`, written from the UI / AI-control threads,
-//     while a snapshot restore holds `stateMutex` — the two lock domains do
-//     not serialise, so a captured value can be stale before it is written
-//     back.
-//
-// The consequence is bounded and correct: after a restore the guest sees
-// whatever the host has typed since, and nothing it already read.
+// NOT absent everywhere: appendSdkState / loadSdkState carry the latch, its
+// flags and the FIFO in the SDK / libretro save state (Pom2Core_Snapshot.cpp),
+// a .pom2rec's start levels (EmulationController_Input.cpp) and Step Back's
+// per-frame replay (EmulationController_TimeTravel.cpp).
 
 #ifndef POM2_KEYBOARD_H
 #define POM2_KEYBOARD_H
@@ -81,10 +73,9 @@ enum class KeySource : uint8_t {
 };
 
 /// A text cut at a byte cap may end inside a UTF-8 character, and the paste
-/// judges well-formedness for the whole buffer: one cut sequence turned every
+/// judges well-formedness for the whole buffer: one cut sequence turns every
 /// "é" of the file into Apple high-ASCII, "C)". Backs off to the last
-/// character boundary. Shared by the file paste and `--paste` (bug hunts
-/// 2026-10-23, 2026-12-09).
+/// character boundary. Shared by the file paste and `--paste`.
 inline void trimUtf8Tail(std::string& text)
 {
     const std::size_t end = text.size();
@@ -103,30 +94,28 @@ inline void trimUtf8Tail(std::string& text)
 class Keyboard
 {
 public:
-    // Runaway-paste guard: the live FIFO never exceeds this, so repeated
-    // pastes from the clipboard or the AI-control path can't grow it without
-    // bound.
+    // Runaway-paste guard: the live FIFO never exceeds this, however many
+    // pastes the clipboard or the AI-control path stack up.
     static constexpr std::size_t kPasteMaxChars = 4096;
 
     // Hot path: the $C000 read. `key | (strobe ? 0x80 : 0)`, lock-free.
     uint8_t latchMirror() const { return mirror_.load(std::memory_order_relaxed); }
 
     // The $C000 READ — the guest LOOKING for a key, and where a draining host
-    // paste hands over its next byte. It cannot be done in clearStrobe(): that
-    // re-armed the strobe inside the same $C010 access, so the //e's own "wait
-    // for the key to come back up" idiom (BIT $C010 / LDA $C010 : BMI -) read
-    // AKD high forever and ate one queued byte per poll — a ten-character
-    // paste delivered one and dropped nine. Lock-free when there is nothing to
-    // promote; the mutex is taken only for the hand-over itself.
+    // paste hands over its next byte. Never in clearStrobe(): re-arming the
+    // strobe inside the same $C010 access makes the //e's "wait for the key to
+    // come back up" idiom (BIT $C010 / LDA $C010 : BMI -) read AKD high
+    // forever and eat one queued byte per poll. Lock-free when there is
+    // nothing to promote; the mutex is taken only for the hand-over itself.
     uint8_t readLatch();
 
     // Line-at-a-time paste. Once a paste hands over a Return with more text
     // queued, it HOLDS until whoever owns time and the screen (Memory,
     // MemoryPaste.cpp) sees the line taken and calls releasePasteHold().
     // The strobe alone is not enough for software that empties the keyboard
-    // into a ring of its own — the SoftCard II's CP/M server keeps 256
-    // bytes and drops the rest, and a 560-byte paste lost 25 lines of 80.
-    // sbabcoc's ReplicApple2Plus TypingFeeder paces the same way.
+    // into a ring of its own: the SoftCard II's CP/M server keeps 256 bytes
+    // and drops the rest. sbabcoc's ReplicApple2Plus TypingFeeder paces the
+    // same way.
     bool pasteHeld() const { return pasteHeld_.load(std::memory_order_relaxed); }
     void releasePasteHold() {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -150,13 +139,11 @@ public:
     // A full paste FIFO drops the incoming key, preserving accepted text.
     //
     // `source`: only the character a host key HELD DOWN typed is the one its
-    // encoder repeats (stampRepeat). A held key that typed nothing (a ][+
-    // Delete, AZERTY's `²`, a dead key) took the repeat of the next INJECTED
-    // character — the on-screen keyboard's, a gamepad button's, the kiosk
-    // band's — which then repeated until that key came up (bug hunt
-    // 2026-12-22). An injected character arms nothing. Recorded in a Key
-    // event's `b` (InputEvent.h): 0 = HeldKey, which is what every recording
-    // made before this held, so they replay as they were made.
+    // encoder repeats (stampRepeat). An injected character arms nothing, or a
+    // held key that typed nothing (a ][+ Delete, AZERTY's `²`, a dead key)
+    // would repeat it until that key came up. Recorded in a Key event's `b`
+    // (InputEvent.h): 0 = HeldKey, which older recordings all hold, so they
+    // replay as they were made.
     void queueKey(uint8_t apple2Key, KeySource source = KeySource::HeldKey);
 
     // $C010: drop the strobe. The next paste byte is promoted by the
@@ -191,11 +178,10 @@ public:
     // ── Auto-repeat, in the machine's time ───────────────────────────────
     // The keyboard encoder repeats a held key itself; the host's own key
     // repeat (GLFW_REPEAT) is not used for keys routed to the machine
-    // (MainWindow_Input.cpp). A host repeat runs on the host's clock: at
-    // x2 a program saw half its repeat rate, and under slow motion a flood
-    // (the host-pacing law, HostPacing.h). Here the delay and the rate are
-    // counted on the beam's clock (Memory::videoNow), so they are the
-    // machine's at any pacing and under any accelerator.
+    // (MainWindow_Input.cpp): it runs on the host's clock, against the
+    // host-pacing law (HostPacing.h). Here the delay and the rate are counted
+    // on the beam's clock (Memory::videoNow), so they are the machine's at any
+    // pacing and under any accelerator.
     //
     //   //e  [B] Sather, *Understanding the Apple IIe* p. 3-17 (page image):
     //        "When a key is held for 534-801 milliseconds, the AUTOSTRB
@@ -259,8 +245,8 @@ public:
     // applied when the guest LOOKS ($C000, $C010: serviceRepeat), which is
     // the only way it can see one — and before a strobe-clearing STORE
     // ($C010-$C01F), which clears a repeat already due instead of letting
-    // the next look see it (bug hunt 2026-12-09). Host input in flight, like the latch:
-    // not in any snapshot.
+    // the next look see it. Host input in flight, like the latch: not in any
+    // snapshot.
     bool repeatStampDue() const { return repeatStampDue_.load(std::memory_order_relaxed); }
     bool repeatArmed() const { return repeatArmed_.load(std::memory_order_relaxed); }
     /// A held key's auto-repeat is armed or about to be (a typed key still down).
@@ -286,7 +272,7 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         // A key injected with no host key held (gamepad, kiosk band, AI
         // server) keeps the one-shot approximation even after a host key has
-        // been tracked once — it used to lose AKD for good from then on.
+        // been tracked once.
         const bool down = hostKeysTracked_
             ? (heldKeys_.any() || (keyReady_ && injectedKey_)) : keyReady_;
         injectedKey_ = false;
@@ -304,8 +290,7 @@ public:
     std::size_t pasteText(const char* data, std::size_t length, bool foldToUpper);
     /// The last paste stopped because the queue was full, input left over.
     /// The count alone cannot say it: CR LF, a multi-byte character or a
-    /// dropped control byte make fewer characters than bytes (bug hunt
-    /// 2026-12-09: every CR LF clipboard read as "truncated").
+    /// dropped control byte make fewer characters than bytes.
     bool lastPasteFull() const { std::lock_guard<std::mutex> lk(mtx_); return lastPasteFull_; }
     // Raw variant: no filtering or case-folding, same FIFO + cap. For tests
     // and byte-exact injection.
@@ -313,23 +298,17 @@ public:
 
     // A byte stream from a TERMINAL — the SSC's telnet keyboard bridge
     // (`setKeyboardSink`), which hands over one byte per call. Same FIFO,
-    // cap, 7-bit mask and ][/][+ case-fold as pasteText, and two differences
-    // that are the whole reason it exists:
+    // cap, 7-bit mask and ][/][+ case-fold as pasteText, with two differences:
     //
-    //   * control bytes are NOT dropped. pasteText's filter is a CLIPBOARD
-    //     policy — a pasted .txt has no business typing $01..$1F at the
-    //     guest. A terminal is the opposite case: Ctrl-C is how you break an
-    //     Applesoft program, $08 is the Apple II's own left-arrow/backspace,
-    //     $1B is ESC, $04 is the DOS command prefix. Through pasteText every
-    //     one of them vanished, so a telnet session could type but never
-    //     correct, interrupt or escape.
+    //   * control bytes are NOT dropped (pasteText's filter is a CLIPBOARD
+    //     policy): a terminal needs Ctrl-C to break an Applesoft program, $08
+    //     left-arrow/backspace, $1B ESC, $04 the DOS command prefix.
     //
-    //   * the CR/LF collapse state is a MEMBER, not a per-call local. The
-    //     caller delivers one byte at a time, so a CR LF pair straddles two
-    //     calls; with a local, the LF of every ENTER became a second CR. That
-    //     is invisible while the card's own NVT filter is running, and
-    //     immediate once the peer negotiates telnet BINARY — which turns that
-    //     filter off (`telnetBinaryRx_`) and leaves the LF in the stream.
+    //   * the CR/LF collapse state is a MEMBER, not a per-call local: a CR LF
+    //     pair straddles two one-byte calls, and the LF of every ENTER would
+    //     become a second CR. Visible only once the peer negotiates telnet
+    //     BINARY, which turns the card's own NVT filter off
+    //     (`telnetBinaryRx_`) and leaves the LF in the stream.
     std::size_t pasteKeyStream(const char* data, std::size_t length,
                                bool foldToUpper, bool fromCard = false);
 

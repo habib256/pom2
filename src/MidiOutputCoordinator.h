@@ -21,21 +21,18 @@
 // own thread, on time.
 //
 // Timing. The UI thread drains the card once a frame, so bytes arrive in
-// 16-20 ms bursts; sending them as they come would quantise every note to
-// the frame. The sender thread instead maps each message's bus tick to a
-// wall-clock instant — an anchor (tick, instant) taken at the first
-// message, `kLatency` ahead of now, advanced at the bus clock times the
-// speed menu's pacing k — and waits for it: the jitter a listener hears is the OS thread wake-up, not
-// the frame. Fast-forward (x4, MAX) or a pause would pull the schedule away
-// from the wall: a message more than `kMaxAhead` early or `kMaxLate` late
-// re-anchors there, so the music catches up instead of piling up or
-// lagging for ever. Under MAX or the disk turbo (k stays 1) the machine
-// makes music faster than the port plays it: once the backlog spans more
-// than `kMaxAhead`, the sender sends at once everything in it but the
-// note-ons, drops those, and starts again from the next message — sound
-// drops what it cannot play, and a note-off is never one of them. Emulated
-// time is the `emuCycles` rule (CLAUDE.md): the .mid recording never sees
-// the wall clock at all.
+// 16-20 ms bursts; sending them as they come would quantise every note to the
+// frame. The sender thread maps each message's bus tick to a wall-clock instant
+// and waits for it: an anchor (tick, instant) taken at the first message,
+// `kLatency` ahead of now, advanced at the bus clock times the speed menu's
+// pacing k. The jitter a listener hears is the OS thread wake-up, not the frame.
+//   * A message more than `kMaxAhead` early or `kMaxLate` late (fast-forward,
+//     a pause) re-anchors there: the music neither piles up nor lags for ever.
+//   * Under MAX or the disk turbo (k stays 1) the machine makes music faster
+//     than the port plays it: once the backlog spans more than `kMaxAhead`, the
+//     sender sends at once everything in it but the note-ons, drops those, and
+//     starts again from the next message. A note-off is never dropped.
+//   * The .mid recording never sees the wall clock (the `emuCycles` rule).
 //
 // Stuck notes. When the card goes away (unplugged), is rebuilt (Slot
 // Config's Apply, a profile switch: noteCard), the machine jumps to another
@@ -79,14 +76,13 @@ public:
     /// bytes are then empty); a present -> absent edge silences the port.
     /// The bytes are timed by their BUS-tick stamps (MidiOutByte::busTick),
     /// `busHz` of them a second of the machine's time (the card's busHz():
-    /// the standard's clock, never an accelerator's). Until 2026-12-01 they
-    /// were timed by their CPU-cycle stamps at one clock, which no clock
-    /// converts once an accelerator changes speed inside the stream (a Zip
-    /// Chip slows slot 2 at every access). The `.mid` takes `busHz` alone,
-    /// so recorded at x2 it plays at the guest's tempo; the live port plays
-    /// in the host's time, `hostPacing` (k, HostPacing.h) times as fast, so
-    /// at x2 the tempo doubles with the universe (the synth's pitch is the
-    /// host's, outside the machine).
+    /// the standard's clock, never an accelerator's), not by their CPU-cycle
+    /// stamps: no single clock converts those once an accelerator changes speed
+    /// inside the stream (a Zip Chip slows slot 2 at every access).
+    /// The `.mid` takes `busHz` alone, so recorded at x2 it plays at the
+    /// guest's tempo; the live port plays in the host's time,
+    /// `hostPacing` (k, HostPacing.h) times as fast, so at x2 the tempo doubles
+    /// with the universe (the synth's pitch is the host's, outside the machine).
     void feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double busHz,
               double hostPacing = 1.0);
 
@@ -126,8 +122,8 @@ public:
     bool stopRecording(const std::filesystem::path& path, std::string& error);
     void discardRecording();
     /// A take nobody stopped, at quit: the writer holds the whole track in
-    /// memory until Stop, so leaving it to the destructor lost every event
-    /// without a word. Stops it and writes it into `dir` as
+    /// memory until Stop, so leaving it to the destructor would lose every
+    /// event without a word. Stops it and writes it into `dir` as
     /// `pom2-YYYYmmdd-HHMMSS.mid` (`-2`, `-3`… rather than replace a file:
     /// each name is claimed by the write itself, so another process cannot
     /// take it in between). True with `written` empty when there was nothing

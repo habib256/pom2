@@ -23,7 +23,7 @@
 // real Apple II on a serial cable (adtpro/AdtServer, behind Tools > ADTPro
 // Server and the host tool pom2_adt).
 //
-// ── The three traps this header exists to remove ──────────────────────────
+// Three traps (docs/dev/host-serial-port.md § Host serial ports (`SerialPort`)):
 //
 //   1. THE ESP32 AUTO-RESET CIRCUIT. FujiNet is an ESP32 board whose USB
 //      bridge drives EN (reset) and IO0 (boot select) from DTR and RTS
@@ -51,23 +51,21 @@
 //      Settled by: a scope on EN of a FujiNet while POM2 opens its port.
 //
 //   2. RAW MODE IS NOT OPTIONAL. SLIP frames carry $11 and $13, which IXON
-//      software flow control eats, and $0D/$0A, which ICRNL/ONLCR rewrite.
-//      A cooked terminal silently corrupts binary traffic. cfmakeraw() plus
+//      software flow control eats, and $0D/$0A, which ICRNL/ONLCR rewrite:
+//      a cooked terminal corrupts binary traffic SILENTLY. cfmakeraw() plus
 //      an explicit re-clear of the flags that matter.
 //
 //   3. macOS: /dev/cu.* NOT /dev/tty.*. Opening the tty.* form blocks
 //      waiting for carrier detect, which a USB CDC device never asserts, so
 //      the open never returns. enumerate() only ever reports cu.* devices.
 //
-// Two smaller ones worth knowing: on Win32 the `\\.\` prefix is required for
-// COM10 and above (plain "COM10" resolves to nothing), and on Linux a user
-// outside the `dialout` group gets EACCES with no explanation — `lastError()`
-// says so in words rather than leaving the caller with "open failed".
+// Two smaller ones: on Win32 the `\\.\` prefix is required for COM10 and above
+// (plain "COM10" resolves to nothing), and on Linux a user outside the
+// `dialout` group gets a bare EACCES, which `lastError()` explains in words.
 //
 // Baud rate is meaningless for a native CDC-ACM device (the USB pipe runs at
-// USB speed regardless) but SOME FujiNet boards put a real FTDI/CP210x bridge
-// in front of the ESP32, and those do care. The setting is therefore exposed
-// and defaults to 115200 rather than being helpfully hidden.
+// USB speed) but SOME FujiNet boards put a real FTDI/CP210x bridge in front of
+// the ESP32, and those do care: hence an exposed setting.
 //
 // Not available under Emscripten (no devices in a browser): POM2_HAS_SERIAL
 // is 0 there and every method fails cleanly.
@@ -93,8 +91,7 @@ namespace pom2 {
 class SerialPort
 {
 public:
-    /// Conventional default. See the note above on why this is exposed at
-    /// all for a CDC-ACM device.
+    /// Conventional default; the header says why baud is exposed at all.
     static constexpr int kDefaultBaud = 115200;
 
     struct Info {
@@ -120,9 +117,8 @@ public:
     /// Linux the by-id names (or, when there are none, ttyACM* and
     /// ttyUSB*), then the ttyS* whose sysfs `type` names a UART
     /// (sysfsSerialPortPresent; none is opened to find out); Windows as
-    /// enumerate(). A FujiNet goes LAST
-    /// here, where enumerate() puts it first: it is not a serial cable.
-    /// enumerate() itself is unchanged (the FujiNet panel's list).
+    /// enumerate(). A FujiNet goes LAST here, as it is not a serial cable;
+    /// enumerate() (the FujiNet panel's list) puts it first.
     static std::vector<Info> enumerateCables();
     /// The rule of enumerateCables for one macOS /dev/cu.* name ("cu.KeySerial1").
     static bool isCableDeviceName(const std::string& name);
@@ -153,16 +149,11 @@ public:
     void close();
 
     /// Write everything or fail. false = the device went away, or the whole
-    /// write did not fit in `timeoutMs`.
-    ///
-    /// `timeoutMs` bounds the CALL, not each stall: the poll used to be
-    /// re-armed for a fresh 1000 ms every time the device buffer made room,
-    /// so a peer draining a trickle held the caller — the CPU thread, under
-    /// the emulator's stateMutex — for as long as it liked (measured: 44 s
-    /// for one write against a peer taking 8 KB every 700 ms). `abort`, when
-    /// given, is re-read on every slice so a stop lands inside a slice
-    /// instead of at the end of the budget (readSome already works this way).
-    /// Bug hunt #11.
+    /// write did not fit in `timeoutMs`, which bounds the CALL, not each
+    /// stall: the caller may be the CPU thread under the emulator's
+    /// stateMutex, and a peer draining a trickle would hold it (measured with
+    /// a per-stall bound: 44 s for one write, 8 KB taken every 700 ms).
+    /// `abort`, when given, is re-read on every slice of the wait.
     bool writeAll(const uint8_t* p, std::size_t n, int timeoutMs = 1000,
                   const std::atomic<bool>* abort = nullptr);
 
@@ -200,9 +191,9 @@ public:
     /// when the queue has not moved for `stallMs` (RTS/CTS on and the
     /// peer's line low, a cable pulled), or `abort` is set, the unsent
     /// bytes are DROPPED and the call returns false with lastError(). The
-    /// queue is polled (TIOCOUTQ; ClearCommError) — tcdrain and
-    /// FlushFileBuffers have no bound, and a thread asleep in them could
-    /// not be stopped (bug hunt 2026-12-08). The last character may still
+    /// queue is polled (TIOCOUTQ; ClearCommError): tcdrain and
+    /// FlushFileBuffers have no bound, and a thread asleep in them cannot
+    /// be stopped. The last character may still
     /// be in the UART when this returns true, as with tcdrain on a
     /// USB adapter — the ADTPro server's speed changes come after a pause
     /// of the loader's, which covers it.

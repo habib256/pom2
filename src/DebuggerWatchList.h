@@ -14,16 +14,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// DebuggerWatchList — the addresses the Watch window shows, and nothing else.
+// DebuggerWatchList — the addresses the Watch window shows (AppleWin's
+// watches). A watch never stops the machine; stopping on an access is a
+// memory breakpoint (Debugger.h, BPMR / BPMW).
 //
-// French Touch's request (2026-11-27): "a window in which one adds addresses
-// and which shows, at all times, the values they hold" — AppleWin's watches.
-// A watch never stops the machine; stopping on an access is a memory
-// breakpoint (Debugger.h, BPMR / BPMW). POM2 called those "watches" until
-// that day, which is the confusion this file's name settles.
-//
-// The list is plain data with a text form, so it persists in one settings
-// key (`debugger_watch_list`) and is testable without ImGui:
+// Plain data with a text form: it persists in one settings key
+// (`debugger_watch_list`) and is testable without ImGui:
 //
 //     *:$0010/b,main:$00FE/w,aux0:$0800/n
 //

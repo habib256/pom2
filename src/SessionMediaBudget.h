@@ -5,9 +5,9 @@
 // A session caps the media its records expand to at 128 MiB across the
 // machine (docs/session-format.md § Limits). Block512Backing::loadSessionMedia
 // allocates `blocks × 512` bytes — up to 32 MiB — from a record whose sparse
-// form may be 14 bytes long, so a budget counted AFTER the load let a crafted
-// file allocate one more 32 MiB image past the cap before it was refused
-// (bug hunt 2026-12-22, round 3). The record's layout is the writer's
+// form may be 14 bytes long, so a budget counted AFTER the load would let a
+// crafted file allocate one more 32 MiB image past the cap before it is
+// refused. The record's layout is the writer's
 // (Block512Backing_Session.cpp): "BMS" 1, u8 flags, u8 loaded, u32 blocks,
 // u32 records, then the records.
 #pragma once

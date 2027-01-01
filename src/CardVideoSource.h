@@ -21,15 +21,12 @@
 // with its own CRTC, VRAM and character generator, whose output goes to the
 // monitor through a "soft video switch" instead of the motherboard's video.
 // Apple2Display holds non-owning pointers to up to two of these (a source and
-// an alternate, cardVideoFor) and, for a frame
-// where `ownsScreen()` holds, presents the card's picture instead of painting
-// the Apple's.
+// an alternate, cardVideoFor) and, for a frame where `ownsScreen()` holds,
+// presents the card's picture instead of painting the Apple's.
 //
-// An abstract seam rather than the concrete card on purpose: Apple2Display.cpp
-// is linked by ~50 test and tool targets that list their sources by hand, and
-// a direct call into the card would add the card (and its CRTC) to every one
-// of those link lines. Through this header the display depends on nothing it
-// has to link.
+// An abstract seam on purpose: ~50 test and tool targets link Apple2Display.cpp
+// with hand-written source lists, and a direct call into the card would add the
+// card (and its CRTC) to each of them.
 
 #ifndef POM2_CARD_VIDEO_SOURCE_H
 #define POM2_CARD_VIDEO_SOURCE_H
@@ -56,8 +53,7 @@ public:
     /// picture it is not producing. Default: always — a Videoterm's or an
     /// E-Z Color's own controller is always running. The VidHD answers its
     /// Super Hi-Res flag (NEWVIDEO bit 7): with it clear, its one output
-    /// (HDMI) carries the Apple's modes, never aux RAM read as SHR (bug hunt
-    /// 2026-12-17).
+    /// (HDMI) carries the Apple's modes, never aux RAM read as SHR.
     virtual bool hasOwnPictureNow() const { return true; }
 
     /// The picture's geometry in output pixels, asked every frame: fixed for
@@ -138,10 +134,9 @@ public:
 };
 
 /// The display holds ONE card picture. With two cards that have one, the
-/// one that can take the Apple's monitor gets it whatever the slot order —
-/// a Videoterm's 80 columns used to vanish behind an E-Z Color in a higher
-/// slot (bug hunt 2026-10-31). Between two that can, the later one, as
-/// before. `cand` null keeps `cur`.
+/// one that can take the Apple's monitor gets it whatever the slot order, or a
+/// Videoterm's 80 columns would vanish behind an E-Z Color in a higher slot.
+/// Between two that can, the later one. `cand` null keeps `cur`.
 inline CardVideoSource* preferScreenSource(CardVideoSource* cur, CardVideoSource* cand)
 {
     if (!cand) return cur;
@@ -162,7 +157,7 @@ inline CardVideoSource* preferPanelSource(CardVideoSource* cur, CardVideoSource*
 /// Does the Card Monitor tab offer itself? `prev` / `next` name the panel's
 /// card as "<slot>:<catalog key>" ("" = none) on the last frame and this one.
 /// A name, not a pointer: every Slot Config apply and profile switch rebuilds
-/// every card, and a pointer compare reopened a tab the user had closed.
+/// every card, and a pointer compare would reopen a tab the user had closed.
 inline bool shouldOfferCardMonitor(const std::string& prev, const std::string& next)
 {
     return !next.empty() && next != prev;

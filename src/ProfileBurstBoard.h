@@ -43,7 +43,8 @@ inline Apple2Display::BurstBoard burstBoardOf(bool appleIIBeforeRevision7)
 /// [B] Sather, *Understanding the Apple II* pp. 8-5, 8-11 (OCR text):
 /// Revision 7 moved the burst window ("The COLOR BURST equation was changed
 /// from COLOR REFERENCE' • HBL • H4 • H2' to COLOR REFERENCE' • HBL • H3 • H2",
-/// p. 8-11); the 1977 ][ predates it (DEV.md § Colour burst per scanline).
+/// p. 8-11); the 1977 ][ predates it
+/// (docs/dev/video-colour-burst.md § Colour burst per scanline: the Apple's side and the pipelines).
 /// [B] Gayler, The Apple II Circuit Description (Sams 1983) App. B p. 151
 /// (OCR): a ][+ differs from a ][ only by its ROMs, on any board revision.
 /// [F] The ][+ is taken as Revision 7 or later — a choice — and the //c and

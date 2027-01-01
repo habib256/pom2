@@ -79,9 +79,10 @@
 //    the frequencies at $0040 because the card's own detection sets none and
 //    expects the pointers to move; done the same.
 //
-// Not modelled: DMA off within 500 us of on ([B] p. IX-16 forbids it); the light pen (bit 7 reads 0); a DMA fetch from
-// $C000-$C0FF, which would throw soft switches on the real bus, reads POM2's
-// side-effect-free view (Memory::peekCpuView).
+// Not modelled: DMA off within 500 us of on ([B] p. IX-16 forbids it); the
+// light pen (bit 7 reads 0); a DMA fetch from $C000-$C0FF, which would throw
+// soft switches on the real bus, reads POM2's side-effect-free view
+// (Memory::peekCpuView).
 //
 // All state lives in card 1; card 2 is its register file at the other end of
 // the cable. Either one alone is inert.

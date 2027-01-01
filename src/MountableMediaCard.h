@@ -16,20 +16,15 @@
 
 // MountableMediaCard — host-side capability mix-in for any slot card that
 // exposes one or more *mountable media bays* (a hard-disk image, a 3.5"
-// volume, a SmartPort unit, …). It lets the GUI — chiefly the
-// Internal Disks & Media window — render and drive media on ANY such card generically,
-// without a per-card-type `if (cardKey == "...")` ladder.
+// volume, a SmartPort unit, …), so the GUI (chiefly the Internal Disks &
+// Media window) drives media on ANY such card without a per-card-type ladder.
+// Implementers are also SlotPeripherals, but the bus dispatch path never
+// touches this interface.
 //
-// This is the same "orthogonal host-side mix-in, not a bus concern" pattern
-// as ProDOSBlockCard.h: implementers are also SlotPeripherals, but the bus
-// dispatch path never touches this interface.
-//
-// Relationship to ProDOSBlockCard: ProDOSBlockCard already exposes a full
-// single-image API (loadImage / ejectImage / getBlockCount / write-back …),
-// so it *implements* MountableMediaCard here as a single fixed bay. The two
-// HDV-class cards (ProDOSHardDiskCard, CffaCard) therefore gain the bay
-// interface for free. SmartPortCard implements it directly over its units (2 to 14, `unitCount_`),
-// advertising per-bay type selection (empty / 3.5" / HDV).
+// ProDOSBlockCard implements it as a single fixed bay over its single-image
+// API: CffaCard inherits that, ProDOSHardDiskCard overrides it with two
+// drives. SmartPortCard implements it over its units (2 to 14,
+// `unitCount_`), with per-bay type selection (empty / 3.5" / HDV).
 
 #ifndef POM2_MOUNTABLE_MEDIA_CARD_H
 #define POM2_MOUNTABLE_MEDIA_CARD_H
@@ -66,8 +61,8 @@ struct MediaBayInfo
     /// A block image moved to its copy: the image the user mounted, else "".
     std::string divertedFrom;
     /// The file a remount must open — a slot rebuild, a machine switch, the
-    /// next launch, a session's reopen. Remounting `path` there put the other
-    /// program's file back in the drive and the guest's next saves into it.
+    /// next launch, a session's reopen. Remounting `path` there would put the
+    /// other program's file in the drive and the guest's next saves into it.
     const std::string& remountPath() const
     {
         return divertedTo.empty() ? path : divertedTo;
@@ -108,8 +103,8 @@ struct MediaBayInfo
     bool        supportsTypeSelect = false;
     std::string typeKey;          // current bay type key ("" / "35" / "hdv")
     // An EMPTY bay that takes a 3.5" or a ProDOS HDV, chosen by the file
-    // (a Liron unit). The Drives rack used to infer the kind from
-    // `kindLabel`, read "…SmartPort HD" as hard-disk only, and refused 800K.
+    // (a Liron unit). Never infer the kind from `kindLabel`: "…SmartPort HD"
+    // would read as hard-disk only.
     bool        acceptsSony35OrHdv = false;
     // Process-unique identity of the mounted medium (0 = none or unknown).
     // A new load draws a new one even for the same file, so an unlocked
@@ -122,15 +117,15 @@ class MountableMediaCard
 public:
     virtual ~MountableMediaCard() = default;
 
-    /// Number of mountable bays. CFFA = 1, the ProDOS HD card = 2 (drive 1 + drive 2), SmartPort and Liron = their unit count.
+    /// Number of mountable bays. CFFA = 1, the ProDOS HD card = 2 (drive 1 +
+    /// drive 2), SmartPort and Liron = their unit count.
     virtual int bayCount() const = 0;
     /// The bays that may HOLD a medium: bayCount() except on a card whose
     /// count can drop below a loaded bay (a SmartPort card answers for
     /// `unitCount` units and keeps the disks of the units past it). Ejecting,
-    /// clearing and the "one image, one drive" scan go by this bound; mounts
-    /// and the panels by bayCount(). Until the bug hunt of 2026-12-20 they
-    /// all used bayCount(): "Empty bay k" past the count always failed, and
-    /// a disk left in a hidden unit could be mounted a second time elsewhere.
+    /// clearing and the "one image, one drive" scan go by this bound (else a
+    /// disk left in a hidden unit could not be emptied, and could be mounted
+    /// a second time elsewhere); mounts and the panels by bayCount().
     virtual int bayLimit() const { return bayCount(); }
 
     /// A guest-driven eject (SmartPort CONTROL code 4 on a UniDisk 3.5): the
@@ -219,11 +214,11 @@ public:
 
     /// Mount `path` into `bay`. On failure returns false and fills `errOut`.
     ///
-    /// This is the ONE-PHASE form: it reads the file itself, so a caller
-    /// holding `stateMutex` blocks the CPU worker and the UI for the whole
-    /// read — 25.8 ms for a 32 MiB HDV before v0.8.5 split that path. Prefer
-    /// `Block512Backing::readImageFile` (unlocked) + `adoptBay` from any locked context; this stays for
-    /// bays with no block backing, which cannot be prepared off the lock.
+    /// ONE-PHASE: it reads the file itself, so a caller holding `stateMutex`
+    /// blocks the CPU worker and the UI for the whole read (25.8 ms for a
+    /// 32 MiB HDV). From a locked context prefer
+    /// `Block512Backing::readImageFile` (unlocked) + `adoptBay`; this stays
+    /// for bays with no block backing, which cannot be prepared off the lock.
     virtual bool mountBay(int bay, const std::string& path,
                           std::string& errOut) = 0;
 
@@ -234,10 +229,7 @@ public:
     /// backing and therefore cannot adopt — the 3.5" SmartPort unit is the
     /// case that exists. That is not an error: the caller falls back to
     /// `mountBay`, exactly as `MediaMount.cpp`'s `mountBlockLike` does. A real
-    /// failure fills `errOut`.
-    ///
-    /// The default says "unsupported", so a card that has not opted in keeps
-    /// working through the fallback.
+    /// failure fills `errOut`. The default is "unsupported".
     virtual bool adoptBay(int /*bay*/,
                           Block512Backing::PreparedImage&& /*prepared*/,
                           std::string& errOut)
@@ -256,16 +248,13 @@ public:
 
     /// Write this bay's pending changes back to its file WITHOUT ejecting.
     ///
-    /// This is what a shutdown / profile-switch flush needs
-    /// (`StorageCoordinator::flushAll`): the machine is about to be torn down
-    /// and rebuilt, and a bay whose writes only reach the file on eject loses
-    /// everything the guest wrote since the mount — silently, because the
-    /// remount reads the unchanged file back.
+    /// For a shutdown / profile-switch flush (`StorageCoordinator::flushAll`):
+    /// the machine is about to be torn down, and a bay that saves only on
+    /// eject would silently lose every guest write since the mount.
     ///
-    /// The default is deliberately NOT a silent no-op: a bay with nothing
-    /// outstanding succeeds, but a bay that HAS unsaved changes and no flush
-    /// path reports failure, so a MountableMediaCard added later cannot
-    /// quietly drop a user's data at quit the way `LironCard` did.
+    /// The default is deliberately NOT a silent no-op: a bay that HAS unsaved
+    /// changes and no flush path reports failure, so a card added later
+    /// cannot quietly drop a user's data at quit.
     virtual bool flushBay(int bay, std::string& errOut)
     {
         errOut.clear();
@@ -296,10 +285,9 @@ public:
     /// out what `flushBay` would write and retire the bay's dirty flag,
     /// atomically with the capture.
     ///
-    /// `flushBay` itself writes INLINE, and `StorageCoordinator::flushAll`
-    /// calls it under the machine lock on every quit, profile switch and slot
-    /// rebuild — 800 KB plus two fsyncs there froze the CPU worker and the
-    /// window together, which is the one thing CLAUDE.md forbids outright.
+    /// `flushBay` itself writes INLINE: under the machine lock (`flushAll` at
+    /// quit, profile switch, slot rebuild) 800 KB plus two fsyncs would
+    /// freeze the CPU worker and the window together.
     ///
     /// Same opt-in convention as `prepareEjectBay`: false with an EMPTY
     /// `errOut` means "this bay flushes inline", and the caller falls back to
@@ -315,9 +303,8 @@ public:
     /// the bay dirty so the medium (still mounted — a flush never ejects) is
     /// saved again on the next attempt. Only when the bay still holds the
     /// mount `lineage` names (`PendingBayFlush::lineage`): phase 2 runs
-    /// unlocked, and a disk swapped in meanwhile must not take the undo — it
-    /// used to, marking the NEWCOMER dirty while the captured disk's writes,
-    /// whose flag the capture had retired, were gone with it.
+    /// unlocked, and a disk swapped in meanwhile must not take the undo (it
+    /// would be marked dirty for writes that belong to the captured disk).
     virtual void restoreFlushBayDirty(int /*bay*/, uint64_t /*lineage*/) {}
 
     /// Successful deferred flush: report a diverted target to the same mount.
@@ -326,9 +313,9 @@ public:
                                        const std::string& /*path*/) {}
 
     /// Phase 1 of a two-phase EJECT, with `stateMutex` held: lift out what
-    /// the save-on-eject would write, WITHOUT touching the medium. Leaving it
-    /// mounted is the point — phase 2 can fail (disk full, read-only parent),
-    /// and the pre-split behaviour kept the medium so the user could retry.
+    /// the save-on-eject would write, WITHOUT touching the medium. It stays
+    /// mounted because phase 2 can fail (disk full, read-only parent) and the
+    /// user must be able to retry.
     ///
     /// Same opt-in convention as `adoptBay`: false with an EMPTY `errOut`
     /// means "this bay has no block backing", and the caller falls back to

@@ -16,22 +16,16 @@
 
 // HostOpenFiles — files the HOST asks POM2 to open after launch.
 //
-// A disk image dropped on the window reaches `MainWindow::onFileDrop` through
-// GLFW's drop callback. A disk image dropped on the POM2 icon in the Dock or
-// in Finder, or double-clicked (the bundle declares .dsk/.po/.2mg/.hdv/… in
-// its Info.plist), does NOT: macOS delivers it as an `odoc` Apple Event to
-// the application delegate's `application:openFiles:`, and GLFW's delegate
-// (cocoa_init.m, 3.4) implements no such method — so POM2 launched, or came
-// to the front, and the file went nowhere. The bundle advertised what the
-// process could not receive.
+// A file dropped on the window goes through GLFW's drop callback. One dropped on
+// the Dock or Finder icon, or double-clicked (Info.plist declares the types),
+// does NOT: macOS sends an `odoc` Apple Event to the application delegate's
+// `application:openFiles:`, which GLFW's delegate (cocoa_init.m, 3.4) lacks.
 //
 // `installHostOpenFilesHandler` adds that method to GLFW's own delegate at
-// runtime (objc class_addMethod — no delegate replacement, GLFW keeps every
-// callback it registered). The paths land in a queue that main() drains once
-// per frame into `onFileDrop`, on the UI thread, exactly like a window drop.
-// Elsewhere than macOS the install is a no-op and the queue stays empty: on
-// Linux and Windows a file opened with POM2 arrives in argv, which the CLI's
-// positional-disk path already handles.
+// runtime (objc class_addMethod: GLFW keeps every callback it registered). The
+// paths land in a queue that main() drains once per frame into
+// `MainWindow::onFileDrop`, on the UI thread. On Linux and Windows the queue
+// stays empty: the file arrives in argv, the CLI's positional-disk path.
 
 #ifndef POM2_HOST_OPEN_FILES_H
 #define POM2_HOST_OPEN_FILES_H

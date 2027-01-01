@@ -19,12 +19,10 @@
 // Bumped by the controller where the running machine is reset (soft, hard,
 // cold, a boot from a slot — a profile switch resets through hardReset) or
 // jumps in time (noteTimeJump: a session or snapshot load, a rewind scrub,
-// Step Back / Run Back). A host-side helper that acts on the machine on the
-// user's standing instruction reads it to let go at such a point: the Paint
-// and Text editors' "Keep this page on screen" hold is released by any bump
-// (hgrpaint::PageHold, HgrPaintModel.h) — a page held across a reset or a
-// journey in time would be the editor overriding a machine the user has
-// just replaced.
+// Step Back / Run Back). A host-side helper acting on the user's standing
+// instruction lets go at any bump: the Paint and Text editors' "Keep this
+// page on screen" hold (hgrpaint::PageHold, HgrPaintModel.h) would otherwise
+// override a machine the user has just replaced.
 //
 // Not the host-I/O epoch (HostIoEpoch.h, a replay barrier) nor the media
 // write epoch (Block512Backing.h, the rewind ring): those fence the past;

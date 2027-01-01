@@ -68,8 +68,7 @@ public:
     /// Interleaved float frames clamped to [-1, 1] and rounded to 16 bits.
     /// NaN samples are written as silence. Once the file holds the most a
     /// header can name, the rest of the take is dropped (`reachedLimit`) and
-    /// close() says so: it used to keep writing past 4 GiB, into bytes no
-    /// reader plays, and report a normal save (bug hunt 2026-12-22).
+    /// close() says so: no reader plays bytes past 4 GiB.
     void write(const float* interleaved, std::size_t frames);
 
     /// Patch the header, sync, and publish under the name given to open() —

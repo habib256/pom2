@@ -88,10 +88,9 @@
 //                $Cn05 = $03, $Cn07 = $3C), so the //e scan and ProDOS see
 //                a bootable slot — the network boot. Checked against the
 //                dump 2026-10-21 (Apple II Technical Notes AppleTalk #4/#6
-//                describe the card; an earlier comment here said it carried
-//                no block-device signature). The driver proves it: the $Cn00 code sets
-//                `$FB/$FC` to $Cn00 and then does `STA ($FB),Y` — it writes
-//                into its own firmware page. What the host reads there is
+//                describe the card). The driver proves the window: the $Cn00
+//                code sets `$FB/$FC` to $Cn00 and then does `STA ($FB),Y` — it
+//                writes into its own firmware page. What the host reads there is
 //                what the card put there, copied out of ROM at boot
 //                (`$C0DA: LDX #$E3 / LDA $C3D9,X / STA $01FF,X`, i.e. ROM
 //                $C3DA-$C4BC into RAM $0200-$02E2). The correspondence is
@@ -112,16 +111,15 @@
 //                then clear ($CE6F-$CE76): [C] the acknowledge of the card's interrupt to
 //                the host, in the routine behind $Cn19. [F] Bit 6 of
 //                $C0n0; settled by: a logic analyser on U11 during a driver
-//                call. Until 2026-12-25 none of them had an effect here.
+//                call.
 //
 // THE HANDSHAKE, as far as it is decoded. Read this before touching
-// `deviceSelectWrite`; it is the difference between finishing the card and
-// guessing at it.
+// `deviceSelectWrite`.
 //
 //   * **Detection.** [B] AppleTalk Technical Note #1 (rev. March 1990): "the
 //     ATLK ROM signature is no longer used"; programs issue MLI call $42,
 //     GetInfo. [C] Older ones scan slots for `ATLK` at `$CnF9-$CnFC`
-//     and then reads `$CnFD` as a version byte — $01 or $02. `ATINIT` does
+//     and then read `$CnFD` as a version byte — $01 or $02. `ATINIT` does
 //     exactly that at its `$31B4`. POM2's card passes.
 //   * **The driver entry is `$Cn14`**, called ProDOS-MLI style:
 //     `JSR $Cn14 / .BYTE command / .WORD parameter-block`. ATINIT's first
@@ -129,8 +127,7 @@
 //     entry loads its own command into Y before branching to the common
 //     body at `$Cn36`.)
 //   * **The two CPUs rendezvous by rewriting code the other is executing.**
-//     This is the part that looks impossible until you see it: the host
-//     spins inside the shared page on `$Cn89: 18 90 EB` — `CLC` then a
+//     The host spins inside the shared page on `$Cn89: 18 90 EB` — `CLC` then a
 //     branch back — and the CARD releases it by writing `$38` (`SEC`) into
 //     `$0289`, so the branch stops being taken and the host falls through
 //     to `$Cn8C: JMP $CC00`. The mirror image runs at `$02A9`: the card
@@ -143,9 +140,8 @@
 //         $D031: STZ $02EE            ; consume it
 //         $D034: AND #$0F             ; low nibble = the command
 //         $D045: LDA $02DB / CMP #$42 ; ...and $42 is ATINIT's call
-//   * **The card steers the host by PATCHING the host's code.** This is the
-//     part that makes the page make sense. Scanning every absolute write the
-//     card firmware makes into `$02xx`: it writes `$CnBB`/`$CnBC` fourteen
+//   * **The card steers the host by PATCHING the host's code.** Over every
+//     absolute write the card firmware makes into `$02xx`: it writes `$CnBB`/`$CnBC` fourteen
 //     times each — those are the operand bytes of the host's
 //     `$CnBA: JMP $Cn95` — and `$CnC3`/`$CnC6` four times and `$CnC4`/`$CnC7` twice each, which are
 //     the address operands of the host's block-move loop `$CnC2: LDA $FFFF,X / STA $FFFF,X`
@@ -163,21 +159,18 @@
 //     transaction, not a repeating gate — which is why a host that keeps
 //     re-entering the page is a symptom of the transaction never completing,
 //     not of a missing restore.
-//   * **Bit 6 of `$02EE` was a red herring, and the story is worth
-//     keeping.** The card waits on `BIT $02EE / BVC` for a bit the host's
-//     page code never writes, which looked like proof that the `$C08x`
-//     strobe must set it. Wiring that did move the card one step further —
-//     which made it look righter still. It was not: the real fault was the
-//     `$C800-$CFFF` window being based $400 too high, so the host's
-//     `JMP $CC00` landed on a block-copy loop instead of the driver
-//     prologue. With the base corrected the call returned **with no strobe
-//     modelling at all** — and with error $88, unread until 2026-12-25: the
-//     block had never crossed ($C0n0). The lesson: a change that moves a
-//     stuck system one step is not evidence that it is correct.
+//   * **Bit 6 of `$02EE` is a red herring.** The card waits on `BIT $02EE /
+//     BVC` for a bit the host's page code never writes, which looks like proof
+//     that the `$C08x` strobe must set it. It need not: with the ROM window
+//     based right (`kExpansionRomOffset`) the call returns with no strobe
+//     modelled. Based $400 too high, the host's `JMP $CC00` lands on a
+//     block-copy loop instead of the driver prologue. That call then still
+//     returns error $88 unless $C0n0 pages the window: the block never crosses.
+//     Trap: a change that moves a stuck system one step (the strobe did) is
+//     not evidence that it is correct.
 //
-// WHAT THIS COSTS. The card runs a second 6502 at Q3, twice the Apple II's
-// Φ0 (see `kCardCyclesPerBusCycle`), so plugging it roughly triples the
-// emulation work of the CPU side: two card cycles per host cycle. That is
+// WHAT THIS COSTS. Two card cycles per host cycle (`kCardCyclesPerBusCycle`)
+// roughly triple the emulation work of the CPU side while plugged. That is
 // what a coprocessor card is; it is not a defect to optimise away.
 
 #ifndef POM2_WORKSTATION_CARD_H
@@ -199,7 +192,7 @@ namespace pom2 {
 class WorkstationCard : public SlotPeripheral
 {
 public:
-    // No sessionReplacementReady() override (2026-11-29): the card holds no
+    // No sessionReplacementReady() override: the card holds no
     // host worker and no host link (POM2 attaches no LocalTalk network), so
     // a session load may replace it under the lock like any card.
     /// The card's crystal, derived rather than assumed: the firmware ends up
@@ -207,7 +200,7 @@ public:
     /// exactly 230400 — the LocalTalk bit rate. [A] markadev AppleII-RevEng
     /// `Apple-II-Workstation-Card/Schematic.pdf` @ c36f316b (a trace of a
     /// real 820-0204-B), sheet 1: Y1 at the SCC is labelled "3.6864 MHz"
-    /// (read from the PDF's text by the bug hunt of 2026-12-17). Y1 sits on
+    /// (read from the PDF's text, 2026-12-17). Y1 sits on
     /// the SCC's /RTxCA and /SYNCA, and /RTxCB is tied to /SYNCA, so it is
     /// the /RTxC clock of BOTH channels.
     ///
@@ -232,7 +225,6 @@ public:
     /// (`$DE3E-$DE54` + `$DE95-$DEAD`) takes 61 card cycles a byte against
     /// a 34.7 µs byte and a one-byte transmit buffer, so it underruns below
     /// ~1.76 MHz — at Φ0 a real card could not send an LLAP data frame.
-    /// Until 2026-12-17 POM2 ran the card at Φ0 (one for one).
     static constexpr uint64_t kCardCyclesPerBusCycle = 2;
     /// Extra card cycles each access to the SCC (`$7500-$75FF`) costs.
     /// [F] The size and the mechanism are unknown: the trace gives the ASIC
@@ -388,11 +380,8 @@ public:
     uint8_t statusCode() const { return latch_[0x0]; }
 
     // ─── What the card publishes to the Apple II ─────────────────────────
-    // The shared page carries more than the driver image; these are the two
-    // fields guest software actually looks at, and they are how the card is
-    // found at all.
-
-    /// Offsets inside the `$Cn00` window, read out of the published page.
+    /// Offsets inside the `$Cn00` window, read out of the published page: the
+    /// two fields guest software looks at, and how it finds the card.
     static constexpr uint8_t kPageNodeId   = 0xF0;  ///< LocalTalk node address
     static constexpr uint8_t kPageSignature = 0xF9; ///< four bytes: "ATLK"
 
@@ -407,10 +396,9 @@ public:
 
     /// The host `$C0nX` accesses seen so far, oldest first, as
     /// `(register, value, isWrite)`. Empty until the guest touches them, and
-    /// capped so a polling guest cannot grow it without bound. This exists
-    /// because only $C0n0 is established ($C0nF's bit 4 is not); it is the evidence a
-    /// future session needs, not a feature. Written by the CPU worker, so a
-    /// UI reader takes `stateMutex` like any other emulated state.
+    /// capped so a polling guest cannot grow it without bound. Evidence for
+    /// decoding the rest, not a feature: only $C0n0 is established ($C0nF's
+    /// bit 4 is not). Written by the CPU worker: a UI reader takes `stateMutex`.
     struct HostStrobe { uint8_t reg; uint8_t value; bool write; };
     const std::vector<HostStrobe>& hostStrobeLog() const { return strobes_; }
 
@@ -462,7 +450,6 @@ private:
     // was tuned on an NTSC //e). So the timer counts the bus clock; counting
     // Q3 cycles here is the same time and keeps an accelerator out of it.
     // [F] The divider's phase and reset value: the firmware cannot see them.
-    // Until 2026-12-17 the period was 1020 card cycles at Φ0, ~1 ms.
     static constexpr int kTimerPeriodCycles = 2048;
     /// How finely `advanceCycles` interleaves the card CPU with the SCC and
     /// the timer, in HOST cycles: 12, so 24 card cycles at Q3 (~120 under a
@@ -472,15 +459,12 @@ private:
     static constexpr int kSliceCycles = 12;
     int  timerAcc_   = 0;
     /// Card-CPU cycles already run against a FUTURE slice. `M6502::run(n)`
-    /// finishes the instruction it is in, so it returns n..n+6 and the
-    /// overshoot used to be thrown away: the card's 65C02 then ran at
-    /// whatever rate the CALLER's granularity produced. `SlotBus` is fanned
-    /// out from `M6502::step()`, one call per host instruction with THAT
-    /// instruction's 2-7 cycles, so on a real machine the card ran +22 %
-    /// fast against its own SCC and interval timer (+3.5 % at the 4096-cycle
-    /// granularity the pins used, +65 % at a grain of 3). Carrying the debt
-    /// makes the rate the same at every granularity. It also takes the SCC
-    /// wait cycles (`busStall_`): card time spent with no instruction run.
+    /// finishes the instruction it is in and returns n..n+6; without the carry
+    /// the card's rate against its own SCC and timer depends on the CALLER's
+    /// granularity (+22 % at one call per host instruction, +3.5 % at 4096
+    /// cycles, +65 % at a grain of 3). Pinned by `workstation_card_pacing`. It
+    /// also takes the SCC wait cycles (`busStall_`): card time spent with no
+    /// instruction run.
     /// Bounded by one 65C02 instruction plus the waits of one slice — under
     /// 20 cycles, clamped at kMaxCpuDebt — so it is not in the snapshot
     /// blob; a rewind frame and a session carry it beside the blob.

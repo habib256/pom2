@@ -64,8 +64,8 @@ public:
     /// for the frame the present reuses (EmulationController::capturePresent,
     /// a stop on a frame's stamp): its input is taken again at the verb, the
     /// motion banked since the stop included, and an abandoned replay that
-    /// restores it from the blob alone dropped that motion — the guest cursor
-    /// left behind the host's for good while the pointer was captured.
+    /// restored it from the blob alone would drop that motion, leaving the
+    /// guest cursor behind the host's for good while the pointer is captured.
     void appendReplayInput(std::vector<uint8_t>& out) const override
     {
         out.push_back(hostX_); out.push_back(hostY_); out.push_back(button_ ? 1 : 0);

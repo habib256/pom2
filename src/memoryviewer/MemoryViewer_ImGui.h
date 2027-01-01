@@ -17,21 +17,19 @@
 // MemoryViewer_ImGui — ONE Memory Viewer window's body. Up to eight are open
 // at once (DebugCoordinator owns them; MemoryViewerPolicy.h says why eight).
 //
-// Two views of the same place (Grouik's request, 2026-11-30):
+// Two views of the same place:
 //
-//   * HEX — a fixed-pitch grid: the bank-qualified address (`main:$7E82`,
-//     `aux0:`, `lc1:`, `rom0:`, `slot6:` — the Debugger's names), the bytes,
-//     and the Apple II text the bytes are (normal, inverse, flashing,
-//     MouseText). 8 / 16 / 32 bytes a row or "fit the window"; the CPU's
-//     view or one physical bank; the wheel moves it by lines; a drag selects
-//     a range; a double-click follows the 16-bit word there, with back and
-//     forward; a byte is typed over in place (the CPU's view only).
-//   * CODE — the Debugger's own listing (DisasmListing.h), the same lines,
-//     gutter and menu, but it stays where it was put while the Debugger's
-//     follows the PC: look at a routine here while stepping there. With a
-//     physical bank chosen, that bank's bytes stand over the CPU's view
-//     (`composeCode`): code sitting in aux or in the other $D000 bank is read
-//     without switching it in, and every line names its bank.
+//   * HEX — a fixed-pitch grid: the bank-qualified address (the Debugger's
+//     names), the bytes and the Apple II text they are, in the CPU's view or
+//     one physical bank. A byte is typed over in place in the CPU's view only.
+//   * CODE — the Debugger's own listing (DisasmListing.h), but it stays where
+//     it was put while the Debugger's follows the PC. With a physical bank
+//     chosen, that bank's bytes stand over the CPU's view (`composeCode`):
+//     code in aux or in the other $D000 bank is read without switching it in,
+//     and every line names its bank.
+//
+// Keys, mouse, banks, settings and tests:
+// docs/dev/debugger-memory-viewers.md § Memory Viewers: hex and code windows
 //
 // ── Locking ──────────────────────────────────────────────────────────────
 // The window never touches the machine. DebugCoordinator copies what every
@@ -128,10 +126,10 @@ public:
     void flushPendingWrites();
     using WriteCallback = std::function<int(uint16_t, uint8_t, pom2::DebugBank&)>;
     /// A negative result refuses the edit. The bank is set on the first write
-    /// and must match on undo and redo. The sink stores `value` at `addr` as the CPU would (under the lock)
-    /// and returns the byte it replaced, read at the WRITE target — the
-    /// undo record is built from that, never from the read view (RAMRD vs
-    /// RAMWRT under 80STORE).
+    /// and must match on undo and redo. The sink stores `value` at `addr` as
+    /// the CPU would (under the lock) and returns the byte it replaced, read at
+    /// the WRITE target — the undo record is built from that, never from the
+    /// read view (RAMRD vs RAMWRT under 80STORE).
     void setWriteCallback(WriteCallback cb) { writeCallback_ = std::move(cb); }
 
     /// Put the view on `address` (the history keeps where it was).

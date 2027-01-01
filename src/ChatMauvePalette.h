@@ -13,7 +13,7 @@ namespace pom2::video {
 // The Féline and the RVB Graph. [A] Both cards' board photos show the resistors
 // of the patent (Féline: apple2.org.za, Apple II Documentation Project /
 // Interface Cards / Apple IIe / Le chat mauve Feline / Photos, Front and Back;
-// RVB Graph: plan § 3.6). [F] On the Féline, taken: the LCM-1 chip drives high
+// RVB Graph: chatmauve_plan.md § 3.6). [F] On the Féline, taken: the LCM-1 chip drives high
 // and low hard. Settled by: a scope on pins 4-6 of its Péritel plug.
 // [B] FR 2 509 560 Fig. 5 — the RVB Graph's patent (two independent
 // readings, 2026-11-28): the 4-bit colour code M1-M4 through a 74LS244 into
@@ -23,16 +23,14 @@ namespace pom2::video {
 // high ≈ 3.4 V (the ratios do not depend on it) and the CRT's own gamma left
 // to the CRT stage. (The "620" is read 620, not 680: its middle glyph is the
 // "820"'s, and no 880 Ω part exists. [A] The colour bands on a real board's
-// photo give the same eight values: plan § 3.6.)
+// photo give the same eight values: chatmauve_plan.md § 3.6.)
 // The drivers are a 74LS244's totem-pole outputs, so an OFF bit sinks to
 // ground and the level is proportional to the conductances switched on. The production board
 // adds three 1 kΩ trim pots (manual p. 7: "jusqu'à ce que le texte
 // apparaisse blanc") — the per-channel gain is the user's. Settled by: a
 // capture of a real card's output. ABGR, like kLoResPalette.
 // Each level is 255 x (the conductances switched on) / (all of the gun's),
-// rounded once: R 145 / 110, G 152 / 103, B 78 / 125 / 52. Until 2026-12-04
-// twelve entries were one or two counts off that sum and the blue did not
-// add up (B of 1 plus B of 2 was 201, B of 3 was 204).
+// rounded once: R 145 / 110, G 152 / 103, B 78 / 125 / 52.
 inline constexpr uint32_t kChatMauveDacPalette[16] = {
     0xFF000000, //  0 Black       rgb(  0,   0,   0)
     0xFF4E0091, //  1 Magenta     rgb(145,   0,  78)
@@ -57,11 +55,11 @@ inline constexpr uint32_t kChatMauveDacPalette[16] = {
 // white-balanced RGB video capture". It is the table above seen through one fixed
 // colour matrix (BT.601 coded, BT.709 decoded; computed: 1.03 counts RMS, against
 // 6.9 with gain and offset alone): codes 1 and 3 have green in it, and no
-// resistor can put green there. The Féline used it until 2026-12-25. It stays
-// for the cards whose own network is not established: [F] the captured unit was
-// most likely a //c adapter (AppleWin PR #837, "the output of my IIc in RGB"),
-// whose board nobody has shown; the Eve's photo shows the same resistor values,
-// wiring not traced. Settled by: that board, those traces.
+// resistor can put green there. It serves the cards whose own network is not
+// established: [F] the captured unit was most likely a //c adapter (AppleWin PR
+// #837, "the output of my IIc in RGB"), whose board nobody has shown; the Eve's
+// photo shows the same resistor values, wiring not traced. Settled by: that
+// board, those traces.
 //
 // [F] The Video-7 variant borrows this table: a stand-in, that card has no
 // palette of its own. It sends four digital lines and the monitor makes the

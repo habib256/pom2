@@ -24,12 +24,9 @@
 //   bit  8   volume-number-valid
 //   bits 0-7 DOS 3.3 volume number (only meaningful when bit 8 is set)
 //
-// History: all three loaders independently tested bit 0 for the lock —
-// locked images mounted writable and odd volume numbers read as
-// write-protected. The subtlety worth keeping in one place: bit 0 is
-// retained as a LENIENT extra write-protect signal, but only when no
-// volume field is declared (bit 8 clear) — with bit 8 set, bit 0 is just
-// the low bit of the volume number.
+// Trap: bit 0 is a LENIENT extra write-protect signal, but only when no
+// volume field is declared (bit 8 clear). With bit 8 set it is the low bit
+// of the volume number, and testing it would lock every odd volume.
 
 #ifndef POM2_TWOIMG_H
 #define POM2_TWOIMG_H

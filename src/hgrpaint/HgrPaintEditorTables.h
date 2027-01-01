@@ -95,7 +95,7 @@ inline const Pattern8 kPatterns[] = {
     { "V lines",    {0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11} },
     { "Diagonal",   {0x11,0x22,0x44,0x88,0x11,0x22,0x44,0x88} },
     { "Brick",      {0xFF,0x08,0x08,0x08,0xFF,0x80,0x80,0x80} },
-    // One line each (2026-12-16): the primary on the EVEN scanlines, the
+    // One line each: the primary on the EVEN scanlines, the
     // secondary on the odd ones. Every HGR line has its own bit 7 all along,
     // so two hues of opposite groups mix here at full width with no clash,
     // in either order. Inspired by Blazing Paddles (Baudville, 1984).

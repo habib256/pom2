@@ -37,7 +37,7 @@ enum class MockingboardModel : std::uint8_t {
     SoundII,
     /// One of the two Mockingboards a2heaven's MEGA Audio emulates: an A/C
     /// whose FPGA 6522s interrupt a cycle late and read back differently
-    /// (DEV.md § Mockingboard ▸ MEGA Audio). Attach it twice for both.
+    /// (docs/dev/audio-mockingboard.md § Mockingboard: 6522s, bus, interrupts, clocks ▸ MEGA Audio). Attach it twice for both.
     MegaAudio,
 };
 

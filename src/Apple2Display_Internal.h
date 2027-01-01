@@ -31,10 +31,10 @@ namespace pom2::a2disp {
 // [B] Sather "Understanding the Apple IIe" pp. 5-7/5-8, Table 5.1 (OCR text): PAGE2 only
 // steers the video scanner to page 2 when 80STORE is off. With 80STORE on, PAGE2 is a
 // MAIN/AUX memory bank switch instead (p. 5-25; the HGR page only with HIRES on too) —
-// the scanner stays locked to page 1. Sierra
-// AGI/SCI titles in DHGR (Space Quest II, King's Quest, …) toggle PAGE2
-// every byte to interleave aux+main nibbles into HGR page 1; treating that
-// as a video-page flip displays the uninitialised $4000 area as garbage.
+// the scanner stays locked to page 1. Sierra AGI/SCI titles in DHGR (Space
+// Quest II, King's Quest, …) toggle PAGE2 every byte to interleave aux+main
+// nibbles into HGR page 1; treating that as a video-page flip displays the
+// uninitialised $4000 area as garbage.
 inline bool videoTextPage2(const Memory::DisplayState& s)
 {
     return s.page2 && !s.eightyStore;
@@ -50,8 +50,8 @@ inline bool videoHgrPage2(const Memory::DisplayState& s)
 // returned for both bands. Each band's painter then clips its writes to its
 // own scanline window (the clipY0/clipY1 painter args), so the straddled
 // row is painted twice but each scanline exactly once, with the display
-// state active for ITS band. (The old inward rounding returned straddled
-// rows to NEITHER band → stale pixels at non-row-aligned splits.)
+// state active for ITS band. Rounding INWARD would give a straddled row to
+// NEITHER band: stale pixels at non-row-aligned splits.
 inline int bandRows(int scanY0, int scanY1, int rowLo, int rowHi, int* outLo, int* outHi)
 {
     const int lo = std::max(rowLo, scanY0 / 8);

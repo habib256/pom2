@@ -54,24 +54,13 @@
 //     into beside its image, one another POM2 process on this computer has
 //     in a drive or serves (its lock, MediaFileLock.h), and one file on both
 //     of the Apple's drives;
-//   * refused while served, in THIS process: every mount that obeys "one
-//     image, one drive" (`pom2::imageMountedElsewhere`, MediaMount.h — the
-//     drive pickers, a drop, the Disk Library, `--mount`, the AI control
-//     server, a session's reopened disks), the error naming `servedBy`;
-//     a slot rebuild's settings restore that takes it back empties that
-//     drive again (`pom2::dropDuplicateMounts`). Read-only volumes too: the
-//     rule refuses a second mount whatever its protection;
-//   * refused while served, in ANOTHER POM2 process on this computer: the
-//     claim holds a second lock that says "served"
-//     (`pom2::mediaFileServedElsewhere`, ServedMediaFiles.h), which the same
-//     rule reads — two windows may still share a MOUNTED image. A lock file
-//     is advisory: where it is missed, the two writers' own checks stand —
-//     the drive's commit sees another program's change and diverts the
-//     guest's disk to a `.guest-…` sibling (MediaAutosave.h), and the
-//     server diverts too (`VsDriveProtocol::commitBlock`): nothing lost
-//     silently, the writes in two files;
-//   * the //c+'s on-board 3.5" drives, which are not on the slot bus,
-//     refuse a served file in `EmulationController::mount35`.
+//   * refused while served: every mount of the file, read-only volumes too,
+//     in this process (the error names `servedBy`) or in another POM2 on this
+//     computer (by an advisory lock). The table, the "served" lock and what
+//     stands when a lock is missed: ServedMediaFiles.h. A slot rebuild's
+//     settings restore that takes it back empties that drive again
+//     (`pom2::dropDuplicateMounts`); the //c+'s on-board 3.5" drives, which
+//     are not on the slot bus, refuse it in `EmulationController::mount35`.
 // A claim is checked against the drives AFTER it is registered, so a mount
 // whose own claim already landed is seen. The one mount that runs its two
 // phases on another thread (the AI control server's Disk II insert) asks

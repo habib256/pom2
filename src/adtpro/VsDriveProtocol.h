@@ -119,10 +119,10 @@ public:
 private:
     std::array<std::FILE*, 2> files_{};
     /// The handle for `drive`, re-opened first if the path no longer names
-    /// the file it holds — another mount of the same image (an HDV card's
-    /// autosave) commits by atomic replace, and every later write here went
-    /// to the unlinked old inode and was lost. Only a replacement of the
-    /// copy's own size is followed (see the .cpp).
+    /// the file it holds: another mount of the same image (an HDV card's
+    /// autosave) commits by atomic replace, and a write to the unlinked old
+    /// inode would be lost. Only a replacement of the copy's own size is
+    /// followed (see the .cpp).
     std::FILE* liveFile(std::size_t drive);
     /// Divert `drive` (commitBlock): the whole memory copy to a new file,
     /// then that file opened for the writes to come. Commit thread.

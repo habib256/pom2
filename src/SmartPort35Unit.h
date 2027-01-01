@@ -15,15 +15,12 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // SmartPort35Unit — wraps an owned `Disk35Image` for plug-in into a
-// `SmartPortCard` chain. Owned (not borrowed) so each Liron-card unit
-// has independent media — the //c+ on-board hub keeps its own pair
-// of `Disk35Image` instances via `EmulationController`. On a //c+
-// profile the slot card isn't plugged anyway (built-in slot config),
-// so no sharing concern.
+// `SmartPortCard` chain. Owned (not borrowed) so each Liron-card unit has
+// independent media; the //c+ on-board hub keeps its own pair through
+// `EmulationController`, and a //c+ profile does not plug the slot card.
 //
 // Block layout: 800K = 1600 × 512 B, 400K = 800, 1.44 MB = 2880 (SuperDrive
-// mode only). Sony 3.5" media only; raw 5.25"
-// won't load through this unit.
+// mode only). Sony 3.5" media only; raw 5.25" won't load through this unit.
 
 #ifndef POM2_SMARTPORT_35_UNIT_H
 #define POM2_SMARTPORT_35_UNIT_H
@@ -65,8 +62,8 @@ public:
     void     setHostWriteProtected(bool on) override { img_.setHostWriteProtected(on); }
     bool     isWriteBackEnabled() const override { return img_.isWriteBackEnabled(); }
     void     setWriteBackEnabled(bool on) override { img_.setWriteBackEnabled(on); }
-    /// Copies the image's error on failure, as eject()/loadImage() do —
-    /// otherwise lastError() reported a stale load error (or nothing).
+    /// Copies the image's error on failure, as eject()/loadImage() do:
+    /// otherwise lastError() is a stale load error, or empty.
     bool     saveDirty() override
     {
         if (img_.saveDirty()) return true;
@@ -76,9 +73,9 @@ public:
     bool     hasUnsavedChanges() const override { return img_.hasUnsavedChanges(); }
     AutosavedMedium* autosavedMedium() override { return &img_; }
 
-    /// Escape hatch for the panel UI when it needs to talk to the
-    /// underlying image (e.g. for tracks-changed indicators). Borrowed.
     std::string integrityWarning() const override { return img_.integrityWarning(); }
+    /// The underlying image, borrowed, for the panel UI (e.g.
+    /// tracks-changed indicators).
     Disk35Image& image() { return img_; }
     const Disk35Image& image() const { return img_; }
     void setMfmCapable(bool capable) { img_.setMfmCapable(capable); }

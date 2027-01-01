@@ -17,10 +17,9 @@
 // Production W5100 socket factory: the real BSD/Winsock implementation behind
 // the W5100Socket interface.
 //
-// Every hardening step the inline code carried is preserved here — SIGPIPE
-// suppression, non-blocking mode, the Windows UDP connection-reset ioctl and
-// the MSG_NOSIGNAL send. They are not incidental: see the comments at each
-// site in W5100HostSockets.cpp for the failure each one prevents.
+// Its hardening steps — SIGPIPE suppression, non-blocking mode, the Windows
+// UDP connection-reset ioctl, the MSG_NOSIGNAL send — are not incidental:
+// W5100HostSockets.cpp says at each site which failure it prevents.
 
 #ifndef POM2_W5100_HOST_SOCKETS_H
 #define POM2_W5100_HOST_SOCKETS_H
@@ -38,9 +37,9 @@ class W5100Device;
 std::unique_ptr<W5100SocketFactory> makeHostW5100SocketFactory();
 
 /// The host's sockets and name resolver for this chip: given (on) or taken
-/// away (off, `uthernet_slirp_restricted`). Both ways — a card a session
-/// load wired with them used to keep them under a restricted setting, and
-/// reopen its saved sockets (bug hunt 2026-12-22). Sockets already open stay
+/// away (off, `uthernet_slirp_restricted`). Call it both ways: a card a
+/// session load wired with them would otherwise keep them under a restricted
+/// setting, and reopen its saved sockets. Sockets already open stay
 /// until the guest closes them; one restored from a session is reopened
 /// through whatever this leaves (none: it reads SOCK_CLOSED).
 void setW5100HostAccess(W5100Device& chip, bool on);

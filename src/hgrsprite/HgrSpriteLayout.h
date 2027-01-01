@@ -30,11 +30,9 @@
 //     canvas pane then grows taller than the room and the column scrolls,
 //     instead of shrinking the canvases to a stamp.
 //
-// Why (2026-11-29): docked as a tab of the right-hand column, the editor is
-// ~465 px wide, and the old body kept the canvases and the Stamp pane on one
-// row whatever the width — the canvases were ~85 px wide over an empty
-// two thirds of the window, a title was cut and the Stamp pane's labels were
-// past its edge.
+// Why: docked as a tab of the right-hand column, the editor is ~465 px wide.
+// Canvases and Stamp pane on one row there leave ~85 px canvases, a cut title
+// and labels past the edge.
 //
 // Everything is a pure function of the sizes passed in: no ImGui, no state
 // from a previous frame, so the arrangement cannot flicker. Wide/narrow and

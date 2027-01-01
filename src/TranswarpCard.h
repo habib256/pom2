@@ -21,10 +21,8 @@
 // ─── What the hardware is ────────────────────────────────────────────────
 //
 // A 65C02 running at 3.58 MHz on a card, plus its own 4 KB ROM. At power-up
-// it takes the bus away from the Apple's own 6502 and runs the SAME program
-// — it is not a coprocessor doing separate work, it is the machine's CPU
-// relocated onto a faster clock. Everything else in the Apple still runs at
-// 1 MHz, which is where all of its complications come from.
+// it takes the bus away from the Apple's own 6502 and runs the SAME program;
+// everything else in the Apple still runs at 1 MHz.
 //
 // [B] AE TransWarp User's Manual v1.1 pp. 2, 7 (page images) and Apple
 // Assembly Line 6:6, March 1986 (B. Sander-Cederlof, "Review of Applied
@@ -37,17 +35,12 @@
 // ─── The divergence from MAME, and why ───────────────────────────────────
 //
 // MAME instantiates a SECOND `W65C02` on the card and has it DMA the Apple's
-// bus for every access (`dma_r`/`dma_w` → `slot_dma_read`/`slot_dma_write`).
-// It does that because a MAME a2bus card cannot retime the host CPU — the
-// only way to make the machine run faster is to substitute a faster CPU.
-//
-// POM2 can retime the host CPU: the emulation worker's per-frame budget is
-// `cyclesPerFrame`, and multiplying it IS running the 6502 faster. So this
-// card publishes a multiplier (`cpuSpeedMultiplier`) and keeps the Apple's
-// own `M6502`, which is closer to what the board does — same program, same
-// memory, faster clock — and costs nothing on the hot path. The price is
-// that the multiplier is SAMPLED at each CPU slice start, and a change of speed ends the slice (Memory::requestSliceEnd); see "When the speed is read" below for
-// why that is exact in aggregate rather than merely close.
+// bus for every access (`dma_r`/`dma_w` → `slot_dma_read`/`slot_dma_write`),
+// because a MAME a2bus card cannot retime the host CPU. POM2 can: this card
+// publishes a multiplier (`cpuSpeedMultiplier`) of the worker's per-frame
+// cycle budget and keeps the Apple's own `M6502`, at no cost on the hot path.
+// The multiplier is SAMPLED: see "When the speed is read" below, and
+// docs/dev/card-transwarp.md § TransWarp (Applied Engineering).
 //
 // The multiplier values are exact rationals, not fitted constants. [D] MAME
 // `transwarp.cpp:172,221-228 @ mame0289` clocks the card's 65C02 from the
@@ -104,10 +97,10 @@
 // only onPowerCycle — or a fresh plug — re-engages the shadow and clears the
 // halt. [D] MAME reset_from_bus (transwarp.cpp:214-234 @ mame0289)
 // re-enables on any reset, Ctrl-Reset included: POM2 diverges on purpose
-// (until 2026-12-22 it followed MAME, and every Ctrl-Reset re-ran the
-// firmware and cold-started the Apple). [F] How the Apple's own 6502 takes
-// over when the card lets go (AAL: "when you hit CTRL-RESET") is not
-// modelled: POM2's one CPU carries on at the next instruction.
+// (as MAME has it, every Ctrl-Reset would re-run the firmware and cold-start
+// the Apple). [F] How the Apple's own 6502 takes over when the card lets go
+// (AAL: "when you hit CTRL-RESET") is not modelled: POM2's one
+// CPU carries on at the next instruction.
 //
 // $C074 is CONSUMED by the card (MAME's `dma_w` returns before
 // `slot_dma_write`), so it never reaches the Apple's paddle-reset latch;
@@ -130,9 +123,8 @@
 //   $C100-$C7FF   slot 1-7 ROM window     → 0.5 s at 1 MHz
 //   $C070         paddle strobe           → 11 × 257 µs (a full PREAD)
 //
-// per-slot, gated on DSW2. They are modelled because they are what the board
-// does. The slot length is the board's (kSlotSlowMicros); until 2026-12-25 it
-// was MAME's: [D] hit_slot (transwarp.cpp:338-351 @ mame0289) says of its
+// per-slot, gated on DSW2. The slot length is the board's (kSlotSlowMicros),
+// not MAME's: [D] hit_slot (transwarp.cpp:338-351 @ mame0289) says of its
 // 20 µs "should be more than enough", a guess. Neither the manual nor AAL
 // mentions the paddle window, which is MAME's own reasoning: [F] whether the
 // board has one, and its length; settled by timing a loop after one $C070
@@ -190,10 +182,8 @@
 //
 // `cpuSpeedMultiplier()` is read at the start of each CPU slice, and every
 // change of speed ends the slice at the instruction that makes it
-// (Memory::requestSliceEnd, 2026-11-30): a window opens and closes on an
-// instruction boundary. Before that it was sampled per 4096-cycle chunk
-// (2026-09-09), and once per frame before that. Pinned by
-// `transwarp_chunk_sampling`.
+// (Memory::requestSliceEnd): a window opens and closes on an instruction
+// boundary. Pinned by `transwarp_chunk_sampling`.
 //
 // ─── ROM shadow ──────────────────────────────────────────────────────────
 //
@@ -213,10 +203,10 @@
 // copy of the displaced Apple ROM to put back.
 //
 // ROM-GATED: needs `roms/ae_transwarp_1.4.bin` (4096 bytes, CRC32
-// afe37f55 — MAME `ROM_START(warprom)`), which the ROM catalogue downloads; the repository does not
-// hold it. With no ROM the card plugs and accelerates normally and simply never shadows: the
-// machine
-// boots straight into the Apple ROM, without the card's power-on test.
+// afe37f55 — MAME `ROM_START(warprom)`), which the ROM catalogue downloads;
+// the repository does not hold it. With no ROM the card accelerates normally
+// and never shadows: the machine boots straight into the Apple ROM, without
+// the card's power-on test.
 
 #ifndef POM2_TRANSWARP_CARD_H
 #define POM2_TRANSWARP_CARD_H
@@ -375,7 +365,7 @@ public:
     std::string loadRomFromDisk();
 
 private:
-    /// Today's power-up: enabled, ROM shadow over $F000-$FFFF, full speed
+    /// The power-up: enabled, ROM shadow over $F000-$FFFF, full speed
     /// ([D] MAME reset_from_bus, transwarp.cpp:214-234 @ mame0289).
     void powerUp();
     void hitSlot(int slot);

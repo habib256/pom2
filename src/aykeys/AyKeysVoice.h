@@ -35,17 +35,14 @@
 // A tune's periods are for the clock it was written for — its SOURCE clock:
 // a Spectrum AY at 1.7734 MHz, an Atari ST at 2 MHz, an Amstrad CPC at
 // 1 MHz, whatever a YM5 or VGM header says (AyTimeline.h, `clockHz` and
-// where it came from). The AY Keyboard's chips run at a TARGET clock: a
-// Mockingboard's — the Apple bus clock (~1.0227 MHz NTSC, ~1.0156 MHz PAL —
-// CpuClock.h, SlotBusClock.h), on which the same values sound 0.58x as high
-// as on a Spectrum, and the default, since hearing a tune as an Apple II
-// would play it is what the tool is for — the Atari ST's, the Spectrum's,
-// or "as written", the tune's own source clock (no rescale at all).
+// where it came from). The AY Keyboard's chips run at a TARGET clock
+// (ChipTarget below); on the default, a Mockingboard's — the Apple bus clock
+// (~1.0227 MHz NTSC, ~1.0156 MHz PAL — CpuClock.h, SlotBusClock.h) — the
+// same values sound 0.58x as high as on a Spectrum.
 // `rescaleRegisters` multiplies the tone, noise and envelope periods by
-// target / source, rounded — which is what an Apple II player has to do with
-// its note tables — in every one of the source x target combinations; when
-// the two clocks are EQUAL the registers pass through byte for byte, so a
-// tune played on its own machine's clock is exactly what was written.
+// target / source, rounded, which is what an Apple II player has to do with
+// its note tables; when the two clocks are EQUAL the registers pass through
+// byte for byte.
 // What CANNOT be rescaled exactly:
 //   * rounding — a period is an integer; small periods (high notes) carry
 //     the largest relative error: TP 3 -> 1.73 -> 2 is 15 % (2.5 semitones)
@@ -61,8 +58,7 @@
 //   * period 0 stays 0 — each chip has its own rule for it (the 8910 plays
 //     a tone or noise 0 as 1, the 8913 waits for its counter to wrap, an
 //     envelope 0 steps as 1 on the 8910 and counts 65 536 on the 8913:
-//     AyPsgSynth.h), and the target
-//     chip applies its own;
+//     AyPsgSynth.h), and the target chip applies its own;
 //   * envelope against tone — a "buzzer" sound ties the envelope period to a
 //     tone period (EP = TP/16 or similar); the two are rounded separately,
 //     so the ratio drifts and the buzz beats against the tone it was tuned to.

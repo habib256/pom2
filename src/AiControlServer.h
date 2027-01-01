@@ -18,13 +18,10 @@
 //
 // Inspired by `paleotronic/microm8-cln` (`remint/`, `fastserv/`) and by
 // modern MCP/AI-agent emulator drivers. Lets an external process — typically
-// an AI agent via curl/MCP — drive POM2 the same way a
-// human drives it from the UI: type at the keyboard, reset, mount disks,
-// peek/poke RAM, save and load snapshots, scrub speed, grab the framebuffer.
+// an AI agent via curl/MCP — drive POM2 the way a human does from the UI.
 //
 // Wire format: plain HTTP/1.1 with JSON bodies. Hand-rolled parser, no
-// third-party dependency — the SSC already proved a 200-line TCP listener
-// is the right scope for POM2's "minimum external deps" policy.
+// third-party dependency (POM2's "minimum external deps" policy).
 //
 // Endpoints (all opt-in via settings.ai_control_enable; default off):
 //
@@ -82,7 +79,7 @@
 //   GET  /debug/stack, POST /debug/<verb>
 //                             → debugger (pause, continue, step, step_over,
 //                                step_out, run_until, step_back, run_back…;
-//                                DEV.md § MCP debugger workflow).
+//                                docs/dev/debugger-mcp.md § MCP debugger workflow).
 //
 // JSON successes include ok:true; failures include ok:false and error. Paths are
 // fenced after canonicalization (cwd unless it is $HOME or above, the user data
@@ -91,10 +88,9 @@
 //
 // Authentication: optional shared-secret in the `X-POM2-Token` header. When
 // the configured token is empty, requests are accepted unauthenticated
-// (loopback-only listener already limits exposure to local processes; an
-// AI agent on the same machine doesn't need to fight a token round-trip).
-// That perimeter used to include the EMULATED MACHINE: a guest could reach
-// 127.0.0.1 here and look native. Every path out is fenced by default now —
+// (the loopback-only listener limits exposure to local processes).
+// The EMULATED MACHINE sits inside that perimeter: a guest reaching
+// 127.0.0.1 would look native. So every path out is fenced by default —
 // the Uthernet II's host sockets (`checkDestination`, W5100Device.cpp),
 // libslirp (`SlirpOptions::allowHostLoopback`), the built-in NAT
 // (`nat::routeDestination`: the gateway is loopback only under
@@ -106,10 +102,9 @@
 // is a secret, not an origin proof: a DNS-rebound page that guessed it would
 // otherwise reach every endpoint from the browser. The token compare is
 // constant-time and five failures inside five seconds put the listener into a
-// 429 backoff, so a page cannot grind a human-typed secret. No CORS headers
-// are emitted at all — a native client needs none, and `Access-Control-Allow-
-// Origin: *` was what made the grinding cross-origin-readable in the first
-// place.
+// 429 backoff, so a page cannot grind a human-typed secret. Never emit a CORS
+// header: a native client needs none, and `Access-Control-Allow-Origin: *`
+// makes the grinding cross-origin-readable.
 //
 // Threading: one worker thread, one client at a time. Each request acquires
 // `EmulationController::stateMutex()` for the slice of work that touches
@@ -151,23 +146,20 @@ public:
     /// The last port this process's server listened on, whatever chose it
     /// (`--ai-control=PORT`, the panel, settings); 0 before any start. Kept
     /// after a stop: the Uthernet II's fence keeps the guest off it, or a
-    /// guest LISTEN took the port an agent dials (bug hunt 2026-12-09).
+    /// guest LISTEN could take the port an agent dials.
     static std::atomic<uint16_t>& lastListenPort()
     {
         static std::atomic<uint16_t> port{0};
         return port;
     }
 
-    /// Shortest token worth calling one. Below this a brute force wins even
-    /// against the backoff — 16 base32-ish characters is ~80 bits, which it
-    /// does not. The panel warns about a shorter one but arms it all the same; the server itself
-    /// still honours whatever it was handed (a config file the user wrote by
-    /// hand is their call), it only warns.
+    /// Shortest token that resists a brute force under the backoff (16
+    /// base32-ish characters is ~80 bits). A shorter one is honoured all the
+    /// same (the user's call); the panel and the server only warn.
     static constexpr std::size_t kMinTokenLength = 16;
 
-    /// A fresh 32-character token from the platform CSPRNG. What the panel's
-    /// "Generate" button calls so nobody has to invent one — the previous UI
-    /// offered an empty text box, and an empty box is open mode.
+    /// A fresh 32-character token from the platform CSPRNG, for the panel's
+    /// "Generate" button (an empty token box is open mode).
     static std::string generateToken();
     /// The path fence every file-naming route goes through (safeCwdRelativePath
     /// in AiControlServer.cpp): the canonical path when `in` resolves under
@@ -213,10 +205,10 @@ public:
     }
     /// The shared secret, TRIMMED of leading/trailing whitespace: the header
     /// a client sends is trimmed by the parser ([B] RFC 9112 § 5, was RFC 7230
-    /// § 3.2 — OWS on both sides of a field value), so an untrimmed " SECRET" could never match — every
-    /// request a 401, then the 429 brake for everyone. A token that is only
-    /// whitespace is NO token (open mode, exactly as an empty one), and the
-    /// log says so. AiControlServer.cpp.
+    /// § 3.2 — OWS on both sides of a field value), so an untrimmed " SECRET"
+    /// could never match: every request a 401, then the 429 brake for
+    /// everyone. A whitespace-only token is NO token (open mode, exactly as
+    /// an empty one), and the log says so.
     void setAuthToken(const std::string& token);
     /// The token setAuthToken would enforce for `token`: trimmed of SP, HTAB,
     /// CR, LF, FF and VT. What decides whether a token is in force or too
@@ -231,9 +223,8 @@ public:
     /// `$POM2_AI_CONTROL_TOKEN` when it holds a token in force, else empty.
     /// It beats `ai_control_token` wherever the server starts — `--ai-control`,
     /// the panel's Start, the launch that re-arms `ai_control_enable` — and
-    /// MainWindow reads it once, in its constructor. Until 2026-12-04 only
-    /// `--ai-control` read it, and the other two started on the setting alone,
-    /// token-less when it was empty. Only whitespace counts as unset.
+    /// MainWindow reads it once, in its constructor. Only whitespace counts
+    /// as unset.
     static std::string environmentToken() {
         const char* env = std::getenv("POM2_AI_CONTROL_TOKEN");
         return env && !normalizeToken(env).empty() ? std::string(env) : std::string();
@@ -273,15 +264,12 @@ public:
 private:
     // ─── Bound emulator handles (non-owning) ─────────────────────────────
     // `ctrl_` / `display_` point at objects that outlive every profile switch
-    // (they are MainWindow members, not slot cards); attach() runs again on
-    // each rebuild and writes them only when they differ, because the worker
-    // reads them unlocked. The CARD pointer
-    // moves at runtime — attach() republishes it, detach() nulls it — and
-    // is read by the server thread, so it is atomic: a plain pointer
-    // written by the UI thread and read by the worker is a data race even
-    // when the stateMutex contract below is honoured, and a handler that
-    // dereferenced the member twice could see two different cards.
-    // Load ONCE into a local, then work with that local.
+    // (MainWindow members, not slot cards); attach() runs again on each
+    // rebuild and writes them only when they differ, because the worker reads
+    // them unlocked. The CARD pointer moves at runtime (attach() republishes
+    // it, detach() nulls it) under the server thread's reads, so it is atomic
+    // even with the stateMutex contract honoured. Load it ONCE into a local:
+    // two loads could see two different cards.
     EmulationController*             ctrl_    = nullptr;
     Apple2Display*                   display_ = nullptr;
     std::atomic<DiskIICard*>         disk6_   { nullptr };
@@ -320,10 +308,9 @@ private:
     std::string            lastClient_;
 
     // ─── Auth-failure backoff ────────────────────────────────────────────
-    // A human-typed token is short. Without a brake, a page (or any local
-    // process) can try one per connection as fast as the listener accepts
-    // them. Five failures inside the window arm a lockout: every further
-    // request answers 429 until the window expires, whatever it carries.
+    // Brake against grinding a short, human-typed token: five failures inside
+    // the window arm a lockout, and every further request answers 429 until
+    // the window expires, whatever it carries.
     static constexpr int  kAuthFailureLimit  = 5;
     static constexpr long kAuthWindowMs      = 5000;
     mutable std::mutex    authMtx_;

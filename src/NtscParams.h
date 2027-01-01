@@ -25,12 +25,9 @@ struct NtscParams
     float scanlines   = 0.25f;  // 0 = off, 1 = black between every line
     float barrel      = 0.02f;  // 0 = flat, 0.2 = old curved CRT
 
-    // Shadow-mask emulation (post-effect, after demodulation). The mask
-    // is a multiplicative pattern in RGB space — triad (3-stripe RGB
-    // mask of consumer TVs), aperture grille (vertical RGB stripes of
-    // Trinitron/Sony), or Bayer-like dot-mask (offset triads). Strength
-    // 0 = off (the GPU bypasses the mask multiplication entirely);
-    // strength 1 = full darkening of the off-channels in each cell.
+    // Shadow mask: a multiplicative pattern in RGB space, after demodulation.
+    // Strength 0 = off (the GPU bypasses the multiplication entirely);
+    // 1 = full darkening of the off-channels in each cell.
     enum class ShadowMask : int {
         Off            = 0,
         Triad          = 1,   // classic 3-stripe shadow mask
@@ -53,27 +50,22 @@ struct NtscParams
     // values darken the edges. CrtEffectStack glass pass only.
     float centerLighting = 1.0f;  // 0.5..1.0 (1.0 = flat)
 
-    // Phosphor response curve: a per-channel power law applied to the beam
-    // intensity → emitted light, modelling the CRT's gamma. `rgb = rgb^γ`,
-    // applied after BCS and before the spatial scanline/mask modulation.
-    // 1.0 = identity (off — preserves every existing golden/parity test);
-    // γ > 1 deepens shadows for more CRT-like contrast, γ < 1 lifts them.
-    // CrtEffectStack glass pass only (pairs with `persistence`, the temporal
-    // half of the phosphor model).
+    // Phosphor response curve (the CRT's gamma): `rgb = rgb^γ` per channel,
+    // after BCS and before the spatial scanline/mask modulation. 1.0 =
+    // identity (every golden/parity test relies on it); γ > 1 deepens shadows,
+    // γ < 1 lifts them. The temporal half of the phosphor model is
+    // `persistence`. CrtEffectStack glass pass only.
     float phosphorGamma = 1.0f;  // 0.6..2.6 (1.0 = flat)
 
-    // Bloom (halation): the glow around the bright parts of the picture —
-    // light scattered in the faceplate glass, which is why lit text on a
-    // monochrome tube looks soft-edged and fills the gaps between scanlines
-    // beside it. Only pixels brighter than `bloomThreshold` scatter (a soft
-    // knee below it, so nothing bands as content crosses the threshold); the
-    // bright part is blurred with a separable 9-tap Gaussian whose step is
-    // `bloomRadius` dots of the 560-dot line, the same physical distance down
-    // the screen (a step longer than one texel makes each tap a box that
-    // covers it: nine boxes, every texel counted; beyond the picture's edge
-    // is black), and `bloom` times that is ADDED after the scanlines and the
-    // mask. 0 = off, and off is the default: every golden image stays as it
-    // is. CrtEffectStack glass pass only.
+    // Bloom (halation): light scattered in the faceplate glass around the
+    // bright parts of the picture. Only pixels brighter than `bloomThreshold`
+    // scatter (a soft knee below it, so nothing bands); the bright part is
+    // blurred with a separable 9-tap Gaussian whose step is `bloomRadius` dots
+    // of the 560-dot line, the same physical distance down the screen (a step
+    // longer than one texel makes each tap a box that covers it; beyond the
+    // picture's edge is black), and `bloom` times that is ADDED after the
+    // scanlines and the mask. 0 = off, the default: the golden images rely on
+    // it. CrtEffectStack glass pass only.
     // [D] libretro glsl-shaders bloom by hunterk (public domain; revision not
     //     recorded when it was ported: to be re-pinned) and Casso's
     //     adaptation of it (`Shaders/CRT/bloom_*.hlsl` @ 2d899adf, CC0 +
@@ -84,44 +76,32 @@ struct NtscParams
     float bloomRadius    = 2.0f;  // 0.5..6 dots of the 560-dot line per tap
     float bloomThreshold = 0.5f;  // 0..1 brightness above which light scatters
 
-    // Analog RGB bandwidth, in MHz — the video chain between the machine and
-    // the tube, modelled the way OpenEmulator models its "connection" types.
-    // A digital/TTL RGB link carries square dots and needs no filter; an
-    // ANALOG one does not. The Le Chat Mauve cards are the concrete case:
-    // they have two connectors (docs/chatmauve_plan.md § 3.7) — a TTL RGB
-    // header, and a Péritel/SCART socket whose R, G and B each leave through
-    // a resistor ladder and three trim pots, then a metre of cable. That path
-    // rolls off well before the dot rate, so single-dot detail arrives with a
-    // rise time instead of a vertical edge.
+    // Analog RGB bandwidth, in MHz: the video chain between the machine and
+    // the tube. 0 = off, the default: a TTL RGB link carries square dots.
+    // ~5-6 MHz is the analog Péritel figure — the Le Chat Mauve's SCART socket,
+    // whose R, G and B each leave through a resistor ladder and a trim pot,
+    // then a cable (docs/chatmauve_plan.md § 3.7): that path rolls off well
+    // before the dot rate, so a single dot gets a rise time, not a hard edge.
     //
-    // The filter is a windowed-sinc FIR applied horizontally, per channel, on
-    // the SOURCE sample grid — which is what makes it self-consistent across
-    // video modes without a second special case. A 560-wide framebuffer is
-    // sampled at 14.318 MHz, a 280-wide one at 7.16 MHz (`Apple2Display`'s
-    // `frame80` / `frame`), so the same MHz figure is a different fraction of
-    // Nyquist in each: ~5 MHz visibly softens a true 560-dot DHGR / COL280
-    // picture, barely touches a 280-dot HGR one doubled into frame80, and is
-    // above Nyquist — hence a no-op, and skipped outright — on the 280-wide
-    // buffer. That is the real behaviour of one cable carrying all of them.
-    //
-    // 0 = off (the TTL connector, and the default: no existing look changes).
-    // ~5-6 MHz is the analog Péritel figure. CrtEffectStack only.
+    // A windowed-sinc FIR, horizontal, per channel, on the SOURCE sample grid:
+    // 560-wide is sampled at 14.318 MHz, 280-wide at 7.16 MHz (`Apple2Display`'s
+    // `frame80` / `frame`), so one MHz figure is a different fraction of
+    // Nyquist in each, as on one real cable. ~5 MHz softens a true 560-dot
+    // DHGR / COL280 picture, barely touches HGR doubled into frame80, and is
+    // above Nyquist, so skipped, on the 280-wide buffer. CrtEffectStack only.
+    // See docs/dev/display-crt-glass.md § CRT glass pass (`CrtEffectStack`)
     float rgbBandwidthMHz = 0.0f;  // 0 = off, else ~2..8
 
     // PAL composite mode: the PAL decoder's delay line — each line's chroma
-    // averaged with the line before's (2026-11-28; it used to flip the V
-    // sign on odd lines of a signal that never alternated). On a real PAL
-    // set this cancels hue errors at the cost of vertical chroma
-    // resolution: the softer-coloured European Apple II look. Off by default — POM2 ships defaults that match the NTSC
-    // Apple II that 90% of users have in mind.
+    // averaged with the line before's. On a real PAL set this cancels hue
+    // errors at the cost of vertical chroma resolution: the softer-coloured
+    // European Apple II look. Off by default, to match an NTSC Apple II.
     bool palMode = false;
 
-    // When ColorCompositeOE (or its CPU twin) is selected and the whole
-    // screen is in TEXT mode (40 or 80 col), this toggle decides whether the shader
-    // demodulates the glyph bit-stream (composite-faithful, but blurry
-    // for white-on-black text) or whether MainWindow draws the sharp
-    // RGB framebuffer directly (legible, but breaks immersion). On by
-    // default — readability wins for daily use.
+    // With ColorCompositeOE (or its CPU twin) and the whole screen in TEXT
+    // mode (40 or 80 col): true = MainWindow draws the sharp RGB framebuffer
+    // (legible, the default); false = the shader demodulates the glyph
+    // bit-stream (composite-faithful, but blurry for white-on-black text).
     bool textSharp = true;
 
     // The MIXED band's text, on a machine decoded by the NTSC rules

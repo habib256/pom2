@@ -1,16 +1,13 @@
 // MediaNotch.h — the write-protect notch, on the disk and nowhere else
 //
-// A real 5.25" is write-enabled by a notch cut in its sleeve and
-// write-protected by a sticker over that notch; a 3.5" has a sliding tab.
-// Either way the protection travels WITH THE DISK — put it in another
-// drive and it is still protected. POM2 models that with the one thing that
-// travels with an image file: its host write permission. Every loader
-// (`DiskImage`, `Disk35Image`, `Block512Backing`) already mounted a
-// read-only file as write-protected; since 2026-09-08 the media panels and
-// the Disk Library toggle exactly that bit, and the per-card / per-drive
-// "write-back" flags are no longer a user-facing setting (they remain the
-// process-wide default under `MediaWritePolicy.h`, which is how the test
-// suite runs protected).
+// A real disk's protection (5.25" notch and sticker, 3.5" sliding tab) travels
+// WITH THE DISK. POM2 models it with the one thing that travels with an image
+// file: its host write permission. Every loader (`DiskImage`, `Disk35Image`,
+// `Block512Backing`) mounts a read-only file as write-protected; the media
+// panels and the Disk Library toggle exactly that bit. The per-card /
+// per-drive "write-back" flags are not a user-facing setting: they carry the
+// process-wide default (`MediaWritePolicy.h`), which is how the test suite
+// runs protected.
 //
 // Both helpers are file I/O: call them with `stateMutex` RELEASED.
 #pragma once
@@ -37,11 +34,10 @@ inline bool mediaFileIsReadOnly(const std::string& path)
 /// Serialises the notch's chmod against a media commit's "which permissions
 /// does the image carry" read and the rename that publishes them
 /// (AtomicFileReplace.h, replaceMediaFileAtomic). A rename replaces the
-/// inode, so a commit copies the image's mode onto its temp file; it used to
-/// read that mode BEFORE writing the payload and apply it after, so a notch
-/// flipped in between (the Disk Library's menu, while the block autosave
-/// wrote a 32 MiB HDV) was silently undone by the rename (bug hunt
-/// 2026-09-16). Process-wide only: another process's chmod is not ours.
+/// inode, so a commit copies the image's mode onto its temp file; a notch
+/// flipped between that read and the rename (the Disk Library's menu, during
+/// the autosave of a 32 MiB HDV) would be silently undone.
+/// Process-wide only: another process's chmod is not ours.
 inline std::mutex& mediaPermissionMutex()
 {
     static std::mutex m;

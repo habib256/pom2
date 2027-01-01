@@ -135,7 +135,7 @@ public:
     /// backlog (never reprinted, as at a cable handover) and prints them —
     /// so whether that first drain comes at the strobe or earlier, at a
     /// slice's end, the paper and the BUSY it drives are the same
-    /// (`pacing_invisible`'s adversarial cuts, 2026-11-30).
+    /// (`pacing_invisible`'s adversarial cuts).
     FeedBatch drainLocked(SlotBus& bus, int justSpooled = 0);
     BusyUpdate setBusyLocked(SlotBus& bus, bool busy);
     /// The serial cable's way back (ImageWriterSerialLink.h): the Super
@@ -189,9 +189,8 @@ private:
 private:
     /// The Printer panel's own copy of the synthetic card's spool: the raw
     /// bytes still retained, and their text form. Rebuilding the text from
-    /// the card every frame converted up to 4 MiB under `stateMutex`, 60
-    /// times a second, for as long as the panel was open (bug hunt
-    /// 2026-11-18).
+    /// the card every frame would convert up to 4 MiB under `stateMutex`, 60
+    /// times a second, for as long as the panel is open.
     struct PanelCache {
         std::uint64_t epoch = 0;
         std::size_t base = 0;            // absolute index of raw.front()

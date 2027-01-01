@@ -42,9 +42,7 @@ class Disk35Image final : public AutosavedMedium
 public:
     /// 800K 3.5" geometry: 80 tracks × 2 sides × 10 avg sectors × 512 B
     /// = 819 200 bytes. Per-track sector count is zoned (12/11/10/9/8)
-    /// for variable-rate Sony recording. Phase 1 stores the flat
-    /// payload only; the zone schedule lives in `sectorsForTrack()`
-    /// for the Phase 2 encoder.
+    /// for variable-rate Sony recording: `sectorsForTrack()`.
     static constexpr int      kTracks       = 80;
     static constexpr int      kSides        = 2;
     static constexpr int      kBlockBytes   = 512;
@@ -113,7 +111,7 @@ public:
     // stamp of its last read or write). Kept instead of the file's current
     // one, so a copy another program replaced meanwhile is still diverted at
     // the next commit, not taken as the baseline and overwritten — a restore
-    // runs every frame under run-ahead (bug hunt 2026-11-25).
+    // runs every frame under run-ahead.
     bool bindSnapshotBacking(const std::string& backing, const Disk35Image* live = nullptr);
     const MediaFileStamp& fileStamp() const { return fileStamp_; }
     bool sessionCaptureReady() const { return !autosave_.inFlight(); }
@@ -201,19 +199,17 @@ public:
     /// `DiskImage::saveDirty`): a failed or interrupted save leaves the
     /// user's image exactly as it was rather than truncated.
     ///
-    /// Does its file work INLINE, so a caller holding `stateMutex` freezes the
-    /// machine and the window for a 800 KB write and two fsyncs. Composed from
-    /// the two-phase pair below, which is the split that solves that; this
-    /// entry point stays for single-threaded callers with no lock to get out
-    /// from under.
+    /// Does its file work INLINE, so a caller holding `stateMutex` would freeze
+    /// the machine and the window for an 800 KB write and two fsyncs: only for
+    /// single-threaded callers. Under the lock, use the two-phase pair below.
     bool saveDirty();
 
     /// ── Two-phase write-back ────────────────────────────────────────────
-    /// The 3.5" mirror of `Block512Backing::takeWriteBack`. Mount was split in
-    /// v0.8.5 (`MediaMount.h`); the eject side kept writing 800 KB with
-    /// `stateMutex` held — the lock the CPU worker takes every 4096 cycles and
-    /// the UI thread takes to paint every frame — and the firmware-issued
-    /// eject (`Sony35Drive` register 7) did it from the IWM path itself.
+    /// The 3.5" mirror of `Block512Backing::takeWriteBack`: no 800 KB write
+    /// with `stateMutex` held — the lock the CPU worker takes every 4096
+    /// cycles and the UI thread takes to paint every frame — nor from the IWM
+    /// path, where the firmware-issued eject runs (`Sony35Drive` register 7).
+    /// The mount side's split is `MediaMount.h`.
     ///
     /// `bytes` is the COMPLETE file, 2IMG envelope included, so phase 2 needs
     /// nothing from the object: by then the medium may already be gone.
@@ -238,9 +234,10 @@ public:
 
     /// Phase 1, WITH the lock: capture what `saveDirty()` would write and
     /// retire the dirty flag, atomically with the capture. Memcpy (or, for
-    /// WOZ/MOOF, a reference to the track capture) — no syscall. A no-op capture (nothing dirty, write-back off, medium WP)
-    /// returns `valid == false` and leaves `dirty_` alone, so opting back in
-    /// to write-back still saves the session's writes.
+    /// WOZ/MOOF, a reference to the track capture) — no syscall. A no-op
+    /// capture (nothing dirty, write-back off, medium WP) returns
+    /// `valid == false` and leaves `dirty_` alone, so opting back in to
+    /// write-back still saves the session's writes.
     PendingWriteBack takeWriteBack();
 
     /// Phase 2, with NO lock held: perform the deferred write. Static because
@@ -266,13 +263,13 @@ public:
     /// A state restore onto this same copy abandons this timeline: its
     /// unsaved writes must not reach the file when the medium is retired.
     void discardDirty() { dirty_ = false; }
-    /// The same undo, only when this is still the mount a capture came from
-    /// (`PendingWriteBack::lineage`; a load or an eject resets it). False —
-    /// and nothing touched — when another disk has been mounted since.
     /// This mount's process-unique identity (0 = nothing loaded). Survives
     /// moves; every load draws a new one, so a phase-3 check can tell "the
     /// disk I captured" from "the same file mounted again since".
     uint64_t mountId() const { return loaded_ ? lineage_ : 0; }
+    /// `restoreDirty()`, only when this is still the mount a capture came from
+    /// (`PendingWriteBack::lineage`; a load or an eject resets it). False —
+    /// and nothing touched — when another disk has been mounted since.
     bool restoreDirtyFor(uint64_t lineage)
     {
         if (!loaded_ || lineage == 0 || lineage != lineage_) return false;
@@ -299,8 +296,9 @@ public:
     /// `errOut` on failure.
     ///
     /// GCR block services cannot splice decoded sector changes into a
-    /// preserved capture. MFM writes update existing valid sectors directly. Export creates a writable raw volume; tags and
-    /// protection patterns are discarded, while the capture stays untouched.
+    /// preserved capture; MFM writes update existing valid sectors directly.
+    /// Export creates a writable raw volume; tags and protection patterns are
+    /// discarded, while the capture stays untouched.
     bool exportRawTo(const std::string& outPath, std::string& errOut) const;
 
     bool isWriteProtected() const {
@@ -365,10 +363,8 @@ private:
     std::string  path_;
     std::string  lastError_;
 
-    // Flat block-major payload (1600 × 512 = 819 200 bytes). Heap-
-    // allocated because file-scope members > 800 KB would push the
-    // class out of the typical cache-line-friendly small-object range
-    // for the controller wiring.
+    // Flat block-major payload, `blockCount()` × 512 bytes. On the heap: an
+    // 800 KB member would make the object itself that large.
     mutable std::vector<uint8_t> blocks_;
     mutable std::array<bool, kTracks * kSides> decodedTrackDirty_{};
     mutable HeadTrail trail_;   // headTrail(); keyed to mountId()
@@ -398,12 +394,11 @@ class Disk35WriteBackSink
 public:
     /// Outcome of the deferred commit, reported back to the submitter.
     ///
-    /// The whole point of it is that the submitter may not drop the medium
-    /// before it arrives: `submit()` returning means "queued", not "saved",
-    /// and a commit CAN fail (disk full, read-only parent). The eject path
-    /// therefore holds the disk in the bay until this says the file landed —
-    /// the same "a failed save loses nothing" contract the sinkless branch
-    /// and `EmulationController::eject35` already honour.
+    /// The submitter may not drop the medium before it arrives: `submit()`
+    /// returning means "queued", not "saved", and a commit CAN fail (disk
+    /// full, read-only parent). The eject path holds the disk in the bay
+    /// until this says the file landed, as the sinkless branch and
+    /// `EmulationController::eject35` do: a failed save loses nothing.
     ///
     /// Invoked with the MACHINE LOCK HELD (the sink takes it; that is why it
     /// may touch drive/image state) and on whatever thread ran the commit, so

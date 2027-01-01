@@ -5,11 +5,11 @@
 // another (`mediaFileIsMounted`, which also asks this process's ADTPro
 // server), or a volume the ADTPro server of ANOTHER POM2 process (an ADTPro
 // Server window, `pom2_adt serve`) serves — its "served" lock, which
-// `mediaFileIsMounted` does not ask. Copy/Move and the Tools dialog asked all
-// of them; Extract and Save as asked only the first, so a Save dialog's
-// "Replace" could write over a volume a real Apple II was using (bug hunt
-// 2026-12-22). One rule, in one place (CLAUDE.md, ADTPro row: "a volume
-// either server holds is a mounted file").
+// `mediaFileIsMounted` does not ask. Every writer asks here (Copy/Move, the
+// Tools dialog, Extract, Save as): with the first test alone, a Save dialog's
+// "Replace" could write over a volume a real Apple II is using
+// (docs/subsystem-map.md, ADTPro row: "a volume either server holds is a
+// mounted file").
 //
 // Stats and lock-file probes: never with `stateMutex` held.
 

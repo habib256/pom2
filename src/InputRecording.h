@@ -3,14 +3,10 @@
 // A recording of host input as a FILE (`.pom2rec`): the session the machine
 // stood in when it started (its disks embedded, as a `.pom2session` holds
 // them) and every input stamped with its CPU cycle, with the machine's
-// fingerprint every 15 frames. Played back, it re-runs the same machine
-// from the same state with the same inputs at the same cycles, and checks
-// that it does. The mechanics are the controller's
+// fingerprint every 15 frames, which playback checks. For self-reproducing
+// bug reports, regression tests and demos. The mechanics are the controller's
 // (EmulationController_Input.cpp); this file captures and loads the
 // session around them and reads and writes the file — unlocked.
-//
-// Uses: a bug report that reproduces itself; a regression test made by
-// playing a game; a demo shown without the machine.
 #pragma once
 
 #include "InputEvent.h"
@@ -49,7 +45,8 @@ bool saveNewInputRecording(EmulationController& controller, std::string& path,
 
 /// Load the recording's session and play it back from there; the machine
 /// runs. The CPU worker is parked from the load to the first entry (a
-/// running machine is set running again on a refusal). The outcome is in controller.inputJournalStatus() as it goes.
+/// running machine is set running again on a refusal). The outcome is in
+/// controller.inputJournalStatus() as it goes.
 bool playInputRecording(EmulationController& controller, const std::string& path,
                         std::string& error);
 

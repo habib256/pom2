@@ -25,13 +25,12 @@
 // dry. That is a device underrun, it is audible as a crackle whatever the
 // sources did, and the only lever against it is the size of that buffer.
 //
-// POM2 opened the device with 3 × 256 frames (16 ms at 48 kHz) everywhere.
-// A desktop keeps that. A Raspberry Pi does not: its audio thread shares
-// four cores with the CPU worker, the GL thread and the compositor, and
-// Raspberry Pi OS's PipeWire runs a 1024-frame quantum (21 ms) on top — a
-// 16 ms buffer underruns on every hitch, which users were papering over
-// with scheduler priorities. A phone running the WASM build is worse
-// again: there the callback waits behind the whole emulated frame.
+// A desktop opens 3 × 256 frames (16 ms at 48 kHz). A Raspberry Pi cannot:
+// its audio thread shares four cores with the CPU worker, the GL thread and
+// the compositor, and Raspberry Pi OS's PipeWire runs a 1024-frame quantum
+// (21 ms) on top — a 16 ms buffer underruns on every hitch. A phone running
+// the WASM build is worse again: there the callback waits behind the whole
+// emulated frame.
 //
 // So: a LADDER of period sizes, a platform-specific first rung, and a rule
 // that climbs one rung when the device is caught underrunning. The device
@@ -96,9 +95,8 @@ struct AudioBufferPolicy
     /// The rung a device opens on, from what an earlier load remembered.
     /// A LEARNED rung below the default is stale (the default moved up) and
     /// is dropped; a PINNED one is the user's choice and is kept, even below
-    /// the default — the clamp used to drop it too, so a pin below the
-    /// browser's 2048 was accepted, shown, persisted and never applied
-    /// ("(512 frames at the next load)" on every load; WASM-5).
+    /// the default (512 in the browser, whose default is 2048): clamped, it
+    /// would be shown and persisted but never applied (WASM-5).
     static constexpr std::uint32_t startRung(Platform p, std::uint32_t remembered,
                                              bool pinned)
     {

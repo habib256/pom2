@@ -1,15 +1,13 @@
 // Pom1 Apple 1 Emulator
 // Copyright (C) 2000-2026 Verhille Arnaud
 //
-// 1-bit beeper SFX ↔ ca65 assembly — the pure text logic behind the beeper SFX
-// editor's "Export ASM" and the round-trip loader. One format, two directions,
-// one source of truth: formatSfxAsm writes exactly the `sfx_<name>:` +
-// `.byte $period, $length` + `.byte $00, $00` terminator table that
-// dev/lib/beep/beep_sfx_bank.inc ships and dev/lib/beep/beep_sfx.asm plays, and
-// parseSfxAsm reads it straight back — so an exported SFX round-trips. It is
-// also byte-for-byte what tools/emit_beep_sfx.py emits, so C++ and Python agree.
-// No GL/ImGui/emulator dependency; ports verbatim to POM2. Mirror of
-// tmssprite/TmsSpriteAsmExport. Pinned by sfx_asm_export (POM1: sfx_asm_export_smoke).
+// 1-bit beeper SFX ↔ ca65 assembly, for the SFX editor's "Export ASM" and its
+// loader. formatSfxAsm writes the `sfx_<name>:` + `.byte $period, $length` +
+// `.byte $00, $00` table that dev/lib/beep/beep_sfx_bank.inc ships and
+// dev/lib/beep/beep_sfx.asm plays, byte for byte what tools/emit_beep_sfx.py
+// emits; parseSfxAsm reads it back. No GL/ImGui/emulator dependency; ports
+// verbatim to POM2. Mirror of tmssprite/TmsSpriteAsmExport. Pinned by
+// sfx_asm_export (POM1: sfx_asm_export_smoke).
 
 #ifndef SFXBEEP_SFX_ASM_EXPORT_H
 #define SFXBEEP_SFX_ASM_EXPORT_H
@@ -39,7 +37,7 @@ struct ParsedSfx {
 // Parse every `sfx_<name>:` table in `text` back to steps. Tolerant of comments
 // (`;`), blank lines and `$`/decimal byte forms; stops each table at its 0-length
 // terminator. Each .byte contributes to a continuous stream of period/length
-// pairs. Malformed or unterminated tables are discarded. The inverse of formatSfxAsm for any table it produced.
+// pairs. Malformed or unterminated tables are discarded.
 std::vector<ParsedSfx> parseSfxAsm(const std::string& text);
 
 }  // namespace sfxbeep

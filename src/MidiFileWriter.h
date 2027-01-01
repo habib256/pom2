@@ -58,7 +58,7 @@ public:
     /// profile switch, a session that rebuilt the machine — and a new card
     /// counts from zero): `oldStamp` on the old count is the same instant as
     /// `newStamp` on the new one, which counts `cpuHz` a second. Without it
-    /// every later message sat below the start and landed on one tick.
+    /// every later message sits below the start and lands on one tick.
     void rebase(uint64_t oldStamp, uint64_t newStamp, double cpuHz);
     /// Events kept so far (channel messages + SysEx).
     std::size_t events() const { return events_; }
@@ -67,7 +67,7 @@ public:
     std::vector<uint8_t> bytes() const;
     /// Write the file atomically and stop. False with `error` set, and the
     /// take is KEPT, still recording: the whole track lives only here, and a
-    /// full disk or a read-only folder used to lose it with the error.
+    /// full disk or a read-only folder must not lose it.
     /// `replaceExisting` false refuses a name that already exists, in the
     /// same filesystem operation that publishes the file (an exists() probe
     /// beforehand lets another process take the name in between); a refusal

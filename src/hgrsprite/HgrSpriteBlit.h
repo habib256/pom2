@@ -59,15 +59,14 @@ void stamp(const uint8_t* sprite, int wBytes, int hRows,
 
 // Colour-aware ×2 magnify: build a DOUBLED HGR sprite (2*wBytes bytes × 2*hRows
 // rows) from a per-pixel colour grid `cells` (row-major, wBytes*7 × hRows). Each
-// source cell becomes a 2×2 destination block; because the block's left column is
-// always even and the right always odd, it spans a full NTSC colour clock, so the
-// authored colour reproduces RELIABLY regardless of parity (unlike a lone ×1
-// pixel): Violet/Blue light the even (left) column, Green/Orange the odd (right),
-// White lights both, Black neither; Blue/Orange set the byte's shared palette high
-// bit. Palette is per-byte on real HGR, so if two cells of opposite palette groups
-// fall in the same destination byte, that byte reads palette-1 (blue/orange wins) —
-// the caller keeps like-hued cells byte-aligned to avoid it. `out` must hold
-// (2*wBytes)*(2*hRows) bytes. This is the reliable-colour core the ×2 editor uses.
+// cell becomes a 2×2 block whose left column is always even and right always odd:
+// a full NTSC colour clock, so the colour holds regardless of parity (unlike a
+// lone ×1 pixel). Violet/Blue light the even (left) column, Green/Orange the odd,
+// White both, Black neither; Blue/Orange set the byte's shared palette high bit.
+// Palette is per-byte on real HGR: two cells of opposite palette groups in one
+// destination byte read palette-1 (blue/orange wins) — the caller keeps like-hued
+// cells byte-aligned. `out` must hold (2*wBytes)*(2*hRows) bytes.
+// The ×2 sprite editor draws through this.
 void magnifyColor2x(const hgrpaint::HgrColor* cells, int wBytes, int hRows,
                     uint8_t* out);
 
@@ -80,17 +79,15 @@ void magnifyColor2x(const hgrpaint::HgrColor* cells, int wBytes, int hRows,
 
 // Bytes per PLANE row a ca65 DHGR export emits for that shape. Clips the width
 // at kDhgrWidth first, so the result is never above kByteCols — the real length
-// of a plane row. (Deriving it from the un-clipped width put it as high as 80,
-// which walked the export off the end of the row and, on the last row, off the
-// end of the pair.)
+// of a plane row. (The un-clipped width gives up to 80: off the end of the row
+// and, on the last row, off the end of the pair.)
 int dhgrExportRowBytes(int shapePxWide);
 
 /// Bounded 4-connected flood over RAW BITS of a monochrome sprite page: from
 /// (x, y), every pixel whose lit state equals the seed's becomes `set`.
 /// Returns the number of pixels stamped. Raw bits, not `hgrpaint::colorAt`:
 /// a sprite is a monochrome shape, and colorAt() calls a pixel lit alone
-/// "Violet"/"Green", so a colour-connected flood would stop at one (bug hunt
-/// #11).
+/// "Violet"/"Green", so a colour-connected flood would stop at one.
 int floodFillMono(uint8_t* page, int wPx, int hRows, int x, int y, bool set);
 
 // Slice a page-relative 16 KB DHGR pair ([aux 8 KB][main 8 KB], both on the

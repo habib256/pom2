@@ -10,8 +10,7 @@
 //
 // The Memory Viewers are titled "Memory viewer · Hex###Memory viewer"
 // (DebugCoordinator, memview::windowId): the match is on that lower-case
-// "viewer". It read "Memory Viewer" until 2026-12-22, and that section of the
-// help never appeared (bug hunt 2026-12-22).
+// "viewer"; with "Memory Viewer" that section of the help never appears.
 
 #include <string>
 #include <string_view>

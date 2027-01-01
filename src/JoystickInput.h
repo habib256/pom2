@@ -120,9 +120,8 @@ public:
         bool left    = false;   // D-pad left  / left-stick left
         bool right   = false;   // D-pad right / left-stick right
         // ── Raw held level (for the menu's temporal auto-repeat) ────────
-        // The paused menu loop runs unthrottled, so a per-frame
-        // counter would scroll hundreds of steps/s. The UI derives a clock-
-        // based 1-step-then-repeat cadence from these level signals instead.
+        // The paused menu loop runs unthrottled: derive the repeat from a
+        // clock, never a per-frame counter (hundreds of steps/s).
         bool upHeld    = false;
         bool downHeld  = false;
         bool leftHeld  = false;
@@ -139,9 +138,8 @@ public:
     // and the Square/Triangle face buttons are routed to the Apple II KEYBOARD
     // (arrows + Space/Return) by MainWindow. Button fields are level (held);
     // the two key-buttons are rising edges so a press queues exactly one key.
-    // ONE rule for both builds (playFromPad): the browser used to fire its
-    // raw buttons 0/1, so the same pad's Cross was PB1 on the desktop and PB0
-    // in the browser, and its D-pad typed nothing there (bug hunt 2026-12-22).
+    // ONE rule for both builds (playFromPad): a mapped pad must not fire its
+    // raw buttons 0/1 in the browser, where Cross would then be PB0.
     struct GamepadPlay {
         bool valid   = false;
         bool button0 = false;   // Circle (B)    → PB0
@@ -159,14 +157,11 @@ public:
                                     // -1 = none (paddles centered, buttons up).
         float deadzone = 0.10f;
         std::array<bool, kAxes> invert{ false, false };
-        // Square-gate emulation. A modern analog stick rides in a ROUND
-        // gate, so a full diagonal only reaches (~0.707, ~0.707) and the
-        // four extreme corners (full X *and* full Y at once) are physically
-        // unreachable. The original Apple II stick rode in a SQUARE gate,
-        // where the corners were reachable — which some games (Wings of
-        // Fury's take-off) require. When true, paddleValue() expands the
-        // circular stick region back out to the full square. See
-        // JoystickInput.cpp for the transform.
+        // Square-gate emulation. A modern stick rides in a ROUND gate: a full
+        // diagonal only reaches (~0.707, ~0.707). The Apple II stick rode in a
+        // SQUARE gate, and some games (Wings of Fury's take-off) need its
+        // corners. When true, paddleValue() expands the circle to the full
+        // square (applySquareGate).
         bool  squareGate = true;
         // Per paddle (PADL 0..3). Default: the Apple II joystick on the first
         // analog stick, the second paddle pair on the second.
@@ -198,10 +193,8 @@ public:
 
     /// "The binding is the user's now." Called by the Joystick panel when a
     /// device is picked, and at startup when a persisted `joystick_host` key
-    /// is restored. Without it, choosing "(none)" was undone on the very
-    /// next frame: hostIdx = -1 is exactly the state autoBindIfUnconfigured
-    /// treats as unconfigured, so it re-attached the first present pad and
-    /// the game port went on reading a stick the user had just unplugged.
+    /// is restored. Without it, choosing "(none)" is undone on the next frame:
+    /// hostIdx = -1 is what autoBindIfUnconfigured takes for unconfigured.
     void markBindingExplicit() { autoBindDone = true; bindingExplicit_ = true; }
     void useAutomaticBinding() { active.hostIdx = -1; autoBindDone = false; bindingExplicit_ = false; }
     int hostPreference() const { return bindingExplicit_ ? active.hostIdx : kAutomaticHost; }
@@ -246,9 +239,8 @@ public:
     /// button held across a (re)bind is no fresh press.
     static GamepadPlay playFromPad(const PadFace& now, const PadFace& prev, bool prevValid);
 
-    /// UI-navigation edges from the bound pad's standard gamepad mapping,
-    /// refreshed by poll(). Rising-edge pulses (one poll each). All-false
-    /// when no gamepad-mapped pad is bound (or under Emscripten).
+    /// UI-navigation edges, refreshed by poll() (see UiNav). All-false when no
+    /// gamepad-mapped pad is bound, or under Emscripten.
     const UiNav& uiNav() const { return nav_; }
 
     /// True when the bound pad exposes a standard GLFW/SDL gamepad mapping
@@ -262,10 +254,9 @@ public:
         return devices[active.hostIdx].name;
     }
 
-    /// Pure square-gate transform, exposed for unit testing. Takes a raw
-    /// stick position (each component in [-1,+1]) and expands the inscribed
-    /// circle out to the full square so the corners become reachable; a
-    /// point already on an axis is left untouched. In-place.
+    /// Pure square-gate transform, in place, exposed for unit testing: expands
+    /// the inscribed circle (components in [-1,+1]) to the full square. A
+    /// point already on an axis is left untouched.
     static void applySquareGate(float& x, float& y);
 
     /// Map a cleaned axis value (already inverted / deadzoned / gated,

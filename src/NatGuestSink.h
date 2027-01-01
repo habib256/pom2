@@ -4,8 +4,9 @@
 //
 // NatGuestSink — where the built-in network's relays put traffic bound for
 // the emulated machine. The implementation (BuiltinNatBackend) wraps each
-// packet in IPv4 (IPv6 for a peer reached through an IPv6 alias) and Ethernet headers and queues the frame. Addresses are
-// the GUEST-SIDE ones, host byte order.
+// packet in IPv4 (IPv6 for a peer reached through an IPv6 alias) and Ethernet
+// headers and queues the frame. Addresses are the GUEST-SIDE ones, host byte
+// order.
 //
 // [D] After Casso `Devices/Network/IGuestPacketSink.h` @ 2d899adf (MIT).
 

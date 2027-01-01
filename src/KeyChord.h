@@ -19,34 +19,14 @@
 // Same shape, and the same reason, as `MouseGrab.h`: what belongs here is
 // every decision that is arguable — which modifier means what, on which
 // layout, on which platform — while the plumbing (calling glfwGetKeyName,
-// reading the callback's mods) stays at the call site. Three defects that
-// were only reachable on a keyboard nobody in CI owns lived in that
-// plumbing, so the policy is now something a test can drive directly:
+// reading the callback's mods) stays at the call site. So a test can drive
+// keyboards nobody in CI owns. GLFW key codes are POSITIONS on a US QWERTY
+// board; `glfwGetKeyName` gives the layout's character.
 //
-//   * `letterFromKeyName` — GLFW key codes are POSITIONS on a US QWERTY
-//     board. `glfwGetKeyName` gives the layout's character, and the old
-//     fallback logic ran whenever that character was not a letter, which on
-//     AZERTY turned Ctrl+',' (the key at QWERTY's M position) into Ctrl-M,
-//     i.e. a RETURN the user never typed. The positional fallback belongs to
-//     the case where GLFW has NO name for the key, not to the case where it
-//     has one and it is not a letter.
-//
-//   * `isAltGr` — on Windows, AltGr arrives as CONTROL|ALT. Every accented
-//     and bracketed character a German, French or Polish layout puts behind
-//     AltGr therefore looked like a Ctrl-letter (AltGr+E → $05) and, worse,
-//     AltGr+F and AltGr+G looked like POM2's own kiosk and mouse-grab
-//     chords — fired from inside an ImGui text field. GLFW does not say
-//     WHICH Alt is down in `mods`, so the right-Alt state is tracked from
-//     the key events and passed in.
-//
-//   * `altDrivesAppleKeys` — Left/Right Alt are Open/Solid Apple, which the
-//     firmware reads as the PB0/PB1 fire buttons. On a macOS French layout
-//     Option is how you type { } [ ] |, so writing those characters pressed
-//     fire. The `keyboard_alt_apple_keys` setting (default on, because the
-//     binding is right for most users) is the way out; and while the user
-//     is TYPING TEXT (an ImGui text field, an editor whose keys are text)
-//     a held Alt is not shown to the guest — that state machine, which
-//     uses these predicates, is `HostAltKeys.h`.
+// Whether a held Alt is SHOWN to the guest while the user types text (an
+// ImGui text field, an editor; macOS AZERTY: Option types [ ] { } | \ ~), and
+// what a reset or a focus change does to it, is a state machine over these
+// predicates: `HostAltKeys.h`.
 //
 // The GLFW token values are mirrored as literals so this header stays
 // GLFW-free; MainWindow_Input.cpp static_asserts every one of them against
@@ -141,10 +121,10 @@ inline constexpr bool hostIsWindows() { return kHostIsWindows; }
 /// called at all — see MainWindow_Input.cpp). `key` is the GLFW key code,
 /// used only for the US-positional fallback.
 ///
-/// The fallback fires ONLY when GLFW has no name for the key. A key that
-/// HAS a name which is not a letter (AZERTY's ',' at QWERTY's M position,
-/// or any punctuation) yields 0: pretending it is the US letter printed at
-/// that position is how Ctrl+',' became a RETURN.
+/// The fallback fires when GLFW has no name for the key, or a multi-byte
+/// one. A single ASCII name that is not a letter (AZERTY's ',' at QWERTY's M
+/// position) yields 0: taking it for the US letter at that position would
+/// turn Ctrl+',' into Ctrl-M, a RETURN nobody typed.
 inline char letterFromKeyName(const char* name, int key)
 {
     if (name && name[0]) {
@@ -152,10 +132,7 @@ inline char letterFromKeyName(const char* name, int key)
             const char c = name[0];
             if (c >= 'a' && c <= 'z') return static_cast<char>(c - 'a' + 'A');
             if (c >= 'A' && c <= 'Z') return c;
-            // A single ASCII character that is not a letter is a punctuation
-            // cap — AZERTY's ',' sits where QWERTY has M, and answering 'M'
-            // there typed a RETURN nobody pressed.
-            return 0;
+            return 0;   // a punctuation cap: never the US letter (above)
         }
         // Multi-byte: a non-Latin cap (Cyrillic, Greek, Hebrew). The layout
         // prints no ASCII letter here, but Ctrl-C still has to break Applesoft
@@ -175,7 +152,8 @@ inline char letterFromKeyName(const char* name, int key)
 ///
 /// Everything that keys off Ctrl or off an Alt chord must exclude this, or
 /// ordinary text entry on a German/French/Polish layout fires POM2's
-/// shortcuts and types control codes at the guest.
+/// shortcuts (AltGr+F kiosk, AltGr+G mouse grab, even from an ImGui text
+/// field) and types control codes at the guest (AltGr+E → $05).
 inline bool isAltGr(int mods, bool rightAltHeld, bool hostIsWindows)
 {
     return hostIsWindows && rightAltHeld &&
@@ -186,11 +164,11 @@ inline bool isAltGr(int mods, bool rightAltHeld, bool hostIsWindows)
 /// injection path?
 ///
 /// Only Windows' AltGr disqualifies it: there Ctrl+Alt IS a text-entry
-/// modifier, and AltGr+E on a QWERTZ layout typed $05 instead of "€". Any
+/// modifier (AltGr+E on a QWERTZ layout is "€", not $05). Any
 /// other Alt is Open-/Solid-Apple, and a //e program reading OA+Ctrl+key
-/// wants the control code: refusing every Alt typed a plain `s` for
-/// OA+Ctrl+S, the game's sound toggle pressed while holding fire (bug hunt
-/// 2026-10-27). POM2's own Ctrl+Alt chords are matched earlier and return.
+/// wants the control code: refusing every Alt would type a plain `s` for
+/// OA+Ctrl+S, a game's sound toggle pressed while holding fire.
+/// POM2's own Ctrl+Alt chords are matched earlier and return.
 inline bool isCtrlLetter(int mods, bool rightAltHeld, bool hostIsWindows)
 {
     return (mods & kModControl) != 0 && !isAltGr(mods, rightAltHeld, hostIsWindows);
@@ -206,10 +184,11 @@ inline bool chordMayFire(int mods, bool rightAltHeld, bool hostIsWindows)
 /// May Left/Right Alt drive Open-Apple / Solid-Apple ($C061/$C062 bit 7,
 /// which the firmware reads as the PB0/PB1 fire buttons)?
 ///
-/// `settingEnabled` is the `keyboard_alt_apple_keys` setting (default true).
+/// `settingEnabled` is the `keyboard_alt_apple_keys` setting (default true:
+/// the binding is right for most users).
 /// Turned off, the Apple keys come only from the on-screen //e keyboard —
 /// the escape hatch for a macOS French layout, where Option is how { } [ ]
-/// and | are typed and every one of them pressed fire.
+/// and | are typed and every one of them would press fire.
 ///
 /// Even with the setting on, a Windows AltGr press is refused: it is a
 /// text-entry modifier there, not the Solid-Apple key.
@@ -218,17 +197,12 @@ inline bool altDrivesAppleKeys(int mods, bool settingEnabled, bool hostIsWindows
 {
     if (!settingEnabled) return false;
     // AltGr is the RIGHT Alt, reported as CONTROL|ALT. The LEFT Alt with Ctrl
-    // held is not AltGr on any layout, and refusing it there took Open-Apple
-    // away from every Ctrl chord the firmware reads at $C061 — Open-Apple +
-    // Ctrl + Reset is the //e cold boot.
+    // held is not AltGr on any layout, and refusing it there would take
+    // Open-Apple away from every Ctrl chord the firmware reads at $C061 —
+    // Open-Apple + Ctrl + Reset is the //e cold boot.
     if (hostIsWindows && isRightAlt && (mods & kModControl) != 0) return false;
     return true;
 }
-
-// Whether a held Alt is SHOWN to the guest while the user types text into
-// an editor or a text field (macOS AZERTY: Option types [ ] { } | \ ~), and
-// what a reset or a focus change does to it, is a state machine over these
-// predicates: `HostAltKeys.h`.
 
 /// The character an Open-Apple / Solid-Apple chord types: the key's own,
 /// as the user's layout prints it, or 0 for a key that types nothing.
@@ -236,8 +210,8 @@ inline bool altDrivesAppleKeys(int mods, bool settingEnabled, bool hostIsWindows
 /// Needed because GLFW sends NO character for Alt+key — X11 and Win32 call
 /// the char callback only for "plain" input (Win32's Alt+letter is a
 /// WM_SYSCHAR), and macOS composes Option+S into U+00DF, which the ASCII
-/// filter drops. So OA-S, OA-Q, OA-? — every AppleWorks and ProDOS-utility
-/// command — set $C061 and latched no key at all (bug hunt 2026-10-23).
+/// filter drops. Without this OA-S, OA-Q, OA-? — every AppleWorks and
+/// ProDOS-utility command — set $C061 and latch no key at all.
 ///
 /// `name` / `key` as for letterFromKeyName. Letters follow Shift; digits and
 /// US punctuation take their US shifted symbol (the Apple //e's own keycaps).
@@ -246,8 +220,8 @@ inline char appleChordChar(const char* name, int key, bool shift, char learntShi
 {
     // The layout's own shifted character, when the host has shown it (see
     // ShiftedChars): glfwGetKeyName names the UNSHIFTED cap, so the US table
-    // below sent OA-'<' for AZERTY's '?' key and made OA-1..9 unreachable
-    // (bug hunt 2026-12-09).
+    // below alone sends OA-'<' for AZERTY's '?' key and makes OA-1..9
+    // unreachable.
     if (shift && learntShifted) return learntShifted;
     char base = 0;
     if (name && name[0] && name[1] == '\0' &&
@@ -258,8 +232,8 @@ inline char appleChordChar(const char* name, int key, bool shift, char learntShi
         if (key >= kKeyA && key <= kKeyZ) base = static_cast<char>('a' + (key - kKeyA));
         else if (key >= 48 && key <= 57) base = static_cast<char>(key);   // GLFW_KEY_0..9
     }
-    // Space has no layout name (glfwGetKeyName returns NULL for it), so
-    // OA+Space — fire and jump in one — latched no key at all.
+    // Space has no layout name (glfwGetKeyName returns NULL for it); OA+Space
+    // is fire and jump in one.
     if (!base && key == 32) return ' ';   // GLFW_KEY_SPACE
     if (!base) return 0;
     if (base >= 'A' && base <= 'Z') base = static_cast<char>(base - 'A' + 'a');
@@ -304,7 +278,7 @@ private:
 /// (page image; see KeyRouting.h): Ctrl with `2 @` → $00, `6 ^` → $1E, `- _` → $1F, `[` → $1B,
 /// `\` → $1C, `]` → $1D — with or without Shift (the US ROM dumps give $7F for
 /// Ctrl+Shift+`\`: KeyRouting.h); every other key is
-/// unchanged by Ctrl. Only Ctrl-A..Z used to reach the guest. `name` /
+/// unchanged by Ctrl. `name` /
 /// `key` as for letterFromKeyName (the layout's cap, else the US position).
 inline int ctrlPunctCode(const char* name, int key)
 {
@@ -333,9 +307,9 @@ inline int ctrlPunctCode(const char* name, int key)
 /// is held carry no ALT bit — a real (Mod1) Alt always sets it, and GLFW then
 /// sends no character at all. A non-modifier key seen with Right Alt held
 /// and no ALT bit therefore means the Right Alt is AltGr: it must stop being
-/// Solid-Apple, and the composed character must reach the guest. (It used to
-/// press PB1 — fire — and type the key's base character: German AltGr+Q gave
-/// `q`, not `@`.) Windows has its own CONTROL|ALT form (isAltGr).
+/// Solid-Apple (PB1, fire), and the composed character must reach the guest,
+/// not the key's base one (German AltGr+Q is `@`, not `q`). Windows has its
+/// own CONTROL|ALT form (isAltGr).
 inline bool rightAltIsLevel3(int key, int mods, bool rightAltHeld, bool hostIsWindows)
 {
     return !hostIsWindows && rightAltHeld && (mods & kModAlt) == 0 &&

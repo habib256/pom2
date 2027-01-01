@@ -19,40 +19,27 @@
 // Host-pointer capture ("mouse grab") policy for the Apple II Mouse Card.
 //
 // One concern: *deciding* what a host input event means while the pointer is
-// (or isn't) captured. Actually flipping GLFW's cursor mode, hiding the OS
-// cursor and feeding the card lives in MainWindow — this header only answers
-// the questions, so the decisions stay pinnable by a headless test that links
-// no windowing stack.
+// (or isn't) captured. Flipping GLFW's cursor mode and feeding the card lives
+// in MainWindow, so a headless test that links no windowing stack pins the
+// decisions (`mouse_grab_policy`).
 //
-// Why grab at all? The Mouse Card (both variants) is a purely *relative*
-// quadrature device: MainWindow converts host-pixel deltas into Apple mouse
-// units and the guest firmware clamps them at its own window edges. Without a
-// grab, the host pointer hits the edge of the Apple II Screen widget (or of
-// the desktop) long before the guest cursor reaches the edge of its clamp
-// window, and every further delta is lost — the two cursors desynchronise and
-// the guest cursor can become unable to reach a menu bar or a scroll gutter.
-// Capturing the pointer (GLFW_CURSOR_DISABLED) removes the boundary entirely:
-// GLFW reports an unbounded virtual position, so deltas keep flowing in every
-// direction for as long as the user keeps moving.
+// Why grab at all: the Mouse Card (both variants) is a purely *relative*
+// quadrature device fed host-pixel deltas, and the guest firmware clamps at
+// its own window edges.
+// Uncaptured, the host pointer hits the edge of the screen widget first and
+// every further delta is lost: the guest cursor can become unable to reach a
+// menu bar. GLFW_CURSOR_DISABLED reports an unbounded virtual position.
 //
-// Capture is entered and left by deliberate gestures, the ones
-// every VM viewer and PC emulator already trains into the user's fingers:
-// **Ctrl+Alt+G**, or a click on the **middle button (wheel)**. Both TOGGLE.
-// **Alt+Enter** enters full screen with capture, then returns to the windowed
-// interface with a free pointer, including when there is no Mouse Card.
+// **Ctrl+Alt+G** and a **middle click (wheel)** both TOGGLE. **Alt+Enter**
+// enters full screen with capture, then returns to the windowed interface
+// with a free pointer, including when there is no Mouse Card.
 //
-// A left click deliberately does NOT capture. It used to, which is the
-// classic "click the screen to give the guest your mouse" contract, but it
-// makes an ordinary click silently change what every later click means — and
-// the capturing click has to be swallowed to avoid firing the guest's button
-// at an arbitrary spot, so the user's first click just vanishes. Left clicks
-// now always mean what they look like: a click for the guest when the screen
-// is hovered (or captured), an ImGui click otherwise.
-//
-// A useful consequence: capture can only be ENTERED by the same gesture that
-// LEAVES it, so anyone who is captured already knows how to get out. That is
-// what lets the on-screen caption go away — the reminder lives in the status
-// bar, and discoverability no longer has to be solved before a stray click.
+// A left click deliberately does NOT capture: it would silently change what
+// every later click means, and the capturing click would have to be swallowed
+// so as not to fire the guest's button at an arbitrary spot. The gestures that
+// capture also release, so the reminder lives in the status bar and nothing is
+// drawn on the screen.
+// See docs/dev/input-mouse-capture.md § Pointer capture ("mouse grab")
 
 namespace pom2 {
 namespace mousegrab {
@@ -107,17 +94,14 @@ struct Context {
     bool voxelView    = false;  ///< 3D voxel view owns the drag gestures
 };
 
-/// What a middle click should do. Releasing is ALWAYS allowed — an escape
-/// hatch that can be blocked by state is not an escape hatch, so nothing
-/// here (no card, no hover, voxel view up) may refuse to give the pointer
-/// back. Capturing is narrower: it needs a card to capture *for*, and is
-/// suppressed under the 3D voxel view, where middle-drag pans the camera and
-/// arming a grab would swallow the gesture. Ctrl+Alt+G still captures there,
-/// because that one cannot be confused with a drag.
+/// What a middle click should do. Releasing is ALWAYS allowed: no state (no
+/// card, no hover, voxel view up) may refuse to give the pointer back.
+/// Capturing needs a card to capture *for*, and is suppressed under the 3D
+/// voxel view, where middle-drag pans the camera. Ctrl+Alt+G still captures
+/// there, because it cannot be confused with a drag.
 ///
-/// Screen hover is deliberately NOT required: the user is asking for the
-/// pointer by an explicit gesture, and refusing because it happened a few
-/// pixels off the widget would read as the toggle being broken.
+/// Screen hover is deliberately NOT required: refusing an explicit gesture a
+/// few pixels off the widget would read as the toggle being broken.
 inline bool shouldToggleGrab(const Context& c)
 {
     if (c.grabbed) return true;              // release: never refused
@@ -125,10 +109,8 @@ inline bool shouldToggleGrab(const Context& c)
 }
 
 /// Motion routing. Grabbed: every delta is the guest's, wherever GLFW's
-/// virtual cursor has wandered to — hover stops meaning anything once the
-/// pointer is captured. Not grabbed: the pre-grab contract, i.e. only motion
-/// actually hovering the screen widget, so the host can still drive ImGui
-/// panels — including the ones drawn *over* the screen.
+/// virtual cursor is. Not grabbed: only motion hovering the screen widget, so
+/// the host can still drive ImGui panels, including those drawn *over* it.
 inline bool shouldRouteMotion(const Context& c)
 {
     return c.cardPlugged && (c.grabbed || c.screenHovered);
@@ -146,10 +128,9 @@ inline bool shouldRouteButton(const Context& c, int button, bool press)
 }
 
 /// The AppleWin HLE card's absolute closed-loop sync projects the host
-/// cursor's position-in-widget onto the firmware clamp window. Under a grab
-/// GLFW reports an unbounded virtual position that no longer corresponds to
-/// any point on screen, so that projection is meaningless — a grabbed pointer
-/// always drives the relative path.
+/// cursor's position-in-widget onto the firmware clamp window. A grabbed
+/// pointer's virtual position is no point on screen, so it always drives the
+/// relative path.
 inline bool allowAbsoluteSync(const Context& c) { return !c.grabbed; }
 
 } // namespace mousegrab

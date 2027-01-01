@@ -15,14 +15,14 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // CpuSocketAccelerator — the seam between Memory and an accelerator that
-// sits in the 6502 SOCKET rather than in a slot (the Zip Chip, the FASTChip //e, the //c Plus's built-in Zip). A slot
-// accelerator (TransWarp) is a SlotPeripheral and reaches the bus through
-// SlotBus's snoop; a socket one has no slot, so Memory calls it directly.
+// sits in the 6502 SOCKET rather than in a slot (the Zip Chip, the FASTChip
+// //e, the //c Plus's built-in Zip). A slot accelerator (TransWarp) is a
+// SlotPeripheral and reaches the bus through SlotBus's snoop; a socket one
+// has no slot, so Memory calls it directly.
 //
-// Header-only and abstract on purpose: Memory.cpp is linked by dozens of
-// test targets, and calling through this interface keeps every one of them
-// free of a link dependency on the implementation (same reason the clock
-// fan-out in EmulationController goes through SlotPeripheral virtuals).
+// Header-only and abstract on purpose: dozens of test targets link
+// Memory.cpp and must not depend on the implementation (same reason the
+// clock fan-out in EmulationController goes through SlotPeripheral virtuals).
 //
 // Every hook is on the $C000-$C0FF I/O path, which is already the slow
 // path (memReadSlowBody / memWrite above $C000); nothing here touches the
@@ -64,8 +64,9 @@ public:
     virtual void ioWrite(uint8_t low, uint8_t value, uint64_t now) = 0;
 
     /// Asked before ioWrite, and after an ioRead that answered: the chip
-    /// keeps this access to itself and the motherboard switch does NOT act. `pc` is the 6502's program counter at
-    /// the access, which names the instruction.
+    /// keeps this access to itself and the motherboard switch does NOT act.
+    /// `pc` is the 6502's program counter at the access, which names the
+    /// instruction.
     virtual bool staysInChip(uint8_t low, uint64_t now, uint16_t pc)
     { (void)low; (void)now; (void)pc; return false; }
 
@@ -113,9 +114,9 @@ public:
     virtual bool validateSnapshotState(const uint8_t*, std::size_t) const { return false; }
     virtual bool loadSnapshotState(const uint8_t* data, std::size_t len) = 0;
     /// After a restore, with the machine's restored cycle counter: a saved
-    /// slow-down deadline lies at most one slow window past it. Read raw,
-    /// a hand-made file held the machine near 1 MHz until the next RESET
-    /// (bug hunt 2026-12-09). No deadline: nothing to bound.
+    /// slow-down deadline lies at most one slow window past it. Unbounded,
+    /// a hand-made file would hold the machine near 1 MHz until the next
+    /// RESET. No deadline: nothing to bound.
     virtual void boundRestoredDeadline(uint64_t now) { (void)now; }
 };
 

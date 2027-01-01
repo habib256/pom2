@@ -17,16 +17,10 @@
 #ifndef POM2_MAIN_WINDOW_H
 #define POM2_MAIN_WINDOW_H
 
-// MainWindow.h kept lean: only the headers strictly required by the
-// public/private member types declared here. Card / panel / controller
-// implementations are pulled in by MainWindow.cpp via include of their
-// own headers. Changing a card or panel header recompiles its own TU
-// (and MainWindow.cpp), not every TU that touches MainWindow.h.
-//
-// `M6502.h` stays because `M6502::CpuMode` appears in the
-// `resolveCpuMode` signature below — nested enums can't be forward-
-// declared. `SystemProfile` is reachable via an opaque enum-class
-// forward decl, no SystemProfile.h needed here.
+// Kept lean: include only the headers of by-value members; forward-declare
+// cards, panels and controllers (docs/dev/ui-mainwindow-ownership.md § MainWindow: what it owns, what its header may include).
+// `M6502.h` stays because `resolveCpuMode` names the nested enum
+// `M6502::CpuMode`, which cannot be forward-declared.
 
 #include "AyTracePanel.h"
 #include "FloppyBrowserCache.h"
@@ -82,9 +76,7 @@ class Apple2Display;
 class AudioSource;
 class DiskIICard;
 class EmulationController;
-// The state-lock handle (EmulationController.h). Forward-declared rather
-// than included for the same reason as EmulationController itself — this
-// header stays outside that include cone; see `emul()` below.
+// The state-lock handle (EmulationController.h); that header stays out of here.
 namespace pom2 { class StateAccess; }
 namespace pom2 { class ThanksPictures; }
 namespace pom2 { class MouseCoordinator; }
@@ -152,26 +144,20 @@ namespace hgrsprite { class HgrSpriteEditor; }
 class MainWindow
 {
 public:
-    /// `forceIIPlus`: when true, skip the auto-probe for `roms/apple2e.rom`
-    /// even if it is present and load `roms/apple2.rom` instead. Used by
-    /// the `--ii-plus` CLI flag to fall back to II+ mode for software
-    /// (e.g. Copy II Plus 8.3) that boots cleanly under the legacy ROM.
+    /// `forceIIPlus` (`--ii-plus`): load `roms/apple2.rom` even when
+    /// `roms/apple2e.rom` is present, for software (e.g. Copy II Plus 8.3)
+    /// that boots cleanly under the legacy ROM.
     explicit MainWindow(bool forceIIPlus = false);
-    /// The machine the COMMAND LINE asked for (`--ii-plus`, `--preset`). It
-    /// is remembered because a ROM-less start cannot apply it: "Reload ROM"
-    /// after the download must come up on that machine, not on the saved or
-    /// default profile.
+    /// The machine the COMMAND LINE asked for (`--ii-plus`, `--preset`). A
+    /// ROM-less start cannot apply it, so "Reload ROM" after the download
+    /// must come up on it, not on the saved or default profile.
     void setLaunchProfile(pom2::SystemProfile p) { launchProfile_ = p; }
     ~MainWindow();
 
-    /// Apply a system profile via full cold-reset. Stops the CPU worker,
-    /// wipes RAM + soft switches, reloads the profile's ROM + char ROM,
-    /// re-plugs the slot cards (preserving currently-mounted disk/HDV
-    /// paths so the user can boot the same media under a different
-    /// Apple II model), flips the CPU type to the profile default
-    /// (overridable via the `cpu_mode_override` setting), and lets the
-    /// CPU restart from the new reset vector. Persists the chosen
-    /// profile to settings so subsequent launches default to it.
+    /// Apply a system profile via full cold reset: stops the CPU worker,
+    /// wipes RAM + soft switches, reloads ROM + char ROM, re-plugs the slot
+    /// cards (mounted disk/HDV paths survive), sets the CPU type
+    /// (resolveCpuMode), restarts, and persists the profile to settings.
     void applyProfile(pom2::SystemProfile p);
     pom2::SystemProfile currentProfile() const { return activeProfile; }
     bool hasSystemRom() const { return romLoaded_; }
@@ -180,18 +166,13 @@ public:
     /// `path` is the disk that waits for a ROM (the user may have given it up).
     bool launchDiskWaits(const std::string& path) const { return diskWaitingForRom_.source() == path; }
 
-    /// Defined out-of-line in MainWindow.cpp — `controller` is a
-    /// `unique_ptr<EmulationController>` here, so dereferencing it
-    /// inline would require EmulationController.h. Keeping the body in
-    /// the .cpp lets every translation unit that includes MainWindow.h
-    /// stay clear of the EmulationController include cone.
+    /// Out of line: an inline body would need EmulationController.h here.
     EmulationController& emul();
     Apple2Display&       displayRef();
 
     /// Read/write the Le Chat Mauve "Dragon Wars compatibility" toggle
-    /// from main()'s Phase-B CLI handler. No-ops (returns false) when no
-    /// LeChatMauveCard is plugged at boot. Persists to Settings so the
-    /// next session picks it up automatically.
+    /// from main()'s Phase-B CLI handler. Returns false when no
+    /// LeChatMauveCard is plugged at boot. Persisted to Settings.
     bool setChatMauveInvertBit7(bool v);
     /// `--slot N=KEY`: stage KEY (a SlotCardCatalog key, "" = empty) for
     /// slot N the way Slot Config's Apply does — settings key, save, rebuild.
@@ -254,20 +235,17 @@ public:
     void checkpointBrowserSession(bool running);
 
     // HDV helper — cold-boot through the slot-5 ProDOS block-device ROM.
-    // Public so main() can drive it from `POM2_AUTO_BOOT_HDV` for headless
-    // trace capture without going through the File menu.
+    // Public for main()'s `POM2_AUTO_BOOT_HDV` (headless trace capture).
     void bootHdvImage();
 
-    /// Mount `path` into the slot matching its type (5.25" Disk II / 800K
-    /// 3.5" / ProDOS HDV, via `classifyDiskForSlot`) under the currently
-    /// active profile + slot config, then cold-boot from it. Returns true
-    /// on success; on failure `errOut` carries the reason. Drives both the
-    /// Disk Library "insert + boot" buttons and the CLI positional-disk /
-    /// `--kiosk` launcher. Must run on the UI thread (takes the state lock
-    /// internally between frames).
     /// Play a `.pom2rec` recording of host input (File menu, a drop, the
     /// command line): its session, then its inputs (InputRecording.h).
     bool playInputRecordingFile(const std::string& path);
+    /// Mount `path` into the slot matching its type (5.25" Disk II / 800K
+    /// 3.5" / ProDOS HDV, via `classifyDiskForSlot`) under the active profile
+    /// + slot config, then cold-boot from it. False: `errOut` has the reason.
+    /// Used by the Disk Library and the CLI positional-disk / `--kiosk`
+    /// launcher. UI thread only; takes the state lock internally.
     bool insertAndBootImage(const std::string& path, std::string& errOut);
     /// A disk named on the command line (or double-clicked) did not boot: say
     /// so in the window. One that waits for a ROM is named on the empty screen instead.
@@ -290,25 +268,20 @@ public:
 #endif
 
     /// Put a diskette that has NEVER BEEN FORMATTED into the primary Disk
-    /// II's `drive` (0 = drive 1, 1 = drive 2) — no address fields, the
-    /// medium an `INIT` has to create rather than overwrite. Not the same
-    /// as mounting a zero-filled image, which every loader nibblizes into a
-    /// perfectly formatted disk (see `DiskImage::eraseSurface`).
+    /// II's `drive` (0 = drive 1, 1 = drive 2): no address fields, unlike a
+    /// zero-filled image, which every loader nibblizes into a formatted disk
+    /// (see `DiskImage::eraseSurface`).
     ///
-    /// `path` empty generates a name under the 5.25" library folder that
-    /// cannot collide with an existing file; a caller-supplied path is
-    /// created and refused if it already exists — "new blank disk" must
-    /// never land on somebody's only copy of a game. Either way `pathUsed`
-    /// comes back with the file the drive is backed by, which is where the
-    /// guest's format is written when it happens.
+    /// `path` empty generates a non-colliding name under the 5.25" library
+    /// folder; a caller-supplied path is refused if it already exists (it may
+    /// be somebody's only copy of a game).
+    /// `pathUsed` returns the backing file, where the guest's format goes.
     ///
-    /// The unformatted state is NOT persistable — a .dsk cannot say "no
-    /// address field here" — so a session that ends before the guest formats
-    /// the disk comes back with an ordinary formatted-to-zeros image in the
-    /// drive. Both callers say so where the user can read it.
-    ///
-    /// Drives the Disk Library's "New blank diskette" button and the CLI's
-    /// `--blank-disk`. UI thread only, like every other mount here.
+    /// The unformatted state is NOT persistable (a .dsk cannot say "no
+    /// address field here"): a session that ends before the guest formats the
+    /// disk comes back with a formatted-to-zeros image. Both callers (Disk
+    /// Library "New blank diskette", `--blank-disk`) tell the user so.
+    /// UI thread only, like every other mount here.
     bool insertBlankDiskette(int drive, const std::string& path,
                              std::string& pathUsed, std::string& errOut);
 
@@ -323,15 +296,13 @@ public:
 
     /// Write everything the next launch needs into the settings store and
     /// commit it (MainWindow_Session.cpp). Called from the destructor on the
-    /// desktop; public because the browser build has no destructor moment —
-    /// main() never returns there — and drives this from the frame loop's
-    /// heartbeat and the page's own lifecycle events instead. Idempotent, and
-    /// a no-op on disk when nothing changed since the last call.
+    /// desktop; the browser build's main() never returns, so its frame-loop
+    /// heartbeat and page lifecycle events call it. Idempotent, and a no-op
+    /// on disk when nothing changed since the last call.
     ///
-    /// `flushMedia` (default true, which is what the browser heartbeat wants)
-    /// runs the media flush first. The desktop quit path passes false: it
-    /// flushed under the lock in `~MainWindow` moments earlier, and quitting
-    /// used to flush twice — once locked, once not.
+    /// `flushMedia` runs the media flush first (the browser heartbeat wants
+    /// it). The desktop quit passes false: `~MainWindow` has just flushed
+    /// under the lock.
     void persistSession(bool flushMedia = true, bool publishSettings = true);
     /// The quit's saves, inside Windows' WM_ENDSESSION (SessionEndHost.h): the
     /// process may be killed as soon as it returns. Media and settings first.
@@ -365,19 +336,15 @@ public:
     /// finds a FujiNet on its first pass. `serialDevice` empty in serial mode
     /// means "auto-pick when exactly one candidate exists".
     ///
-    /// `slot` is IN/OUT. When `slotExplicit` is false it is only a preference:
-    /// slot 7's first-run default is the Le Chat Mauve, so a bare `--fujinet`
-    /// would otherwise always be refused for a slot the user never chose. In
-    /// that case POM2 falls back to the first free slot (7→1) and writes it
-    /// back. An EXPLICIT `--fujinet-slot N` that is occupied stays an error:
-    /// destroying a live card would race the CPU worker, and silently evicting
-    /// the user's Disk II would be worse than an error message.
+    /// `slot` is IN/OUT. When `slotExplicit` is false it is a preference: if
+    /// taken (slot 7 defaults to the Le Chat Mauve), POM2 takes the first free
+    /// slot (7→1) and writes it back. An EXPLICIT `--fujinet-slot N` that is
+    /// occupied is an error: destroying a live card would race the CPU worker,
+    /// and the user's card is never silently evicted.
     ///
-    /// The request is REMEMBERED, so `plugSlotsFromSettings()` can re-apply it
-    /// after every slot rebuild. Without that a `--preset` on the same command
-    /// line destroyed the card moments after this returned true: applyProfile
-    /// clears the SlotBus and re-seeds strictly from the `slot_N_card` keys,
-    /// which a one-shot CLI card deliberately never writes.
+    /// The request is REMEMBERED so `plugSlotsFromSettings()` re-applies it
+    /// after every slot rebuild (a `--preset` on the same command line does
+    /// one): a one-shot CLI card never writes its `slot_N_card` key.
     bool plugFujiNetFromCli(int& slot, bool slotExplicit, bool serial,
                             const std::string& serialDevice,
                             int tcpPort, std::string& errOut);
@@ -404,25 +371,20 @@ public:
 
     /// Runtime GUI ↔ kiosk transition: flips the flag AND moves the GLFW
     /// window between exclusive full-screen and its previous windowed
-    /// geometry. The emulated machine is NOT touched — kiosk is purely a
-    /// windowing + render-path + settings-write-suppression mode, so the
-    /// switch is instant and loses no state (no snapshot round-trip
-    /// needed). Safe to call with no window bound (headless tests): it
-    /// then only flips the flag. Returns the new state.
+    /// geometry. Kiosk is only a windowing + render-path +
+    /// settings-write-suppression mode: the emulated machine is NOT touched.
+    /// With no window bound (headless tests) it only flips the flag.
+    /// Returns the new state.
     bool toggleKioskMode();
     /// Explicit form of the above.
     void setKioskModeRuntime(bool k);
 
 private:
-    // Owning members held by unique_ptr so the include of each subsystem
-    // header stays in MainWindow.cpp. Constructor / destructor defined
-    // out-of-line for the same reason (unique_ptr<T> destruction needs
-    // T to be a complete type).
+    // Owning members are unique_ptr to forward-declared types; the ctor / dtor
+    // are out of line because unique_ptr<T> destruction needs T complete.
     std::unique_ptr<EmulationController>          controller;
     std::unique_ptr<Apple2Display>                display;
-    // Toolbar color↔mono toggle remembers the last mode on each side, so
-    // round-tripping preserves the user's specific submode (e.g. Mono Green
-    // ↔ Color 4-bit) rather than snapping to a single default each way.
+    // Toolbar color↔mono toggle: the last submode used on each side.
     Apple2Display::HiResMode lastColorHiResMode_ = Apple2Display::HiResMode::ColorNTSC;
     Apple2Display::HiResMode lastMonoHiResMode_  = Apple2Display::HiResMode::MonoWhite;
     /// Owns the memory viewer and its two-phase contract: the snapshot is
@@ -430,8 +392,7 @@ private:
     /// released. Flushing inline would self-deadlock — the write sink
     /// re-takes the same non-recursive mutex.
     std::unique_ptr<pom2::DebugCoordinator>       debugCoordinator_;
-    /// Run-control debugger panel. All of its state and every decision it
-    /// makes live in Debugger_ImGui — MainWindow only owns it and shows it.
+    /// Run-control debugger panel; its state and decisions live in Debugger_ImGui.
     std::unique_ptr<pom2::Debugger_ImGui>        debuggerPanel;
     std::unique_ptr<pom2::ScreenInspector_ImGui> screenInspector_;
     std::unique_ptr<pom2::MemoryHeatmap_ImGui>   memHeatmap_;
@@ -439,7 +400,7 @@ private:
     std::unique_ptr<pom2::Settings>               settings;
     std::unique_ptr<pom2::CassetteDeck_ImGui>     cassetteDeck;
     std::unique_ptr<pom2::Rewind_ImGui>           rewindPanel_;
-    // One panel per Disk II card, in diskCards order. diskPanel is the
+    // One panel per Disk II card, in diskIICards() order. diskPanel is the
     // primary (lowest-slot) panel used by the legacy menu.
     std::vector<std::unique_ptr<pom2::DiskController_ImGui>> diskPanels;
     pom2::DiskController_ImGui*                              diskPanel = nullptr;
@@ -459,9 +420,8 @@ private:
     std::unique_ptr<pom2::FloppyEmu_ImGui>        floppyEmuPanel;
     std::unique_ptr<pom2::JoystickPanel_ImGui>    joystickPanel;
     // Apple ImageWriter II: the host-side printer (page raster +
-    // control-language interpreter) and its paper-tray window. The
-    // printer is downstream of whatever printer *interface* card is
-    // plugged — `PrinterCoordinator` streams that card's spool into it.
+    // control-language interpreter) and its paper-tray window.
+    // `PrinterCoordinator` streams the plugged interface card's spool into it.
     /// Declared BEFORE imageWriter: the ctor initialiser list runs in
     /// declaration order, and imageWriter is handed this pointer there.
     std::unique_ptr<pom2::PrinterSoundDevice>     printerSound;
@@ -496,17 +456,23 @@ private:
     std::unique_ptr<pom2::AdtProServerPanel> adtProServer_; void renderAdtProServerWindow(); void tickAdtProServer(); bool routeAdtProDrop(int count, const char** paths, bool atPointer); std::shared_ptr<pom2::AdtMachineLinks> adtMachineLinks_; void stopAdtMachineLinks();   // Tools ▸ ADTPro Server (MainWindow_AdtPro.cpp), built on first use; takes a volume dropped on it; the emulated machine's Ethernet / cassette servers, stopped before the machine is replaced
     bool routeAyTuneDrop(int count, const char** paths);
     bool routePaintFontDrop(int count, const char** paths, bool atPointer);   // a font file: the Paint editor's Text tool
-    // All plugged Disk II cards, sorted by slot ascending. `diskCard`
-    // (below) is the primary alias = `diskCards.empty() ? nullptr :
-    // diskCards.front()`. Most legacy code paths use `diskCard` directly
-    // (auto-turbo, AI control attach, menu Eject); the panel render loop
-    // iterates `diskCards`.
+
+    // ── Coordinators ─────────────────────────────────────────────────────
+    // No `*Card` pointer is cached here: a slot rebuild or profile switch
+    // destroys the cards, GLFW callbacks hold no lock, and the CPU thread
+    // writes card state (printer spools). The coordinators re-resolve cards
+    // from the live SlotBus on every use, and read or change their STATE under
+    // lockState(). Several instances of a kind can coexist (the //c has TWO
+    // SSC-compatible ports; "mockingboard" and "mockingboard_c" are distinct
+    // keys to the single-instance rule): enumerate, never assume one.
+
     /// Host-mouse boundary: resolves both mouse implementations from the
     /// live SlotBus under the machine lock and publishes immutable inspector
     /// snapshots. Owns no card pointer.
     std::unique_ptr<pom2::MouseCoordinator> mouseCoordinator_;
 
-    /// Host network policy: resolves the FujiNet card under the machine
+    /// Host network policy: resolves the FujiNet card (which owns a listening
+    /// socket or open serial device, and a worker thread) under the machine
     /// lock for every panel frame, and owns the host-only state that has no
     /// emulated counterpart — the serial scan, the helper paths, the status
     /// line.
@@ -540,10 +506,9 @@ private:
     /// by an external interpreter (PostScriptRender.h). Owned here because
     /// the pump that feeds it lives here; it never touches `stateMutex`.
     pom2::PostScriptSpooler postScriptSpooler_;
-    /// Wall-clock seconds since the last PostScript byte, so a driver that
-    /// ends its job by simply stopping still gets a page. There is no
-    /// end-of-file on a serial line — somebody has to decide, and a short
-    /// idle is the least surprising rule.
+    /// A serial line has no end-of-file: kPostScriptIdleFlush machine seconds
+    /// (host time would let a pause cut a job in two) without
+    /// a PostScript byte end the job, so a driver that just stops gets a page.
     double postScriptIdle_ = 0.0;   // the machine second of the last byte
     static constexpr double kPostScriptIdleFlush = 1.5;
 
@@ -576,8 +541,7 @@ private:
 
     /// The three slot maps kept apart: the effective plan resolved from
     /// settings + profile, the staged Slot Config draft, and an immutable
-    /// snapshot copied from the live SlotBus. `slotCards[]` used to be all
-    /// three at once.
+    /// snapshot copied from the live SlotBus.
     std::unique_ptr<pom2::SlotConfigurationCoordinator> slotConfigCoordinator_;
 
     /// Session-only boot provisioning: the HDV/SmartPort preference order,
@@ -585,51 +549,17 @@ private:
     /// shared by the CLI, drag-and-drop and Floppy Emu paths.
     std::unique_ptr<pom2::SlotProvisioningCoordinator> slotProvisioningCoordinator_;
 
-    // The storage aliases are gone. `diskIICards()` / `primaryDiskII()` /
-    // `primaryHdvCard()` / `primarySmartPortCard()`
-    // resolve them from the live SlotBus, and every mutation goes through
-    // `storageCoordinator_` under the machine lock.
-    // Plural alias: the //c built-in lineup ships TWO SSC-compatible
-    // serial ports (printer + modem). `sscCard` is the primary alias =
-    // `sscCards.empty() ? nullptr : sscCards.front()` (kept for legacy
-    // callers like SnapshotIO + AI control). Multi-instance code paths
-    // (menu, panel tabs, settings persistence) iterate `sscCards`.
-    // The SSC aliases are gone; `serialCards()` reads the live bus. The //c
-    // ships TWO SSC-compatible ports (printer + modem), so this is genuinely
-    // plural, and the primary is simply the lowest slot.
-    // Both mouse implementations (MouseCard, MouseCardAppleWin) are reached
-    // through `mouseCoordinator_`, never through a retained alias: a slot
-    // replacement or a profile switch destroys the card, and the aliases were
-    // read from GLFW callbacks that hold no lock. The coordinator re-resolves
-    // from the live SlotBus under lockState() on every capture and route.
-    // The four audio-card aliases are gone. They were "last one plugged wins"
-    // and so were never a complete inventory: several of these types are
-    // distinct catalog keys that CAN coexist ("mockingboard" = Variant::AC in
-    // one slot and "mockingboard_c" = Variant::SoundII in another, which the
-    // single-instance uniqueness rule does not merge), and the mixer showed
-    // only one of them. `audioCoordinator_` enumerates every live instance.
-    // PrinterCard / GrapplerCard / the FujiNet printer unit / the SSC printer
-    // tap are the four things that can feed the ImageWriter. All four are
-    // reached through `printerCoordinator_`, which resolves them under the
-    // machine lock and owns the feed-cursor handover — the panel used to read
-    // a spool through a bare alias while the CPU thread appended to it.
-    // Ethernet. Both are multi-pluggable in principle but the panel and
-    // settings track one of each — two NICs on one virtual network is a
-    // configuration nobody asks for, and each would need its own MAC.
-    // The FujiNet card is reached through `networkCoordinator_`, which
-    // resolves it from the live SlotBus under the machine lock. It owns a
-    // listening socket or an open serial device and a worker thread, so an
-    // alias to it was the worst of the eighteen to hold across a rebuild.
-    /// Status of the Mouse Card ROM probe — used by the Slot
-    /// Configuration UI to indicate whether 'mouse' is selectable.
+    // Ethernet: the panel and settings track one Uthernet I and one II,
+    // although both are multi-pluggable in principle (each extra NIC on the
+    // virtual network would need its own MAC).
+    /// Status of the Mouse Card ROM probe, shown by Slot Configuration.
     /// "" = not yet probed, "loaded: <paths>" = ready, otherwise the
     /// failure message.
     std::string                  mouseRomStatus;
 
-    /// Canonical per-slot card-type strings, as resolved by
-    /// `plugSlotsFromSettings()` (and persisted on shutdown). Index 0 is
-    /// the language-card slot and is always empty here.
-    /// Values: "", "diskii", "hdv", "ssc", "clock", "chatmauve", "mouse".
+    /// Canonical per-slot card keys (SlotCardCatalog; "" = empty), as
+    /// resolved by `plugSlotsFromSettings()` and persisted on shutdown.
+    /// Index 0 is the language-card slot and is always empty here.
     std::array<std::string, 8> slotCards{};
 
     std::unique_ptr<JoystickInput> joystick;
@@ -638,10 +568,9 @@ private:
     unsigned int screenTexture = 0;     // GL texture name (lazy)
     int          screenTextureWidth  = 0;
     int          screenTextureHeight = 0;
-    // OpenEmulator-style composite NTSC shader pipeline. Lazily
-    // initialised on the first frame the user selects ColorCompositeOE;
-    // stays alive across mode toggles so persistence state isn't lost
-    // when the user briefly flips to another mode and back.
+    // OpenEmulator-style composite NTSC shader pipeline. Initialised on the
+    // first ColorCompositeOE frame, then kept alive across mode toggles so
+    // the persistence state survives.
     std::unique_ptr<pom2::NtscPostProcessor> ntscFx;
     // The glass settings PER MONITOR (CrtPresets.h): a built-in preset for
     // each display mode plus the fields the user changed on it. `ntscFx`'s
@@ -652,23 +581,21 @@ private:
     void loadCrtSettings();             ///< MainWindow_CrtPanel.cpp
     void saveCrtSettings();
     void syncCrtMonitor();              ///< follow the display mode; cheap, every frame
-    // Universal CRT effect stack (Phase 3): applies the same scanline /
-    // shadow-mask / barrel / persistence / BCS layers to the framebuffer of
-    // ANY colour mode (not just ColorCompositeOE). Opt-in via the menu;
-    // shares the NtscParams driven by the CRT Settings panel. Lazily
-    // initialised. Always runs for non-OE pipelines (OE bakes its own
-    // effects in its demod shader).
+    // Universal CRT effect stack: the scanline / shadow-mask / barrel /
+    // persistence / BCS layers on the framebuffer of ANY colour mode, with
+    // the NtscParams of the CRT Settings panel. Switched by
+    // `crtEffectsEnabled`; when on, always runs for non-OE
+    // pipelines (OE bakes its own effects in its demod shader). Lazily
+    // initialised.
     std::unique_ptr<pom2::CrtEffectStack> crtFx;
-    // 3D voxel view (MicroM8 "Voxel Cube"): rebuilds the presented framebuffer
-    // as an upright 4:3 slab of equal-depth instanced cubes, viewed by an orbit
-    // camera (left-drag / wheel). Orthogonal to the colour pipeline — works on
-    // any HiResMode. Lazily initialised; off (persisted under `show_3d_voxel`).
+    // 3D voxel view (MicroM8 "Voxel Cube"): the presented framebuffer as an
+    // upright 4:3 slab of equal-depth instanced cubes under an orbit camera
+    // (left-drag / wheel). Works on any HiResMode. Lazily initialised.
     std::unique_ptr<pom2::Voxel3DRenderer> voxel3d_;
     pom2::OrbitCamera voxelCam_;
-    // Master ON/OFF for the whole CRT effect stack (the button at the top of
-    // the CRT Settings window). When off, every pipeline presents its raw
-    // framebuffer — the colour demod still runs, only the CRT glass is
-    // bypassed. Persisted under `crt_effects_enabled`.
+    // Master switch of the CRT glass (CRT Settings window). Off: the colour
+    // demod still runs, the raw framebuffer is presented. Persisted as
+    // `crt_effects_enabled`.
     bool         crtEffectsEnabled = true;
     bool         monitorArtworkEnabled = true;
     pom2::RetroArtwork retroArtwork_;
@@ -688,8 +615,8 @@ private:
     std::vector<std::string> driveRackPendingDrop_;
     ImVec2 driveRackDropPosition_{};
 
-    // Presentation aspect (Phase 6). The Apple II's 280×192 active area was
-    // shown on a 4:3 CRT → its pixels are NOT square.
+    // Presentation aspect. The Apple II's 280×192 active area was shown on a
+    // 4:3 CRT → its pixels are NOT square.
     //   Square   — 1:1 logical pixels (the crisp emulator default)
     //   Crt43    — the raster's 4:3 monitor shape
     //   Integer  — Square snapped to an integer multiple (no scaling shimmer)
@@ -715,9 +642,8 @@ private:
     ImGuiID    dockspaceId_        = 0;
     DockLayout pendingDockLayout_  = DockLayout::Reset;
     bool       dockLayoutRequested_= false;
-    /// True once a layout has been seeded into `imgui.ini` (persisted as
-    /// `ui_dock_seeded`). Without it, every launch would rebuild the default
-    /// layout and throw away whatever the user had docked.
+    /// A layout has been seeded into `imgui.ini` (persisted as
+    /// `ui_dock_seeded`): later launches keep what the user docked.
     bool       dockSeeded_         = false;
     bool       focusDefaultDrives_ = false;
     // "Previous layout" + personal layouts (MainWindow_Layouts.cpp, policy
@@ -758,37 +684,27 @@ private:
     std::string shortcutHelpPanel_;
 
     // ── Panels ───────────────────────────────────────────────────────────
-    // One table (PanelCatalog.h) + one binding list (MainWindow_Panels.cpp),
-    // and the menus / palette / palette dispatch / settings round-trip are
-    // all derived from it. They used to be six hand-kept lists.
-    /// A panel's visibility. This is `PanelRegistry`'s storage, not a member
-    /// of this class: the 38 `bool showXxx` fields that used to sit below —
-    /// scattered across 500 lines of header, each one also needing a row in
-    /// the load list, the save list, the palette list, the palette's dispatch,
-    /// its menu, and the WASM chrome-light block — are one array now, reached
-    /// by a name the compiler checks against the catalog.
+    // One table (PanelCatalog.h: title, menu, settings key, default, tooltip)
+    // + one binding list (MainWindow_Panels.cpp); the menus, palette, palette
+    // dispatch and settings round-trip all derive from them.
+    /// A panel's visibility, stored in `PanelRegistry`.
     bool& show(pom2::PanelId id) { return panels_.visible(id); }
     bool  show(pom2::PanelId id) const { return panels_.visible(id); }
 
     /// Attach every panel's runtime bits — availability, dynamic label, and
     /// how it draws. Called once, before settings are read.
     void registerPanels();
-    /// Attach each panel's draw call. Split from registerPanels() because it
-    /// is a different question: that one says what a panel IS right now, this
-    /// one says how it paints.
+    /// Attach each panel's draw call.
     void registerPanelDraws();
     /// One menu row for `id`: label (dynamic when the panel carries a slot),
     /// shortcut, tooltip, greyed when its card is not plugged.
     void panelMenuItem(pom2::PanelId id, const char* menuLabel = nullptr);
-    /// Draw every visible panel. Was ~43 `if (showXxx) renderXxxWindow()`
-    /// calls whose order was the order somebody happened to add them in.
+    /// Draw every visible panel.
     void renderPanels(float deltaSeconds);
     /// Every panel of one menu group, in catalog order.
     void panelMenuGroup(pom2::PanelGroup group);
-    /// Feed every panel to the command palette. A callback rather than the
-    /// palette's own Command type so MainWindow.h keeps its forward
-    /// declaration of CommandPalette_ImGui; the shape matches the `add`
-    /// lambda renderCommandPalette already uses for every other command.
+    /// Feed every panel to the command palette. A callback, so that
+    /// CommandPalette_ImGui stays forward-declared here.
     void forEachPanelCommand(
         const std::function<void(const char* id, const std::string& label,
                                  const char* shortcut, bool enabled,
@@ -804,8 +720,7 @@ private:
     /// Frame delta handed to the two panels that pace themselves (cassette,
     /// rewind). Set by renderPanels() immediately before the draw loop.
     float panelDelta_ = 0.0f;
-    /// Execute a palette command by id. Single dispatch point — the
-    /// palette itself has no idea what any command does.
+    /// Execute a palette command by id: the single dispatch point.
     void runCommand(const std::string& id);
     /// Open the palette (Ctrl+Shift+P, or Tools ▸ Command palette).
     void openCommandPalette();
@@ -838,11 +753,9 @@ private:
 
     // ── Interface appearance (View ▸ Interface) ──────────────────────────
     // Accent hue + user zoom, both persisted (`ui_accent` / `ui_scale`).
-    // `dpiScale_` is the monitor content scale supplied by main(); the
-    // effective geometry scale is uiScale_ × dpiScale_. Menu and palette
-    // changes rebuild the style from scratch before the next frame —
-    // ScaleAllSizes is cumulative, so incremental re-application would
-    // compound (see Pom2Theme.h).
+    // Effective geometry scale = uiScale_ × dpiScale_ (setDpiScale). Changes
+    // rebuild the style from scratch before the next frame: ScaleAllSizes is
+    // cumulative and would compound (see Pom2Theme.h).
     pom2::UiAccent uiAccent_ = pom2::UiAccent::Amber;
     float          uiScale_  = 1.0f;
     float          dpiScale_ = 1.0f;
@@ -853,122 +766,64 @@ private:
     void stepUiScale(int direction);
     void applyUiTheme();
 
-    // Host caps-lock lock state (status-bar badge). Latched from GLFW
-    // modifier bits, so it is only known once the user has pressed a key —
-    // a session that never touches the keyboard shows no badge even if
-    // caps-lock happens to be on. Acceptable: the badge exists to explain
-    // unexpected uppercase, which requires typing in the first place.
+    // Host caps-lock state (status-bar badge). Latched from GLFW modifier
+    // bits, so unknown (no badge) until the first key press.
     bool hostCapsLock_ = false;
     pom2::EditorMemorySnapshot editorMemory_;
     bool         rewindHeldPrev_  = false;   // hold-to-rewind edge tracker (F6 + toolbar)
-    // Per-card disk panels (Disk II / Disk 3.5" / HDV) are off by
-    // default since 2026-05-15 — the unified `Disk Library` panel
-    // covers the 1-click insert+boot path for all three formats with
-    // a single window. Users open the per-card panels on demand from
-    // Devices menu when they need the deep state (track number, motor
-    // LED, write-back checkbox, etc.).
-    // Ethernet panel — Uthernet I / II status, host transport, W5100
-    // socket table. One window, tabbed between whichever cards are in.
+    // Uthernet I / II status, host transport, W5100 socket table: one window,
+    // tabbed between whichever cards are in.
     std::unique_ptr<pom2::Uthernet_ImGui> ethernetPanel;
-    // Dallas DS1216E "No-Slot Clock" diagnostics panel — pattern-matcher
-    // counter + clock-readout bit counter so the user can verify ProDOS
-    // walked the magic key successfully.
-    // Printer panel — view spool buffer, save as .txt, clear.
-    // ImageWriter II paper-tray window (rendered printout), opened on demand.
-    // The feed cursor and the identity of the card it counts against now
-    // live inside PrinterCoordinator — they are one invariant with the drain
-    // that advances them, and keeping them here meant every source branch
-    // re-stated the handover rules. The rules are
-    // PrinterFeedCursor.h's, applied by `PrinterCoordinator::prepareDrain`.
     /// Whether the printer's full input buffer holds the ACK line and so
-    /// blocks the guest — the real handshake. OFF by default: it is
-    /// faithful (a real Apple II *did* sit there for minutes printing a
-    /// Print Shop card) but an emulator that stops responding for two
-    /// minutes reads as a crash, and the printout builds up at the same
-    /// speed either way. Opt in from the ImageWriter panel.
+    /// blocks the guest — the real handshake. OFF by default: faithful, but
+    /// an emulator that stops responding for two minutes (a Print Shop card)
+    /// reads as a crash, and the printout builds up at the same speed either
+    /// way. Opt in from the ImageWriter panel.
     bool         printerBackPressure = false;
-    // Pending path the user has typed into the "Save spool as…" text box.
-    // Auto-suggested with a timestamped filename under the per-user printouts
-    // first open; reused across save clicks within the same session.
+    // "Save spool as…" path: a timestamped name under the per-user printouts
+    // on first open, then reused within the session.
     std::string  printerSavePath;
-    // Last save outcome — shown under the Save button, persists until the
-    // user saves again or closes the panel. Empty = nothing saved yet.
+    // Last save outcome, shown under the Save button. Empty = nothing saved.
     std::string  printerLastSaveStatus;
-    // Mockingboard live state panel — shows VIA T1 / IFR / IER and the
-    // two AY-3-8910 register banks. Primary use: diagnose silent
-    // IRQ-driven music drivers (Ultima IV, Nox Archaist) by seeing
-    // whether the music handler is actually writing AY registers.
-    // Phasor live state panel — same layout as Mockingboard but
-    // widened to 4 AY-3-8913 banks, with a mode banner (MB / Phasor /
-    // EchoPlus) and clockScale at the top.
-    // Echo+ panel — single SSI263 register dump + current phoneme +
-    // A/!R + duration countdown.
-    // Audio mixer — master + per-channel sliders/mute (Speaker, Cassette,
-    // Mockingboard, Disk 5.25", Disk 3.5"). Replaces the volume sliders
-    // that used to live in the Status panel. Persisted as `show_mixer`.
-    // Mouse Inspector — live readout of host cursor position, Apple II
-    // Screen widget rect, MouseCard 8-bit counter + sub-pixel accumulator,
-    // AppleWin HLE firmware state (iX/iY/clamps/mode), and the firmware
-    // screen holes. Off by default; toggled from Panels menu; persisted as
-    // `show_mouse_inspector`. Helper for future cursor-alignment tuning.
-    // Optional CSV log path for the Mouse Inspector. Empty = not logging.
-    // `mouseInspectorLogStream` is opened when logging starts and closed
-    // when it stops; flushed after every row so a crash mid-tune still
-    // leaves a usable trace on disk.
+    // Mouse Inspector CSV log path. Empty = not logging. The stream is
+    // flushed after every row so a crash still leaves a usable trace.
     std::string  mouseInspectorLogPath;
     std::unique_ptr<std::ofstream> mouseInspectorLogStream;
     double       mouseInspectorLastLogTime = 0.0;
-    // Slot Configuration: per-slot card assignment (built-ins greyed out).
-    // Staged — edits take effect on Apply, which restarts the machine.
-    // Persisted as `show_slot_config`. Visible by default: one of the three
-    // tabs the default dock layout seeds right of the screen.
-    // Internal disks + mountable ports of the plugged storage cards. Split
-    // out of Slot Configuration 2026-07-28: the two ran opposite interaction
-    // models in one window (staged vs immediate), which is exactly the
-    // confusion the 2026-07-27 pass papered over with banners. Persisted as
-    // `show_media_panel`; Devices → Internal Disks & Media.
     // ROM Status: every dump POM2 probes, present/missing, with what breaks
-    // without it. POM2 ships no ROMs, so this is the first place to look
-    // when a profile boots the wrong firmware or a card won't plug.
-    // Persisted as `show_rom_status`; Help → ROM Status.
+    // without it — the first place to look when a profile boots the wrong
+    // firmware or a card won't plug.
     std::unique_ptr<pom2::RomStatus_ImGui> romStatusPanel;
-    // Abstraction Levels: which subsystems POM2 emulates as silicon (LLE) and
-    // which as a service (HLE), which level is running RIGHT NOW (a missing
-    // dump degrades several of them silently), and the four boundaries the
-    // user can move. Companion to docs/lle_vs_hle.md.
-    // Persisted as `show_abstraction`; Help → Abstraction Levels.
+    // Abstraction Levels: which subsystems run as silicon (LLE) or as a
+    // service (HLE), which level is running RIGHT NOW (a missing dump degrades
+    // several of them silently), and the four boundaries the user can move.
+    // Companion to docs/lle_vs_hle.md.
     std::unique_ptr<pom2::AbstractionLevels_ImGui> abstractionPanel;
-    // BMOW Floppy Emu panel. Off by default; Devices → Floppy Emu.
-    // Persisted as `show_floppy_emu`. `floppyEmuFavActive_` tracks the
-    // Favorites-vs-File-Explorer toggle; `floppyEmuStatus` is the last
-    // mount/eject/mode message shown under the OLED.
+    // BMOW Floppy Emu panel: the Favorites-vs-File-Explorer toggle, and the
+    // last mount/eject/mode message shown under the OLED.
     bool         floppyEmuFavActive_ = false;
     std::string  floppyEmuStatus;
     std::unique_ptr<pom2::SerialPanelState> serialPanel_;
 
     // ── AI Control server (HTTP/1.1 on 127.0.0.1) ────────────────────────
-    // Lifetime owned here; attach()'d after EmulationController is wired,
-    // start()'d if the persisted setting was on at last shutdown. Exposed
-    // via the Hardware menu's AI Control panel.
+    // attach()'d after EmulationController is wired, start()'d if the
+    // persisted setting was on at last shutdown.
     std::unique_ptr<pom2::AiControlServer> aiServer;
-    // Initialised in the constructor body from AiControlServer::kDefaultPort
-    // to keep AiControlServer.h out of this header.
+    // Set in the constructor body from AiControlServer::kDefaultPort.
     int          aiPortInput   = 0;
     std::string  aiTokenInput;
     /// `$POM2_AI_CONTROL_TOKEN` when `--ai-control` used it. It outranks the
     /// panel's field, which then shows that instead of offering an edit that
-    /// would silently replace the secret (bug hunt 2026-09-17).
+    /// would silently replace the secret.
     std::string  aiEnvToken_;
     /// True when the ONLY thing that started the AI server this session was
     /// `--ai-control`. A boot flag is a per-run request, not a saved opt-in;
     /// see persistSession.
     bool         aiControlFromCliOnly_ = false;
 
-    // Auto-turbo while the Disk II motor is spinning. Real Apple II boot
-    // takes 10-15 s at 1 MHz; bumping to ~60 MHz emulated for the duration
-    // of the read drops it to <1 s. Off by default — preserves authentic
-    // speed and the floppy mechanical sounds (the turbo collapses
-    // wall-clock to zero, which mutes the seek/spindle audio).
+    // Auto-turbo while the Disk II motor is spinning: ~60 MHz emulated for
+    // the read turns a 10-15 s boot into <1 s. Off by default: it loses the
+    // authentic speed and mutes the seek/spindle sounds.
     bool        diskTurboWhileMotor = false;
     bool        diskTurboActive = false;
 
@@ -977,23 +832,16 @@ private:
     // Mount-dialog state lives in `hdvPanel`.
     std::string hdvPath;
     std::string hdvStatus;
-    /// FujiNet: last link error / info line, and the cached serial-device
-    /// list (scanning /dev or the registry every frame would be silly, and
-    /// the list only changes when hardware is plugged in).
-    /// Helper program the user configured (empty = auto-detect), and what
-    /// auto-detection last resolved it to.
     /// Threshold / inversion for Machine ▸ Print screen. Auto-invert by
     /// default, so a text screen prints black-on-white instead of flooding
     /// the sheet.
     pom2::ScreenDumpOptions printerDumpOptions_;
     /// How many sheets the printer had ejected when the archiver last ran.
-    /// Compared against ImageWriter's MONOTONIC eject counter — the page
-    /// stack itself is capped at 32 and reused, so counting entries there
-    /// would miss pages pushed out of it between two frames.
+    /// Compared against ImageWriter's MONOTONIC eject counter: the page stack
+    /// is capped at 32 and can drop pages between two frames.
     uint64_t printerArchivedSheets_ = 0;
     std::optional<std::chrono::steady_clock::time_point> printerArchiveRetry_;
 
-    // Cassette load/save dialog state moved to CassetteDeck_ImGui.
     std::string tapeStatusMessage;
     double      tapeStatusUntil = 0.0;
     double      lastFrameTime   = 0.0;
@@ -1036,11 +884,9 @@ private:
     /// The facts the last poll decided with — the menu and the Joystick
     /// panel show the same verdict (`inactiveReason`) without re-deriving it.
     pom2::mousepaddle::Context mousePaddleLastCtx_;
-    /// The previous frame's `screenHovered_`. renderFrame clears the live
-    /// flag BEFORE the game-port poll and renderScreenWindow sets it again
-    /// AFTER, so the poll must read this copy — reading `screenHovered_`
-    /// there always saw false, and INPUT-003's left/right = PB0/PB1 never
-    /// pressed anything.
+    /// The previous frame's `screenHovered_`. The live flag is cleared BEFORE
+    /// the game-port poll and set again AFTER it (renderScreenWindow), so the
+    /// poll must read this copy: `screenHovered_` is always false there.
     bool screenHoveredLastFrame_ = false, screenPressHeld_ = false;   // …and a left press that began on it
     /// Host Shift keys held, OR'd onto the //e Shift-key mod's PB2 wire.
     bool        leftShiftDown_  = false;
@@ -1062,9 +908,8 @@ private:
     void setAltAppleKeysSetting(bool on);
 
     // Slot number of the DiskII the Insert-disk popup currently routes to.
-    // Latched when any panel sets `insertDialogOpen` true; cleared when
-    // the popup closes. Lets the popup survive panel pointer churn (rare
-    // profile-switch races).
+    // Latched when any panel sets `insertDialogOpen`, cleared when the popup
+    // closes, so the popup survives a profile switch replacing the panels.
     int         diskDialogTargetSlot = -1;
 
     // Boot-time ROM probing.
@@ -1072,20 +917,14 @@ private:
     std::string charRomPath = "roms/apple2_char.rom";
     std::string romStatus = "no ROM loaded";
 
-    // User-selected character-generator ROM locale. ProfileDefault means
-    // "use the active profile's charRomProbeOrder"; anything else
-    // overrides and bypasses the probe. Persisted as `char_rom_locale`
-    // so the user's choice survives restarts and applies even before
-    // the toolbar shows up. Default-initialised in the constructor
-    // (header stays light — forward-declared enum can't be initialised
-    // inline).
+    // User-selected character-generator ROM locale, persisted as
+    // `char_rom_locale`. ProfileDefault = the active profile's
+    // charRomProbeOrder; anything else bypasses the probe. Initialised in the
+    // constructor (a forward-declared enum can't be initialised inline).
     pom2::CharRomLocale charRomLocale;
 
-    // Active system profile. Tracked separately so the Presets menu can
-    // mark the live entry with a checkmark and the title bar reflects
-    // it. Initialised in the constructor body to AppleIIPlus (default
-    // for II+ probe); user-driven Presets menu clicks + CLI --preset go
-    // through `applyProfile()` which keeps this in sync.
+    // Active system profile. Initialised in the constructor to AppleIIPlus
+    // (default for II+ probe); `applyProfile()` keeps it in sync.
     pom2::SystemProfile activeProfile;
     /// The colour pipeline the user had before a profile with an on-board Le
     /// Chat Mauve forced RGB on them, so leaving that profile gives it back
@@ -1108,25 +947,19 @@ private:
     /// Apply. //c-class connectors take only the Adaptateur IIc and never
     /// stage it.
     std::string chatMauveVariantDraft_;
-    /// Staged RamWorks aux size, -1 = nothing staged. The picker used to
-    /// write the setting and cold-boot the machine the instant you chose a
-    /// size — the ONE immediate control in a window whose contract is that
-    /// nothing happens until Apply, sitting directly above an Apply button
-    /// that did not even count it.
+    /// Staged RamWorks aux size, -1 = nothing staged. Like the rest of Slot
+    /// Config, it takes effect (and cold-boots) only on Apply.
     int         ramWorksDraft_ = -1;
     std::array<std::optional<std::string>, 2> videotermRomDraft_{};
 
     bool showAbout = false;
-    // Welcome / Quick Start panel. Opened from Help → Welcome, and
-    // auto-opened on first launch when no main ROM was found so a
-    // newcomer sees where to drop firmware/disks instead of a bare
-    // "NO ROM" screen. `romLoaded_` mirrors the last ROM-load result so
-    // the screen and Welcome panel can show firmware recovery actions.
+    // The last ROM-load result. False on first launch auto-opens the Welcome
+    // panel (Help → Welcome), and it and the screen show firmware recovery
+    // actions.
     bool romLoaded_       = false;
     pom2::DiskWaitingForRom diskWaitingForRom_;   ///< asked for with no ROM (RomOfferText.h)
-    // Apple ][+ photo shown in the About dialog. Loaded lazily on first
-    // open via stb_image; texture freed in ~MainWindow. `tried_` blocks
-    // repeated reload attempts if the file is missing.
+    // Apple ][+ photo of the About dialog, loaded on first open; freed in
+    // ~MainWindow. `Tried_` blocks reload attempts if the file is missing.
     unsigned aboutImageTex_ = 0;
     int      aboutImageW_   = 0;
     int      aboutImageH_   = 0;
@@ -1137,9 +970,7 @@ private:
     std::unique_ptr<pom2::ThanksPictures> thanksPictures_;
 
     // Clickable keyboard with the machine's photo and measured hotspot table.
-    // Lazy-loaded per skin, like the About photo, and
-    // the texture is freed in the same place. Persisted as `show_keyboard`;
-    // Devices → Apple Keyboard.
+    // Lazy-loaded per skin and freed like the About photo.
     std::unique_ptr<pom2::Keyboard_ImGui> keyboardPanel;
     unsigned     kbImageTex_   = 0;
     unsigned     cardMonitorTex_ = 0; int cardMonitorTexW_ = 0, cardMonitorTexH_ = 0;   // MainWindow_CardMonitor.cpp
@@ -1163,27 +994,23 @@ private:
     bool         kbImageTried_ = false;
     std::string  kbImageError_;
     std::string  kbImageResource_;
-    /// Was the keyboard window open last frame? The close-time latch release
-    /// is edge-triggered on this: `keyboardPanel` is never destroyed once
-    /// built, so a "release on close" that ran every frame the window is shut
-    /// would keep firing for the rest of the session.
+    /// Was the keyboard window open last frame? The latch release on close is
+    /// edge-triggered on this: `keyboardPanel` is never destroyed once built,
+    /// so a level test would keep firing for the rest of the session.
     bool         kbPanelWasOpen_ = false;
 
     // ── Open-Apple / Solid-Apple: TWO independent sources ────────────────
-    // $C061/$C062 bit 7 is one wire, but POM2 has two things pressing it —
-    // the host's Left/Right Alt (onKey) and the on-screen keyboard's latches
-    // (renderKeyboardPanel). The two halves are held apart and OR'd at the
-    // point of use so neither writer can release the other; the rules, and
-    // the regression they pin, are in `AppleKeyLatch.h`.
+    // $C061/$C062 bit 7 is one wire pressed by the host's Left/Right Alt
+    // (onKey) and by the on-screen keyboard's latches (renderKeyboardPanel).
+    // The halves are held apart and OR'd at the point of use so neither
+    // writer can release the other. Rules: `AppleKeyLatch.h`.
     pom2::AppleKeyLatch appleKeys_;
     pom2::keychord::ShiftedChars shiftedChars_;   // the layout's Shift+key, for OA chords
     /// Memo for the 3.5" panel's "Convert to writable .po" target name, one
-    /// entry per drive: `convertSrc_` is the mounted WOZ path the answer was
-    /// computed for, `convertDst_` the free `.po` name it resolved to.
-    /// `freePoNameFor` stats the filesystem, and the panel re-snapshots every
-    /// frame, so the result is cached and recomputed only when the medium
-    /// changes. Display only — `convertWoz35ToPo` re-resolves the name at
-    /// conversion time, so a stale memo can never misdirect a write.
+    /// entry per drive: the mounted WOZ path, and the free `.po` name it
+    /// resolved to (`freePoNameFor` stats the filesystem, too slow per frame).
+    /// Display only: `convertWoz35ToPo` re-resolves the name at conversion
+    /// time, so a stale memo can never misdirect a write.
     std::string  convertSrc_[3];
     std::string  convertDst_[3];
 
@@ -1197,22 +1024,18 @@ private:
     int  savedWinX_ = 0, savedWinY_ = 0, savedWinW_ = -1, savedWinH_ = 0;
     bool savedWinMaximized_ = false;
     /// Persist the current windowed geometry into Settings (`window_x/y/w/h`,
-    /// `window_maximized`) and restore it back into the members. Without
-    /// this the geometry lived only in memory, so there was nothing to
-    /// restore after a quit-from-kiosk, and a `--kiosk` launch that toggled
-    /// to the GUI fell back to a hard-coded default size.
+    /// `window_maximized`) and restore it back into the members, so that a
+    /// quit from kiosk, or a `--kiosk` launch toggled to the GUI, still has
+    /// a windowed geometry to return to.
     void saveWindowGeometryToSettings();
     bool loadWindowGeometryFromSettings();
 
 public:
     /// Measure the live window and fold it into Settings. MUST be called
-    /// while GLFW is still initialised: main() calls it just before it
-    /// destroys the MainWindow and tears GLFW down (since 2026-09-06 the
-    /// window object is heap-owned and reset BEFORE glfwTerminate(), so its
-    /// destructor still has a GL context; the geometry capture stays an
-    /// explicit call so the order is visible in one place). After
-    /// glfwTerminate() every glfwGetWindow* call is a no-op that zeroes its
-    /// out-params.
+    /// while GLFW is still initialised: after glfwTerminate() every
+    /// glfwGetWindow* call is a no-op that zeroes its out-params. main()
+    /// calls it, then destroys the MainWindow (whose destructor needs the GL
+    /// context), then terminates GLFW.
     /// No-op in kiosk (the live geometry is full-screen) and when the
     /// session is settings-read-only.
     void captureWindowGeometryNow();
@@ -1228,38 +1051,27 @@ private:
     // auto-repeat repeats them. Index 0..3 = up/down/left/right.
     bool   padArrowHeld_[4]  = { false, false, false, false };
 
-    // Slot of the HDV card auto-plugged by ensureHdvCardForBoot for a CLI
-    // `POM2 <image.hdv>` boot (-1 = none). Session-local: NOT persisted, so
-    // ~MainWindow must skip writing slot_N_card / hdv_path for this slot.
-
-    // Same contract for the SmartPort card auto-plugged by the Floppy Emu
-    // panel's ensureSmartPort (-1 = none): session-local, never persisted.
-    // Both auto-provision markers live in `storageCoordinator_` now: the
-    // settings-persistence exclusion that consumes them is its code, and two
-    // copies of "which slot did we conjure for this boot" drift.
+    // The slots auto-provisioned for a boot (ensureHdvCardForBoot,
+    // ensureSmartPortCardForBoot) are marked in `storageCoordinator_`, which
+    // keeps them out of the persisted settings.
 
 #ifdef __EMSCRIPTEN__
     std::string browserResetBootImage_;
 #endif
 
-    // ── Mouse Card host-input plumbing (Phase 5) ─────────────────────
-    // Apple II Screen widget rect, window-relative. Updated every
-    // frame by `renderScreenWindow()` so the GLFW cursor-pos callback
-    // (which fires async to the render loop) can map a host position
-    // onto Apple pixels. Geometry only — see `screenHovered_` for who
-    // *owns* the pointer.
+    // ── Mouse Card host-input plumbing ───────────────────────────────
+    // Apple II Screen widget rect, window-relative, updated every frame so
+    // the GLFW cursor-pos callback (async to the render loop) can map a host
+    // position onto Apple pixels. Geometry only — see `screenHovered_` for
+    // who *owns* the pointer.
     ImVec2 screenRectMin{ 0, 0 };
     ImVec2 screenRectMax{ 0, 0 };
-    // ImGui's z-order aware verdict on the screen widget, captured next
-    // to the Image in `renderScreenWindow()` and cleared at the top of
-    // every `render()` so a collapsed / hidden / never-drawn screen
-    // window cannot leave a stale `true` behind.
-    //
-    // This — not the rect — is what `mouseGrabContext()` feeds to
-    // `mousegrab::Context::screenHovered`. A rect containment test cannot
-    // see an open dropdown, popup or docked panel drawn over the screen:
-    // they all sit inside the rect, so clicks aimed at them were reaching
-    // the guest *and* arming the click-to-grab capture underneath.
+    // ImGui's z-order aware verdict on the screen widget, captured next to
+    // the Image and cleared at the top of every `render()` so a collapsed or
+    // hidden screen window cannot leave a stale `true`. `mouseGrabContext()`
+    // uses this, never rect containment: a dropdown, popup or panel drawn
+    // over the screen sits inside the rect, and its clicks would reach the
+    // guest.
     bool screenHovered_ = false;
     // Last syncMouseAbsolute verdict: the guest cursor follows the host
     // pointer absolutely, so the host cursor is hidden over the screen.
@@ -1280,44 +1092,29 @@ private:
     double  lastMouseHostY = 0;
     bool    mouseInited    = false;
     bool    mouseButtonHeld = false;
-    // Title-bar-only drag state for the Apple II Screen window. The
-    // window is opened with `ImGuiWindowFlags_NoMove` so ImGui never
-    // starts a window-move from the content area (clicks pass through
-    // to the Mouse Card). When the user mouses-down on the title bar
-    // we latch this flag and apply `io.MouseDelta` to the window pos
-    // ourselves until the button is released.
+    // Title-bar drag of the Apple II Screen window. The window is
+    // `ImGuiWindowFlags_NoMove` so content clicks go to the Mouse Card and
+    // never move it; while this is latched we apply `io.MouseDelta` to the
+    // window pos ourselves.
     bool    screenDraggingByTitleBar = false;
     // Sub-tick accumulator: dx host pixels × (display.width()/widget_w)
-    // = Apple-coord delta. We'd lose fractional motion if we truncated
-    // each event, so carry the remainder across calls. Per-event delta
-    // is clamped to ±127 (MCU's 8-bit signed wrap range) BEFORE we
-    // subtract from the accumulator, so >127-tick events keep their
-    // residual for the next event.
+    // = Apple-coord delta; the fraction carries across calls. The per-event
+    // delta is clamped to ±127 (MCU's 8-bit signed wrap range) BEFORE it is
+    // subtracted, so >127-tick events keep their residual for the next one.
     double  mouseSubAppleX = 0.0;
     double  mouseSubAppleY = 0.0;
 
     // ── Host-pointer capture ("mouse grab") ───────────────────────────
-    // Policy in `MouseGrab.h`; this is the runtime state it reads. Like
-    // kiosk, a grab is a pure host-side mode: the machine never sees it, so
-    // nothing about it is snapshotted. There is no click-to-grab preference
-    // any more — a left click never captures, so the setting it used to
-    // gate (`mouse_click_to_grab`) could no longer change anything, and a
-    // preference that does nothing is worse than no preference. Stale keys
-    // left in an existing state.cfg are simply never read.
+    // Policy in `MouseGrab.h`; this is the runtime state it reads. A grab is
+    // a pure host-side mode, never snapshotted. A left click never captures
+    // (a stale `mouse_click_to_grab` key in state.cfg is not read).
     bool mouseGrabbed_ = false;
     /// `lastFrameTime` deadline for the status bar's spelled-out "how to
-    /// get out" hint beside the GRAB chip. Nothing is drawn over the
-    /// emulated screen any more.
+    /// get out" hint beside the GRAB chip (never over the emulated screen).
     double mouseGrabHintUntil_ = 0.0;
 
-    /// Screen-overlay captions for the capture contract ("click to capture"
-    /// / "Ctrl+Alt+G to release"). Called from `drawScreenImage`, so both
-    /// the windowed and the kiosk path get them.
-
-    /// Snapshot the host/UI state the grab policy decides on (card plugged,
-    /// captured, cursor-in-screen-rect, voxel view, preference). Uses
-    /// `lastMouseHostX/Y` + `screenRectMin/Max`, both refreshed before any
-    /// caller needs them (cursor callback / previous frame's render).
+    /// Snapshot the host/UI state the grab policy decides on: card plugged,
+    /// captured, `screenHovered_`, voxel view.
     pom2::mousegrab::Context mouseGrabContext() const;
 
     /// Populate the SlotBus from `slot_1_card`..`slot_7_card` settings,
@@ -1329,16 +1126,9 @@ private:
     ///
     /// **The caller owns the state lock and proves it by passing its handle.**
     /// This must not lock for itself: `stateMutex` is a plain `std::mutex`, so
-    /// re-entering it deadlocks, and two of the three callers already hold it
-    /// — `applyProfile()` over its steps 5-7 and the slot-config rebuild
-    /// (both in `MainWindow_Slots.cpp`). The third, the MainWindow
-    /// constructor, takes one for the call; the worker has not started there,
-    /// so it is free.
-    ///
-    /// That contract used to live in a comment which said the opposite
-    /// ("never under stateMutex"), so anyone adding the "missing" lock here
-    /// would have deadlocked the profile switch on the spot. It is a
-    /// parameter now: the only way to call this is to already hold the lock.
+    /// re-entering it deadlocks. Callers: `applyProfile()` (steps 5-7) and the
+    /// slot-config rebuild (both in `MainWindow_Slots.cpp`), and the
+    /// constructor, before the worker starts.
     void plugSlotsFromSettings(const pom2::StateAccess& st);
 
     /// Install a session-only card under the machine lock and queue its link.
@@ -1355,7 +1145,7 @@ private:
     /// Join FujiNet link workers and SSC telnet listeners with stateMutex
     /// released. `SlotRebuildCoordinator::stopHostWorkers` runs this before
     /// `beginLocked` destroys the cards; a destructor join under the lock
-    /// freezes the window (hunt #21 leftover).
+    /// freezes the window.
     void stopSlotNetworkWorkers();
 
     /// Slots whose FujiNet card is plugged but whose link has not been opened
@@ -1365,8 +1155,7 @@ private:
     /// Start the telnet listener of every SSC `plugSlotsFromSettings` plugged
     /// with a saved "listening" state. Same contract as
     /// `startDeferredFujiNetLinks`: no lock held, CPU worker stopped. A bind
-    /// failure is logged; the card stays usable with nothing on the far end,
-    /// exactly as when the socket was bound under the lock.
+    /// failure is logged; the card stays usable with nothing on the far end.
     void startDeferredSscListeners();
 
     /// (slot, port) of the SSC listeners queued by `plugSlotsFromSettings`.
@@ -1386,24 +1175,16 @@ private:
     // ── Audio-source ownership ───────────────────────────────────────────
     // AudioDevice keeps raw AudioSource pointers and dereferences them from
     // the miniaudio callback thread every ~5 ms, while the sources are owned
-    // by the slot cards the SlotBus destroys on every profile switch / Slot
-    // Config "Apply". Teardown therefore has to unregister EVERY source that
-    // was ever registered, and driving that off the named `*Card` aliases is
-    // wrong: two Mockingboard variants (catalog keys "mockingboard" and
-    // "mockingboard_c") are distinct types to the uniqueness rule, so both
-    // can be plugged and the single alias only remembers the last one — the
-    // first card's source survived teardown and the audio thread called
-    // through freed memory. This vector is the inventory instead.
+    // by the slot cards the SlotBus destroys on every rebuild. Teardown must
+    // unregister EVERY source ever registered, or the audio thread calls
+    // through freed memory: it drives off the inventory in
+    // `audioCoordinator_`, never off the cards (several can coexist).
     /// Add `src` to the audio device and remember it for teardown. No-op on
     /// a null source or when the audio device is unavailable.
     void registerAudioSource(AudioSource* src);
     /// Remove every source added via registerAudioSource(). MUST run before
     /// `slotBus().clear()` destroys the owning cards.
     void unregisterAllAudioSources();
-    // The registration inventory moved into `audioCoordinator_`: it is one
-    // invariant with the add/remove calls that maintain it, and teardown must
-    // drive off it rather than off the card aliases (a card can be destroyed
-    // while still registered).
 
     // ── Disk insert+boot routing (shared by Disk Library UI + CLI) ───────
     // Each takes the state lock internally.
@@ -1416,23 +1197,18 @@ private:
     /// receives the slot to boot from.
     bool routeMountHdv(const std::string& path, int& bootSlotOut,
                        std::string& errOut, std::string* noticeOut = nullptr);
-    /// The active HDV-class block device for the HDV Library / turbo / eject —
-    /// prefers the MAME-faithful CffaCard when plugged, else the synthetic
-    /// ProDOSHardDiskCard. nullptr when neither is present.
-    /// NOTE: this is the *primary* (single-target) accessor kept for the
-    /// legacy menu/library paths; for anything that must touch EVERY block
-    /// card (eject-all, auto-turbo, Internal Disks & Media) enumerate via
-    /// `blockCards()` so a second block card isn't silently ignored.
+    /// The primary HDV-class block device: the MAME-faithful CffaCard when
+    /// plugged, else the synthetic ProDOSHardDiskCard, else nullptr. For
+    /// anything that must touch EVERY block card (eject-all, auto-turbo,
+    /// Internal Disks & Media) use `blockCards()`.
     pom2::ProDOSBlockCard* hdvDevice() const;
-    /// Enumerate ALL plugged ProDOS block-device cards (synthetic HDV +
-    /// MAME-faithful CFFA), sorted by slot ascending, by walking the
-    /// SlotBus. The bus — not our raw `*Card` pointers — is the source of
-    /// truth, so this stays correct when several block cards coexist.
+    /// ALL plugged ProDOS block-device cards (synthetic HDV + MAME-faithful
+    /// CFFA), sorted by slot ascending, read from the SlotBus.
     std::vector<pom2::ProDOSBlockCard*> blockCards() const;
-    /// Live storage topology, resolved from the SlotBus on demand instead of
-    /// held as aliases. Same UI-thread-confined topology-read contract as
-    /// `blockCards()` above: every writer runs on this thread. Per-card STATE
-    /// still goes through `storageCoordinator_`, which takes the machine lock.
+    /// Live card topology, resolved from the SlotBus on demand; "primary" is
+    /// the lowest slot. Like `blockCards()`, UI thread only: every topology
+    /// writer runs there. Storage cards' STATE goes through
+    /// `storageCoordinator_`, which takes the machine lock.
     std::vector<DiskIICard*> diskIICards() const;
     std::vector<SuperSerialCard*> serialCards() const;
     SuperSerialCard* primarySerialCard() const;
@@ -1466,13 +1242,12 @@ private:
     void renderStatusBar();
     void renderScreenWindow();
     void activateFujiNetConfigHost(int row);
-    /// Draw the Apple II framebuffer texture into the current ImGui
-    /// window's content region, scaled + centred (letterboxed) to preserve
-    /// the 4:3 aspect. Shared by the normal screen window and the kiosk
-    /// full-viewport path. Updates screenRectMin/Max for Mouse Card routing.
+    /// Draw the Apple II framebuffer texture into the current ImGui window's
+    /// content region, scaled + centred (letterboxed) per `aspectMode`.
+    /// Shared by the screen window and the kiosk path. Updates
+    /// screenRectMin/Max for Mouse Card routing.
     void drawScreenImage();
-    /// Kiosk render path: a single borderless full-viewport window showing
-    /// only the screen. No menu bar / toolbar / panels.
+    /// Kiosk render path: one borderless full-viewport window, screen only.
     void renderKiosk();
     void renderMemoryViewerWindow();
     // Memory map visualisations — implemented in MainWindow_MemoryMaps.cpp.
@@ -1571,9 +1346,8 @@ private:
     /// mediaSetOf() per loaded image, read once: the set of a cached image
     /// never changes, and collectDrivePictures() runs every frame.
     std::unordered_map<std::string, std::vector<std::string>> diskSetCache_;
-    /// A disk the user tried to insert was refused. Shown in a dialog in the
-    /// middle of the screen until OK — a few seconds of status-bar text was
-    /// easy to miss, and said what failed without saying why.
+    /// A disk the user tried to insert was refused: a dialog in the middle of
+    /// the screen, with the reason, until OK (status-bar text is easy to miss).
     void showDiskRefusal(const std::string& path, const std::string& why);
     void renderDiskRefusal();
     std::string diskRefusalFile_, diskRefusalText_;
@@ -1622,8 +1396,14 @@ private:
     void archiveNewPrinterPages(); void commitPrinterArchive();
     void renderChatMauvePanelWindow();
     void renderVidHdPanel(); bool vidhdPlugged() const; void noteVidHdControlPanelKey();   // MainWindow_VidHD.cpp
+    /// VIA T1 / IFR / IER and the AY register banks. Primary use: diagnose a
+    /// silent IRQ-driven music driver (Ultima IV, Nox Archaist) by seeing
+    /// whether its handler actually writes the AY registers.
     void renderMockingboardPanelWindow();
+    /// The same with 4 AY-3-8913 banks, the mode (MB / Phasor / EchoPlus) and
+    /// clockScale.
     void renderPhasorPanelWindow();
+    /// SSI263 registers, current phoneme, A/!R and the duration countdown.
     void renderEchoPlusPanelWindow();
     void renderSscPanelWindow();
     void renderEthernetPanelWindow();
@@ -1631,6 +1411,7 @@ private:
     void renderImageWriterWindow();
     /// Stream new bytes from the plugged printer interface card into the
     /// host-side ImageWriter. Called once per frame from the render loop.
+    /// Source handover: PrinterFeedCursor.h, `PrinterCoordinator::prepareDrain`.
     void pumpImageWriter();
     void pumpMidiOut();
     void renderMidiSection();
@@ -1641,6 +1422,8 @@ private:
     void renderRecordingSection(); void stopAyCaptureForRebuild(Memory& mem);
     /// The LaserWriter's PostScript path: spool, render off-thread, adopt.
     void pumpPostScript(const std::vector<uint8_t>& fresh);
+    /// Pattern-matcher + clock-readout bit counters: shows whether ProDOS
+    /// walked the DS1216E magic key.
     void renderNoSlotClockPanelWindow();
     /// The card monitor switch + second monitor (MainWindow_CardMonitor.cpp).
     void renderCardMonitorPanel();
@@ -1691,10 +1474,9 @@ private:
                           std::string chatMauveVariant, int ramWorksBanks,
                           std::array<std::optional<std::string>, 2> videotermRoms = {});
 
-    // Card shortcuts for graphics, MEGA Audio and Z80 / CP/M.
-    // Shortcuts onto the slot plan (MainWindow_CardShortcuts.cpp); the
-    // policy — what is offered, which slot, when to ask — is
-    // CardShortcutMenu.h, pinned by `card_shortcut_menu`.
+    // Card shortcuts (graphics, MEGA Audio, Z80 / CP/M) onto the slot plan
+    // (MainWindow_CardShortcuts.cpp); the policy — what is offered, which
+    // slot, when to ask — is CardShortcutMenu.h, pinned by `card_shortcut_menu`.
     /// The machine as the policy sees it: profile, plan, saved Chat Mauve
     /// model, ROMs, Slot Config's staged edits.
     pom2::CardShortcutMachine cardShortcutMachine() const;
@@ -1738,17 +1520,16 @@ private:
     bool                     gfxRgbRemembered_ = false;
     Apple2Display::HiResMode gfxPreRgbMode_ = Apple2Display::HiResMode::ColorCompositeOE;
     /// An Abstraction-Levels toggle whose setting the MACHINE has to take (the
-    /// CCS 7710 and DAN ][ firmware levels): stage it, rebuild, and on a
-    /// refusal put the key back exactly as it was and say so. The key is only
-    /// saved once the rebuild took it — saving first left the next launch
-    /// running a level the user was told could not be applied.
-    /// `pom2::applySettingWithRebuild` (SettingRebuild.h) is the rule.
+    /// CCS 7710 and DAN ][ firmware levels): stage it, rebuild, save the key
+    /// only once the rebuild took it, and on a refusal put it back exactly as
+    /// it was and say so. Rule: `pom2::applySettingWithRebuild`
+    /// (SettingRebuild.h).
     void applyFirmwareToggle(const char* key, const char* value);
     void renderJoystickPanelWindow();
-    /// Mouse Inspector — diagnostic panel for cursor-alignment tuning.
-    /// Live host cursor position + Apple II Screen widget rect + Mouse
-    /// Card running counter + AppleWin HLE firmware state + screen holes.
-    /// Optional CSV log to `mouseInspectorLogPath` for offline review.
+    /// Diagnostic panel for cursor-alignment tuning: host cursor position,
+    /// Apple II Screen widget rect, Mouse Card 8-bit counter + sub-pixel
+    /// accumulator, AppleWin HLE firmware state (iX/iY/clamps/mode), screen
+    /// holes. Optional CSV log to `mouseInspectorLogPath`.
     void renderMouseInspectorWindow();
     void renderAudioMixerWindow();
     void updateDriveSoundBank();
@@ -1759,9 +1540,8 @@ private:
     void pollJoystickAndPushToMemory(double deltaSeconds);
     void renderAboutDialog();
     void renderWelcomePanelWindow();
-    /// Lazy-loads `pic/Apple_II_plus.jpg` into `aboutImageTex_` on the
-    /// first About-dialog open. Silent no-op if the asset can't be
-    /// resolved via ResourcePaths (kiosk builds, missing pic/ folder).
+    /// Lazy-loads `pic/Apple_II_plus.jpg` into `aboutImageTex_`. Silent no-op
+    /// if ResourcePaths can't resolve it (kiosk builds, missing pic/ folder).
     void ensureAboutImageLoaded();
     /// Slot Configuration panel: per-slot card assignment (built-ins greyed).
     /// STAGED — edits land on Apply, which restarts the machine.
@@ -1769,37 +1549,31 @@ private:
     void renderSlotConfigPanel();
     /// This machine's connector inventory (SlotConnectors.h), cached because
     /// building it allocates and the panel runs every frame. Rebuilt when the
-    /// profile changes — a //c and a //e do not have the same connectors, and
-    /// that is the whole point of the window.
+    /// profile changes.
     std::vector<pom2::ConnectorSection> connectorLayout_;
     pom2::SystemProfile                 connectorLayoutProfile_{};
     bool                                connectorLayoutValid_ = false;
     /// Internal Disks & Media panel: the internal drives plus the mountable
-    /// bays of every plugged storage card. IMMEDIATE — Mount / Insert /
-    /// Eject act at once. Was the right column of Slot Configuration until
-    /// 2026-07-28; one window running two interaction models is what made
-    /// "mount on the right, Revert on the left" read as undoable.
+    /// bays of every plugged storage card. IMMEDIATE — Mount / Insert / Eject
+    /// act at once, hence a separate window from the staged Slot
+    /// Configuration. Bay settings keys go only through
+    /// StorageCoordinator::setMediaBayType / setMediaBayWriteBack, which own
+    /// the auto-provision / host-folder guards.
     void renderMediaPanel();
-    // `persistMediaBay` lived here and hand-rolled the bay key scheme without
-    // the coordinator's auto-provision / host-folder guards. Every caller now
-    // goes through StorageCoordinator::setMediaBayType / setMediaBayWriteBack,
-    // which own those rules in one place.
     /// BMOW Floppy Emu panel — OLED-style SD browser + emulation-mode select.
     /// Routes the selected image into the matching controller card
     /// (DiskIICard / SmartPortCard units) per the device's current mode.
     void renderFloppyEmuWindow();
-    /// Tear down the SlotBus and re-run plugSlotsFromSettings(). Called
-    /// by the Slot Configuration panel's Apply button. Stops the
-    /// emulation worker around the rebuild so card destructors / new
-    /// constructors don't race against a running CPU thread.
+    /// Tear down the SlotBus and re-run plugSlotsFromSettings() (Slot
+    /// Configuration's Apply). Stops the emulation worker around the rebuild
+    /// so card destructors / constructors don't race the CPU thread.
     bool restartEmulationFromSettings();
 
     /// The two rebuild transactions proper. `applyProfile` and
-    /// `restartEmulationFromSettings` only wrap them: an exception from a ROM
-    /// load, a card constructor or a remount used to escape to main(), which
-    /// has no catch — a terminate with no log line — and even a caller that
-    /// caught it found the coordinator stuck in Rebuilding, refusing every
-    /// later Apply. The wrappers abandon the transaction instead.
+    /// `restartEmulationFromSettings` wrap them: on an exception (ROM load,
+    /// card constructor, remount) they call abandonSlotRebuild, since main()
+    /// has no catch and a coordinator left in Rebuilding refuses every later
+    /// Apply.
     void applyProfileTransaction(pom2::SystemProfile p);
     /// True while the constructor re-applies the saved profile: that switch
     /// must not persist (see MainWindow.cpp).
@@ -1834,7 +1608,6 @@ private:
     void saveScreenshot(const std::string& libraryDisk = {});
 
     // Eject every loaded image (Disk II, HDV, SmartPort units, 3.5").
-    // Shared by the Disk Library header-row button.
     void ejectAllDisks();
     /// Eject ONE bay, addressed by slot + index (Disk II drive, or media bay
     /// on a MountableMediaCard). Re-resolves the card through the SlotBus
@@ -1855,9 +1628,7 @@ private:
 
     void uploadScreenTexture();
 
-    // Translate a GLFW key/codepoint into an ASCII byte and feed it to
-    // Memory::queueKey(). Memory's strobe handling is hardware-faithful;
-    // we just hand it the character.
+    // Feed an ASCII byte to Memory::queueKey(), which owns the strobe.
     void injectAscii(uint8_t ascii);
 };
 

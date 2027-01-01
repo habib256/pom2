@@ -85,12 +85,12 @@ inline int32_t packMouseBaseline(uint8_t x, uint8_t y) { return x | (y << 8); }
 /// session's ceiling (SessionSnapshot.cpp), and under the controller's
 /// floor of 1e-3 (chunkMultiplierLocked) with room for the first entry's
 /// ratio, which is read back through the beam's 1/ratio and may land a
-/// rounding below it. A damaged or hand-made file with a ratio of 0 handed
-/// the beam an infinite clock ratio, a zero machine clock stopped the
-/// speaker's conversion, and a machine clock of 1 Hz had a Z80 card owe
-/// six million T-states per 6502 cycle, which held the CPU thread (and the
-/// state lock with it) for minutes; both decoder and playback check it,
-/// since entries need not come from a file.
+/// rounding below it. What a damaged or hand-made file would do unchecked: a
+/// ratio of 0 gives the beam an infinite clock ratio, a zero machine clock
+/// stops the speaker's conversion, and a machine clock of 1 Hz has a Z80 card
+/// owe six million T-states per 6502 cycle, holding the CPU thread (and the
+/// state lock) for minutes. Both decoder and playback check it, since entries
+/// need not come from a file.
 inline bool clockEntryIsSane(const InputEvent& e)
 {
     const auto clock = [](double hz) { return std::isfinite(hz) && hz >= 1.0 && hz <= 1e10; };
@@ -112,15 +112,15 @@ inline bool wiringEntryIsSane(const InputEvent& e)
 /// recording that reaches it ends there (EmulationController_Input.cpp).
 inline constexpr uint32_t kMaxRecordedEntries = 50u * 1000u * 1000u;
 /// The largest .pom2rec file: the recorder ends a take before its file would
-/// pass it, and the reader reads up to it — one budget on both sides (bug
-/// hunt 2026-12-10: the reader used the 64 MiB snapshot cap, and two hours
-/// of joystick play saved a file that could never be played back).
+/// pass it, and the reader reads up to it: one budget on both sides, or a long
+/// take saves a file that can never be played back. Not the 64 MiB snapshot
+/// cap: two hours of joystick play pass it.
 inline constexpr std::uint64_t kMaxRecordingFileBytes = 256ull * 1024u * 1024u;
 /// An entry's size in the file with no text (InputRecording.cpp kMinEntryBytes).
 inline constexpr std::uint64_t kRecordedEntryBytes = 73;
 
 /// Where a clock's start date ends: 2^40 seconds since 1970 (34 800 years).
-/// Larger values overflowed the clock's `epoch + utcOffset + elapsed`. The
+/// Larger values overflow the clock's `epoch + utcOffset + elapsed`. The
 /// recordings (startClockIsSane) and the SDK's No-Slot Clock
 /// (Core::attachNoSlotClock, Core::loadState) refuse them.
 inline constexpr int64_t kClockStartEnd = int64_t{1} << 40;
@@ -142,13 +142,13 @@ struct TimedInput {
 /// How much of a pasted text a recording keeps (Memory::tappedText): what
 /// the keyboard can take, not the whole clipboard. It queues at most
 /// `maxChars` characters, and the decoder refuses a text over 1 MiB, so one
-/// huge paste made the whole recording unreadable. A character is at most 4
-/// bytes of UTF-8 (CR LF is 2), so 4 x maxChars bytes is every buffer the
+/// huge paste would make the whole recording unreadable. A character is at most
+/// 4 bytes of UTF-8 (CR LF is 2), so 4 x maxChars bytes is every buffer the
 /// queue can fill, short of one padded with bytes the keyboard drops anyway.
 /// Cut on a character boundary, as MainWindow::pasteFromFile does: the
-/// keyboard decides UTF-8 for the WHOLE buffer, and a split character turned
-/// every accent into high-ASCII. Recording and playback apply the same cut
-/// text, so they agree whatever was cut.
+/// keyboard decides UTF-8 for the WHOLE buffer, and a split character would
+/// turn every accent into high-ASCII. Recording and playback apply the same
+/// cut text, so they agree whatever was cut.
 inline std::size_t recordedTextLength(const char* data, std::size_t length, std::size_t maxChars)
 {
     const std::size_t cap = 4 * maxChars;

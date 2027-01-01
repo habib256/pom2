@@ -15,10 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // AiControlJson — the query-string and JSON helpers the AI control server's
-// handlers share. Moved out of AiControlServer.cpp's anonymous namespace so
-// the endpoint files beside it (AiControlServer_Printer.cpp) use the same
-// parser instead of growing a second one. A deliberately small, lenient
-// reader for flat request bodies — not a general JSON library.
+// endpoint files (AiControlServer*.cpp) and a few other writers share. A
+// deliberately small, lenient reader for flat one-level request bodies (no
+// nested objects or arrays), not a general JSON library.
 
 #ifndef POM2_AI_CONTROL_JSON_H
 #define POM2_AI_CONTROL_JSON_H
@@ -111,14 +110,9 @@ inline void jsonAppendUtf8(std::string& out, uint32_t cp)
     out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
 }
 
-/// Minimal extractor for `"key":<literal>` and `"key":"<quoted>"` shapes.
-/// POM2's API surface uses flat one-level JSON only — no nested objects or
-/// arrays — so a hand-rolled scanner is enough and avoids dragging in a
-/// JSON dependency. Accepts unquoted tokens (numbers, true/false), quoted
-/// strings with standard JSON escapes. Unknown keys → empty
-/// string; the caller supplies the default.
-// Parse a JSON value (quoted string with escapes, or a bare token) that
-// starts at body[pos] (pos just past the key's ':'). Returns unescaped text.
+/// Parse a JSON value (quoted string with standard escapes, or a bare token:
+/// number, true/false) that starts at body[pos] (pos just past the key's ':').
+/// Returns unescaped text.
 inline std::string jsonParseValueAt(const std::string& body, size_t pos)
 {
     const size_t n = body.size();
@@ -139,17 +133,14 @@ inline std::string jsonParseValueAt(const std::string& body, size_t pos)
                     case '\\': out.push_back('\\'); break;
                     case '/':  out.push_back('/');  break;
                     case 'u': {
-                        // NOT a nicety: RFC 8259 § 7 forbids a raw control
-                        // byte inside a JSON string, so `\u0003` is the ONLY
-                        // legal spelling of Ctrl-C for /keyboard — and
-                        // `json.dumps` (ensure_ascii, its default) spells
-                        // every non-ASCII byte that way too, which is how an
-                        // accented /disk path arrived as `cafu00e9.dsk`.
-                        // Without this arm the default below dropped the
-                        // backslash and the machine was typed "u0003".
+                        // Required: RFC 8259 § 7 forbids a raw control byte
+                        // inside a JSON string, so `\u0003` is the ONLY legal
+                        // spelling of Ctrl-C for /keyboard, and `json.dumps`
+                        // (ensure_ascii, its default) spells every non-ASCII
+                        // character of a /disk path that way too.
                         uint32_t cp = 0;
                         if (!jsonHex4(body, pos + 2, cp)) {
-                            out.push_back(body[pos + 1]);   // malformed — as before
+                            out.push_back(body[pos + 1]);   // malformed: drop the backslash
                             break;
                         }
                         size_t next = pos + 6;
@@ -212,8 +203,8 @@ inline size_t jsonSkipValueAt(const std::string& body, size_t pos)
 
 /// Locate `key`'s value in flat one-level JSON. Walks the body skipping
 /// over string VALUES so the key only matches at an object-key position
-/// (immediately followed by ':') — a value containing another field's name
-/// as a substring no longer hijacks the match. Unknown key → npos, distinct
+/// (immediately followed by ':'), never inside a value that contains another
+/// field's name. Unknown key → npos, distinct
 /// from a present key whose value is an empty string.
 inline size_t jsonFindValueAt(const std::string& body, const std::string& key)
 {
@@ -243,8 +234,8 @@ inline size_t jsonFindValueAt(const std::string& body, const std::string& key)
 
 /// Extract a value as text. Unknown keys and empty strings both return empty,
 /// and so does a bare `null`, which a typed client sends for a text it leaves
-/// out: /keyboard typed the word. (A number or a flag given as null stays an
-/// error: jsonOptionalIntOk, jsonOptionalBoolOk.)
+/// out (/keyboard must not type the word). A number or a flag given as null
+/// stays an error: jsonOptionalIntOk, jsonOptionalBoolOk.
 inline std::string jsonGetString(const std::string& body, const std::string& key)
 {
     size_t at = jsonFindValueAt(body, key);
@@ -281,9 +272,9 @@ inline bool jsonOptionalBoolOk(const std::string& body, const std::string& key, 
 }
 
 /// A query-string number: decimal, or hex with `0x`. The whole token, no
-/// sign, no whitespace. `std::stol(..., 0)` read a leading 0 as OCTAL and
-/// dropped trailing garbage, so `/mem?addr=0800` read $0000 and `addr=0300`
-/// read $C0 (bug hunt 2026-09-17). Returns -1 when absent or malformed.
+/// sign, no whitespace. Never `std::stol(..., 0)`: it reads a leading 0 as
+/// OCTAL and drops trailing garbage, so `/mem?addr=0800` would read $0000 and
+/// `addr=0300` $C0. Returns -1 when absent or malformed.
 inline long parseQueryNumber(const std::string& s)
 {
     const bool hex = s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
@@ -305,15 +296,11 @@ inline bool jsonGetInt(const std::string& body, const std::string& key, long& ou
         const int base = (s.size() > 2 && s[0] == '0' && (s[1]=='x'||s[1]=='X'))
                        ? 16 : 10;
         const long v = std::stol(s, &pos, base);
-        // The WHOLE token has to be a number. `pos > 0` accepted a partial
-        // parse, and the value was mangled BEFORE the careful range checks
-        // downstream ever saw it: `{"cycles_per_frame":2.5e6}` — legal JSON —
-        // parsed as 2, passed the [1, 2000000] check, and set the machine to
-        // ~120 emulated cycles per second while answering 200 OK. Same shape
-        // for `{"pc":1e3}` -> $0001 and `{"drive":"1x"}` -> 1.
-        // And `out` is written only on success: callers that ignore the
-        // return value (`/disk`'s drive and slot) kept the partial number
-        // (bug hunt 2026-09-17).
+        // The WHOLE token has to be a number: a partial parse passes the range
+        // checks downstream with a wrong value (`{"cycles_per_frame":2.5e6}`,
+        // legal JSON, would be 2; `{"pc":1e3}` $0001; `{"drive":"1x"}` 1).
+        // `out` is written only on success: some callers ignore the return
+        // value (`/disk`'s drive and slot).
         if (pos != s.size() || !(std::isdigit(static_cast<unsigned char>(s[0])) || s[0] == '-'))
             return false;
         out = v;

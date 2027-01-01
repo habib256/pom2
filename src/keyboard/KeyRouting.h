@@ -138,7 +138,7 @@ inline int guestCode(int key, const char* name, char letter, int mods, const Con
             code >= 0) return code;
         // Ctrl leaves every other key what it is — digits, Space, most
         // punctuation — and the host sends no character with Ctrl held (GLFW
-        // on X11 and Windows): they typed nothing there. The //e's six
+        // on X11 and Windows), so they are resolved here. The //e's six
         // exceptions are ctrlPunctCode's. A ][ / ][+ has no key of its own
         // for them: Ctrl changes only its letter keys, the three above.
         // [B] Apple IIe Technical Reference (1985) Table 2-3 pp. 14-15 (page

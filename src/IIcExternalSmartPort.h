@@ -19,7 +19,7 @@
 // [B] Apple IIc Technical Reference (1987) p. 273 and Table 11-11 (OCR): one IWM drives
 // the internal 5.25" and the rear connector, DR1* / DR2* pick the drive. POM2 keeps the 5.25"
 // on `DiskIICard` (its LSS is the write authority everywhere, and a second controller on those
-// soft switches once sent DOS 3.3 into seek storms — `iic_diskii_no_iwm_conflict` pins that
+// soft switches sends DOS 3.3 into seek storms — `iic_diskii_no_iwm_conflict` pins that
 // the machine's shared IWM stays out of it). So this port carries
 // its OWN IWM, used as nothing more than a register tracker — Q6/Q7, enable,
 // SEL, the phases — with no mechanism attached, and a `SmartPortBusDevice`
@@ -75,13 +75,12 @@ public:
     std::size_t loadSnapshotState(const uint8_t* data, std::size_t n) override;
 
     // ── The //c+ path: the machine's own IWM carries the bus ─────────────
-    // On the //c+ the shared IWM already owns the port (MIG-routed Sony
-    // drives), so the port does not track registers of its own there: the
-    // caller performs the access on that IWM and lets the port watch the
-    // lines around it. Same claim rule, same answers.
+    // The caller performs the access on the shared IWM (see the file header)
+    // and lets the port watch the lines around it. Same claim rule, same
+    // answers.
+    void setUpstreamSonyEnabled(bool enabled) override { upstreamSony_ = enabled; }
     /// Before a write: true when the byte is the bus's — the caller then
     /// sets `setBusCapture(true)` on the IWM so it stays out of the shifter.
-    void setUpstreamSonyEnabled(bool enabled) override { upstreamSony_ = enabled; }
     bool sharedWantsWrite(const IWMDevice& iwm) override;
     /// After the IWM took the write.
     void sharedAfterWrite(const IWMDevice& iwm, uint8_t offset, uint8_t value,

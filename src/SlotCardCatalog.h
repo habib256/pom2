@@ -16,10 +16,9 @@
 
 // SlotCardCatalog — the single list of card types the user can assign to an
 // expansion slot, plus the ROM-presence probes that gate the conditional
-// entries (Mouse, CFFA). Extracted from MainWindow_Slots.cpp so Slot
-// Configuration's picker, the card shortcut menus (CardShortcutMenu.cpp) and
-// the slot plumbing (MainWindow_SlotConfig.cpp, MainWindow_Media.cpp)
-// drive their dropdowns and built-in-name resolution from one source.
+// entries (Mouse, CFFA). Slot Configuration's picker, the card shortcut menus
+// (CardShortcutMenu.cpp) and the slot plumbing (MainWindow_SlotConfig.cpp,
+// MainWindow_Media.cpp) all read it.
 
 #ifndef POM2_SLOT_CARD_CATALOG_H
 #define POM2_SLOT_CARD_CATALOG_H
@@ -32,22 +31,21 @@
 
 namespace pom2 {
 
-/// TODO.md's scope ruling, per card: what the project promises about it —
+/// The project's scope ruling, per card: what the project promises about it —
 /// a card it stands behind, one it fixes on report, or one it ships as is.
 ///
-/// NOT shown in the Slot Config picker any more (2026-09-12). It sat on
-/// every row as "[L0 · LLE · core]" beside the abstraction level, and in a
-/// docked panel that tail clipped the card's own name; the level alone
-/// ("[LLE]" / "[HLE]") is what a user picking a card acts on. The ruling
-/// itself lives in TODO.md § The scope ruling, which is where it is
-/// maintained. The enum stays: it is the data behind that ruling.
+/// Deliberately NOT shown in the Slot Config picker: in a docked panel it
+/// clips the card's own name, and the level alone ("[LLE]" / "[HLE]") is what
+/// a user picking a card acts on. The ruling is maintained in
+/// docs/decisions/project-scope.md § The scope ruling; the enum is the data
+/// behind it.
 enum class CardScope { Core, Supported, Frozen };
 
 struct CardType {
     const char* key;
     const char* label;
     /// Defaults to Supported — the ruling's largest bucket. Core and Frozen
-    /// are named explicitly below, from TODO.md § The scope ruling.
+    /// are named explicitly below.
     CardScope   scope = CardScope::Supported;
 };
 
@@ -259,10 +257,9 @@ inline const char* cardLabelForKey(std::string_view key)
 
 // ROM-presence probes. These go through pom2::findResource(), NOT bare
 // cwd-relative paths: every other ROM consumer (SlotCardFactory, the ROM
-// Status panel, RomFetch's downloader — which writes into userDataDir()
-// first) resolves through the resource search path, so a user who fetched
-// the Mouse or CFFA dump into the user data directory saw the card greyed
-// out as "(ROMs missing)" while the machine could have plugged it fine.
+// Status panel, RomFetch's downloader) resolves through the resource search
+// path, so with a bare path a dump fetched into the user data directory
+// leaves its card greyed out while the machine could plug it fine.
 inline bool mouseRomsPresent()
 {
     return !findResource("roms/mouse_341-0270-c.bin").empty() &&

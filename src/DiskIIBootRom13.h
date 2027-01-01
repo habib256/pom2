@@ -8,12 +8,12 @@
 //
 // The 13-sector controller (DOS 3.1 / 3.2, 1978-1980) is the one the
 // original Apple ][ and the first ][+ shipped with; its 341-0009 boot PROM is
-// Apple's and does not ship with POM2. Without it a 13-sector disk could not
-// boot: on the woz-a-day corpus, 19 titles stayed on the `APPLE ][` banner
-// in POM2, MAME and AppleWin alike (2026-11-24). This page is written from
+// Apple's and does not ship with POM2. Without one, 19 titles of the woz-a-day
+// corpus stop at the `APPLE ][` banner in POM2, MAME and AppleWin alike
+// (measured 2026-11-24). This page is written from
 // the CONTRACT the 13-sector boot sectors rely on, as DiskIIBootRom.h is for
 // the 16-sector one; Apple's dump, when present (roms/disk2_13.rom,
-// DiskIICard::loadBootRom13), is preferred.
+// DiskIICard::loadBootRom13), is preferred. Pinned by diskii_boot13.
 //
 // [C] The contract, read off the boot of DOS 3.2-era disks (VisiCalc 1.37,
 // Battalion Commander's RDOS, Apple Bowl) on the 341-0009 dump:
@@ -100,8 +100,8 @@ inline DiskIIBootRom13Build buildDiskIIBootRom13(int slot)
         //     ASL / ORA $2B / TAX / LDA $C081,X / LDA #$56 / JSR $FCA8 /
         //     DEY / BPL $Cn3E. The phase before goes off as the next comes
         //     on, so phase 0 is still ON at the hand-over — as on 341-0027-A
-        //     (DiskIIBootRom.h). Until 2026-12-22 this page turned each phase
-        //     off itself and left the head on a released rotor.
+        //     (DiskIIBootRom.h). Turning each phase off here would leave the
+        //     head on a released rotor.
         .label("recal")
         .emit({ 0xBD, 0x80, 0xC0,    // LDA $C080,X    the last phase off
                 0x98,                // TYA

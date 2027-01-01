@@ -20,19 +20,16 @@
 // WebAudio backend (the __EMSCRIPTEN__ paths: platform detection, the
 // localStorage rung, no re-open mid-session).
 //
-// ── Why the bus is stereo (2026-08-01) ───────────────────────────────────
-// The Mockingboard is a stereo card: [D] MAME gives it one 2-channel speaker
-// with AY1 on channel 0 and AY2 on channel 1 (`a2mockingboard.cpp:159-165 @ mame0289`),
-// and the Phasor gets a second one, left = AY1+AY2, right = AY3+AY4
-// (`:192-208 @ mame0289`). Summing both chips to one channel destroyed the deliberate
-// A/B/C pan that music like Digidream 1 writes.
+// The bus is stereo because the Mockingboard is a stereo card: [D] MAME gives
+// it one 2-channel speaker with AY1 on channel 0 and AY2 on channel 1
+// (`a2mockingboard.cpp:159-165 @ mame0289`), and the Phasor gets a second one,
+// left = AY1+AY2, right = AY3+AY4 (`:192-208 @ mame0289`). Music like Digidream
+// 1 writes a deliberate A/B/C pan that a mono sum destroys.
 //
-// The MONO CONTRACT IS UNCHANGED. `fillAudioBuffer` still hands a source a
-// single-channel buffer; the mixer places it with `AudioSource::pan`, whose
-// default (centre) gives unity gain on BOTH channels — so speaker, cassette
-// and floppy sounds keep exactly the level they had. A source that is
-// natively stereo overrides `fillAudioBufferStereo` instead, which lets the
-// cards migrate one at a time.
+// Mono contract: `fillAudioBuffer` hands a source a single-channel buffer, and
+// the mixer places it with `AudioSource::pan`, whose default (centre) gives
+// unity gain on BOTH channels. A natively stereo source overrides
+// `fillAudioBufferStereo` instead.
 
 #ifndef POM2_AUDIO_DEVICE_H
 #define POM2_AUDIO_DEVICE_H
@@ -89,9 +86,9 @@ public:
     bool  isMasterMuted() const  { return masterMuted_.load(std::memory_order_relaxed); }
     /// Silence the output for a while WITHOUT touching the user's mute: the
     /// ADTPro server holds it while it plays a tape to a real Apple II down
-    /// the same sound output (MainWindow_AdtPro.cpp). Not a setting — never
-    /// saved, so a quit or an autosave in the middle of a tape cannot leave
-    /// the next launch muted, which setting `master_muted` itself would do.
+    /// the same sound output (MainWindow_AdtPro.cpp). Not a setting, and never
+    /// saved: a quit in the middle of a tape must not leave the next launch
+    /// muted, as setting `master_muted` itself would.
     void  setOutputHeld(bool h) { outputHeld_.store(h, std::memory_order_relaxed); }
 
     /// Silence the machine, not the host's own tools (the AY keyboard, the
@@ -100,21 +97,18 @@ public:
     void  setMachineMuted(bool m) { machineMuted_.store(m, std::memory_order_relaxed); }
     bool  isMachineMuted() const  { return machineMuted_.load(std::memory_order_relaxed); }
 
-    /// Fold the stereo mix back down to a centred mono image
-    /// (0.5 * (L + R) on both channels — the exact signal the bus
-    /// produced before it went stereo). For mono playback hardware, and
-    /// for users who would rather not have a single-AY tune (Digidream 2
-    /// never touches chip 2) come out of the left speaker only. Off by
-    /// default: the hardware IS stereo, and that is what MAME renders.
+    /// Fold the stereo mix down to a centred mono image (0.5 * (L + R) on
+    /// both channels), for mono playback hardware, and for a single-AY tune
+    /// (Digidream 2 never touches chip 2) that would otherwise come out of
+    /// the left speaker only. Off by default: the hardware IS stereo, and
+    /// that is what MAME renders.
     void setMonoDownmix(bool m) { monoDownmix_.store(m, std::memory_order_relaxed); }
     bool isMonoDownmix() const  { return monoDownmix_.load(std::memory_order_relaxed); }
 
-    /// Post-clamp peak abs amplitude of the last mixed buffer, same
-    /// release envelope as AudioSource::lastBufferPeak. Mirrors what
-    /// the OS actually heard, so the master meter reflects clipping
-    /// (saturates at 1.0). Read by the mixer panel. `getMasterPeak` is
-    /// the louder of the two channels, so a single meter still shows
-    /// clipping on either side.
+    /// Post-clamp peak abs amplitude of the last mixed buffer, same release
+    /// envelope as AudioSource::lastBufferPeak: what the OS actually heard,
+    /// so the meter shows clipping (saturates at 1.0). `getMasterPeak` is the
+    /// louder of the two channels.
     float getMasterPeakL() const { return mix_.peakL.load(std::memory_order_relaxed); }
     float getMasterPeakR() const { return mix_.peakR.load(std::memory_order_relaxed); }
     float getMasterPeak() const
@@ -126,31 +120,25 @@ public:
     /// Discontinuities per second in the POST-CLAMP bus, the master half of
     /// AudioSource::clicksPerSecond. The per-source tally measures each
     /// source's own output BEFORE the sum, the pan law and the master gain,
-    /// so by construction it cannot see a crackle the MIXER made: hard
-    /// clipping when the sources sum past full scale (measured: three 0.9
-    /// tones clip 36 % of frames while every source row reads 0.0), a
-    /// source appearing or vanishing mid-stream (a card plug, a profile
-    /// rebuild), a pan flip, or the suspend cut. Without this the Audio
-    /// panel's advice — "the crackle comes from the row that shows a
-    /// number" — has no row to point at for any of them.
+    /// so it cannot see a crackle the MIXER made: hard clipping when the
+    /// sources sum past full scale (measured: three 0.9 tones clip 36 % of
+    /// frames while every source row reads 0.0), a source appearing or
+    /// vanishing mid-stream (a card plug, a profile rebuild), a pan flip, or
+    /// the suspend cut. This is the Audio panel's row for those.
     float getMasterClicksPerSecond() const
     {
         return mix_.clicks.load(std::memory_order_relaxed);
     }
 
     /// Suspend machine audio without changing any source's state or the
-    /// user's mixer settings. The emulated machine can be halted (toolbar
-    /// pause, a debugger breakpoint, a profile switch, a rewind scrub) while
-    /// the host device keeps calling us at 60-ish buffers a second: the
-    /// free-running sources — the AY generators on a Mockingboard/Phasor,
-    /// the floppy motor loop — have no idea the CPU stopped and go on
-    /// droning the last register set for as long as the machine is paused.
-    /// `EmulationController::setMode` drives this. Host instruments can keep playing.
-    /// Suspending here rather than in each source also freezes the speaker's
-    /// cycle→sample cursor (it is not called), so a pause no longer runs it
-    /// ahead of the producer; the consumer-ahead re-anchor in
-    /// `SpeakerDevice::fillAudioBuffer` remains for time jumps and worker
-    /// stalls.
+    /// user's mixer settings; `EmulationController::setMode` drives it. While
+    /// the machine is halted (pause, a breakpoint, a profile switch, a rewind
+    /// scrub) the host device keeps calling, and the free-running sources (AY
+    /// generators, the floppy motor loop) would drone on. Host instruments
+    /// can keep playing. Suspending here rather than in each source also
+    /// freezes the speaker's cycle→sample cursor, so a pause does not run it
+    /// ahead of the producer; the re-anchor in `SpeakerDevice::fillAudioBuffer`
+    /// is for time jumps and worker stalls.
     void setSuspended(bool s) { suspended_.store(s, std::memory_order_relaxed); }
     bool isSuspended() const  { return suspended_.load(std::memory_order_relaxed); }
 
@@ -197,12 +185,11 @@ public:
     /// **In the browser the device is never re-opened mid-session**
     /// (`appliesAtNextLoad()`): the rung is remembered in `localStorage`
     /// and the NEXT load opens the device with it. miniaudio's WebAudio
-    /// re-open tears `window.miniaudio` down and rebuilds it with a fresh
-    /// AudioContext under the autoplay policy, and the first run that
-    /// climbed a rung mid-session killed the page's main loop (the WASM
-    /// smoke went red on its pause click, 2026-11-01). `periodFrames()`
-    /// keeps reporting the device as opened; `nextLoadPeriodFrames()` is
-    /// the remembered rung.
+    /// re-open rebuilds `window.miniaudio` with a fresh AudioContext under
+    /// the autoplay policy, and doing so mid-session kills the page's main
+    /// loop (seen in the WASM smoke, 2026-11-01). `periodFrames()` keeps
+    /// reporting the device as opened; `nextLoadPeriodFrames()` is the
+    /// remembered rung.
     /// `pinned`: the user chose it (Audio panel / settings), so the browser
     /// keeps it at the next load even below its default (WASM-5).
     bool reconfigurePeriod(uint32_t periodFrames, bool pinned = false);
@@ -258,7 +245,7 @@ private:
     std::atomic<bool>  machineMuted_{false};  // see setMachineMuted
     std::atomic<bool>  monoDownmix_{false};
     // Default FALSE: a bare AudioDevice (tests, headless composition) must
-    // behave exactly as before. Only an explicit setMode(Stopped) mutes it.
+    // sound. Only an explicit setMode(Stopped) mutes it.
     std::atomic<bool>  suspended_{false};
 
     Platform platform_ = Platform::Desktop;

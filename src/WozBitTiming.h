@@ -4,7 +4,7 @@
 //
 // [B] WOZ 2.1 reference, INFO +39 "Optimal Bit Timing": "The ideal rate
 //     that bits should be delivered to the disk controller card", in 125 ns
-//     units, 32 = 4 µs. POM2 honours it (DEV § WOZ2 optimal_bit_timing):
+//     units, 32 = 4 µs. POM2 honours it (docs/dev/storage-woz.md § WOZ2 `optimal_bit_timing`):
 //     Prisoner 2 boots only when its 32 is patched to 33.
 // [B] Same reference, "When Off Isn't Really Off": the drive turns at 300 RPM,
 //     so one revolution is 200 ms. The TRKS bitstream is one revolution.
@@ -22,7 +22,7 @@
 //
 // The cell decides whether the disk boots at all. [C] An independent
 // simulation of the 341-0028 P6 PROM dump (2026-11-23,
-// docs/audits/protected-woz-three-way-2026-11-23.md) decodes clean GCR at
+// docs/archive/protected-woz-three-way-2026-11-23.md) decodes clean GCR at
 // every cell from 3.5 to 4.25 µs. But the latch holds a finished nibble for
 // only about two cells: at least 6.5 CPU cycles at 3.625 µs, 7 at 3.75 µs and
 // 8 at 4 µs. [C] 16-sector disk2.rom +$5E and 13-sector disk2_13.rom

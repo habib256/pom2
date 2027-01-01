@@ -16,9 +16,8 @@
 
 // VidHDPreferences — the VidHD's Control Panel, as POM2 offers it: the
 // choices, their order, their settings spelling, and what each one does to
-// the picture. GLFW- and ImGui-free, so the rules are pinned by a unit test
-// (`vidhd_preferences`) rather than living inside a panel callback; the
-// panel is MainWindow_VidHD.cpp, the card VidHDCard.h.
+// the picture. GLFW- and ImGui-free, so a unit test (`vidhd_preferences`) pins
+// the rules; the panel is MainWindow_VidHD.cpp, the card VidHDCard.h.
 //
 // [B] VidHD Manual 1.2 (Blue Shift, 2023) pp. 3-4, "Control Panel": the
 //     settings and their defaults ("Defaults are indicated by ..."):
@@ -38,7 +37,7 @@
 //     firmware 1.15 Control Panel, VidHDCard.h). Guest-visible state, so
 //     never persisted by POM2: back to white on black at power-on, as on the
 //     card, and carried by a session (`VDHD` v3).
-// Text Columns, Language and Rate are not offered (DEV.md § VidHD, the
+// Text Columns, Language and Rate are not offered (docs/dev/card-vidhd.md § VidHD card (Super Hi-Res), the
 // backlog): the extended text modes are the card's firmware; the language
 // and the rate are $C02B, latched but not acted on.
 
@@ -110,8 +109,7 @@ inline ScanLines scanLinesFromKey(const char* s)
 ///     the fifth as gap = p − ((p >> shift) & mask) on packed ARGB1555
 ///     pixels (va 0x40ac40-0x40ac58, the four rows stored at 0x40ac60, the
 ///     gap at 0x40ac8c): No p (100 %), Light p − p/4 (75 %), Medium p − p/2
-///     (50 %), Dark 0. Until 2026-12-10 POM2 read the table as a brightness
-///     and had Light 50 %, Medium 25 % (an [F] on the order).
+///     (50 %), Dark 0. The table is a subtraction, not a brightness.
 /// The firmware's index order (No first) is its left/right cycle; POM2 lists
 /// the choices in the manual's printed order (p. 4) and stores only the key,
 /// so a saved `vidhd_scanlines` keeps naming the same choice.
@@ -160,11 +158,10 @@ constexpr bool mixedBandCrisp(VideoMode m, bool tinted)
 /// [C] firmware 1.15 picks `ColorIndex_ColorTable_GS_GRAY` when the Video
 /// Mode index is 3 (HDTV B&W) — the $C022 case va 0x412248 → 0x412634, the
 /// $C034 case va 0x4120e0 → 0x412618 — and nothing else.
-/// NOT $C021 bit 7 (POM2 greyed on it until 2026-12-10, after [D]
-/// SuperDuperDisplay MemoryManager.cpp:222-228 @ b49a4916 and the IIgs's
-/// colour-off bit, [B] Apple IIgs Hardware Reference p. 82): on the card it
-/// is the Control Panel's "Monochrome: Hi-Res and DHGR" flag
-/// (monochromeFlag below).
+/// NOT $C021 bit 7, although [D] SuperDuperDisplay MemoryManager.cpp:222-228
+/// @ b49a4916 greys on it and it is the IIgs's colour-off bit ([B] Apple IIgs
+/// Hardware Reference p. 82): on the card it is the Control Panel's
+/// "Monochrome: Hi-Res and DHGR" flag (monochromeFlag below).
 constexpr bool drawsGrey(VideoMode m)
 {
     return m == VideoMode::HdtvBw;
@@ -210,8 +207,8 @@ inline constexpr std::uint8_t kTextChoices[17] = {
     15, 16, 17, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
 };
 
-/// What a Video Mode does in POM2, in one line for the panel. Honest about
-/// the two that are not modelled: the card's own artifact rules live in
+/// What a Video Mode does in POM2, in one line for the panel. Two are not
+/// modelled, and say so: the card's own artifact rules live in
 /// firmware tables (`ColorModel_aacolor*`, 64 KB each) nobody has reversed.
 constexpr const char* videoModeEffect(VideoMode m)
 {

@@ -15,12 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Coordinates host-side debug tooling with the emulation state boundary.
-// It owns the Memory Viewers — up to eight windows at once (Grouik's
-// request, 2026-11-30; MemoryViewerPolicy.h says why a pool of eight) — and
-// enforces their contract: ONE lock per frame copies what every open viewer
-// needs, the viewers draw unlocked, and what they ask of the machine (a byte
-// typed in, a breakpoint, run to here) is applied after, each action taking
-// the lock itself.
+// It owns the Memory Viewers — up to eight windows at once
+// (MemoryViewerPolicy.h says why a pool of eight) — and enforces their
+// contract: ONE lock per frame copies what every open viewer needs, the
+// viewers draw unlocked, and what they ask of the machine (a byte typed in, a
+// breakpoint, run to here) is applied after, each action taking the lock itself.
 
 #ifndef POM2_DEBUG_COORDINATOR_H
 #define POM2_DEBUG_COORDINATOR_H
@@ -64,9 +63,8 @@ public:
     /// every frame, open or not (it is free while every viewer is closed).
     void renderMemoryViewers(Debugger_ImGui& debugger);
 
-    /// "Show $xxxx in the Memory Viewer" from another window: the viewer
-    /// focused last if it is open, else the first one open, else viewer 1,
-    /// opened and brought forward.
+    /// "Show $xxxx in the Memory Viewer" from another window: the
+    /// `memoryViewer()` one, opened and brought forward.
     /// `bank`: the byte's own when the asker knows it, else what the CPU sees.
     void showInMemoryViewer(uint16_t addr, DebugBank bank = {});
     /// "New Memory Viewer": the first one closed, opened at `addr` (or where

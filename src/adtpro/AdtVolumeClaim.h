@@ -5,14 +5,10 @@
 // server holds, whichever Apple II it serves: the real one on the host's
 // serial port (AdtServer) or the one inside POM2 (AdtMachineTransport).
 //
-// Until 2026-12-08 only the real Apple's server claimed. The emulated
-// machine's opened its volumes and told nobody, so the same `.po` could be
-// served to both targets at once, mounted in a hard-disk card while served,
-// or put on both VSDrive drives — and inside ONE process no safety net
-// catches that: each writer records its commits as this process's own
-// (`noteOwnBlockWrite`), so the other's `mediaFileIsOurs` takes them for
-// its own and neither diverts. Two memory copies, one file, a cross-linked
-// ProDOS volume (bug hunt 2026-12-08). The rule now has one home.
+// Both servers must claim: inside ONE process no other safety net catches two
+// writers. Each records its commits as this process's own
+// (`noteOwnBlockWrite`), so the other's `mediaFileIsOurs` accepts them and
+// neither diverts: two memory copies, one file, a cross-linked ProDOS volume.
 //
 // What is refused, and the order (check, hold, check the drives again) are
 // described in AdtServer.h, "one image, one writer". File I/O (the claims'
@@ -70,7 +66,7 @@ public:
             // Its "served" lock, which the other server takes on the image's
             // canonical form as well: its plain lock is on the path as IT
             // named it, so a claim through another link or the real name
-            // passed the check above (bug hunt 2026-12-22).
+            // passes the check above.
             if (mediaFileServedElsewhere(path)) {
                 error = path + " is being served by another POM2 on this computer (its ADTPro "
                                "Server window, or pom2_adt): stop serving it there first.";

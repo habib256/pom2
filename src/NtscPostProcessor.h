@@ -60,9 +60,7 @@ public:
     /// `!available()`: it is built lazily, on the first frame the GPU path
     /// demodulates, so a session whose frames all went another way (a mono
     /// or LUT mode, frames routed to the CPU twin) has it neither ready nor
-    /// failed — the CRT panel said "shader unavailable … fall back to the
-    /// NTSC LUT" there, of a shader nobody had asked for (owner's report,
-    /// 2026-12-05).
+    /// failed, and the CRT panel must not report it unavailable there.
     bool failed() const { return initialized && !ready; }
 
     // Replace the live parameter set. Cheap (only writes a struct
@@ -89,9 +87,8 @@ public:
                          int signalWidth, int signalHeight,
                          int phaseOffset = 0);
 
-    // Dimensions of the texture returned by process(). Since the Phase-4
-    // demod-only split these equal the signal dimensions (560×192) — the
-    // scanline/upscale work moved to CrtEffectStack.
+    // Dimensions of the texture returned by process(): the signal's own
+    // (560×192). Scanlines and upscaling are CrtEffectStack's.
     int outputWidth () const { return outW; }
     int outputHeight() const { return outH; }
 
@@ -104,9 +101,8 @@ private:
     std::string errorMsg;
 
     // GL objects (declared unsigned int to keep this header GL-include
-    // free; the cpp casts as needed). Demod-only since Phase 4: a single
-    // output texture (no persistence ping-pong — persistence moved to
-    // CrtEffectStack downstream).
+    // free; the cpp casts as needed). Demod only: a single output texture,
+    // no ping-pong (persistence is CrtEffectStack's, downstream).
     unsigned int program   = 0;
     unsigned int signalTex = 0;
     unsigned int outputTex = 0;
@@ -114,10 +110,9 @@ private:
     unsigned int vao       = 0;
     unsigned int vbo       = 0;
 
-    // Uniform locations resolved at link time. -1 if absent. Only the
-    // colour-recovery knobs remain; the CRT-glass uniforms (brightness,
-    // contrast, saturation, persistence, scanlines, barrel, shadow mask)
-    // moved to CrtEffectStack.
+    // Uniform locations resolved at link time. -1 if absent. Colour-recovery
+    // knobs only; the CRT-glass ones (brightness, contrast, saturation,
+    // persistence, scanlines, barrel, shadow mask) are in CrtEffectStack.
     int uSignal     = -1;
     int uSignalSize = -1;
     int uHue        = -1;

@@ -15,8 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // SlowMotion — the speeds below 1x, in ONE table shared by the toolbar's
-// speed menu and the command palette (French Touch's request, 2026-11-25:
-// watch a graphics effect being drawn).
+// speed menu and the command palette: to watch a graphics effect being drawn.
 //
 // A speed is a cycle budget per worker tick (EmulationController::
 // setCyclesPerFrame); 1x is one video frame of cycles. A slow speed is that

@@ -17,30 +17,24 @@
 // FourPlayCard — the **4play** joystick card, a port of MAME's
 // `src/devices/bus/a2bus/4play.cpp` @ mame0289.
 //
-// Four DIGITAL joysticks on an Apple II. That is the whole point: the
-// machine's own game port is *analogue* and carries two paddles, so two
-// players with sticks is the ceiling and the software has to time an RC
-// discharge to read them. This card is four bytes at `$C0nX` — read one,
-// get one player's directions and buttons, no timing, no calibration.
+// Four DIGITAL joysticks, four bytes at `$C0nX`: read one, get one player's
+// directions and buttons, with none of the RC-discharge timing or calibration
+// of the machine's own analogue game port (two players with sticks at most).
 //
 // It is **modern homebrew**, not period hardware: Lukazi designed it in
-// 2016 ([D] 4play.cpp:7-8, which links the blog). So the software that uses it is
-// the current Apple II homebrew scene rather than a 1980s catalogue — which
-// is the honest reason to want it here, and the reason it is a small card
-// rather than a big one.
+// 2016 ([D] 4play.cpp:7-8, which links the blog), so the software that uses
+// it is the current homebrew scene, not a 1980s catalogue.
 //
 // THE WHOLE DEVICE, from [B] Lukazi's schematic "Apple II 4play Joystick Card
 // RevB" (page image, same post): a 74LS138 decodes R/W, A0 and A1 under
 // /DEVSEL and phase 0, and enables one of four pairs of 74LS240 halves. A2 and
 // A3 do not reach the card, so $C0n4-$C0nF repeat players 1-4. There is no
-// write side, no ROM, no state. What
-// POM2 adds is the only thing it must: a place for the host's gamepads to
-// deposit their state, which is why the four bytes are atomics.
+// write side, no ROM, no state.
 //
-// Threading follows `PaddleInputs`: the UI thread writes, the CPU worker
-// reads, and neither takes `stateMutex` for it. Joystick position is host
-// input, not emulated state — so it is deliberately absent from the
-// snapshot, exactly as the game-port paddles are. A rewind must not put
+// Threading follows `PaddleInputs`: the UI thread writes the four atomics, the
+// CPU worker reads them, and neither takes `stateMutex` for it. Joystick
+// position is host input, not emulated state, so it is deliberately absent
+// from the snapshot, as the game-port paddles are: a rewind must not put
 // somebody's thumb back where it was.
 
 #ifndef POM2_FOUR_PLAY_CARD_H
@@ -104,8 +98,7 @@ public:
     static uint8_t pack(const Player& p);
 
 private:
-    // Written by the UI thread, read by the CPU worker — the same
-    // arrangement `PaddleInputs` uses, and for the same reason.
+    // Written by the UI thread, read by the CPU worker.
     std::array<std::atomic<uint8_t>, kPlayers> state_;
 };
 

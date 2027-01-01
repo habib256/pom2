@@ -205,10 +205,9 @@ inline bool parse(std::string_view input, Info& info, std::string& error)
 constexpr std::size_t kMaxSymbolName = 255;
 
 // Both walks below follow parent links up to 64 levels, and a crafted file
-// can make a scope or a label its own parent with a name of megabytes: the
-// whole name used to be built — 64 copies of it, for every label under it —
-// before its length was checked. So the length is counted first, from the
-// names in place, and nothing is built for a name that cannot be kept.
+// can make a scope or a label its own parent with a name of megabytes. So
+// the length is counted first, from the names in place, and nothing is built
+// for a name that cannot be kept.
 
 /// `outer::inner::` for scope `id` into `path`. False, with nothing built,
 /// when it would be longer than a symbol name may be.
@@ -276,8 +275,8 @@ inline bool toSourceMap(std::string_view dbg, Conversion& out, std::string& erro
     std::vector<Owner> owner(0x10000);
     // Every byte a line's span covers is visited, so the work is lines x
     // spans x span size: a crafted file of a few MB naming one 64 KB span
-    // again and again ("span=1+1+1...", or a million lines) held the UI
-    // thread for minutes (bug hunt 2026-12-01). A span counts once per line,
+    // again and again ("span=1+1+1...", or a million lines) would hold the UI
+    // thread for minutes. A span counts once per line,
     // and the bytes visited stop at 256 passes over the whole 64 KB — a real
     // program covers each byte with a C line, its assembler line and perhaps
     // a macro's, a few passes at most. What the cap leaves out is skipped.

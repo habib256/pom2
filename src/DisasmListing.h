@@ -17,13 +17,12 @@
 // DisasmListing — the Debugger's disassembly listing, as a piece two windows
 // draw: the Debugger (Debugger_ImGui.cpp), whose listing follows the PC, and
 // a Memory Viewer's code view (MemoryViewer_ImGui.cpp), which stays where the
-// user put it — Grouik's request of 2026-11-30, "a real additional code
-// view". One renderer, so both say the same thing about the same bytes:
-// the bank-qualified address, the bytes, the mnemonic in the machine's own
-// instruction set, the user's label, the operand's name (the user's symbols
-// first, then the machine's I/O and ROM names, AppleIoNames.h), the PC line,
-// the wheel by instructions. Only the Memory Viewer has the gutter that sets
-// and clears a breakpoint (`toggleBreakpoint`); the Debugger draws a dot.
+// user put it. One renderer, so both say the same thing about the same bytes:
+// bank-qualified address, bytes, mnemonic in the machine's own instruction
+// set, the user's label, the PC line; the wheel moves by instructions.
+// Operand names: the user's symbols first, then the machine's I/O and ROM
+// names (AppleIoNames.h). Only the Memory Viewer has the gutter that sets and
+// clears a breakpoint (`toggleBreakpoint`); the Debugger draws a dot.
 //
 // What differs between the two owners is passed in, not decided here: where
 // the listing stands and its cursor (`ListingCursor`, one per window), whether

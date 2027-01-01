@@ -56,9 +56,10 @@
 //     [F] The actual O1-O3 wiring needs the board schematic or continuity
 //     measurements. Do not infer a drum clock from a PTM timeout.
 //   * gate edges — the gates are held low. [A] photos: /G2 and /G3 are on
-//     VSS on Yamaha's board, /G1 and /G2 on Passport's ([F] its /G3). So continuous and single-shot modes count, and the two
-//     measurement modes (CRX3 = 1), which only count after a gate fall,
-//     stay still and never time out;
+//     VSS on Yamaha's board, /G1 and /G2 on Passport's ([F] its /G3). So
+//     continuous and single-shot modes count, and the two measurement modes
+//     (CRX3 = 1), which only count after a gate fall, stay still and never
+//     time out;
 //   * the three-E-cycle synchronisation of an external clock. MAME feeds
 //     the Passport's C1-C3 from the bus 1 MHz, the E clock itself; a
 //     constant three-cycle start offset is below what the card exposes.

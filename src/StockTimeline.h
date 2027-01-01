@@ -16,11 +16,8 @@
 
 // StockTimeline — maps the machine's CPU-cycle counter onto the STOCK
 // timeline (cycles of the unaccelerated bus clock), for a sound card that
-// stamps its writes and has them replayed on the audio thread.
-//
-// Extracted 2026-11-29 from SamCard, which had it inline, so the A.L.F.
-// music card (AlfMusicCard) stamps on the same axis by the same rules
-// instead of growing a second copy that would drift.
+// stamps its writes and has them replayed on the audio thread (SamCard,
+// AlfMusicCard: one axis, one set of rules).
 //
 //     stock(cycle) = cycle * ratio + offset
 //
@@ -28,20 +25,20 @@
 // changes from the current cycle on — the split SpeakerDevice::
 // setCpuClockAt makes), and re-anchored on a time jump. Identity on a stock
 // machine. The audio thread replays stamps at `replayHz()`, the stock rate:
-// replaying at the accelerated clock re-timed writes already queued (a Zip
-// dropping its 52 ms slot slow-down after the last write played the tail of
-// every S.A.M. utterance ~4x fast).
+// replaying at the accelerated clock would re-time writes already queued (a
+// Zip dropping its 52 ms slot slow-down after the last write would play the
+// tail of every S.A.M. utterance ~4x fast).
 //
-// The stock axis is EMULATED time (2026-11-30). `ratio` is the stock clock
-// over the MACHINE clock (setMachineCpuClock: the standard times any
-// accelerator, never the speed menu's pacing), and `replayHz()` is the stock
-// clock times the pacing k (HostPacing.h): the conversion to host samples is
-// the one place the speed menu acts. Until then the ratio was taken against
-// the PACED clock, so a stamp was host time: the S.A.M. came out right by
-// accident (a DAC level has no pitch of its own), the A.L.F. kept its pitch
-// at x2 while its tempo doubled (its chips count stamps), and its latch-
-// collision count depended on the host's pacing. A host that never gives
-// the machine clock (a hand-built card) keeps the paced one, as before.
+// The stock axis is EMULATED time. `ratio` is the stock clock over the MACHINE
+// clock (setMachineCpuClock: the standard times any accelerator, never the
+// speed menu's pacing), and `replayHz()` is the stock clock times the pacing k
+// (HostPacing.h): the conversion to host samples is the one place the speed
+// menu acts. Trap: against the PACED clock a stamp would be host time, and the
+// A.L.F. (its chips count stamps) would keep its pitch at x2 while its tempo
+// doubled, its latch-collision count depending on the host's pacing. A DAC
+// level has no pitch of its own, so the S.A.M. does not show that error. A
+// host that never gives the machine clock (a hand-built card) uses the paced
+// one.
 //
 // Not thread-safe: CPU thread only (the card's bus accesses and the clock
 // fan-out both run under stateMutex).
@@ -78,9 +75,9 @@ public:
         if (!(hz > 0.0)) return replayHz();
         pacedHz_ = hz;
         // k moves with the MACHINE clock's call, which the controller makes
-        // right after this one: computed here, it paired the new paced clock
-        // with the old machine one and published a rate off by the
-        // accelerator's factor for that moment (bug hunt 2026-12-09).
+        // right after this one: computed here, it would pair the new paced
+        // clock with the old machine one and publish a rate off by the
+        // accelerator's factor for that moment.
         if (!(machineHz_ > 0.0)) rebase(pacedHz_, now);
         return replayHz();
     }
@@ -106,7 +103,7 @@ public:
 
     /// A rewind / snapshot load moved the counter: the offset an accelerator
     /// left is anchored on the counter the jump landed on, or a restore to a
-    /// lower one stamped every write 0 (bug hunt 2026-11-18).
+    /// lower one would stamp every write 0.
     void onTimeJump(uint64_t now)
     {
         offset_ = static_cast<double>(now) * (1.0 - ratio_);

@@ -17,13 +17,11 @@
 // RomStatus_ImGui — "which ROMs do I have, which am I missing, and what
 // breaks without them".
 //
-// A dump that is absent, mis-named or the wrong variant is the common
-// failure mode — and every symptom it produces
-// (a profile that boots the wrong firmware, a card that silently refuses to
-// plug, a Grappler+ that prints but isn't recognised by AppleWorks) shows up
-// far from the cause. This panel puts the whole picture in one window:
-// every ROM POM2 probes, in probe order, resolved against the live
-// ResourcePaths search roots.
+// A dump that is absent, mis-named or the wrong variant shows its symptom far
+// from the cause (a profile that boots the wrong firmware, a card that
+// silently refuses to plug, a Grappler+ that prints but isn't recognised by
+// AppleWorks). This panel lists every ROM POM2 probes, in probe order,
+// resolved against the live ResourcePaths search roots.
 //
 // The panel reads the same sources as the emulated machine and audio mixer:
 //   * machine firmware + character generator — read from `profileConfig()`

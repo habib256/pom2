@@ -88,15 +88,12 @@
 //     PH_Phasor       = 5      (native; written via $C0(8+s)D after clear)
 //     PH_EchoPlus     = 7      (VIA2 / dual AY, mirrored to both speakers)
 //
-//   Initial mode at reset = PH_Mockingboard. Power-up software can
-//   switch via the canonical $C0(8+s)8 (force MB) → $C0(8+s)5 (set bits
-//   to 5 = Phasor) pattern, or the simpler single-write $C0(8+s)D
-//   (clear-then-set-5).
+//   Initial mode at reset = PH_Mockingboard. To native: $C0(8+s)8 (force
+//   MB) then $C0(8+s)5 (set bits), or $C0(8+s)D alone (clear-then-set-5).
 //
 // Clock scaling. In Phasor-native mode the AY chip clock is doubled
-// (kAyClockHz * 2), so periods produce notes one octave higher than the
-// same register values would on a Mockingboard. The chip-clock multiplier
-// is surfaced as `clockScale()` for the audio synthesiser to apply.
+// (`clockScale()`), so the same register values sound one octave higher
+// than on a Mockingboard.
 // [C] Applied Engineering's own player (Phasor disks, 1986,
 // MUSIC/PLAY.BIN, org $4000) selects native mode (read of $C0nD) and
 // takes its periods from the table at $400E: 24 quarter tones, first
@@ -125,25 +122,15 @@
 // 4 x AY-3-8913, one SSI 263 AP, 2 x PAL16L8 (the "GAL" of this file), no
 // crystal, so every clock comes from the slot.
 //
-// Audio synth: 4-AY stereo mix
-// -----------------------------
-// The `AudioSrc` runs all 4 AY-3-8913s in parallel on the audio thread:
-// replay the cycle-stamped AY event queue (ayEvents_) into the audio
-// thread's own banks, then synthesise
-// tone (3 ch/chip × integer counter + fractional accum), noise (17-bit
-// LFSR), and envelope (MAME 4-flag state machine) per chip. Each side
-// divides by 6 (= 2 chips × 3 channels × peak 1.0; L = VIA1's pair, R =
-// VIA2's; the mono fold-down is 0.5 × (L + R)) so a maxed-out
-// Phasor-native signal sits at 1.0 before the volume knob. `clockScale`
-// (×2 in PH_Phasor) multiplies the per-sample step rate so the same
-// register values produce notes one octave higher in native mode — the
-// AY register periods don't change, the chip clock does.
-//
-// MB-compat note: in PH_Mockingboard only 2 of the 4 chips receive
-// strobes (AY1 + AY3 — primary of each VIA), so the mix sits ~6 dB
-// lower than a real Mockingboard plug at the same volume. The user
-// can crank Phasor's slider to compensate; the alternative
-// (dynamic divisor) would clip in Phasor-native mode.
+// Audio synth: `AudioSrc` runs the 4 AYs on the audio thread. It replays the
+// cycle-stamped event queue (ayEvents_) into its own banks, then synthesises
+// tone (integer counter + fractional accum), noise (17-bit LFSR) and envelope
+// (MAME 4-flag state machine) per chip. Each side divides by 6 (= 2 chips ×
+// 3 channels × peak 1.0; L = VIA1's pair, R = VIA2's; the mono fold-down is
+// 0.5 × (L + R)) so a maxed-out native signal sits at 1.0 before the volume.
+// In PH_Mockingboard only AY1 + AY3 receive strobes, so the mix sits ~6 dB
+// below the Mockingboard card at the same volume: a dynamic divisor would
+// clip in native mode; the volume slider compensates.
 
 #ifndef POM2_PHASOR_CARD_H
 #define POM2_PHASOR_CARD_H
@@ -273,20 +260,10 @@ public:
     }
 
     /// Capture everything the diagnostic panel shows, under ONE acquisition
-    /// of the card mutex (bug hunt #19).
-    ///
-    /// The panel used to assemble its view one accessor at a time:
-    /// `peekViaRegister` (9 per VIA) + `getAyRegister` (16 per chip) +
-    /// `snapshotSsi263` = **51 separate locks of `mtx` per rendered frame**
-    /// on the Mockingboard, 82 on the Phasor — the same mutex the realtime
-    /// audio thread takes on every callback and the CPU thread takes on
-    /// every MMIO access. Two costs, and the second is the real defect:
-    ///   * the panel interleaved with the running machine 51 times a frame,
-    ///     at 60 Hz, on the lock that gates audio rendering;
-    ///   * the values it displayed came from 51 DIFFERENT machine states, so
-    ///     VIA1 and VIA2 — or an AY register bank and the IFR that explains
-    ///     it — never described the same instant. A timing investigation was
-    ///     reading a composite that never existed.
+    /// of `mtx_`. Never assemble that view from the accessors above: each
+    /// takes the lock the realtime audio thread and every MMIO access need
+    /// (82 locks a frame), and the values would come from 82 different
+    /// machine states, never the same instant.
     struct Diagnostics {
         uint8_t  via[2][16]{};     ///< indexed by VIA register number
         bool viaIrq[2]{};
@@ -323,11 +300,9 @@ private:
     /// Slot-bus (phase 0) time the VIAs have reached: `lastSyncCycle_`
     /// converted by `busClock_`, so it runs at the STOCK rate whatever the
     /// accelerator does. AY writes are stamped with it and the audio thread
-    /// replays them at the bus clock. Stamped in CPU cycles and replayed at
-    /// the clock in force at PLAYBACK time, a backlog made at one speed was
-    /// played at another — under the //c+ Zip a bell's tail came out 4x
-    /// sharp (bug hunt 2026-10-23). Ratio 1 (no accelerator): equal to
-    /// `lastSyncCycle_`, cycle for cycle.
+    /// replays them at the bus clock. Never stamp in CPU cycles: a backlog
+    /// made at one speed would play at another (4x sharp under the //c+ Zip).
+    /// Ratio 1 (no accelerator): equal to `lastSyncCycle_`, cycle for cycle.
     uint64_t busNow_ = 0;
     /// A small step back of the CPU-side sync point (see syncToCpuCycleAt):
     /// take the same span off bus time, so the two stay equal at ratio 1.
@@ -354,34 +329,28 @@ private:
     uint32_t ayEnvWriteCount_[4] = {0, 0, 0, 0};
     /// Per-chip voicing; -1 = follow `pom2::ay::voicing()`.
     std::atomic<int8_t> ayVoicing_[4] = {{-1}, {-1}, {-1}, {-1}};
-    /// PB2 (/RESET) held low, per VIA pair. `onViaPortBChange` runs on every
-    /// port-A/B output change, and holding /RESET low across a run of writes
-    /// is legal, so an un-gated push queued one idempotent reset event per
-    /// write — the flood MockingboardCard::ayResetHeld_ exists to stop
-    /// (`Mockingboard.cpp`, the ResetOnly branch). Only the FALLING edge is
-    /// stamped.
+    /// PB2 (/RESET) held low, per AY. Only the FALLING edge is stamped:
+    /// `onViaPortBChange` runs on every port-A/B output change and holding
+    /// /RESET low across a run of writes is legal, so an un-gated push would
+    /// flood the queue (as MockingboardCard::ayResetHeld_, `Mockingboard.cpp`,
+    /// the ResetOnly branch).
     bool ayResetHeld_[4] = {false, false, false, false};
 
     mutable std::mutex mtx_;
 
-    // ── emuCycles-stamped AY register-write queue (2026-09-09) ─────────
-    // The Mockingboard's design, verbatim, for four chips: every accepted
-    // AY store (and every /RESET strobe) is stamped with the CPU cycle it
-    // happened at and replayed by the audio thread at that cycle, instead
-    // of the audio thread taking a snapshot of the register banks per
-    // buffer — which quantised every beam-raced register change to the
-    // buffer (5-10 ms), the one thing that kept the card *Partial* in the
-    // MAME parity dashboard. See MockingboardCard for the timeline rules
-    // (jitter buffer, re-anchor, breaks on rewind / reset / overflow).
+    // ── emuCycles-stamped AY register-write queue ──────────────────────
+    // The Mockingboard's design for four chips: every accepted AY store and
+    // /RESET strobe is stamped with the cycle it happened at (`busNow_`) and
+    // replayed by the audio thread at that cycle. A per-buffer snapshot of
+    // the banks would quantise beam-raced changes to the buffer (5-10 ms).
+    // See MockingboardCard for the timeline rules (jitter buffer, re-anchor,
+    // breaks on rewind / reset / overflow).
     static constexpr uint8_t kRegAyReset = 0xFF;
     /// Pseudo-register carrying the AY CLOCK SCALE (1 in MB-compat /
     /// EchoPlus, 2 in Phasor-native). The scale is a property of the
-    /// TIMELINE, not of "now": the render cursor deliberately trails the
-    /// producer by two 20 ms bursts, so reading `clockScale()` per fill
-    /// re-tuned the ~40 ms of not-yet-rendered backlog an octave up the
-    /// instant the guest touched $C0(8+s)D — 27.8 ms of a 1997 Hz tone came
-    /// out at 3996 Hz BEFORE the switch's own cycle was reached. Stamped
-    /// like every other AY event, it lands where it happened.
+    /// TIMELINE, not of "now": the render cursor trails the producer by two
+    /// 20 ms bursts, so reading `clockScale()` per fill would re-tune the
+    /// ~40 ms backlog an octave before the switch's own cycle.
     static constexpr uint8_t kRegClockScale = 0xFE;
     // Its queued value also carries Echo+ stereo routing in bit 7. Compat
     // and Echo+ have equal clocks, but their routing changes at the stamp.
@@ -400,20 +369,19 @@ private:
     /// Did the CHIPS go with the last timeline break? See
     /// invalidateAyTimeline(bool). Audio thread reads it under `mtx_`.
     bool     ayBreakResetsGens_ = true;
-    /// Queue one cycle-stamped AY event. Caller holds mtx_.
     pom2::AyInspector inspector_[4];
+    /// Queue one cycle-stamped AY event. Caller holds mtx_.
     void queueAyEvent(int chip, uint8_t reg, uint8_t val);
     /// Declare the stamped stream discontinuous. Caller holds mtx_.
     /// `resetChips` says whether the CHIPS went with it: true for a card
     /// reset or a queue overflow, false for a rewind / snapshot restore,
     /// where the registers are restored and the generators must keep
-    /// running — re-seeding them there re-attacked every envelope the guest
-    /// had not re-triggered, once per seek of a scrub.
+    /// running — re-seeding them there would re-attack, at each seek of a
+    /// scrub, every envelope the guest had not re-triggered.
     void invalidateAyTimeline(bool resetChips = true);
 
-    // Slot-ROM VIA select: bit 0 = VIA1, bit 1 = VIA2, 0 =
-    // undecoded. See the comment block above the definition for the
-    // Full-page address-bit decode and Echo+ aliases. Caller holds mtx_.
+    // Slot-ROM VIA select: bit 0 = VIA1, bit 1 = VIA2, 0 = undecoded
+    // (address map in the file comment). Caller holds mtx_.
     int viaSelect(uint8_t low8) const;
 
     // Dispatch a VIA Port B change to the AY pair attached to that VIA,

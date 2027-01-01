@@ -44,12 +44,10 @@ public:
     static constexpr int kVramSize     = 0x4000; // 16 KB
 
     // POM2's display frame, not the chip's: [B] TI Data Manual (Nov 1982) p. 3-8, Table 3-3 gives
-    // borders of 13 / 15 / 27 / 24 pixels (284×243). The active
-    // 256×192 image sits centred inside a 288×216 frame (12-line top/bottom,
-    // 16-px left/right border bands — half of openMSX's 24/32 overscan to
-    // give the active image more prominence in the Hardware → Graphic Card
-    // window). R7 lower 4 bits paints the border (cf. sketchs/doc/Programming_TMS9918.md
-    // §27 "Text mode borders" and overscan rendering).
+    // borders of 13 / 15 / 27 / 24 pixels (284×243). These bands are half of
+    // openMSX's 24/32 overscan, to give the active image more prominence in
+    // its window. R7's lower 4 bits paint the border (cf.
+    // sketchs/doc/Programming_TMS9918.md §27 "Text mode borders").
     static constexpr int kBorderTop    = 12;
     static constexpr int kBorderBottom = 12;
     static constexpr int kBorderLeft   = 16;
@@ -57,14 +55,11 @@ public:
     static constexpr int kFullWidth    = kScreenWidth  + kBorderLeft + kBorderRight;  // 288
     static constexpr int kFullHeight   = kScreenHeight + kBorderTop  + kBorderBottom; // 216
 
-    // Chip-type dispatch — POM1 emulates one of several silicon
-    // variants. Default is TMS9918A (NTSC, what the P-LAB Apple-1
-    // Graphic Card carries). Toshiba clones (T7937A / T6950) have
-    // factory-fixed addressing that suppresses Bug N°8 sprite cloning;
-    // V9938 / V9958 (Yamaha MSX2+) likewise. The dispatch is currently
-    // limited to controlling cloning behaviour — frame timing stays
-    // NTSC across types because POM1's host machine is a 1.022 MHz
-    // 6502 Apple-1, not a Z80 MSX.
+    // Silicon variants. Toshiba clones (T7937A / T6950) have factory-fixed
+    // addressing that suppresses Bug N°8 sprite cloning; V9938 / V9958
+    // (Yamaha MSX2+) likewise. The type selects sprite cloning and the
+    // Graphics II / hybrid pattern masks; frame timing stays NTSC across
+    // types because the host is a 1.022 MHz 6502, not a Z80 MSX.
     enum class ChipType : uint8_t {
         TMS9918A = 0,   // TI NTSC (default — Apple-1 + P-LAB Graphic Card)
         TMS9929A,       // TI PAL (313 lines — POM1 frame timer is NTSC, label only)
@@ -81,11 +76,9 @@ public:
         uint8_t statusReg = 0;
         bool siliconStrictMode = false;
         ChipType chipType = ChipType::TMS9918A;   // drives Bug N°8 cloning in renderToBuffer
-        // Persistent 288×216 RGBA framebuffer rendered progressively at the
-        // emulation-thread side (per scanline crossing). The UI reads this
-        // verbatim — no further per-snapshot rendering is required. Mid-frame
-        // R7 / R1 / VRAM changes affect only the lines drawn *after* the
-        // change, matching silicon's progressive raster behaviour.
+        // RGBA, rendered progressively on the emulation thread (per scanline
+        // crossing); the UI reads it verbatim. A mid-frame R7 / R1 / VRAM
+        // change shows only from the beam on, as on silicon.
         std::array<uint32_t, kFullWidth * kFullHeight> framebuffer{};
     };
 
@@ -94,8 +87,8 @@ public:
     // I/O interface (in POM2 called from EzColorCard::deviceSelectRead/Write).
     // `inFlightCycles`: how far into the current instruction the access
     // falls — advanceCycles() runs at instruction boundaries, so without it
-    // the access window is judged at the instruction's first cycle (bug hunt
-    // 2026-12-17). 0 = at frameCycleCounter, as before (POM1's callers).
+    // the access window is judged at the instruction's first cycle.
+    // 0 = at frameCycleCounter (POM1's callers).
     void     writeData(uint8_t value, int inFlightCycles = 0);    // $CC00 write
     uint8_t  readData(int inFlightCycles = 0);                    // $CC00 read
     void     writeControl(uint8_t value, int inFlightCycles = 0); // $CC01 write
@@ -107,7 +100,8 @@ public:
     // Silicon-accuracy checks used by real-hardware presets. When enabled,
     // R1 bit 7 selects the 4K/16K DRAM mapping (all 16 KB stay reachable,
     // rearranged — remapVramForR1Bit7) and data-port accesses and
-    // read-address prefetches (other control writes are never gated) must leave enough 6502 cycles for the VDP's internal access window.
+    // read-address prefetches (other control writes are never gated) must
+    // leave enough 6502 cycles for the VDP's internal access window.
     void setSiliconStrictMode(bool enabled);
     bool isSiliconStrictMode() const { return siliconStrictMode; }
 
@@ -127,34 +121,25 @@ public:
     // 39 to 134 Z80 T-states apart lose 22 to 6 frames in 1000, a window of ~1 T = 0.28 us
     // (~0.5 us on an HX-21's TMS9928A). A 7-cycle BIT / BPL loop misses about one frame in 25 on
     // the chip; POM2's reads NEVER lose F. [F] Where the window lies around F. A program that
-    // spins on F with an UNBOUNDED poll (`BIT $CC01 / BPL`) then freezes: this
-    // is why TMS_Rogue was black on Claudio's Replica-1 yet fine in POM1 (which
-    // sets F deterministically every frame). Turning this ON makes any naked
-    // WAIT_VBLANK hang and any bounded/timed one survive — a stress test for
-    // vblank-wait robustness. Since juillet 2026 every shipped title syncs via
-    // WAIT_VBLANK_SAFE (bounded poll, tms9918.inc) and the burn gate
-    // (tools/verify_codetank_roms.py) runs a hostile-F boot pass per scenario.
-    // NOT bundled into siliconStrictMode: hostile-F models a broken/worst-case
-    // chip, not the normal strict timing. Opt-in via --tms-frameflag-hostile.
-    // Default OFF.
+    // spins on F with an UNBOUNDED poll (`BIT $CC01 / BPL`) then freezes, as
+    // TMS_Rogue did (black) on Claudio's Replica-1. Turning this ON makes any
+    // naked WAIT_VBLANK hang and any bounded/timed one survive (POM1's titles
+    // use WAIT_VBLANK_SAFE, tms9918.inc; its tools/verify_codetank_roms.py runs
+    // a hostile-F boot pass per scenario). NOT bundled into siliconStrictMode:
+    // this is a broken/worst-case chip, not the normal strict timing. Opt-in
+    // via --tms-frameflag-hostile (POM1's option). Default OFF.
     void setFrameFlagHostile(bool enabled) { frameFlagHostile = enabled; }
     bool isFrameFlagHostile() const { return frameFlagHostile; }
 
     // Cumulative count of data-port writes, reads and prefetches that came
     // before the last access was served (siliconStrictMode).
-    // Exposed in the status bar next to the STRICT/FANTASY tag so users can
-    // see at a glance how often a program violates the access window.
     uint64_t droppedWriteCount() const { return droppedWrites; }
     void resetDroppedWriteCount();
 
-    // Drop diagnostics — fine-grained per-PC histogram + per-port + per-mode
-    // breakdown. Reset on `setSiliconStrictMode()` and `resetDroppedWriteCount()`
-    // so a "test run" can be bounded by a strict-mode toggle. Exposed read-only;
-    // dump via `dumpDropDiagnostics()` for human-readable triage of the offending
-    // STA sites and modes.
-    // Defined in Tms9918Diagnostics.h (the POD split-out) and re-exported here
-    // so every `TMS9918::kSlotTable*` / `TMS9918::DropDiagnostics` spelling in
-    // the codebase keeps compiling unchanged.
+    // Drop diagnostics — per-PC histogram + per-port + per-mode breakdown.
+    // Reset on `setSiliconStrictMode()` and `resetDroppedWriteCount()`, so a
+    // strict-mode toggle bounds a test run. Defined in Tms9918Diagnostics.h
+    // and re-exported here.
     using SlotTableId = pom2::tms::Tms9918SlotTableId;
     static constexpr SlotTableId kSlotTableScreenOff = pom2::tms::kSlotTableScreenOff;
     static constexpr SlotTableId kSlotTableGfx12     = pom2::tms::kSlotTableGfx12;
@@ -205,20 +190,14 @@ public:
     // Format: header + table breakdown + port breakdown + top-N PC histogram.
     void dumpDropDiagnostics(std::FILE* out = stderr, int topN = 16) const;
 
-    // /INT line state. The TMS9918 silicon pulls /INT low when R1 bit 5
-    // (IRQ enable) is set AND status bit 7 (F frame flag) is sticky;
-    // reading $CC01 clears F → /INT self-de-asserts on the next CPU tick.
-    //
+    // /INT line state: low while R1 bit 5 (IRQ enable) AND status bit 7 (F)
+    // are set; reading $CC01 clears F → /INT self-de-asserts on the next CPU
+    // tick. Cf. sketchs/doc/Programming_TMS9918.md §18 Bug N°2.
     // **The P-LAB card DOES wire /INT to the 6502 /IRQ** — Parmigiani
-    // verified the trace on real hardware. The Nippur72 software never
-    // relies on it (it polls $CC01 bit 7), but the line is physically
-    // there, so POM1 wires it by default (`irqStrapped == true`).
-    // irqAsserted() then mirrors the silicon: R1.5 (IRQ enable) AND
-    // status.7 (F flag). Like the real card, the request stays harmless
-    // until the program does CLI, so polling-only Nippur72 code is
-    // unaffected. The toggle is kept so a hypothetical un-wired card can
-    // be modelled with `setIrqStrapped(false)`.
-    // Cf. sketchs/doc/Programming_TMS9918.md §18 Bug N°2.
+    // verified the trace on real hardware — hence `irqStrapped` true by
+    // default. The request stays harmless until the program does CLI, so the
+    // Nippur72 software, which only polls $CC01 bit 7, is unaffected.
+    // `setIrqStrapped(false)` models a hypothetical un-wired card.
     bool irqAsserted() const {
         if (!irqStrapped) return false;
         return (regs[1] & 0x20) && (statusReg & 0x80);
@@ -230,11 +209,8 @@ public:
 
     // Caller's program counter at the moment of the next VDP access.
     // EzColorCard::deviceSelectWrite sets it before a port WRITE (reads do
-    // not), so the drop trace can name the offending STA site directly
-    // (e.g. "drop at PC=$5A04" instead of grepping the source for the
-    // matching value). Note: PC is sampled mid-instruction — for a
-    // 3-byte `STA $C0B0` the captured PC = (STA addr + 3), so the user
-    // looks for the STA at PC-3 in the disassembly.
+    // not), so the drop trace can name the offending STA site. PC is sampled
+    // mid-instruction: for a 3-byte `STA $C0B0` look for the STA at PC-3.
     void setLastAccessPc(uint16_t pc) { lastAccessPc = pc; }
 
     // Two resets, as the hardware has two. reset() is POWER-ON: VRAM gets
@@ -247,8 +223,8 @@ public:
     // tms9928a.cpp:766-791 @ mame0289). [B] TI § 2.1.7: no refresh while /RESET is
     // low; [F] what a long press loses. A card on a bus
     // whose RESET is Ctrl-Reset needs this one. The picture is rebuilt from
-    // the surviving VRAM. reset() = VRAM fill + resetPin(). (POM2, bug hunt
-    // 2026-10-31; for POM1 to pick up.)
+    // the surviving VRAM. reset() = VRAM fill + resetPin(). (POM2's addition,
+    // for POM1 to pick up.)
     void reset();
     void resetPin();
 
@@ -271,10 +247,9 @@ public:
     // without the side effects of a port read (F / 5S / C stay set).
     uint8_t  statusRegister() const { return statusReg; }
     uint16_t vramAddress() const { return vramAddr; }
-    // Copy the active 256×192 region of the live framebuffer (the chip's own
-    // rendered output, exactly what the Graphic Card window shows) into `out`,
-    // stripping the 16/12-px R7 border. Lets the paint editor display the real
-    // card image instead of re-deriving it from VRAM.
+    // Copy the active 256×192 region of the live framebuffer into `out`,
+    // without the R7 border: the paint editor shows the real card image
+    // instead of re-deriving it from VRAM.
     void copyActiveFramebuffer(uint32_t* out) const {
         for (int y = 0; y < kScreenHeight; ++y) {
             const uint32_t* src = &framebuffer[(y + kBorderTop) * kFullWidth + kBorderLeft];
@@ -321,17 +296,12 @@ public:
     void copySnapshot(Snapshot& out);
 
     // Render from snapshot into a 256×192 RGBA pixel buffer (kScreenWidth × kScreenHeight).
-    // IM_COL32 byte order matches GL_RGBA / GL_UNSIGNED_BYTE, so the buffer can be uploaded
-    // directly to an OpenGL texture for nearest-neighbour display at arbitrary window sizes.
+    // IM_COL32 byte order matches GL_RGBA / GL_UNSIGNED_BYTE: uploadable as is.
     static void renderToBuffer(uint32_t* pixels, const Snapshot& snap);
 
-    // Render with R7-coloured borders into a 288×216 RGBA buffer. The 256×192
-    // active image is centred at offset (kBorderLeft, kBorderTop). Outside
-    // the active rect, every pixel is painted with kPalette[regs[7] & 0x0F]
-    // — the silicon's overscan/border colour. Used by the Hardware →
-    // TMS9918 panel so users can see colours that touch only R7 (typical
-    // demo "rainbow line" effects use the border bands as a separate
-    // canvas from the main playfield).
+    // The same into 288×216, the active image at (kBorderLeft, kBorderTop) and
+    // everything outside it in the R7 overscan colour (kPalette[regs[7] & 0x0F]):
+    // "rainbow line" demos use the border bands as a canvas of their own.
     static void renderToBufferWithBorder(uint32_t* pixels, const Snapshot& snap);
 
     // TMS9918A color palette (packed RGBA).
@@ -349,8 +319,6 @@ public:
     // No caller in POM2 (kept from POM1).
     static bool isIllegalModeRegs(const uint8_t* regs);
 
-    // ChipType selection — the enum itself is declared above Snapshot (the
-    // snapshot carries it so renderToBuffer applies the right cloning rule).
     void setChipType(ChipType ct) { chipType = ct; }
     ChipType getChipType() const { return chipType; }
     bool isToshibaChip() const {
@@ -367,11 +335,9 @@ public:
     static bool isCloningActive(const uint8_t* regs, ChipType chip = ChipType::TMS9918A);
 
     // HBlank query API (per openMSX `VDP::getHR()`, VDP.hh:948-961).
-    // Returns true when the simulated raster is currently in the
-    // horizontal blanking interval. The slot-table porting (Bug N°1)
-    // already covers HBlank timing for VRAM-write gating; this method
-    // just exposes the predicate for callers that need to query it
-    // explicitly (debugging, cycle-precise demos).
+    // True while the simulated raster is in the horizontal blanking interval.
+    // A query only: the slot tables (Bug N°1) already cover HBlank timing for
+    // VRAM-write gating.
     bool inHBlank() const;
 
     // Étape 0 — beam/CPU sync. Call from the MMIO write path BEFORE a
@@ -382,7 +348,7 @@ public:
     // screen splits too: it shows the backdrop, so a new R7 is seen from the
     // beam on, and R1's unblank must find the lines above drawn blank ([D]
     // openMSX VDP.cc:1385-1387 @ a0a4f24199: it takes effect at the next
-    // line). Until 2026-12-23 a blanked display was skipped here.
+    // line).
     void renderBeamCatchUp(int inFlightCycles);
 
     // Étape 1 — beam/CPU sync for the sprite status. Call from the MMIO read
@@ -390,7 +356,7 @@ public:
     // scanline at the exact read cycle (not just as of the last advanceCycles).
     // Same in-flight idiom; the scan moves a line at a time.
     void syncSpriteScanToBeam(int inFlightCycles);
-    // The same for F (POM2, bug hunt 2026-12-22): a status read whose cycle
+    // The same for F (POM2's addition): a status read whose cycle
     // lies at or past the frame flag's instant sees F, though advanceCycles
     // raises it only after the instruction — which then does not raise it
     // again. The instant, and its sources: kFrameFlagCycles.
@@ -401,16 +367,14 @@ public:
     static constexpr int kHBlankLenGfx  = 312;     // VDP ticks
 
     // One VDP frame in nominal CPU cycles (1.022727 MHz) — the TMS9918A's OWN
-    // frame, not the 59.94 Hz NTSC broadcast field (262.5 lines, 17062 cycles)
-    // this used to be. The VDP draws 262 non-interlaced lines of 342 pixel
-    // clocks at 10.738635 MHz / 2 = 59.922 Hz. The 6502's nominal clock is
-    // 14.31818 MHz / 14 and the VDP pixel clock 14.31818 MHz x 3/8, so one
-    // pixel clock is 4/21 CPU cycle: 342 x 262 x 4 / 21 = 17 067.43 cycles —
-    // the same figure as kVdpTicksPerLine (1368) x 262 / kVdpTicksPerCpuCycle
-    // (21), which the slot-table and beam model already used, so with 17062
-    // the beam wrapped ~5 cycles before its last line ended. Rounded to
-    // 17 067: 0.43 cycle a frame (0.0025 %) against the 0.03 % of 17 062.
-    // Ported from POM1 989d019b (2026-11-15).
+    // frame, not the 59.94 Hz NTSC broadcast field (262.5 lines, 17062 cycles,
+    // with which the beam wraps ~5 cycles before its last line ends). The VDP
+    // draws 262 non-interlaced lines of 342 pixel clocks at 10.738635 MHz / 2 =
+    // 59.922 Hz. The 6502's nominal clock is 14.31818 MHz / 14 and the VDP pixel
+    // clock 14.31818 MHz x 3/8, so one pixel clock is 4/21 CPU cycle:
+    // 342 x 262 x 4 / 21 = 17 067.43 cycles, as kVdpTicksPerLine (1368) x 262 /
+    // kVdpTicksPerCpuCycle (21). Rounded to 17 067: 0.43 cycle a frame
+    // (0.0025 %, against 0.03 % for 17 062). Ported from POM1 989d019b (2026-11-15).
     // [B] TMS9918A data manual (TI) — 342 clocks x 262 lines, on the
     //     10.738635 MHz crystal the chip requires, so on ANY card carrying it.
     // [B] Both cards carry their own crystal, asynchronous to the computer's:
@@ -426,17 +390,14 @@ public:
     static constexpr int kVdpClocksPerLine = 342;
     static constexpr int kCyclesPerFrame = (kVdpClocksPerLine * 262 * 4) / 21;
     static_assert(kCyclesPerFrame == 17067, "342 x 262 VDP clocks at 4/21 CPU cycle each");
-    // Total NTSC scanlines, VBlank included. Named because it appeared as a
-    // bare 262 in three places — beamGeometry() and two hand-rolled copies of
-    // the cycle→line division that pom2::tms::rawLineAt now owns.
+    // Total NTSC scanlines, VBlank included. pom2::tms::rawLineAt owns the
+    // cycle→line division.
     static constexpr int kTotalScanlines = 262;
-    // Active display covers 192 of the 262 NTSC scanlines; the remaining 70
-    // are VBlank. Sized in CPU cycles so transmissionZone() can decide
-    // whether the beam is currently scanning visible pixels (window = strict)
-    // or in VBlank (window = relaxed). Driven by frameCycleCounter, NOT by
-    // statusReg bit 7 — that flag is sticky-until-readControl, so software
-    // that never polls $CC01 (e.g. Galaga) leaves it set indefinitely and
-    // would otherwise free-pass every cycle as "VBlank".
+    // End of the active display in CPU cycles: transmissionZone()'s limit
+    // between visible pixels (window = strict) and VBlank (window = relaxed).
+    // Compared with frameCycleCounter, NOT with statusReg bit 7 — that flag is
+    // sticky-until-readControl, so software that never polls $CC01 (e.g.
+    // Galaga) leaves it set and would free-pass every cycle as "VBlank".
     //
     // NOTE it is the LAST cycle of the last active line, not the first cycle of
     // VBlank: the expression floors where the line boundary ceils, so the two
@@ -450,7 +411,7 @@ public:
     // lines after F on a PAL MSX1, not 121. [B] TI Data Manual § 2.1.5 p. 2-4: 4300 us free after the
     // interrupt = 4331 from here to kSpritePickCycles, 4395 from line 192; § 2.3.3 p. 2-11: 5S on "lines
     // 0 to 192" while F = 0. § 2.3.1 has "the end of the raster scan of the last line of the active
-    // display", read as line 191 until 2026-12-25. [D] meisei msx.c:168-173 @ 1f0c777a46be, the same.
+    // display", readable as line 191: not the reading taken here. [D] meisei msx.c:168-173 @ 1f0c777a46be, the same.
     // [F] The cycle, within about 7; no E-Z Color timed. Settled by: /INT against the video on a scope.
     static constexpr int kFrameFlagCycles = (kCyclesPerFrame * (kScreenHeight + 1) + kTotalScanlines - 1) / kTotalScanlines;
     // The first cycle of line 261, where the free window ends when there are sprites. INFERRED,
@@ -463,7 +424,6 @@ public:
     static constexpr int kSpritePickCycles = (kCyclesPerFrame * (kTotalScanlines - 1) + kTotalScanlines - 1) / kTotalScanlines;
 
 private:
-    // Display mode helpers — write into pixel buffer
     static void renderGraphicsI  (uint32_t* pixels, const Snapshot& s, uint32_t backdrop);
     static void renderGraphicsII (uint32_t* pixels, const Snapshot& s, uint32_t backdrop);
     static void renderText       (uint32_t* pixels, const Snapshot& s, uint32_t backdrop);
@@ -494,14 +454,12 @@ private:
     void advanceSpriteScanTo(int activeNow);
     void paintTopBorder();
     void paintBottomBorder();
-    // Full-frame repaint of the live framebuffer from the current VRAM + regs.
-    // Used after deserialize so a snapshot/rewind restore shows the correct
-    // image immediately, even while the emulation is paused (the progressive
-    // per-scanline raster only runs while the CPU executes).
+    // Full-frame repaint of the live framebuffer from the current VRAM + regs,
+    // so a snapshot/rewind restore shows even while paused (the progressive
+    // raster only runs while the CPU executes).
     void rebuildFramebufferFromVram();
-    // Per-line raw renderers — operate on raw vram + regs pointers so they
-    // can be reused between the live progressive path and the legacy
-    // snapshot-based renderToBuffer.
+    // Per-line raw renderers, shared by the live progressive path and the
+    // legacy snapshot-based renderToBuffer.
     static void renderGfxILineRaw       (int line, uint32_t* lineBuf,
                                          const uint8_t* vram, const uint8_t* regs,
                                          uint16_t vramMask, uint32_t backdrop);
@@ -592,10 +550,9 @@ private:
     };
 
     // What a scheduled VRAM access slot will do when it fires — Read or
-    // Write, exactly openMSX. ($CC01 control writes are internal latches on
-    // silicon, never slot-scheduled; the old POM1-only "Barrier" kind that
-    // gated them was removed juillet 2026 — a dropped control byte desynced
-    // the emulated flip-flop from the real chip's.)
+    // Write, exactly openMSX. Never gate a $CC01 control write: it is an
+    // internal latch on silicon, never slot-scheduled, and a dropped control
+    // byte desyncs the emulated flip-flop from the real chip's.
     enum class PendingKind : uint8_t { None, Read, Write };
 
     bool canAcceptAccess() const;
@@ -618,9 +575,8 @@ private:
     // Record a dropped (== too-fast, openMSX `tooFastCallback`) access into
     // dropStats and emit a stderr trace line. `port` is 'D' for $CC00 data
     // writes, 'r' for a data-port read / read-setup prefetch overwrite.
-    // ('C' control drops no longer occur — control writes are internal
-    // latches on silicon and are never gated; the writeCtrl counter is kept
-    // for ABI stability and stays 0.) Bumps droppedWrites + histograms.
+    // (No 'C': control writes are never gated; the writeCtrl counter is kept
+    // for ABI stability and stays 0.)
     void noteDroppedAccess(char port, uint8_t value);
 
 private:
@@ -665,10 +621,8 @@ private:
     // at frame rollover. Drives the per-line invocation of scanSpritesForLine.
     int  lastScanlineProcessed = -1;
 
-    // Persistent 288×216 RGBA framebuffer rendered line-by-line as the
-    // emulated raster crosses scanlines (silicon-correct progressive
-    // raster). The Snapshot publisher copies this verbatim into Snapshot
-    // ::framebuffer so the UI thread renders without any per-snapshot work.
+    // Rendered line by line as the emulated raster crosses scanlines;
+    // copySnapshot copies it verbatim into Snapshot::framebuffer.
     std::array<uint32_t, kFullWidth * kFullHeight> framebuffer{};
     // Tracks the last scanline rendered into framebuffer this frame.
     // Same semantics as lastScanlineProcessed but for the renderer.
@@ -697,10 +651,7 @@ private:
     // syncFrameFlagToBeam raised F for the crossing advanceCycles has not
     // reached yet. Transient (one instruction), not serialized.
     bool frameFlagEarly     = false;
-    // The P-LAB card wires /INT → 6502 /IRQ (trace verified on real hardware
-    // by Parmigiani); canonical software still polls $CC01 instead of using it.
-    // Default = true (stock P-LAB wiring). Set false via setIrqStrapped() to
-    // model a hypothetical un-wired card.
+    // See irqAsserted(). Default = true (stock P-LAB wiring).
     bool irqStrapped        = true;
     uint64_t droppedWrites  = 0;      // cumulative count of VDP writes dropped by siliconStrictMode
     int      droppedWriteTraceCount = 0; // first N drops trace to stderr (debug)
@@ -724,12 +675,11 @@ private:
     // the visible area begins; 4 ticks/pixel (1024 ticks across 256 px).
     static constexpr int kActiveLeftTick = 258;   // = kLeftSpritesGfx (inHBlank)
     static constexpr int kTicksPerPixel  = 4;     // 1024 active ticks / 256 px
-    // RETIRED active-display floor (kept only for reference). POM1 used to add
-    // a 9c Graphics I/II minimum on top of the slot table, arguing the TI
-    // datasheet ~8 µs rule (ceil(8.18)=9) better matched real DRAM settling
-    // than openMSX's shorter D28. Decision (June 2026): the [D] openMSX slot
-    // table is followed, so the floor is removed and nextSlotDelayCycles()
-    // uses pure slot-table + D28 timing; the constant is applied nowhere.
+    // RETIRED active-display floor, applied nowhere (kept for reference): a 9c
+    // Graphics I/II minimum from the TI datasheet ~8 µs rule (ceil(8.18)=9),
+    // argued to match real DRAM settling better than openMSX's shorter D28.
+    // Decision (June 2026): follow the [D] openMSX slot table, so
+    // nextSlotDelayCycles() uses pure slot-table + D28 timing.
     // [B] TI Data Manual § 2.1.5 Table 2-2 p. 2-4 (page image): ~2 µs set-up,
     // then a wait for a window of ≤ 1.1 µs Text, ≤ 5.95 µs Graphics I/II,
     // ≤ 1.5 µs Multicolor, 0 blanked or in the 4300 µs after INT. [D] openMSX's
@@ -753,8 +703,7 @@ private:
 // doesn't affect the pattern table mask») and openMSX VDP.cc
 // updatePatternBase @ dc7fbd29 (VM_PALCOL_MIRRORING on TMS99X8A / 9929A,
 // not on TMS91x8 / 9129 / the Toshibas), whose comment cites a capture of
-// real hardware (youtube XJljSJqzDR0) — [A] second-hand. Until 2026-11-28
-// POM2 masked with R4 alone (bug hunt 2026-11-28).
+// real hardware (youtube XJljSJqzDR0) — [A] second-hand.
 inline uint16_t TMS9918::gfxIIPatternMask(const uint8_t* regs, bool patColLeak)
 {
     const uint16_t third = (uint16_t)(regs[4] & 0x03) << 11;
@@ -768,10 +717,9 @@ inline uint16_t TMS9918::gfxIIPatternMask(const uint8_t* regs, bool patColLeak)
 // :440-444 (`pg=(line<<5&pg)|(pg&0x2000)` before `mode^=2`, and
 // the Toshibas without the mask: `pg|=0x1800`), openMSX CharacterConverter
 // renderText1Q / renderMultiQ @ dc7fbd29, MAME tms9928a.cpp cases 3 and 6
-// @ dc524e15 (`+ ((y >> 6) << 8)`) — three readings that agree. Until
-// 2026-11-28 POM2 dropped the third and read every line from R4's first
-// table (bug hunt 2026-11-28). Returned as the R4 a raw line renderer reads,
-// so the text and multicolour painters stay as they are.
+// @ dc524e15 (`+ ((y >> 6) << 8)`) — three readings that agree. Returned as
+// the R4 a raw line renderer reads, so the text and multicolour painters
+// need no case of their own.
 inline uint8_t TMS9918::hybridLineR4(uint8_t r4, int line, ChipType chip)
 {
     const bool toshiba = chip == ChipType::T7937A || chip == ChipType::T6950;

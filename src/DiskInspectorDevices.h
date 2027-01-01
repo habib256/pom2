@@ -79,7 +79,7 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
                               bool observeAll = false);
 
 /// The inventory, in slot order then the //c+'s drives. Every Disk II drive
-/// is listed (empty ones too, as before); 3.5" and block units only while
+/// is listed (empty ones too); 3.5" and block units only while
 /// they hold a medium — a Liron has fourteen bays — except the //c+'s
 /// internal drive.
 std::vector<Device> devices(const StateAccess& state, EmulationController& ctl);

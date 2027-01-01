@@ -19,8 +19,7 @@
 //
 // Why: a French Touch demo plays its Mockingboard music from the 6522's
 // timer IRQ while the main loop races the beam. How much of a frame the
-// player eats is the number that decides whether an effect fits, and until
-// now it had to be read off the profiler's per-PC table by hand.
+// player eats is the number that decides whether an effect fits.
 //
 // Where the idea comes from: French Touch's AppleWin fork (branch
 // `extended_debugger`, commit 2e8e150f95, 2020-10-22) drew the same bar in

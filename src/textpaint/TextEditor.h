@@ -18,39 +18,33 @@
 // ($0400) or 2 ($0800), 40 columns or 80 (aux + main, when the host has an
 // aux bank), edited LIVE in the Apple II's memory with undo / redo.
 //
-//   * The canvas is the page rendered by the host's own text pipeline — the
-//     machine's character generator, ALTCHARSET as the machine has it — so
-//     it reads exactly like the screen.
-//   * The page shown when the window OPENS (closed -> open, not a tab
-//     coming back to the front) is the one on the Apple II's screen (page
-//     and width), unless a page / width button or Keep on screen was
-//     pressed since POM2 started or
-//     the undo history holds an edit; that page is a transient, the saved
-//     preference stays the last pick. A line in the top bar says when the
-//     page edited is not the one on screen (TextPageModel.h pageOnScreen).
-//   * Picking a page or a width edits it and changes nothing on the
-//     machine: the screen, and the switches a program reads back, stay the
-//     program's. Only "Keep on screen" (the opt-in hold, HgrPaintModel.h
-//     PageHold) shows the page, and letting go of it puts the program's
-//     display back.
-//   * The Text tool (Tool::Type, "Text" on screen): click a cell, then
-//     type — the keys fill the page cell after cell, and the end of a row
-//     goes on to the start of the next; arrows move, Return goes to the
-//     next row (at the column clicked), Backspace steps back and blanks,
-//     Esc ends. While the Text tool is selected, keys are text, never
-//     shortcuts: a key typed with no cursor on places one (under the mouse,
-//     else where it last was) and types there; a second Esc leaves the tool.
-//     The last cell of the page written, the page is full: further keys
-//     write nothing and say so (nothing scrolls). A click in the character
-//     grid types that code at the cursor (inverse, flashing, MouseText). On
-//     a national character generator (the host says which) the accented
-//     letters it draws are typed at their codes.
-//   * The attribute of typed characters: normal, inverse, flashing — or,
-//     under ALTCHARSET, MouseText, which takes the flashing codes' place.
-//   * Pencil (stamp the current character, picked in the character grid,
-//     which draws all 256 screen codes with the machine's glyphs), Eraser,
-//     Fill (the run of equal codes), Eyedropper, Select (copy / cut /
-//     paste a block of cells, fill it), Clear page.
+//   * The canvas goes through the host's own text pipeline (the machine's
+//     character generator and ALTCHARSET), so it reads like the screen.
+//   * A true OPEN of the window (closed -> open, not a tab coming back to the
+//     front) shows the page and width on the Apple II's screen, unless a page
+//     / width button or Keep on screen was pressed since POM2 started or the
+//     undo history holds an edit. That page is a transient: the saved
+//     preference stays the last pick. The top bar says when the page edited
+//     is not the one on screen (TextPageModel.h pageOnScreen).
+//   * Picking a page or a width changes nothing on the machine, neither the
+//     screen nor the switches a program reads back. Only "Keep on screen"
+//     (the opt-in hold, HgrPaintModel.h PageHold) shows the page; letting go
+//     puts the program's display back.
+//   * The Text tool (Tool::Type, "Text" on screen): click a cell, then type;
+//     a row's end goes on to the next row. Arrows move, Return goes to the
+//     next row (at the column clicked), Backspace steps back and blanks, Esc
+//     ends, a second Esc leaves the tool. While it is selected, keys are text, never shortcuts: a key
+//     typed with no cursor on places one (under the mouse, else where it last
+//     was). Past the page's last cell, keys write nothing and say so (nothing
+//     scrolls). A click in the character grid types that code at the cursor
+//     (inverse, flashing, MouseText). On a national character generator (the
+//     host says which) the accented letters it draws are typed at their codes.
+//   * Typed attribute: normal, inverse, flashing — or, under ALTCHARSET,
+//     MouseText, which takes the flashing codes' place.
+//   * Pencil (stamps the character picked in the grid of all 256 screen
+//     codes, drawn with the machine's glyphs), Eraser, Fill (the run of equal
+//     codes), Eyedropper, Select (copy / cut / paste / fill a block of cells),
+//     Clear page.
 //   * Load / save the page as a raw binary named NAME#06AAAA (the host
 //     exchange convention, HostFileTag.h: type $06, aux = the page base) —
 //     1 KB, or in 80 columns two 1 KB files, NAME#06AAAA (main) and
