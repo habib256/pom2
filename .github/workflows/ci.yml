@@ -236,6 +236,13 @@ jobs:
           tools/check_doc_refs.sh --self-test
           tools/check_doc_refs.sh
 
+      # CLAUDE.md, the DEV.md index and each docs/dev page stay under their
+      # size limit: a page over it is split by topic.
+      - name: Documentation sizes
+        run: |
+          tools/check_doc_sizes.sh --self-test
+          tools/check_doc_sizes.sh
+
       # Every settings key read is written by something and vice versa, or
       # sits on the script's allowlist with its reason (TODO G5-7).
       - name: Settings keys
