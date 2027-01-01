@@ -331,6 +331,7 @@ void main()
     // 0.5 = passthrough, >0.5 sharpens (unsharp mask against a 4-tap cross
     // blur), <0.5 softens (blends toward that blur). The OE path forces this
     // neutral (its demod stage already did the chroma-bandwidth sharpness).
+#ifdef SHARPEN
     {
         float amt = (uSharpness - 0.5) * 2.0;   // -1 (soft) .. +1 (sharp)
         if (amt != 0.0) {
@@ -343,6 +344,7 @@ void main()
             rgb = clamp(rgb + amt * (rgb - blur), 0.0, 1.0);
         }
     }
+#endif
 
     // ── Hue rotation ──────────────────────────────────────────────
     // The source is already RGB (any colour pipeline), so we rotate the
@@ -700,7 +702,8 @@ void CrtEffectStack::destroyGL()
     if (vbo)       glDeleteBuffers(1, &vbo);
     if (vao)       glDeleteVertexArrays(1, &vao);
     if (bwProgram) pom2::deleteShaderProgram(bwProgram);
-    if (program)   pom2::deleteShaderProgram(program);
+    for (unsigned int& p : glass_) { if (p) pom2::deleteShaderProgram(p); p = 0; }
+    program = 0;
     fbo[0] = fbo[1] = 0;
     outputTex[0] = outputTex[1] = 0;
     bwFbo = bwTex = 0;
@@ -727,9 +730,49 @@ bool CrtEffectStack::initialize()
         maxTexSize_ = (mts > 0) ? static_cast<int>(mts) : 2048;
     }
 
-    program = compileShaderProgram(kVertexShader, kFragmentShader, &errorMsg);
-    if (!program) return false;
+    // Only what the default picture needs. The rest is built when its knob is
+    // first used: a software renderer takes seconds over these shaders.
+    if (!useGlass(false)) return false;
 
+    const float verts[] = {
+        -1.0f, -1.0f,  1.0f, -1.0f, -1.0f,  1.0f,
+        -1.0f,  1.0f,  1.0f, -1.0f,  1.0f,  1.0f,
+    };
+    glGenVertexArrays(1, &vao);
+    glBindVertexArray(vao);
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glBindVertexArray(0);
+
+    ready = true;
+    pom2::log().debug("CRT", "Universal CRT effect stack ready");
+    return true;
+}
+
+// The glass program with or without the sharpness taps, current on return.
+// The taps repeat the 64-tap resampling four times, for a knob that is neutral
+// by default. Measured on a 4-core Windows runner with no GPU (Mesa 26.3.1
+// llvmpipe, 2027-01-01): the first draw took 12.3 s with them, 2.1 s without.
+bool CrtEffectStack::useGlass(bool sharpen)
+{
+    if (program && sharpen == sharpen_) return true;
+    unsigned int& slot = glass_[sharpen ? 1 : 0];
+    if (!slot && !(sharpen && sharpenFailed_)) {
+        const std::string body = std::string(sharpen ? "#define SHARPEN\n" : "") + kFragmentShader;
+        slot = compileShaderProgram(kVertexShader, body.c_str(), &errorMsg);
+    }
+    if (!slot) {
+        if (sharpen && !sharpenFailed_) {
+            sharpenFailed_ = true;
+            pom2::log().warn("CRT", "sharpness unavailable: " + errorMsg);
+        }
+        return false;
+    }
+    program  = slot;
+    sharpen_ = sharpen;
     uSrc         = glGetUniformLocation(program, "uSrc");
     uPrevFrame   = glGetUniformLocation(program, "uPrev");
     uSrcSize     = glGetUniformLocation(program, "uSrcSize");
@@ -749,54 +792,44 @@ bool CrtEffectStack::initialize()
     uPhosphorGamma = glGetUniformLocation(program, "uPhosphorGamma");
     uBloomTex      = glGetUniformLocation(program, "uBloomTex");
     uBloom         = glGetUniformLocation(program, "uBloom");
-
-    // Bandwidth pre-pass. Optional: if it fails to compile the stack stays
-    // usable and the knob simply does nothing (bwProgram == 0 disables it),
-    // rather than taking the whole glass pass down with it.
-    {
-        std::string bwErr;
-        bwProgram = compileShaderProgram(kVertexShader,
-                                         kBandwidthFragmentShader, &bwErr);
-        if (bwProgram) {
-            uBwSrc     = glGetUniformLocation(bwProgram, "uSrc");
-            uBwSrcSize = glGetUniformLocation(bwProgram, "uSrcSize");
-            uBwCutoff  = glGetUniformLocation(bwProgram, "uCutoff");
-        } else {
-            pom2::log().warn("CRT",
-                "analog-bandwidth pre-pass unavailable: " + bwErr);
-        }
-    }
-
-    // Bloom pre-pass. Optional in the same way: without it the knob does
-    // nothing and the glass pass is what it was.
-    {
-        std::string blErr;
-        bloomProgram = compileShaderProgram(kVertexShader, kBloomFragmentShader, &blErr);
-        if (bloomProgram) {
-            uBlSrc       = glGetUniformLocation(bloomProgram, "uSrc");
-            uBlStep      = glGetUniformLocation(bloomProgram, "uStep");
-            uBlThreshold = glGetUniformLocation(bloomProgram, "uThreshold");
-        } else {
-            pom2::log().warn("CRT", "bloom pre-pass unavailable: " + blErr);
-        }
-    }
-
-    const float verts[] = {
-        -1.0f, -1.0f,  1.0f, -1.0f, -1.0f,  1.0f,
-        -1.0f,  1.0f,  1.0f, -1.0f,  1.0f,  1.0f,
-    };
-    glGenVertexArrays(1, &vao);
-    glBindVertexArray(vao);
-    glGenBuffers(1, &vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    glBindVertexArray(0);
-
-    ready = true;
-    pom2::log().debug("CRT", "Universal CRT effect stack ready");
     return true;
+}
+
+// Bandwidth pre-pass. Optional: if it fails to compile the stack stays
+// usable and the knob simply does nothing (bwProgram == 0 disables it),
+// rather than taking the whole glass pass down with it.
+void CrtEffectStack::buildBandwidth()
+{
+    if (bwProgram || bwTried_) return;
+    bwTried_ = true;
+    std::string bwErr;
+    bwProgram = compileShaderProgram(kVertexShader,
+                                     kBandwidthFragmentShader, &bwErr);
+    if (bwProgram) {
+        uBwSrc     = glGetUniformLocation(bwProgram, "uSrc");
+        uBwSrcSize = glGetUniformLocation(bwProgram, "uSrcSize");
+        uBwCutoff  = glGetUniformLocation(bwProgram, "uCutoff");
+    } else {
+        pom2::log().warn("CRT",
+            "analog-bandwidth pre-pass unavailable: " + bwErr);
+    }
+}
+
+// Bloom pre-pass. Optional in the same way: without it the knob does
+// nothing and the glass pass is what it was.
+void CrtEffectStack::buildBloom()
+{
+    if (bloomProgram || bloomTried_) return;
+    bloomTried_ = true;
+    std::string blErr;
+    bloomProgram = compileShaderProgram(kVertexShader, kBloomFragmentShader, &blErr);
+    if (bloomProgram) {
+        uBlSrc       = glGetUniformLocation(bloomProgram, "uSrc");
+        uBlStep      = glGetUniformLocation(bloomProgram, "uStep");
+        uBlThreshold = glGetUniformLocation(bloomProgram, "uThreshold");
+    } else {
+        pom2::log().warn("CRT", "bloom pre-pass unavailable: " + blErr);
+    }
 }
 
 bool CrtEffectStack::createTextures(int w, int h)
@@ -847,14 +880,15 @@ bool CrtEffectStack::createTextures(int w, int h)
 unsigned int CrtEffectStack::applyBandwidth(unsigned int srcTex,
                                             int srcW, int srcH)
 {
-    if (bwProgram == 0 || params.rgbBandwidthMHz <= 0.0f || srcW <= 0)
-        return 0;
+    if (params.rgbBandwidthMHz <= 0.0f || srcW <= 0) return 0;
 
     const float cutoff = crtBandwidthCutoff(params.rgbBandwidthMHz, srcW, srcDotHz_);
     // At or above Nyquist the filter is transparent: skip the pass entirely
     // instead of burning a draw on an identity. This is what makes a 5 MHz
     // cable a no-op on the 280-wide modes without a special case anywhere.
     if (cutoff >= 0.5f) return 0;
+    buildBandwidth();
+    if (bwProgram == 0) return 0;
 
     if (bwTex == 0 || srcW != bwW_ || srcH != bwH_) {
         if (bwTex == 0) {
@@ -908,9 +942,9 @@ unsigned int CrtEffectStack::applyBandwidth(unsigned int srcTex,
 
 unsigned int CrtEffectStack::applyBloom(unsigned int srcTex, int srcW, int srcH)
 {
-    if (bloomProgram == 0 || !(params.bloom > 0.0f) || srcW <= 0 || srcH <= 0 ||
-        outW <= 0 || outH <= 0)
-        return 0;
+    if (!(params.bloom > 0.0f) || srcW <= 0 || srcH <= 0 || outW <= 0 || outH <= 0) return 0;
+    buildBloom();
+    if (bloomProgram == 0) return 0;
 
     if (bloomTex[0] == 0 || srcW != bloomW_ || srcH != bloomH_) {
         if (bloomTex[0] == 0) {
@@ -1113,6 +1147,7 @@ unsigned int CrtEffectStack::process(unsigned int srcTex, int srcW, int srcH,
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
+    (void)useGlass(params.sharpness != 0.5f);   // refused: the other variant draws
     glUseProgram(program);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, glassSrc);

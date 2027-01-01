@@ -21,10 +21,39 @@
 #include "NtscPostProcessor.h"
 #include "Voxel3DRenderer.h"
 
+#include "Logger.h"
+
+#include <GLFW/glfw3.h>
+
 #include <algorithm>
+#include <chrono>
 #include <mutex>
+#include <string>
 
 namespace pom2 {
+
+namespace {
+// How long the first use of each shader held the window: seconds where there
+// is no GPU, and a bug report then says so.
+class FirstUse {
+public:
+    explicit FirstUse(bool active) : active_(active) {}
+    void done(const char* what)
+    {
+        if (!active_) return;
+        glFinish();   // the driver may compile at the first draw
+        const auto now = std::chrono::steady_clock::now();
+        text_ += std::string(text_.empty() ? "" : ", ") + what + " " + std::to_string(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - from_).count()) + " ms";
+        from_ = now;
+    }
+    ~FirstUse() { if (active_ && !text_.empty()) pom2::log().info("Display", "first use: " + text_); }
+private:
+    bool active_;
+    std::string text_;
+    std::chrono::steady_clock::time_point from_ = std::chrono::steady_clock::now();
+};
+} // namespace
 
 ScreenFrame processScreen(Apple2Display& display, std::unique_ptr<NtscPostProcessor>& ntsc,
                           std::unique_ptr<CrtEffectStack>& crt, bool glassEnabled,
@@ -33,6 +62,7 @@ ScreenFrame processScreen(Apple2Display& display, std::unique_ptr<NtscPostProces
     // Use the uploaded texture's dimensions. A concurrent /screen capture can
     // change the display's live 40/80-column state after the upload.
     auto colour = framebuffer;
+    FirstUse colourUse(!ntsc);
     const auto routeForFrame = [&] {
         const bool sharpText = ntsc && ntsc->getParams().textSharp &&
                                display.lastRenderState().textMode;
@@ -48,6 +78,7 @@ ScreenFrame processScreen(Apple2Display& display, std::unique_ptr<NtscPostProces
             // in case a capture produced mixed text or replaced the signal.
             lock.unlock();
             ntsc->initialize();
+            colourUse.done("colour build");
             lock.lock();
             route = routeForFrame();
         }
@@ -59,6 +90,7 @@ ScreenFrame processScreen(Apple2Display& display, std::unique_ptr<NtscPostProces
             ntsc->setPalEncoder(pal, matrix);
             const auto decoded = ntsc->process(display.signal(), display.signalWidth(),
                                                display.signalHeight(), display.signalPhaseOffset());
+            colourUse.done("colour draw");
             if (decoded) colour = {decoded, ntsc->outputWidth(), ntsc->outputHeight()};
         }
     }
@@ -69,13 +101,16 @@ ScreenFrame processScreen(Apple2Display& display, std::unique_ptr<NtscPostProces
     // band and GPU fallback frames. Persistence must continue on those frames.
     ScreenFrame result{colour, colour.id};
     if (!glassEnabled) return result;
+    FirstUse glassUse(!crt);
     if (!crt) crt = std::make_unique<CrtEffectStack>();
     if (!crt->initialize()) return result;
+    glassUse.done("glass build");
     crt->setParams(route.glassParams(ntsc ? ntsc->getParams() : NtscParams{}));
     crt->notePassFrame(target.frame);
     crt->setSourceDotClock(cardDotHz);
     crt->setFramePacing(target.deltaSeconds, target.refreshHz);
     const auto out = crt->process(colour.id, colour.width, colour.height, target.width, target.height);
+    glassUse.done("glass draw");
     if (out) result.flat = out;
     return result;
 }

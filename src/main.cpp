@@ -67,6 +67,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <functional>
 #include <cstdlib>
 #include <sstream>
 #include <fstream>
@@ -1235,6 +1236,14 @@ int main(int argc, char* argv[])
         mainWindow.displayRef().setHiResModeSynced(m);   // --ai-control may already serve /screen
         pom2::log().info("CLI", std::string("--display ") + label);
     }
+    // With no ROM, the flags below and every later launch action wait for one:
+    // its arrival replaces the machine they are for. A session or a recording
+    // brings its own.
+    const bool ownMachine = pom2::fsPath(plan->bootDiskPath).extension() == ".pom2rec" ||
+        std::any_of(plan->deferredActions.begin(), plan->deferredActions.end(), [](const pom2::CliAction& a) {
+            return a.kind == pom2::CliAction::Kind::SessionLoad; });
+    const bool waitsForRom = !mainWindow.hasSystemRom() && !ownMachine;
+    auto machineFlags = [&] {
     if (plan->rgbCardInvertBit7.has_value()) {
         const bool v = *plan->rgbCardInvertBit7;
         const bool applied = mainWindow.setChatMauveInvertBit7(v);
@@ -1274,6 +1283,8 @@ int main(int argc, char* argv[])
     mount35Cli(0, plan->disk35Internal, "--35-disk1");
     mount35Cli(1, plan->disk35External, "--35-disk2");
     mount35Cli(2, plan->disk35ExternalSecond, "--35-disk3");
+    };
+    if (!waitsForRom) machineFlags();
 
     // --symbols / --source-map / --break: the Debugger's files, loaded here on
     // the thread that draws it (its tables are not shared with the CLI
@@ -1294,12 +1305,8 @@ int main(int argc, char* argv[])
         }
     }
 
-    // The machine is replaced when its ROM arrives: say what will not follow.
-    if (!mainWindow.hasSystemRom() &&
-        (!plan->deferredActions.empty() || !plan->prodosFolderPath.empty() || !plan->mounts.empty()))
-        pom2::log().warn("CLI", "no Apple II ROM is installed: --load, --run, --paste, --prodos-folder, "
-                                "--mount and the other actions apply to an empty machine; give them "
-                                "again once the ROM is there");
+    if (waitsForRom && (!plan->deferredActions.empty() || !plan->prodosFolderPath.empty() || !plan->mounts.empty()))
+        pom2::log().info("CLI", "no Apple II ROM is installed: the command line's actions wait for one");
 
     // ─── Phase C deferred actions: kick off in a background thread that
     // sleeps briefly (let the worker thread + first render frame land)
@@ -1329,6 +1336,7 @@ int main(int argc, char* argv[])
                                        plan->prodosFolderPath.empty() &&
                                        plan->blankDiskPath.empty() &&
                                        plan->mounts.empty()};
+    std::atomic<bool>  romReady{!waitsForRom};
 #ifndef __EMSCRIPTEN__
     std::thread        deferredThread;
     if (!plan->deferredActions.empty()) {
@@ -1345,7 +1353,13 @@ int main(int argc, char* argv[])
             [actions = plan->deferredActions,
              emu     = &mainWindow.emul(),
              booted  = &bootDiskSettled,
+             ready   = &romReady,
              cancel  = &deferredCancelled] {
+                // No bound: the user may take minutes to find a ROM.
+                while (!ready->load(std::memory_order_acquire)) {
+                    if (cancel->load(std::memory_order_acquire)) return;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
                 for (int i = 0; i < 25; ++i) {
                     if (cancel->load(std::memory_order_acquire)) return;
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1454,6 +1468,12 @@ int main(int argc, char* argv[])
         /// deferred actions always observe the booted machine regardless
         /// of the host refresh rate. Null when there is no boot disk.
         std::atomic<bool>*  bootDiskSettled;
+        std::atomic<bool>*  romReady;          ///< false: the launch actions wait for a ROM
+        std::atomic<bool>*  deferredCancelled;
+        std::function<void()> machineFlags;    ///< run when that ROM arrives
+        bool                launchStep;        ///< something for the frame-30 step
+        bool                diskHeld = false;  ///< that step ran with no ROM
+        bool                skipBoot = false;  ///< the disk booted already, or was given up
         /// Frames to wait before draining the host's open-file queue: the
         /// same 30-frame grace the positional disk gets, for the same
         /// reason — a file opened AT launch must not boot before the window
@@ -1476,7 +1496,8 @@ int main(int argc, char* argv[])
     } frameCtx{
         window, &mainWindow, plan->bootDiskPath, plan->prodosFolderPath,
         plan->blankDiskPath, plan->blankDiskDrive, plan->mounts, cliBootCountdown,
-        &autoBootRequested, &autoQuitRequested, &bootDiskSettled, 30
+        &autoBootRequested, &autoQuitRequested, &bootDiskSettled,
+        &romReady, &deferredCancelled, machineFlags, cliBootCountdown > 0, false, false, 30
 #ifdef __EMSCRIPTEN__
         , false
         , plan->kiosk ? nullptr : iniPath.c_str()
@@ -1508,7 +1529,33 @@ int main(int argc, char* argv[])
         c.mainWindow->emul().tickFrame();
 #endif
 
-        if (c.cliBootCountdown > 0 && --c.cliBootCountdown == 0) {
+        // The ROM the launch actions waited for: the step below runs now, on
+        // the new machine, before render() boots the waiting disk by itself.
+        if (!c.romReady->load() && c.mainWindow->hasSystemRom()) {
+            if (c.mainWindow->sessionMachineActive()) {   // the user loaded a session instead
+                c.deferredCancelled->store(true);
+                c.cliBootCountdown = -1;
+            } else {
+                c.machineFlags();
+                if (c.launchStep) c.cliBootCountdown = 1;
+                // Given up, replaced or never held: not booted after all.
+                c.skipBoot = c.diskHeld && !c.mainWindow->launchDiskWaits(c.bootDiskPath);
+            }
+            c.romReady->store(true, std::memory_order_release);
+        }
+
+        if (c.cliBootCountdown > 0 && --c.cliBootCountdown == 0 && !c.romReady->load()) {
+            // No ROM: the disk is held and named on the empty screen; the
+            // rest of the step runs when a ROM arrives.
+            c.cliBootCountdown = -1;
+            std::string err;
+            c.diskHeld = !c.bootDiskPath.empty();
+            if (c.diskHeld && !c.mainWindow->insertAndBootImage(c.bootDiskPath, err)) {
+                pom2::log().warn("CLI", "disk boot failed: " + err);
+                c.mainWindow->reportLaunchDiskRefusal(c.bootDiskPath, err);
+            }
+        } else if (c.cliBootCountdown == 0) {
+            c.cliBootCountdown = -1;
             std::string err;
             // A boot HDV and the folder both wanted drive 1 of the same HDV
             // card, and the boot disk — mounted second — replaced the folder
@@ -1529,7 +1576,9 @@ int main(int argc, char* argv[])
                 pom2::log().warn("CLI", "ProDOS folder mount failed: " + err);
             }
             err.clear();
-            if (c.bootDiskPath.empty()) {
+            if (c.skipBoot) {
+                // Nothing to boot; its path still decides the folder's drive.
+            } else if (c.bootDiskPath.empty()) {
                 // Only true when there WAS a folder: `--blank-disk` alone
                 // also runs this step now, and used to log a mount that
                 // never happened.

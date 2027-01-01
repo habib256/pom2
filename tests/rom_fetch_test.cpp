@@ -256,6 +256,12 @@ int main()
                "a dropped disk that waits is not reported as refused");
         expect(ordered(source("MainWindow_DriveRack.cpp"), {"overRomOffer", "if (!overRomOffer &&", "Close the dialog"}),
                "a drop goes through the ROM offer");
+        expect(ordered(source("main.cpp"),
+                       {"const bool waitsForRom =", "if (!waitsForRom) machineFlags();", "romReady{!waitsForRom}",
+                        "while (!ready->load(", "runDeferredActions(", "if (!c.romReady->load() && c.mainWindow->hasSystemRom())",
+                        "sessionMachineActive()", "c.machineFlags();", "c.cliBootCountdown = 1", "c.romReady->store(true",
+                        "if (c.skipBoot)", "mountProDOSFolder(", "mountIntoDrive("}),
+               "the command line's actions wait for the ROM, then run on its machine");
         expect(ordered(offer, {"takeImported()", "startMachineAfterRomImport()", "takeFinishedDownload()"}),
                "an imported ROM starts a machine that had none");
         expect(ordered(offer, {"void MainWindow::reportLaunchDiskRefusal(", "source().empty()", "showDiskRefusal("}),

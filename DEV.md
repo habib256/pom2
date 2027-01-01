@@ -4035,6 +4035,13 @@ each frame). The scanline→mask→lighting→
 luminanceGain ordering matches OpenEmulator's display shader
 (`OpenGLCanvas.cpp:117-126`).
 
+**Built on demand** *(2027-01-01)*. Start-up builds the glass shader without the
+sharpness taps (`SHARPEN`, `useGlass`); that variant, the bandwidth pass and the
+bloom pass are built when their knob is first used. A software renderer compiles
+at the first draw and took 12.3 s over the full shader, 2.1 s over this one: the
+window "not responding" at a first launch in a virtual machine. `processScreen`
+logs each first use (`Display: first use`).
+
 #### CRT settings per monitor (`CrtPresets.h`)
 
 Until 2026-11-05 one set of `ntsc_*` values served every display mode, so
@@ -20749,7 +20756,9 @@ the catalogue names some dumps twice (`apple2e_char.rom` =
 `apple2e_char_us.rom`). `importRoms` hashes loose files (≤ 256 KB) and
 every member of a zip (`listZipEntries` + `readZipEntry`, zip-bomb gate
 first), plus the multi-chip images the catalogue assembles (`zipConcat`:
-the unenhanced //e's two 8 KB chips). Each match goes through
+the unenhanced //e's two 8 KB chips) and the six-chip ][ and ][+ sets of
+MAME's `apple2.zip` / `apple2p.zip` (`kChipSets`, by file name, whatever the
+folder in the zip). Each match goes through
 `installFetchedRom` — the download's own gate, the old file kept in
 `roms-replaced/` — into `writableRomsDir()`; bytes the machine already
 resolves are reported "already present" and not rewritten; an unidentified
@@ -20757,6 +20766,13 @@ file is never installed. Wired to `MainWindow::onFileDrop` (after the
 disk-image classifier declines; before it while no ROM is loaded) and to the panel's **Import ROM file...**
 button. A machine with no ROM starts at once (`startMachineAfterRomImport`); a running one picks the file up at the next profile switch or
 restart. Identification and installation are pinned by `rom_import`; `rom_fetch` checks in the source that the start is wired.
+
+**The command line with no ROM** *(2027-01-01)*. The ROM's arrival replaces the
+machine, so the actions given to the first one were lost. `main.cpp` holds them
+(`waitsForRom`): `--tape`, `--35-disk*` and `--rgb-card-invert-bit7`, the
+frame-30 step (folder, blank disk, `--mount`), then the deferred actions, in the
+usual order. A session or a recording brings its own machine and waits for
+nothing; a session the user loads meanwhile drops them.
 
 **`RomFetchEntry::altPresentSize`** *(2026-09-08, bug hunt #10)*: a local
 file of that size counts as present even though a download must match

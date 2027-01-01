@@ -117,8 +117,22 @@ void scanDump(const std::vector<std::uint8_t>& bytes, const std::string& source,
     }
 }
 
+// The ][ and ][+ firmware as MAME keeps it: one file per 2 KB chip, $D000 to
+// $FFFF. The download has these images whole, so the catalogue has no recipe.
+// [D] MAME apple2.cpp ROM_START(apple2), ROM_START(apple2p) @ mame0287 — names
+// and order; the SHA-256 of the assembled image decides.
+struct ChipSet { const char* destRel; const char* chips[6]; };
+constexpr ChipSet kChipSets[] = {
+    { "roms/apple2.rom", { "341-0011.d0", "341-0012.d8", "341-0013.e0",
+                           "341-0014.e8", "341-0015.f0", "341-0020-00.f8" } },
+    // $D800 was an empty socket; the dump POM2 knows holds the 341-0012 there,
+    // which only a merged set carries (under apple2jp/).
+    { "roms/apple2o.rom", { "341-0016-00.d0", "341-0012.d8", "341-0001-00.e0",
+                            "341-0002-00.e8", "341-0003-00.f0", "341-0004-00.f8" } },
+};
+
 /// Every catalogued dump inside one archive: each member on its own, then
-/// the images the catalogue builds by concatenating members.
+/// the images built by concatenating members.
 void scanArchive(const std::vector<std::uint8_t>& zip, const std::string& name,
                  std::vector<Found>& found, std::string& err)
 {
@@ -162,6 +176,26 @@ void scanArchive(const std::vector<std::uint8_t>& zip, const std::string& name,
         const auto ids = identifyRom(bytes);
         if (std::find(ids.begin(), ids.end(), &e) != ids.end())
             found.push_back({ &e, source, std::move(bytes) });
+    }
+
+    // By the name alone: a merged set keeps a clone's chips in its own folder.
+    std::map<std::string, const ZipEntry*> chips;
+    for (const auto& z : entries) chips.emplace(z.name.substr(z.name.find_last_of('/') + 1), &z);
+    for (const ChipSet& set : kChipSets) {
+        std::vector<std::uint8_t> bytes;
+        std::string memberErr;
+        bool ok = true;
+        for (const char* chip : set.chips) {
+            std::vector<std::uint8_t> more;
+            const auto part = chips.find(chip);
+            ok = ok && part != chips.end() &&
+                 readZipEntry(zip, *part->second, more, memberErr, kMaxRomImportFileBytes);
+            bytes.insert(bytes.end(), more.begin(), more.end());
+        }
+        if (!ok) continue;
+        for (const auto* e : identifyRom(bytes))
+            if (std::string_view(e->destRel) == set.destRel)
+                found.push_back({ e, name + ":" + set.chips[0] + "...", bytes });
     }
 }
 

@@ -457,22 +457,23 @@ deferred (standing decision).
 v1.3.5 ZIP. Scoop installs it, starts it from the Start menu and removes it;
 settings stay. ROM downloads go to the per-user folder since. Left for its
 manifest: guest saves on `bundled_disks/` go with the version's folder.
-winget (1.11.510) refuses the ZIP: "Archive scan detected malware", while
-Microsoft Defender finds no threat. [F] The cause is not known; the ZIP had
-backslashes in its names, corrected since. Submit nothing to winget before
-an install of a corrected ZIP passes that scan as it is.
+winget (1.11.510) refused the ZIP: "Archive scan detected malware". It is no
+antivirus: a local manifest's ZIP goes through a check of its structure
+(`PureLib` in microsoft/winget-cli, `pure_zip`). Compiled and run here on
+2027-01-01, it returns `PURE_E_ZIP_FILE_NAME_BACKSLASH` for the v1.3.5 ZIP
+(220 names with a backslash) and accepts a ZIP from the corrected packaging;
+`tools/check_zip_paths.py` refuses such names at the release. Left before a
+submission: one install with winget itself, from a published ZIP.
 
 **First launch, left open (2027-01-01).**
 
-- On a runner with no GPU (Mesa llvmpipe) the window stops answering for 8 to
-  15 s when the first machine starts, v1.3.5 included. Four shaders are built
-  and the CRT glass drawn in that one frame. [F] Which costs the time is not
-  known, nor whether a real PC shows it. To settle it: time each build and the
-  first draw (`glFinish`), then launch with `crt_effects_enabled` off.
-- A MAME `apple2p.zip` (six chips) is not recognised by the ROM import: the
-  catalogue has a recipe for the unenhanced //e only.
-- `--load`, `--run`, `--paste`, `--prodos-folder` and SmartPort `--mount` given
-  with no ROM are lost when it arrives; the log says so.
+- With no GPU (Mesa llvmpipe) the first picture still holds the window about
+  2 s, 12 s before the glass shader was split. The log line "Display: first
+  use" gives the time on any machine; a real PC has not been measured.
+- MAME's `apple2ee.zip` is not assembled by the ROM import: its two 8 KB chips
+  are the upper half of POM2's 32 KB `apple2e.rom`, and the first 8 KB of that
+  file are in no chip of the set. A lone `apple2.zip` has no $D800 chip; a
+  merged one imports.
 
 **Acceptance criterion:** each manifest installs the current release on a
 clean machine of its platform; the release checklist updates their versions.

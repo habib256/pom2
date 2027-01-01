@@ -51,7 +51,10 @@ ROM Status and starts the existing downloader; that panel provides progress,
 cancellation and errors. When the download ends, the machine starts by itself,
 with the disk you opened before it, if any (a machine already running is left
 alone). You can also drop your own ROM onto the window, the download offer
-included: the machine that ROM belongs to starts the same way. **Reload ROM** searches the profile's ROM folders again and
+included: the machine that ROM belongs to starts the same way. A `.zip` of
+ROMs works too, MAME's `apple2p.zip` and `apple2e.zip` among them. What you gave on the
+command line (`--mount`, `--load`, `--run`, `--paste`, `--prodos-folder`...) waits
+for the ROM as the disk does. **Reload ROM** searches the profile's ROM folders again and
 resets the machine on success. Failed reloads leave the guidance visible.
 
 In kiosk mode, **Enter** or the gamepad's A button downloads the missing ROMs

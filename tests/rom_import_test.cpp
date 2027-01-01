@@ -246,6 +246,29 @@ int main()
         expect(r.items.size() == 2, "only the two catalogued dumps: " + r.summary);
     }
 
+    // MAME's apple2p.zip: the ][+ firmware as six 2 KB chips, and the same
+    // chips in a merged set, some in a clone's folder.
+    if (const auto plus = readFile("roms/apple2.rom"); plus.size() == 12288) {
+        const char* const names[] = { "341-0011.d0", "341-0012.d8", "341-0013.e0",
+                                      "341-0014.e8", "341-0015.f0", "341-0020-00.f8" };
+        for (const bool merged : { false, true }) {
+            std::vector<std::pair<std::string, std::vector<std::uint8_t>>> members;
+            for (int i = 5; i >= 0; --i)   // the order in the file does not count
+                members.push_back({ (merged && i < 5 ? std::string("apple2jp/") : std::string()) + names[i],
+                                    { plus.begin() + i * 2048, plus.begin() + (i + 1) * 2048 } });
+            writeFile(dest / "apple2.rom", std::vector<std::uint8_t>(12288, 0xEA));
+            const fs::path f = scratch / (merged ? "apple2.zip" : "apple2p.zip");
+            writeFile(f, buildZip(members));
+            const auto r = pom2::importRoms({ f }, dest);
+            const auto* p = itemFor(r, "roms/apple2.rom");
+            expect(p && p->error.empty() && readFile(dest / "apple2.rom") == plus,
+                   "][+ assembled from its six chips: " + r.summary);
+            members.pop_back();
+            writeFile(f, buildZip(members));
+            expect(itemFor(pom2::importRoms({ f }, dest), "roms/apple2.rom") == nullptr, "five chips are not a ROM");
+        }
+    }
+
     if (const char* path = std::getenv("POM2_TEST_SSI263_ROM")) {
         const auto expected = readFile(path);
         expect(expected.size() == 2048, "SSI-263 reference is a complete image");
