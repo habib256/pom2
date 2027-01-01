@@ -28,16 +28,10 @@ namespace {
 
 // ── 256-byte slot ROM layout (offsets from $Cn00) ─────────────────────────
 // The page is assembled (SlotRomAsm.h): regions declare where they start and
-// end, and every address in the code is a label. Before that, the write
-// routine here was ONE byte from the SmartPort failure — it ended at $CnBF
-// with STATUS starting at $CnC0.
+// end, and every address in the code is a label.
 constexpr uint8_t  kBootOff    = 0x20;
-/// Shared error tail, between the boot routine's exits (which end at $Cn43)
-/// and the ProDOS driver. Both transfer routines BRANCH here rather
-/// than carrying their own `LDA #err / SEC / RTS`, which is what buys the room
-/// for WRITE to pre-flight the bay at all — see the layout note in buildRom().
-/// It grew from 11 to 19 bytes when it took on the second question ("is the
-/// block ON the medium?"), and everything below it moved down.
+/// Shared error tail: both transfer routines BRANCH here rather than carry
+/// their own `LDA #err / SEC / RTS`, which buys WRITE the room to pre-flight.
 constexpr uint8_t  kErrNoDev   = 0x45;   // → A = $27 / $28 / $2B, SEC, RTS
 constexpr uint8_t  kDriverOff  = 0x58;
 constexpr uint8_t  kReadOff    = 0x6E;
@@ -57,14 +51,11 @@ constexpr uint8_t  kBootMsgOff = 0xE3;
 /// because the dispatch region is exactly full (22 of 22).
 constexpr uint8_t  kEntryOff   = 0xF2;
 
-// Block-level I/O trace, gated by POM2_TRACE_HDV=1 (mirrors the env-var
-// diagnostics in DiskIICard.cpp / Memory.cpp). One line per 512-byte block
-// transfer — enough to see the read/write sequence around a game crash
-// without drowning in 512 lines per block.
+// Block-level I/O trace, one line per 512-byte transfer: POM2_TRACE_HDV=1.
 bool hdvTraceOn()
 {
-    // POM2_TRACE_HANG implies HDV tracing too, so a single env var captures
-    // both the frozen-loop dump and the block-read sequence that led to it.
+    // POM2_TRACE_HANG implies it, so one env var captures both the
+    // frozen-loop dump and the block reads that led to it.
     static const bool on = std::getenv("POM2_TRACE_HDV")  != nullptr ||
                            std::getenv("POM2_TRACE_HANG") != nullptr;
     return on;
@@ -88,13 +79,11 @@ void ProDOSHardDiskCard::rescueUnsavedMedia()
 void ProDOSHardDiskCard::mediumChanged(int drive)
 {
     // The firmware-visible cursor ($C0n0/$C0n1 block select + the byte
-    // offset inside it) belongs to the selected drive. adoptDrive is what
-    // pom2::mountBlockCard calls — the path a GUI mount actually takes — and
-    // it used to forward to the backing alone, leaving the OUTGOING image's
-    // cursor pointed into the incoming one.
+    // offset inside it) belongs to the selected drive. Every mount path must
+    // come here, adoptDrive included (pom2::mountBlockCard, a GUI mount).
     if (drive != drive_) return;
-    // In the middle of a block: the driver's loop goes on, and its next bytes
-    // used to land at the start of the NEW disk's block 0, its boot block.
+    // In the middle of a block the driver's loop goes on: its next bytes must
+    // not land at the start of the NEW disk's block 0, its boot block.
     if (streamOffset != 0) {
         failInterruptedTransfer(drive, static_cast<int>(streamOffset));
         return;                        // the next command clears it
@@ -120,7 +109,7 @@ bool ProDOSHardDiskCard::adoptDrive(int drive,
     const bool ok = backings_[drive].adoptImage(std::move(p));
     lastError_ = ok ? std::string{} : backings_[drive].lastError();
     // Only a medium that changed resets the transfer state: a FAILED adopt
-    // leaves the old one mounted mid-transfer (bug hunt 2026-09-29).
+    // leaves the old one mounted mid-transfer.
     if (ok) mediumChanged(drive);
     return ok;
 }
@@ -148,9 +137,7 @@ bool ProDOSHardDiskCard::ejectDrive(int drive)
 {
     if (!validDrive(drive)) return false;
     pom2::Block512Backing& b = backings_[drive];
-    // Save-on-eject policy lives here (the card owns the user-facing eject):
-    // flush dirty blocks first when write-back is on and the medium allows it,
-    // then drop the image. b.saveDirty() is itself a guarded no-op.
+    // Save-on-eject policy lives here: the card owns the user-facing eject.
     // `isMediumLocked()`, not `isWriteProtected()`: a notch flipped on the
     // mounted image must not make the eject drop blocks the guest already
     // wrote (Block512Backing::isMediumLocked).
@@ -302,8 +289,8 @@ void ProDOSHardDiskCard::failInterruptedTransfer(int bay, int offset)
 
 // $CnFC-$CnFD is the medium's size in blocks, $0000 = "ask STATUS" ([B] ProDOS
 // 8 TRM, the block-device signature). ALS's CP/M Plus 3.01C for ProDOS reads it
-// there and picks its block numbers, 8 or 16 bits, from it: the NOP fill of
-// before 2026-12-13, 60 138 blocks, made garbage of an 800K volume's files.
+// there and picks its block numbers, 8 or 16 bits, from it: a wrong size makes
+// garbage of an 800K volume's files.
 // One field for two drives: with two sizes mounted it says $0000.
 uint8_t ProDOSHardDiskCard::mediumSizeByte(int shift) const
 {
@@ -342,13 +329,8 @@ bool ProDOSHardDiskCard::installSessionFirmware(const std::vector<uint8_t>& page
 
 void ProDOSHardDiskCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // Firmware protocol:
-    //   $C0D0 write = block low byte
-    //   $C0D1 write = block high byte
-    //   $C0D2 read  = next byte from selected 512-byte block
-    //   $C0D2 write = next byte INTO selected block (write-back enabled)
-    //   $C0D3 read  = bit-7 = imageLoaded, bit-6 = isWriteProtected
-    //   $C0D6 write = drive select, bit 7 (ProDOS's unit byte, verbatim)
+    // $C0n0/$C0n1 block low/high, $C0n2 next byte into the block, $C0n6 drive
+    // select (bit 7 of ProDOS's unit byte). See docs/dev/storage-hdv-card.md § Register-level contract.
     if (low4 == 0x0 || low4 == 0x1 || low4 == 0x6) {
         blockWriteLatched_ = writePrimed_ = false;
         abortStream_ = abortFailed_ = false;   // a new transfer
@@ -380,21 +362,13 @@ uint8_t ProDOSHardDiskCard::deviceSelectRead(uint8_t low4)
     if (low4 == 0x2) return readDataByte();
     if (low4 == 0x6) return static_cast<uint8_t>(drive_ << 7);
     if (low4 == 0x3) {
-        // Status byte. Preserves the original encoding for backward compat:
-        //   bit-7 = 0 when image loaded, 1 when missing (legacy).
-        //   bit-6 = 1 when write-protected (used by the write driver in the
-        //           ROM to gate ProDOS WRITE_BLOCK and return $2B without
-        //           touching the in-memory image).
-        //   bit-5 = 1 when the SELECTED block is past the end of the medium.
-        //
-        // Bit 5 is what makes the driver able to fail an out-of-range
-        // transfer at all (bug hunt 4 #5). Before it, a READ past the end
-        // streamed 512 × $FF and a WRITE dropped its bytes, and BOTH returned
-        // CLC "success" — so a truncated .hdv looked to ProDOS like a healthy
-        // volume full of $FF. The ATA/CFFA path has always refused
-        // (AtaBlockDevice::startCommand); this is the synthetic card catching
-        // up. Only meaningful with media present — the ROM's error tail reads
-        // "bit 5 clear" as "the bay is empty", so an empty bay must not set it.
+        // Status byte:
+        //   bit 7 = 1 when NO image is loaded.
+        //   bit 6 = 1 when write-protected (the ROM's WRITE returns $2B).
+        //   bit 5 = 1 when the SELECTED block is past the end of the medium:
+        //           without it a truncated .hdv looks to ProDOS like a healthy
+        //           volume full of $FF. An empty bay must NOT set it: the ROM's
+        //           error tail reads "bit 5 clear" as "the bay is empty".
         if (!cur().isLoaded()) return 0x80;
         uint8_t s = 0x00;
         if (abortFailed_) s |= 0x20;      // failInterruptedTransfer
@@ -404,13 +378,9 @@ uint8_t ProDOSHardDiskCard::deviceSelectRead(uint8_t low4)
         return s;
     }
     if (low4 == 0x4 || low4 == 0x5) {
-        // STATUS block count, low ($C0n4) / high ($C0n5). The ProDOS
-        // STATUS driver call (cmd $00) must return the device's total
-        // block count in X (low) / Y (high); the ROM STATUS routine
-        // reads it from this register pair — same scheme (and same
-        // BITSY-crash lesson) as SmartPortCard::blockCountByte. Counts
-        // above $FFFF clamp (an exactly-65536-block 32 MiB image must
-        // report $FFFF, not truncate to 0 = "empty volume").
+        // Block count, low ($C0n4) / high ($C0n5), for the ROM's STATUS, as
+        // SmartPortCard::blockCountByte. Clamped: an exactly-65536-block
+        // 32 MiB image must report $FFFF, not truncate to 0 = "empty volume".
         size_t blocks = cur().isLoaded() ? cur().blockCount() : 0u;
         if (blocks > 0xFFFFu) blocks = 0xFFFFu;
         return static_cast<uint8_t>(
@@ -444,10 +414,9 @@ uint8_t ProDOSHardDiskCard::readDataByte()
     return out;
 }
 
-// The block goes to the medium whole, when the cursor wraps. Each byte used to
-// land as it came, so a RESET (or an eject, a quit) inside the driver's loop left
-// half of the new block over half of the old one, and the autosave took it to the
-// user's file (bug hunt 2026-12-30, 424 bytes of 512). The CFFA and SmartPort cards
+// The block goes to the medium whole, when the cursor wraps: landing byte by byte,
+// a RESET, an eject or a quit inside the driver's loop would leave half a block,
+// and the autosave would take it to the user's file. The CFFA and SmartPort cards
 // commit whole blocks too.
 void ProDOSHardDiskCard::commitWrittenBlock()
 {
@@ -458,12 +427,10 @@ void ProDOSHardDiskCard::commitWrittenBlock()
 
 void ProDOSHardDiskCard::writeDataByte(uint8_t v)
 {
-    // Writes land in the in-memory image, a block at a time (commitWrittenBlock),
-    // so the running session sees a fully writable volume (a real hard disk is read/write to ProDOS). Only
-    // a protected medium (2MG header lock or the notch, latched per block
-    // below) blocks the write. Persisting those RAM changes to the host
-    // .hdv/.2mg file is a separate policy — on by default, writeBackEnabled —
-    // applied by the autosave, saveDirty() and ejectDrive().
+    // Writes land in the in-memory image, a block at a time (commitWrittenBlock).
+    // Only a protected medium (2MG header lock or the notch, latched per block
+    // below) blocks them. Persisting to the host file is a separate policy
+    // (writeBackEnabled): the autosave, saveDirty() and ejectDrive().
     if (abortStream_) {                   // failInterruptedTransfer: dropped
         streamOffset = (streamOffset + 1) % kBlockBytes;
         if (streamOffset == 0) abortStream_ = false;
@@ -520,19 +487,14 @@ void ProDOSHardDiskCard::buildRom()
     //   $CnFC..$CnFD  size in blocks (mediumSizeByte)
     //   $CnFE..$CnFF  capability + driver-entry bytes
     //
-    // Every address in the page below is a LABEL. The dispatch's three
-    // displacements used to be hand-computed literals, and the middle one
-    // carried a comment recording that somebody had already re-counted it
-    // once ("read grew 9 B"); $CnFF was the driver's offset typed a second
-    // time. Both are now derived, so moving a routine cannot leave anything
-    // pointing at where it used to be.
+    // Every address below is a LABEL, branch displacements and $CnFF included:
+    // moving a routine cannot leave anything pointing at its old place.
     pom2::SlotRomAsm a(rom, slot, "ProDOSHardDiskCard");
 
     // Entry used by PR#n / direct boot: load block 0 at $0800, then jump to
     // the universal ProDOS boot loader's real entry at $0801 with X=unit.
     // The signature bytes ProDOS scans for are $Cn01/$Cn03/$Cn05/$Cn07, and
-    // $Cn01 doubles as the JMP's low byte — which is exactly why boot lives
-    // at $Cn20 and not somewhere more convenient.
+    // $Cn01 doubles as the JMP's low byte: boot has to live at $Cn20.
     //
     // $Cn07 = $3C, the Disk II's own byte, exactly as AppleWin's HDD firmware
     // does it ([D] AppleWin firmware/HDD/hddrvr.a65 @ d3c98bae, lines 83-91,
@@ -542,11 +504,10 @@ void ProDOSHardDiskCard::buildRom()
     // and unenhanced IIe"). The autostart scan of those machines compares
     // FOUR bytes ($FABA: LDY #$07), the enhanced //e only three (LDY #$05)
     // ([C] read in roms/apple2.rom, apple2p.rom, apple2e_unenh.rom and
-    // apple2e.rom, 2026-12-22);
-    // the old $01 made an Unenhanced //e walk straight past a bootable HDV.
-    // ProDOS 8 only asks $Cn07 whether the device is a SmartPort ($00); any
-    // other value is a plain block device driven through $CnFF, which this
-    // card is. The CFFA ships $3C for the same reason.
+    // apple2e.rom, 2026-12-22): with any other $Cn07 an Unenhanced //e walks
+    // straight past a bootable HDV. ProDOS 8 only asks $Cn07 whether the
+    // device is a SmartPort ($00); any other value is a plain block device
+    // driven through $CnFF, which this card is. The CFFA ships $3C for the same reason.
     a.region("entry", 0x00, 0x08)
      .jmp("boot")                 // $Cn01 = $20 falls out of the JMP operand
      .poke(0x03, 0x00)            // ProDOS signature byte
@@ -573,16 +534,15 @@ void ProDOSHardDiskCard::buildRom()
     // [C] Apple's Liron ROM and the CFFA 2.0's both have $CnFF = $0A, and
     // software carries that address instead of reading $CnFF: Glen Bredon's
     // DOS.MASTER stores the one of the card its volume was made on, so a
-    // 16 MB CompactFlash image JSRs to $C70A (AppleWin GH#61). It landed in
-    // the middle of the boot failure below and printed "ERR". SmartPortCard
-    // has had the same door since DIX. $CnFF keeps naming $CnF2.
+    // 16 MB CompactFlash image JSRs to $C70A (AppleWin GH#61). SmartPortCard
+    // has the same door. $CnFF keeps naming $CnF2.
     a.region("fixedEntry", kFixedEntryOff, kBootFailOff).jmp("entry2");
 
     // ── Boot failure ($Cn0D) ───────────────────────────────────────────
-    // An empty bay (or a block 0 that will not read) used to park the CPU in
-    // a JMP-to-self, so a //e with an empty HDV card in slot 7 never reached
-    // the Disk II in slot 6: the autostart scan runs $C7 → $C1 and stops at
-    // the first slot that signs. The real Liron firmware answers this case
+    // An empty bay (or a block 0 that will not read) must hand control back:
+    // the autostart scan runs $C7 → $C1 and stops at the first slot that
+    // signs, so a //e with an empty HDV card in slot 7 would never reach the
+    // Disk II in slot 6. The real Liron firmware answers this case
     // ([C] roms/liron.rom $E90-$ED3, its $CE90 bank): SETVID, SETKBD, then
     //     LDX $00 / BNE err / LDX $01 / CPX $07F8 / BNE err / JMP $FABA
     // — $00 = 0 and $01 = $07F8 = $Cn is exactly what the scan loop at
@@ -610,23 +570,14 @@ void ProDOSHardDiskCard::buildRom()
      .label("bootMsgJ").jmp("bootMsg");
 
     // ── Shared error tail ($Cn45) ──────────────────────────────────────
-    // Three codes, one exit. Both transfer routines branch here instead of
-    // each carrying `LDA #err / SEC / RTS`, and that is not tidiness: it is
-    // the bytes that let them ask anything about the bay at all. The routine
-    // had ZERO slack before — the write routine ended at $CnBF with STATUS at
-    // $CnC0 — so the first pre-flight had to be paid for by removing bytes.
-    //
-    // `errNoDev` is now a DISCRIMINATOR, not a constant: the caller has
-    // already established that $C0n3 said "something is wrong" (bit 7 or
-    // bit 5 set), and the second read separates the two. Bit 5 is only ever
-    // set with media present, so "bit 5 clear" is unambiguously "empty bay".
+    // Three codes, one exit. `errNoDev` is a DISCRIMINATOR: the caller knows
+    // that $C0n3 had bit 7 or bit 5 set, and the second read separates the
+    // two. Bit 5 is only set with media present, so clear = empty bay.
     //   $27 = I/O error        — block past the end of the medium
     //   $28 = no device        — nothing in the bay
     //   $2B = write protected  — WRITE only, entered at `errWProt`
-    //
-    // Lives in the gap the boot routine leaves. Unlike SmartPortCard, whose
-    // identical first attempt had to be undone, this ROM has no authentic
-    // dump overlaid on it, so the gap really is free.
+    // It can sit in the gap after boot because no authentic dump is overlaid
+    // on this ROM; SmartPortCard's identical gap is NOT free.
     a.region("errNoDev", kErrNoDev, kDriverOff)
      .emit({ 0xAD, statReg, 0xC0,   // LDA $C0n3
              0x29, 0x20 })          // AND #$20   ; block out of range?
@@ -652,10 +603,8 @@ void ProDOSHardDiskCard::buildRom()
     // The block registers are latched FIRST, then one `LDA $C0n3 / AND #$A0`
     // asks both media questions at once — bit 7 "no media", bit 5 "that block
     // is not on this medium" — and the shared tail separates them. WRITE adds
-    // a `BIT $C0n3 / BVS` for bit 6 "write protected" AFTER that, so media is
-    // still asked about first: an empty bay is $28 "no device connected", not
-    // $2B "write protected", which is what WRITE used to say because it
-    // tested the WP bit and never tested media at all.
+    // a `BIT $C0n3 / BVS` for bit 6 "write protected" AFTER that: an empty bay
+    // is $28 "no device connected", never $2B.
     a.region("driver", kDriverOff, kReadOff)
      .emit({ 0xA5, 0x42,       // LDA $42         ; command
              0xC9, 0x01 })     // CMP #$01
@@ -668,10 +617,8 @@ void ProDOSHardDiskCard::buildRom()
              0x38,             // SEC
              0x60 })           // RTS
      // The STATUS arm is a JMP rather than the routine itself because
-     // STATUS lives above the transfer routines; keeping it 4 bytes (JMP +
-     // pad) is what the BITSY crash in SmartPortCard::buildRom cost to
-     // learn. The pad is no longer load-bearing — the branches above are
-     // computed — but removing it would change the page for no reason.
+     // STATUS lives above the transfer routines. The pad is not load-bearing
+     // (the branches are computed); removing it would only change the page.
      .label("dispStatus").jmp("status").emit({ 0xEA });
 
     a.region("read", kReadOff, kWriteOff)
@@ -700,15 +647,9 @@ void ProDOSHardDiskCard::buildRom()
              // clear the carry, place a zero in the accumulator"; § 4.8: no
              // error = "the C-flag is clear, and the Accumulator contains
              // $00" (asimov transcription, a re-typed text). READ follows the
-             // same convention. READ was the one arm of this
-             // ROM that did not — it fell out of the loop with A = the LAST
-             // BYTE OF THE BLOCK and only cleared the carry, so a caller
-             // that reads the accumulator on a successful READ_BLOCK gets a
-             // byte of user data where an error code belongs (the probe
-             // that found it read $2B — "write protected" — off a perfectly
-             // healthy block). WRITE and STATUS in this same page already
-             // load #$00, as does SmartPortCard's read arm; the region has
-             // five spare bytes.
+             // same convention: without this load A is the LAST BYTE OF THE
+             // BLOCK, which a caller reads as an error code. Pinned by
+             // hdv_driver_result.
              0xA9, 0x00,              // LDA #$00
              0x18,                    // CLC
              0x60 });                 // RTS
@@ -748,11 +689,9 @@ void ProDOSHardDiskCard::buildRom()
     // count comes from $C0n4/$C0n5 (deviceSelectRead 0x4/0x5, clamped to
     // $FFFF).
     //
-    // It pre-flights the bay like the transfer routines do (bug hunt 4 #14).
-    // An empty bay used to answer CLC with X=Y=0 — "there IS a device here
-    // and it has zero blocks" — which is a different claim from "no device",
-    // and the one a ProDOS scanner records as a live unit. $28 is the answer
-    // READ and WRITE already gave. Bit 6 gives $2B: [B] UniDisk 3.5
+    // It pre-flights the bay like the transfer routines: an empty bay answers
+    // $28, because CLC with X=Y=0 says "a device of zero blocks", which a
+    // ProDOS scanner records as a live unit. Bit 6 gives $2B: [B] UniDisk 3.5
     // Technical Note #3 calls a STATUS without it a bug (ProDOS leaves files open).
     // Bit 5 is about the last block selected, so BIT (N = bit 7, V = bit 6) it is.
     a.region("status", kStatusOff, kBootMsgOff)
@@ -778,11 +717,10 @@ void ProDOSHardDiskCard::buildRom()
              0x4C, 0x00, 0xE0 });     // JMP $E000  BASIC
 
     // ── ProDOS entry ($CnF2) ───────────────────────────────────────────
-    // ProDOS passes the unit in $43: bits 6-4 the slot, bit 7 the DRIVE. The
-    // card has two (2026-09-11), so the drive bit has to reach it before
-    // anything else does — and STATUS, READ and WRITE all start by asking
-    // $C0n3 about the bay, which is now "the bay of the drive latched here".
-    // Written verbatim: the card looks at bit 7 only.
+    // ProDOS passes the unit in $43: bits 6-4 the slot, bit 7 the DRIVE. It
+    // must reach the card first: STATUS, READ and WRITE all start by asking
+    // $C0n3 about the bay of the drive latched here. Written verbatim: the
+    // card looks at bit 7 only.
     a.region("entry2", kEntryOff, kEntryOff + 8)
      .emit({ 0xA5, 0x43,                                   // LDA $43
              0x8D, static_cast<uint8_t>(kDeviceBase + 0x06), 0xC0 }) // STA $C0n6
@@ -795,17 +733,11 @@ void ProDOSHardDiskCard::buildRom()
     // the number of volumes MINUS ONE (and TN #20 supersedes § 6.3.1); the
     // measurement below agrees with TN #21: $07 lists D1 only, $17 lists D1
     // and D2. (TRM read in the asimov transcription; TN #21 in
-    // docs/Apple 2 Tech Notes 1993 03.pdf, p. 657.) It said $03
-    // — "status + read", i.e. a READ-ONLY device — while the ROM has carried
-    // a working WRITE_BLOCK all along and ProDOS's own SAVE goes through it.
-    // $07 adds the write bit. Same fix, same reason, as SmartPortCard's
-    // $13 → $17 (SmartPortCard.cpp).
+    // docs/Apple 2 Tech Notes 1993 03.pdf, p. 657.)
     //
-    // Bit 4 since 2026-09-11: TWO volumes (one more than one), drive 1 and
-    // drive 2 — $17, the
-    // byte SmartPortCard already carries. ProDOS installs S<n>,D2 from it, so
-    // drive 2 is in DEVLST from boot (empty until mounted, like a Disk II's
-    // second drive), and a disk mounted there later needs no reboot.
+    // $17 = status, read, write, TWO volumes — SmartPortCard's byte too.
+    // ProDOS installs S<n>,D2 from it, so drive 2 is in DEVLST from boot
+    // (empty until mounted) and a disk mounted there later needs no reboot.
     //
     // $CnFC-$CnFD: the size in blocks, answered by mediumSizeByte.
     a.region("size", 0xFC, 0xFE).poke(0xFC, 0x00).poke(0xFD, 0x00);
@@ -834,8 +766,8 @@ void ProDOSHardDiskCard::appendSnapshotState(std::vector<uint8_t>& out) const
     // streamOffset ∈ [0, 512]; two bytes are plenty.
     out.push_back(static_cast<uint8_t>(streamOffset));
     out.push_back(static_cast<uint8_t>(streamOffset >> 8));
-    // v2: the latched drive. A rewind into a drive-2 transfer that came back
-    // on drive 1 would stream the rest of the block out of the other volume.
+    // v2: the latched drive, or a rewind into a drive-2 transfer would stream
+    // the rest of the block out of the other volume.
     out.push_back(static_cast<uint8_t>(drive_));
     if (writePrimed_) out.insert(out.end(), writeBuf_.begin(), writeBuf_.end());
 }
@@ -859,7 +791,7 @@ void ProDOSHardDiskCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // An interrupted transfer belongs to the timeline left behind.
     abortStream_ = abortFailed_ = false;
     // An HDV3 record is a block already promised: the notch is not asked again
-    // (dropping it here made the record differ, and the session was refused).
+    // (dropped here, the record would differ and the session be refused).
     // Otherwise a block restored mid-stream is decided again.
     writePrimed_ = v3 && streamOffset != 0 && cur().isLoaded();
     blockWriteLatched_ = writePrimed_ || (streamOffset != 0 && cur().isLoaded() &&

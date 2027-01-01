@@ -16,15 +16,14 @@
 
 // MainWindow_RomOffer — first-launch offer and on-screen firmware recovery.
 //
-// A desktop package carries no firmware at all (packaging/bundle.manifest:
-// every dump is copyrighted); they are fetched — POM2's archive.org archive,
-// RetroBIOS as the fallback — by ROM Status → Download missing. A new user does not know that panel exists,
-// so the desktop build asks ONCE: the first launch that finds catalogued dumps
-// missing opens this modal, and either answer sets `rom_download_offered`.
-// "Download" opens ROM Status and starts its fetch there, so progress, cancel
-// and the outcome live where the user will look for them again. Never in the
-// browser build (no helper processes, no fetch) and never in a settings-read-
-// only (kiosk) session, which could not remember the answer.
+// A desktop package carries no firmware (packaging/bundle.manifest: every dump
+// is copyrighted), so the desktop build asks ONCE: the first launch that finds
+// catalogued dumps missing opens this modal, and either answer sets
+// `rom_download_offered`. "Download" opens ROM Status and starts its fetch
+// there (POM2's archive.org archive, RetroBIOS as the fallback: RomFetch.h),
+// where the user will look for progress, cancel and the outcome again. Never in the browser build (no helper processes, no
+// fetch) nor in a settings-read-only (kiosk) session, which could not
+// remember the answer.
 
 #include "MainWindow.h"
 
@@ -82,7 +81,7 @@ void MainWindow::renderRomDownloadOffer()
         romOfferPending_ = true;
     }
     // Re-opened until answered: a window focused during the first frames
-    // closed it before it was drawn (PersistentModal.h).
+    // can close it before it is drawn (PersistentModal.h).
     pom2::keepModalRequested(kRomOfferTitle, romOfferPending_);
     if (!ImGui::BeginPopupModal(kRomOfferTitle, nullptr,
                                 ImGuiWindowFlags_AlwaysAutoResize))
@@ -146,8 +145,8 @@ pom2::RomStatus_ImGui& MainWindow::ensureRomStatusPanel()
 void MainWindow::romsMayHaveChanged()
 {
     // Firmware is read at a profile switch (reloadMissingFirmware covers the
-    // running machine's); the SSI 263 table was the one dump read once per
-    // process, so an import stayed unusable until a restart.
+    // running machine's); the SSI 263 table is the one dump read once per
+    // process, so it is refreshed here.
     if (audioCoordinator_ && settings) audioCoordinator_->refreshSsi263Voice(*settings);
 }
 
@@ -215,7 +214,7 @@ void MainWindow::startMachineAfterRomImport()
     if (romLoaded_) return;
     reloadMissingFirmware();
     if (!romLoaded_) return;   // no main ROM among them: the notice stays
-    // Its count is stale and it stood over the running machine. Not recorded
+    // Its count is stale and it would cover the running machine. Not recorded
     // as answered: the next launch offers what is still missing.
     romOfferPending_ = false;
     tapeStatusMessage = "ROM installed: " +
@@ -261,16 +260,11 @@ void MainWindow::reloadMissingFirmware()
     };
 
     // No main ROM is loaded: the machine on screen is whatever a ROM-less
-    // start fell back to (a bare ][+), not the one this install will be at
-    // its next launch. Reloading that profile's main ROM alone — what this
-    // did — gave a ][+ with no character ROM and none of the ROM-gated cards,
-    // right after a download whose next launch is a //e Enhanced PAL with
-    // the full slot map (bug hunt 2026-11-18 round 2). So resolve the
-    // machine the way the constructor does — the saved `system_profile`
-    // when there is one and its firmware loads, else the default order
-    // (pom2::defaultProfileForRoms) — and run the full profile switch: ROM,
-    // character ROM, slots, video standard. A restore, not a choice, so
-    // nothing is persisted.
+    // start fell back to (a bare ][+, no character ROM, no ROM-gated card),
+    // not the one this install will be at its next launch. So resolve the
+    // machine the way the constructor does — the saved `system_profile` when
+    // its firmware loads, else pom2::defaultProfileForRoms — and run the full
+    // profile switch. A restore, not a choice: nothing is persisted.
     if (!romLoaded_) {
         std::optional<pom2::SystemProfile> target;
         // The command line named the machine (`--ii-plus`, `--preset`): that

@@ -48,14 +48,11 @@ ImVec4 mix(const ImVec4& a, const ImVec4& b, float t)
 ImVec4 withAlpha(const ImVec4& c, float a) { return ImVec4(c.x, c.y, c.z, a); }
 
 // ── Neutral base ramp ─────────────────────────────────────────────────────
-// A slightly warm near-black rather than pure grey: pure grey next to the
-// Apple II's saturated HGR magenta/orange reads as dirty blue. Every one of
-// these is used at alpha 1.0 for window/popup backgrounds.
-// Surface hierarchy, darkest to lightest. The ordering carries meaning and
-// two constraints must hold: popups sit BELOW frames on this ramp (a popup
-// darker than the widgets inside it is what makes a slider track visible in
-// a menu — with both at kBg1 the zoom slider in View ▸ Interface had no
-// visible track at all), and every one of them is used at alpha 1.0.
+// A slightly warm near-black, not pure grey: pure grey next to the Apple II's
+// saturated HGR magenta/orange reads as dirty blue. Darkest to lightest, and
+// two constraints must hold: popups sit BELOW frames on this ramp (with both
+// at kBg1 a slider in a menu has no visible track), and every window / popup
+// background is used at alpha 1.0.
 constexpr unsigned kBg0     = 0x0B0B0E;   // window background
 constexpr unsigned kBg1     = 0x131318;   // popup / dropdown background
 constexpr unsigned kBgBar    = 0x16161C;  // menu bar
@@ -64,8 +61,7 @@ constexpr unsigned kBg3     = 0x26262F;   // raised + hovered
 constexpr unsigned kBg4     = 0x32323D;   // raised + active
 constexpr unsigned kBorder  = 0x2E2E38;
 constexpr unsigned kText    = 0xDCDCE4;
-// ImGui's default TextDisabled is 0.50 grey, which fails against these
-// backgrounds — the old status bar used it and was effectively unreadable.
+// ImGui's default TextDisabled (0.50 grey) is unreadable on these backgrounds;
 // 0x8A8A99 keeps a clear "secondary" step while staying legible.
 constexpr unsigned kTextDim = 0x8A8A99;
 
@@ -284,7 +280,7 @@ void applyTheme(UiAccent accent, float uiScale, float dpiScale)
     c[ImGuiCol_Text]          = rgb(kText);
     c[ImGuiCol_TextDisabled]  = rgb(kTextDim);
 
-    // OPAQUE. This is the whole point of the module — see the header.
+    // OPAQUE: see the header.
     c[ImGuiCol_WindowBg]      = bg0;
     c[ImGuiCol_ChildBg]       = ImVec4(0, 0, 0, 0);   // inherit, no double-fill
     c[ImGuiCol_PopupBg]       = rgb(kBg1);            // menus over a live game

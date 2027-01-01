@@ -59,8 +59,7 @@ int EzColorCard::inFlight() const
 //     through the 74LS00, A0 (pin 2) goes straight to MODE — "one address
 //     line (typically A0)". No other address line reaches the card.
 // [D] MAME a2bus/ezcgi.cpp:234-260 @ mame0289 decodes offsets 0 and 1 only
-//     and reads $FF elsewhere; overruled by the schematic above (POM2 did
-//     the same until 2026-11-16).
+//     and reads $FF elsewhere; overruled by the schematic above.
 uint8_t EzColorCard::deviceSelectRead(uint8_t low4)
 {
     uint8_t v;
@@ -86,8 +85,7 @@ void EzColorCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     const int k = inFlight();
     vdp_.renderBeamCatchUp(k);
     vdp_.syncSpriteScanToBeam(k);     // the lines before this store, with their own registers
-    // The access window judged at the access cycle, not the instruction's
-    // first (bug hunt 2026-12-17).
+    // The access window judged at the access cycle, not the instruction's first.
     if ((low4 & 1) == 0) vdp_.writeData(v, k);
     else                 vdp_.writeControl(v, k);
     updateIrq();
@@ -165,13 +163,13 @@ void EzColorCard::appendReplayWitness(std::vector<uint8_t>& out) const
 void EzColorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     if (!data || len < 4 + TMS9918::kStateBytes || std::memcmp(data, kMagic, 4) != 0) return;
-    {   // The VDP's three counters, checked BEFORE it takes anything: from a
-        // corrupt or crafted session a scanline of 0x80000000 made its sprite
-        // scan loop 2^31 times under the state lock, INT_MAX overflowed on
-        // `+ 1`, and a far-off frame counter held VBlank back for 2^31 cycles
-        // (bug hunt 2026-12-03). A capture never writes any of these. The
-        // offsets are TMS9918::appendState's: VRAM, 8 registers, 6 bytes,
-        // then frame / pending / scanned / rendered as little-endian int32.
+    {   // The VDP's three counters, checked BEFORE it takes anything: in a
+        // corrupt or crafted session a scanline of 0x80000000 makes its sprite
+        // scan loop 2^31 times under the state lock, INT_MAX overflows on
+        // `+ 1`, and a far-off frame counter holds VBlank back for 2^31
+        // cycles. A capture never writes any of these. The offsets are
+        // TMS9918::appendState's: VRAM, 8 registers, 6 bytes, then frame /
+        // pending / scanned / rendered as little-endian int32.
         const uint8_t* q = data + 4 + TMS9918::kVramSize + 8 + 6;
         const auto i32 = [q](int n) {
             const uint8_t* b = q + 4 * n;
@@ -179,7 +177,7 @@ void EzColorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
                                         uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24);
         };
         // A capture never writes a full frame or more: a larger counter
-        // silently dropped one VBlank flag (it was bounded at 262 * 228).
+        // silently drops one VBlank flag.
         if (i32(0) < 0 || i32(0) >= TMS9918::kCyclesPerFrame) return;
         if (i32(2) < -1 || i32(2) > TMS9918::kScreenHeight) return;
         if (i32(3) < -1 || i32(3) > TMS9918::kScreenHeight) return;

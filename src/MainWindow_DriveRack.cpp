@@ -86,8 +86,8 @@ void MainWindow::renderFileMenuDrives() {
                                   name + id;
         if (ImGui::BeginMenu(label.c_str())) {
             // A session's disk with no file behind it: an eject would drop
-            // the guest's writes, as every other panel already refuses (bug
-            // hunt 2026-12-09). Saving the session keeps it.
+            // the guest's writes, so it is refused here as in every other
+            // panel. Saving the session keeps it.
             if (ImGui::MenuItem(ICON_FA_EJECT "  Eject", nullptr, false,
                                 drive.path != "(session disk)"))
                 runDriveRackAction(drive, pom2::DriveRackAction::Type::Eject);
@@ -159,9 +159,8 @@ bool MainWindow::insertDriveRackImage(const pom2::DrivePicture& target, const st
     if (!ok && explain) {
         showDiskRefusal(path, error);
         // A disk of the wrong kind for this drive: offer the empty drive of
-        // this machine that does take it (Stephane's 5.25-inch image dropped
-        // on the 3.5-inch drive of the web demo, 2026-10-20). A button, not a
-        // silent redirection: the user picked a drive and is told why not.
+        // this machine that does take it. A button, not a silent redirection:
+        // the user picked a drive and is told why not.
         // Only for a file of the wrong KIND: a right-kind file the loader
         // refused (a truncated .dsk, an HDV too large) would fail the same
         // way in the other drive.
@@ -223,8 +222,7 @@ void MainWindow::renderDiskRefusal()
     bool insertElsewhere = false;
     // Enter takes the offer only once the dialog has been on screen a moment,
     // and only a fresh press: in the browser the refusal arrives when the
-    // upload ends, maybe while the player is typing RETURN into the Apple
-    // (bug hunt 2026-11-25).
+    // upload ends, maybe while the player is typing RETURN into the Apple.
     if (ImGui::IsWindowAppearing()) diskRefusalShownAt_ = ImGui::GetTime();
     const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter, /*repeat=*/false) &&
                        ImGui::GetTime() - diskRefusalShownAt_ > 0.5;
@@ -263,7 +261,7 @@ void MainWindow::processDriveRackFileDrop() {
             driveRackFilePicker_.complete(ok, error);
         } else {
             // Explained like a drop: a file of the wrong kind gets the offer
-            // of the drive that takes it, which the picker alone never made.
+            // of the drive that takes it.
             (void)insertDriveRackImage(selected->target, selected->path, /*explain=*/true);
             // The refusal dialog explains a failure: the picker closes behind it.
             driveRackFilePicker_.complete(true, "");

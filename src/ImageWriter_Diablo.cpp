@@ -3,8 +3,7 @@
 //
 // ImageWriter_Diablo.cpp — the Diablo 630 command set (the LaserWriter's
 // daisywheel emulation mode), one of the three grammars over the shared
-// ImageWriter mechanism. Moved out of ImageWriter.cpp unchanged (2026-12-09)
-// so that file holds the C. Itoh head.
+// ImageWriter mechanism.
 
 #include "ImageWriter.h"
 
@@ -14,35 +13,21 @@
 
 namespace pom2 {
 
-// ─────────────────────────────────────────────────────────────────────────
-// Diablo 630 — the LaserWriter's daisywheel emulation mode
-// ─────────────────────────────────────────────────────────────────────────
+// The motion model differs from the other heads': no pitch and no line spacing
+// but an HMI and a VMI, indices in 1/120 and 1/48 inch that the driver sets
+// explicitly, and no graphics commands. The LaserWriter's back-panel switch
+// offered this mode so that software with a 630 driver (most word processors)
+// could print text without PostScript, over the serial port (here: the Super
+// Serial Card's printer tap).
 //
-// A THIRD grammar over the same mechanism, on the precedent the FX-80 set:
-// the page, dot plotter, margins, paper, pacing, PDF export and print history
-// below the command layer are the ones every other head uses. What is
-// genuinely different is the model of motion. A daisywheel has no pitch and no
-// line spacing — it has an HMI and a VMI, indices in 1/120 and 1/48 inch that
-// the driver sets explicitly — and it has no graphics commands whatsoever.
+// DELIBERATELY CONSERVATIVE. Only commands whose encoding is unambiguous are
+// decoded; the rest is dropped with its ESC, as the firmware did. A wrong
+// parameter COUNT prints the parameter as a character and desynchronises the
+// rest of the job, and the LaserWriter's emulation was a subset of the 630.
 //
-// This is what made the LaserWriter reachable from an Apple II at all without
-// PostScript: the back-panel switch offered Diablo 630 emulation so software
-// with a 630 driver (which was most word processors, the 630 being the
-// daisywheel of the era) could print text over the serial port. POM2 receives
-// exactly that stream — through the Super Serial Card's printer tap, which is
-// the transport a real LaserWriter hung off.
-//
-// DELIBERATELY CONSERVATIVE. Only the commands whose encoding is unambiguous
-// are decoded; everything else falls through to "unknown ESC, dropped with its
-// ESC", which is what the firmware itself did. That is the safer error on this
-// grammar: guessing a parameter COUNT wrong does not lose a command, it prints
-// the parameter as a character and desynchronises the rest of the job. The
-// LaserWriter's emulation was a subset of the real 630 anyway, so a
-// conservative subset is closer to the machine than an eager one.
-//
-// The parameter counts are no longer guessed. [B] Diablo's own
-// `90440-00A Model 630/630ECS API Interface Manual, Rev A (12/82)` settles
-// every one of them (fetched 2026-11-01 from bitsavers, pdf/diablo/printer/630;
+// The parameter counts: [B] Diablo
+// `90440-00A Model 630/630ECS API Interface Manual, Rev A (12/82)`
+// (fetched 2026-11-01 from bitsavers, pdf/diablo/printer/630;
 // § 3.5 is the command summary, p. 3-12/3-13):
 //
 //   § 3.9.4.1  HMI = (ASCII character - 1) x 1/120"  via ESC US n
@@ -54,10 +39,7 @@ namespace pom2 {
 //   § 3.24.4   bold overprint is ESC O, cleared by CR, ESC & or ESC X
 //   § 3.24.11  ESC X cancels the WP modes but NOT proportional space
 //
-// so an older comment here that called ESC FF n and ESC L undecidable is gone:
-// both are decoded, the way the manual writes them.
-//
-// Still not decoded, and why: ESC 3 / ESC 4 (HyPlot graphics, API-2 only) —
+// Not decoded, and why: ESC 3 / ESC 4 (HyPlot graphics, API-2 only) —
 // [B] Apple LaserWriter Reference (1988) p. 71 (page image) lists "HY-Plot",
 // print suppression and the extended character set as unsupported. ESC % /
 // ESC N (carriage settling time, § 3.24.6): no time to spend. Its Table 3-5,
@@ -95,15 +77,11 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
                   return true;
         case 'C': topMargin_    = 0.0;                                  // clear
                   bottomMargin_ = pageHeightIn_;             return true;
-        case '1': // Set a tab here. Kept sorted so the HT scan is a
-                  // straight walk, deduplicated so setting the same stop
-                  // twice does not make HT stall on it, and CAPPED: a real
-                  // 630's rack is one bit per column position, and the two
-                  // other heads bound theirs at 32/16 for the reason stated
-                  // over `kMaxPages` — "a guest that form-feeds in a loop
-                  // must not exhaust host RAM". These two were unbounded,
-                  // and `ESC 1`/`ESC -` cost no mechanism time, so a guest
-                  // could push ~500 k stops a second on the UI thread.
+        case '1': // Set a tab here. Kept sorted so the HT scan is a straight
+                  // walk, deduplicated so HT does not stall on a stop, and
+                  // CAPPED: `ESC 1`/`ESC -` cost no mechanism time, so a guest
+                  // could push ~500 k stops a second and exhaust host RAM (a
+                  // real 630's rack is one bit per column position).
                   if (diabloTabs_.size() < kMaxDiabloTabs &&
                       std::find_if(diabloTabs_.begin(), diabloTabs_.end(),
                           [&](double t) { return std::fabs(t - curX_) < 1e-9; })
@@ -120,11 +98,7 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
                       diabloTabs_.end());
                   return true;
         case '2': diabloTabs_.clear(); diabloVTabs_.clear(); return true;   // all tabs, H and V
-        case '-': // Vertical tab here — same cap and same dedup as `ESC 1`.
-                  // This one had NEITHER, and re-sorted the whole vector on
-                  // every insert: `1B 2D` in a loop grew it without limit at
-                  // O(N^2) on the UI thread, which stops the window painting
-                  // (cancel button included) within seconds.
+        case '-': // Vertical tab here — same cap, order and dedup as `ESC 1`.
                   if (diabloVTabs_.size() < kMaxDiabloVTabs &&
                       std::find_if(diabloVTabs_.begin(), diabloVTabs_.end(),
                           [&](double t) { return std::fabs(t - curY_) < 1e-9; })
@@ -135,7 +109,7 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
                   }
                   return true;
         case 'L': // Bottom margin here; the same floor as ESC FF n (PRN-4):
-                  // sent at home, it left no line and every LF ejected.
+                  // sent at home it would leave no line, and every LF would eject.
                   if (pageHoldsALine(topMargin_, curY_ + lineSpacing_))
                       bottomMargin_ = curY_ + lineSpacing_;
                   return true;
@@ -150,16 +124,11 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         // twice 1/120" apart, HMI unchanged, ended by CR, ESC & or ESC X; it
         // and bold "are mutually exclusive" (the last one asked for wins here).
         case 'W': style_ &= ~kStyleBold; diabloShadow_ = true;  return true;
-        // Proportional spacing on / off. The unit matters as much as the
-        // style bit: a proportional glyph advances by its OWN escapement
-        // (glyphAdvance), and that escapement is quoted in the dot unit the
-        // pitch command established. The 630 emulation powers up at the
-        // profile's fixed pitch (1/80"), and dividing the ROM's escapements
-        // by that gave every glyph ~1.8× its width — about 5 cpi. The bank
-        // it draws from is the C. Itoh proportional face, whose widths are
-        // the `ESC p` unit — 1/144", the 10 cpi proportional pitch, which is
-        // also the pitch this head comes up in. ESC Q hands the unit back to
-        // the profile with the style.
+        // Proportional spacing on / off. The unit matters as much as the style
+        // bit: a glyph advances by its OWN escapement (glyphAdvance), quoted in
+        // the unit of the C. Itoh proportional face it is drawn from — the
+        // `ESC p` unit, 1/144", 10 cpi. The profile's fixed unit (1/80") would
+        // make every glyph ~1.8× too wide; ESC Q hands it back with the style.
         case 'P': style_ |=  kStyleProp;  definedUnit_ = 144;
                   updateMetrics();                           return true;
         case 'Q': style_ &= ~kStyleProp;
@@ -172,9 +141,9 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         // ESC S sequence will return control of HMI to the SPACING switch."
         // POM2's SPACING switch is the model profile's pitch, which is what
         // hmi_ == 0 selects. The table also lists proportional space as
-        // "cleared by ESC S", so this is ESC Q's job plus the HMI release.
-        // It used to be dropped, which left a driver that tightened the HMI
-        // for one passage printing the whole rest of the job at that HMI.
+        // "cleared by ESC S", so this is ESC Q's job plus the HMI release:
+        // without it, a driver that tightened the HMI for one passage would
+        // print the rest of the job at that HMI.
         case 'S': hmi_ = 0.0;
                   style_ &= ~kStyleProp;
                   definedUnit_ = modelProfile().defaultUnit;
@@ -184,9 +153,7 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         // (§ 3.24.11): Auto Underscore, Bold Overprint, Shadow Print, Program
         // Mode, Offset Selection, Auto Justify and Auto Center go; increased
         // carriage settling time and proportional space stay. Of those, POM2
-        // models underline, bold and shadow, so those are what it clears — and
-        // note it does NOT touch kStyleProp, which is the whole point of the
-        // section's last sentence.
+        // models underline, bold and shadow; kStyleProp must NOT be touched.
         case 'X': style_ &= ~(kStyleUnderline | kStyleBold); diabloShadow_ = false; return true;
 
         // ── Fractional and reverse motion ──────────────────────────────
@@ -219,7 +186,7 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         // ESC CR P (Remote RESET) and ESC SUB I (Initialize) — the parameter
         // decides, and `execDiabloEscape` acts on it.
         case 0x0D: case 0x1A:
-        // One byte, consumed, not modelled (630 SPI / ECS): it used to print.
+        // One byte, consumed so it does not print, not modelled (630 SPI / ECS).
         // DC1 offset selection (§ 3.24.2), SYN, SO print-wheel download /
         // program mode (§ 3.24.8), EM feeder control (§ 3.26, API-2 only),
         // CAN print-speed timing (§ 3.28). Not `.`: the 630's HyPlot plot
@@ -272,8 +239,8 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         if (wasCrFed) {
             // The guest feeds its own lines: swallow this LF and, in Auto,
             // stop feeding on CR — as the other two heads do. A daisywheel
-            // driver underlines and bolds by overprinting after a bare CR,
-            // and that pass landed a line low here (bug hunt 2026-10-23).
+            // driver underlines and bolds by overprinting after a bare CR;
+            // that pass must not land a line low.
             if (feedMode_ == AutoFeed::Auto && !feedLatchedOff_) {
                 feedLatchedOff_ = true;
                 if (trace_)
@@ -300,7 +267,7 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
     }
     // NUL and DEL are "ignored in all modes"; BEL is the buzzer, SO/SI the ECS
     // character sets, DC1-DC4 / ETX / ACK protocol: none is ever printed (630
-    // SPI § 3.2-3.13). Unlisted ones used to come out as glyphs.
+    // SPI § 3.2-3.13). The codes it does not list are dropped too.
     return ch < 0x20 || ch == 0x7F;
 }
 
@@ -317,10 +284,10 @@ void ImageWriter::execDiabloEscape()
         break;
     case 0x1E:                                     // ESC RS n: VMI (n-1)/48 in
         // RS is the VERTICAL index and US the horizontal (630 SPI § 3; ECS/
-        // API § 3.4) — POM2 had them swapped. [B] Diablo 90440-00A API
+        // API § 3.4). [B] Diablo 90440-00A API
         // manual p. 3-8 (text layer): "VMI is 0 … When VMI = 0, no paper
-        // movement occurs" — n = 1 is legal and obeyed (it used to be
-        // refused; nothing here divides by the VMI). NUL is not a parameter
+        // movement occurs" — n = 1 is legal and obeyed (nothing here
+        // divides by the VMI). NUL is not a parameter
         // (§ 3.9.4.1, p. 3-19): n = 0 is ignored.
         if (p0 >= 1) lineSpacing_ = static_cast<double>(p0 - 1) / 48.0;
         break;
@@ -370,10 +337,9 @@ void ImageWriter::execDiabloEscape()
         // distinction has no analogue and the two land on the same power-up
         // path, paper kept, as `ESC @` on the Epson head.
         //
-        // ESC SUB's other sub-commands are deliberately untouched: R resets
-        // error conditions POM2 has none of, SO is a memory test, and 1 / 3
-        // request a status byte back over the serial line, which this head
-        // has no return path for.
+        // ESC SUB's other sub-commands are ignored on purpose: R resets error
+        // conditions POM2 has none of, SO is a memory test, 1 / 3 request a
+        // status byte over the serial line (no return path on this head).
         if ((diabloCmd_ == 0x0D && p0 == 'P') || (diabloCmd_ == 0x1A && p0 == 'I'))
             resetPrinter(/*keepPaper=*/true);
         break;

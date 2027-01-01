@@ -239,10 +239,8 @@ void MainWindow::renderCommandPalette()
     }
 
     // ── Panels ───────────────────────────────────────────────────────────
-    // One line, and it is the point of the exercise: this list used to be 38
-    // hand-written entries here and 38 more in runCommand's dispatch table,
-    // with a third copy of the same names in the menus. All three are now
-    // views of PanelCatalog.h + registerPanels().
+    // This list, runCommand's dispatch and the menus are all views of
+    // PanelCatalog.h + registerPanels(): add a panel there, never here.
     forEachPanelCommand([&add](const char* id, const std::string& label,
                                const char* shortcut, bool enabled, bool checked) {
         add(id, "Panel", label, shortcut, enabled, checked);
@@ -352,11 +350,7 @@ void MainWindow::runCommand(const std::string& id)
     if (id == "ui.zoomout") { stepUiScale(-1); return; }
     if (id == "ui.zoom100") { setUiScale(1.0f); return; }
 
-    // Panels: one lookup in the registry. This used to be a 38-row table of
-    // id → &showXxx, kept in step by hand with the 38 rows that BUILT those
-    // commands 80 lines above and with the menu rows that toggle the same
-    // flags. `runPanelCommand` returns false for a non-panel id, so the
-    // handling below it is unchanged.
+    // Panels: one lookup in the registry; false for a non-panel id.
     if (runPanelCommand(id)) return;
     if (runCardShortcutCommand(id)) return;
 
@@ -379,7 +373,6 @@ bool MainWindow::runCardShortcutCommand(const std::string& id)
     return true;
 }
 
-// The colour-pipeline picks for the Display menu.
 void MainWindow::renderColorPipelineItems()
 {
     const Apple2Display::HiResMode cur = display->getHiResMode();

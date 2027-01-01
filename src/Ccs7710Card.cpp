@@ -258,9 +258,9 @@ void Ccs7710Card::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 // Printed output: irreversible, so the rewind epoch moves at the leaf, as in
 // CentronicsPrinter / GrapplerCard / PrinterCard / the SSC tap / FujiNet
-// (PrinterCoordinator::notePrinted is only the belt). Missing here, a held F6
-// rewound past bytes the next drain printed while the guest sent them again.
-// Capped like its siblings: a CP/M `PIP LST:` loop grew it without bound.
+// (PrinterCoordinator::notePrinted is only the belt). Without it a held F6
+// rewinds past bytes the next drain prints, and the guest sends them again.
+// Capped: a CP/M `PIP LST:` loop would grow it without bound.
 void Ccs7710Card::spoolByte(uint8_t v)
 {
     // A Step Back replay prints nothing: counted, the byte gives the replay

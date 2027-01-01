@@ -18,15 +18,11 @@
 // one: the mounted media, the video mode, the panels, the audio levels, the
 // window geometry.
 //
-// It lived inline in `~MainWindow()` until 2026-09-01, which was fine on the
-// desktop and unreachable in the browser: the WASM build hands its frame loop
-// to `emscripten_set_main_loop_arg(..., simulate_infinite_loop=1)`, and that
-// call unwinds `main()` WITHOUT running the destructors of its locals — by
-// design, so the loop's captured state stays alive for the life of the tab.
-// The consequence is that the browser never destroys its MainWindow, so this
-// block never ran, so nothing a browser visitor changed was ever written down.
-// Persisting to IDBFS (2026-09-01) would have been plumbing to an unreachable
-// writer without this extraction.
+// Not inline in `~MainWindow()`, which the browser never reaches: the WASM
+// build hands its frame loop to `emscripten_set_main_loop_arg(...,
+// simulate_infinite_loop=1)`, and that call unwinds `main()` WITHOUT running
+// the destructors of its locals, by design. The browser's heartbeat and page
+// events call it instead, and IDBFS keeps what it writes.
 //
 // Everything here is idempotent and safe to run mid-session: the media
 // flushes only write media that is dirty, and the settings writes are into
@@ -84,14 +80,11 @@ void MainWindow::persistMediaDiversions()
     // A disk that began saving to a copy beside its image (another program
     // rewrote the image) must be remounted as that copy, and the next launch
     // remounts what the keys name. The background autosave finds most of
-    // these and told no key: until the next Apply or clean quit they named
-    // the other program's file, and a crash in between relaunched on it.
+    // these and tells no key: without this, a crash before the next Apply or
+    // clean quit relaunches on the other program's file.
     // As at the quit: a loaded session's machine writes no media keys, and a
-    // kiosk none at all. Checked BEFORE the count is taken as seen: a
-    // diversion during a kiosk entered at run time, or under a session's
-    // machine, is then written on the first frame that may write again.
-    // Taken as seen here, it reached no key until the next Apply or clean
-    // quit.
+    // kiosk none at all. Checked BEFORE the count is taken as seen, so that
+    // such a diversion is written on the first frame that may write again.
     if (sessionMachineActive_ || settingsReadOnly()) return;
     // One atomic load a frame; the rewrite runs only when the count moved.
     static std::uint64_t seen = 0;   // one MainWindow per process
@@ -116,31 +109,11 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
         assert(false && "persistSession needs the CPU worker stopped (ARCH-002)");
     }
 #endif
-    // Persist the current state so the next launch restores the same
-    // mounted disks, video mode, panels, and audio levels.
-    // HDV keys: written once, by StorageCoordinator::persistSessionSettings
-    // below — this function used to write `hdv_path` itself first, with a
-    // different rule, and the coordinator then overwrote it (TODO G5-8).
-
-    // Persist per-slot DiskII state. The primary (lowest-slot) card ALSO
-    // writes to the legacy unsuffixed `disk_path` / `disk_writeback` so
-    // an older POM2 build reading this settings.ini still sees the disk.
-    //
-    // Flush the 5.25" media FIRST — the 3.5" block below has always done
-    // this, and its comment claimed to "mirror the Disk II save-on-shutdown
-    // hook", but no such hook existed: quitting with write-back on threw
-    // away every sector DOS had written since the last eject. The card's
-    // destructor now flushes too (covering profile switches, which rebuild
-    // the slot cards without ejecting), but doing it here keeps it ordered
-    // before the settings write and inside the same teardown the user can
-    // see in the log.
+    // Slot media: flushed FIRST, before the settings write that names them.
     {
         // ONE flush per quit, and it goes through `flushSlotMedia` — which
         // takes `stateMutex` around the capture and writes the deferred half
-        // with it released. This used to call `flushAll` directly and with NO
-        // lock at all, a second flush after ~MainWindow's own; the browser
-        // heartbeat below then ran that unlocked walk over live cards every
-        // ten seconds with the machine running.
+        // with it released.
         //
         // Desktop shutdown has already flushed. Configuration capture
         // skips this slot-media flush (the on-board 3.5" commit below still
@@ -151,28 +124,22 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
                 pom2::log().warn("Storage", "session flush: " + flushError);
         }
 
-        // Both drives, and the legacy unsuffixed aliases from the lowest-slot
-        // card so an older POM2 build reading this settings.ini still finds
-        // the disk. The loop this replaces called isDiskLoaded()/getDiskPath()
-        // with their default arguments, so drive 2's path was never written on
-        // exit — the last of the five places that mistake was made.
+        // Both drives, and the legacy unsuffixed aliases (`disk_path`,
+        // `disk_writeback`) from the lowest-slot card so an older POM2 build
+        // reading this file still finds the disk. The HDV keys are written
+        // here only (persistSessionSettings): never beside it (TODO G5-8).
         std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
         const auto snapshot = storageCoordinator_->captureRebuildSnapshot(
             controller->memory().slotBus());
         if (!sessionMachineActive_) storageCoordinator_->persistSessionSettings(*settings, snapshot);
     }
 
-    // Persist mounted 3.5" disks across restarts AND flush any firmware-
-    // driven write-backs (format / save / etc.) that arrived after the
-    // user opted in to write-back. Mirrors the Disk II save-on-shutdown
-    // hook so changes survive a hard quit.
-    //
-    // Two-phase (StorageCoordinator::commitOnboardDisk35): `saveDirty()`
-    // writes 800 KB plus two fsyncs, and this ran with no lock at all against
-    // a machine the browser heartbeat leaves RUNNING. A failed flush leaves
-    // the file untouched (atomic temp+rename), but the only copy of the
-    // session's writes dies with the process — say so, like the Disk II
-    // shutdown path does; the drive stays dirty so a heartbeat save retries.
+    // The on-board 3.5" disks. Two-phase (StorageCoordinator::
+    // commitOnboardDisk35): a save is 800 KB plus two fsyncs, against a
+    // machine the browser heartbeat leaves RUNNING. A failed flush leaves the
+    // file untouched (atomic temp+rename), but the only copy of the session's
+    // writes dies with the process — say so; the drive stays dirty so a
+    // heartbeat save retries.
     {
         std::string error;
         if (!storageCoordinator_->commitOnboardDisk35(*controller, error))
@@ -180,8 +147,7 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
     }
     // The paths only once the writes have landed: the commit above can find
     // the image changed by another program and save the guest's disk to a
-    // sibling, and the key must name that sibling. Read before it, the key
-    // named the other program's file, and the next launch mounted it.
+    // sibling, and the key must name that sibling.
     struct Disk35SessionState {
         bool        loaded = false;
         bool        writeBack = false;
@@ -201,13 +167,11 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
             if (onboard35[i].loaded) onboard35[i].path = image.persistedPath();
         }
     }
-    // Paths AND the write-back opt-in: only the paths were persisted, so a
-    // 3.5" drive the user had opted in came back write-protected after every
-    // restart (and silently discarded the next session's writes on eject).
-    // Written with the SAME prefix + suffix the restore reads them with
-    // (MainWindow_Startup.cpp), so tools/check_settings_keys.sh sees one key on both
-    // sides; spelled out per drive, the guard saw nine write-only literals
-    // and three read-only prefixes.
+    // Paths AND the write-back flag: without its key a drive comes back at
+    // mediaWritableByDefault(), not as the user left it. Written with the SAME prefix + suffix the
+    // restore reads them with (MainWindow_Startup.cpp), so that
+    // tools/check_settings_keys.sh sees one key on both sides: do not spell
+    // them out per drive.
     for (std::size_t i = 0; !sessionMachineActive_ && i < onboard35.size(); ++i) {
         const std::string suffix = std::to_string(i + 1);
         settings->setString("disk35_path_" + suffix,
@@ -217,10 +181,8 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
             settings->setBool("disk35_connected_" + suffix, sonyConnected[i]);
     }
 
-    // CFFA per-slot image + write-back for EVERY plugged CFFA card. `cffa`
-    // is multi-instance, so persist each rather than only the primary card,
-    // mirroring the DiskII loop above. (blockCards() also returns synthetic
-    // HDV cards — those persist via hdv_path; skip them here.)
+    // EVERY plugged CFFA card: `cffa` is multi-instance. (blockCards() also
+    // returns synthetic HDV cards — those persist via hdv_path; skipped.)
     for (auto* blk : blockCards()) {
         auto* cffa = dynamic_cast<pom2::CffaCard*>(blk);
         if (!cffa || sessionMachineActive_) continue;
@@ -259,13 +221,11 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
                             networkCoordinator_->helperPath());
     }
 
-    // AI control listener — persist enable, port, token, and the panel
-    // visibility flag. Re-armed on next launch by the constructor.
+    // AI control listener, re-armed on next launch by the constructor.
     // Only the PANEL's toggle is a persistent opt-in. `--ai-control` is a
-    // Phase-A boot flag: one run with it used to write ai_control_enable=true
-    // plus the CLI port, so every LATER plain `POM2` silently reopened the
-    // loopback control plane — /mem, /disk, /snapshot/load — with no flag
-    // given and nothing on screen to say so.
+    // one-run boot flag and must never be saved: every LATER plain `POM2`
+    // would silently reopen the loopback control plane — /mem, /disk,
+    // /snapshot/load — with nothing on screen to say so.
     if (!aiControlFromCliOnly_) {
         settings->setBool("ai_control_enable", aiServer->isRunning());
         settings->setInt ("ai_control_port",   aiServer->isRunning() ? aiServer->getPort() : aiPortInput);
@@ -296,10 +256,9 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
             const std::string saved = pom2::savedSlotCardKey(*settings, cfg, s);
             // A slot the single-instance policy EMPTIED (the same card asked
             // for twice) reads back as "" in the plan while the saved key
-            // still names the card. Persisting the plan there overwrote a
-            // choice the user never made — and the card was gone on the next
-            // launch, with nothing to undo it. Leave the key alone; the
-            // warning in resolve() already said the slot was ignored.
+            // still names the card. Leave the key alone, or the card is gone
+            // on the next launch with nothing to undo it; the warning in
+            // resolve() already said the slot was ignored.
             if (!pom2::slotKeyShouldPersist(cfg, s, slotCards[s], saved,
                                             slotConfigCoordinator_->dedupCleared(s)))
                 continue;
@@ -309,7 +268,7 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
 
     settings->setString("hi_res_mode", Apple2Display::hiResModeName(display->getHiResMode()));
     // No `applewin_submode`: the loader forces the TV sub-mode whatever the
-    // file says (MainWindow_StartupSettings.cpp), so this write was read by nothing.
+    // file says (MainWindow_StartupSettings.cpp).
     savePanelVisibility();
     settings->setString("floppyemu_mode",
                         pom2::FloppyEmuDevice::modeKey(floppyEmu->mode()));
@@ -397,11 +356,8 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
     settings->setString("library_recents",    pom2::joinSettingList(libraryRecents_));
     settings->setBool  ("disk_turbo",      diskTurboWhileMotor);
     // One call for the whole audio block, host controls and slot cards alike.
-    // The slot-card half is why it matters: the old code persisted a single
-    // `mockingboard_volume` read through the last-plugged alias, so with two
-    // Mockingboard variants on the bus one of them silently inherited the
-    // other's level on the next launch. Each live card now gets its own
-    // per-slot key, and the highest slot of each type still writes the legacy
+    // Each live card gets its own per-slot key (two Mockingboard variants may
+    // be plugged), and the highest slot of each type still writes the legacy
     // type-wide key so existing state.cfg files keep working.
     audioCoordinator_->persist(*settings,
                                controller->speaker(),
@@ -426,9 +382,8 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
         saveWindowGeometryToSettings();
         // A speed the command line imposed (`--speed`, `--cpu-max`,
         // `--preset`: noteCliSpeedOverride) is one-shot: while the machine
-        // still runs at it, a named profile keeps its saved speed — saving
-        // it made one `--cpu-max` run that profile flat out for good (bug
-        // hunt 2026-12-09).
+        // still runs at it, a named profile keeps its saved speed — else one
+        // `--cpu-max` would run that profile flat out for good.
         const int base = controller->getBaseCyclesPerFrame();
         if (settings->has("profile_cycles_per_frame") &&
             (cliSpeedBudget_ <= 0 || base != cliSpeedBudget_)) {
@@ -445,11 +400,11 @@ void MainWindow::restoreConfigProfileSpeed()
 {
     int budget = settings->getInt("profile_cycles_per_frame", 0);
     if (budget <= 0 || budget > POM2_MAX_CYCLES_PER_FRAME) return;
-    // A budget is cycles per frame OF the standard it was saved on. When the
-    // start fell back to a profile of the other standard (its ROM missing:
-    // PAL //e → ][+ NTSC), x2 PAL ran as x2.38 NTSC (bug hunt 2026-12-09):
-    // rescaled, as a session rebuild does. The frame comes from its own key,
-    // else from the profile the configuration names.
+    // A budget is cycles per frame OF the standard it was saved on: rescaled
+    // when the start fell back to a profile of the other one (its ROM missing:
+    // PAL //e → ][+ NTSC would run x2 as x2.38), as a session rebuild does.
+    // The frame comes from its own key, else from the profile the
+    // configuration names.
     const int savedFrame = settings->has("profile_frame_cycles")
         ? settings->getInt("profile_frame_cycles", 0)
         : pom2::profileConfig(pom2::profileFromKey(

@@ -52,14 +52,11 @@ bool IIcExternalSmartPort::live()
     // Which units hold media. A change is reported to the bus, which keeps
     // the protocol going — a drive whose disk leaves is still on the chain
     // and answers "offline" — and refuses only a WRITE whose data packet
-    // would land on a different disk than the one its command named.
-    //
-    // It used to abort the transaction on ANY change. That broke the
-    // handshake (the firmware waited for an ACK or a reply that never came,
-    // and the //c hung for good) and failed a write on one bay because a
-    // disk went into the other (bug hunt 2026-09-16). The chain NUMBERS were
-    // never dropped here and still are not: the //c+ numbers this chain from
-    // 2 and does not re-run its INIT scan after a user-side eject.
+    // would land on a different disk than the one its command named. Never
+    // abort the transaction here: the firmware would wait for an ACK or a
+    // reply that never comes, and the //c hangs for good. Never drop the
+    // chain NUMBERS either: the //c+ numbers this chain from 2 and does not
+    // re-run its INIT scan after a user-side eject.
     unsigned mask = 0;
     for (int i = 0; i < SmartPortBusDevice::kMaxUnits && i < bus_.unitCount(); ++i)
         if (bus_.unitHasMedia(i)) mask |= 1u << i;
@@ -79,8 +76,7 @@ bool IIcExternalSmartPort::peekLive() const
     // live()'s answer from the card as it stands, touching nothing: no
     // rebind, no mediaMask_ update, no mediaChanged() to the bus — and no
     // numbering of the card's chain (the *Peek twins): this is the
-    // debugger's peek, and a chain it numbered was guest state a host
-    // observer had changed (bug hunt 2026-12-03).
+    // debugger's peek, and the chain numbers are guest state.
     if (!enabled_) return false;
     const SlotPeripheral* card = slots_ ? slots_->peripheral(slot_) : nullptr;
     const int n = card ? card->smartPortBusUnitCountPeek() : 0;
@@ -100,9 +96,9 @@ bool IIcExternalSmartPort::addressed(uint8_t phases, uint8_t control,
     //
     // On the plain //c "the port" is DRIVE 2: the rear connector carries the
     // second enable line, and the firmware selects it ($C0EB) before it
-    // talks to the bus. Testing the motor bit alone let a 5.25" program on
-    // the internal drive that energised PH1+PH3 have its reads answered by
-    // the bus responder (bug hunt 2026-09-16). The //c+ routes its rear port
+    // talks to the bus. With the motor bit alone, a 5.25" program on the
+    // internal drive that energises PH1+PH3 would have its reads answered by
+    // the bus responder. The //c+ routes its rear port
     // through the MIG and addresses the chain with either select, so its
     // shared-IWM path keeps the looser test.
     // [B] Apple IIgs Firmware Reference p. 157 (page image): Enable = PH3 1,
@@ -122,10 +118,9 @@ void IIcExternalSmartPort::syncLines(uint8_t phases)
     // RESET is PH0 + PH2 high with PH1 and PH3 LOW — the exact pattern:
     // [B] Apple IIgs Firmware Reference p. 157 (page image); the drives decode
     // it so (BMOW, "4th Quarter Fumble", 2021). PH0 + PH2
-    // alone also matched Sony register selects with CA1 or LSTRB set, so
-    // on the //c+ the internal drive's traffic dropped the external
-    // chain's INIT numbering, and chain number 2 then read unit 1's bay
-    // (bug hunt 2026-10-23).
+    // alone also matches Sony register selects with CA1 or LSTRB set: on the
+    // //c+ the internal drive's traffic would drop the external chain's INIT
+    // numbering, and chain number 2 would read unit 1's bay.
     if ((phases & 0x0F) == 0x05) bus_.busReset();
     bus_.reqChanged((phases & 0x01) != 0);
 }
@@ -221,11 +216,10 @@ bool IIcExternalSmartPort::sharedAfterRead(const IWMDevice& iwm, uint8_t offset,
 }
 
 namespace {
-// XSP2 (2026-09-29) carries the media mask as four bytes. XSP1 saved one,
-// which held bays 0-7 only: the slot-5 card went to fourteen units, and a
-// chain restored from it saw bays 8-13 "change" at the first access and
-// refused the WRITE the blob exists to resume — LironCard's 2026-09-11 bug,
-// again. XSP1 still loads.
+// XSP2 carries the media mask as four bytes: the slot-5 card has fourteen
+// units. XSP1 saved one byte (bays 0-7 only), so a chain restored from it
+// sees bays 8-13 "change" at the first access and refuses the WRITE the blob
+// exists to resume. XSP1 still loads.
 constexpr uint8_t kPortBlobMagic[4]   = { 'X', 'S', 'P', '2' };
 constexpr uint8_t kPortBlobMagicV1[4] = { 'X', 'S', 'P', '1' };
 void put32(std::vector<uint8_t>& o, std::size_t v)

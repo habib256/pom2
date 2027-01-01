@@ -18,9 +18,7 @@
 // the two modal dialogs. What a profile's files are, how one is replaced
 // and the built-in ones are ConfigProfileStore's (tested without a
 // window, `config_profile_store`); saving the running machine into a stage
-// is MainWindow::saveConfigProfile (MainWindow_Session.cpp). Moved out of
-// MainWindow_Chrome.cpp on 2026-12-16, when it grew the built-in profile
-// and the replace confirmation.
+// is MainWindow::saveConfigProfile (MainWindow_Session.cpp).
 
 #include "MainWindow.h"
 

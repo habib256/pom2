@@ -82,9 +82,9 @@ pom2::CardShortcutMachine MainWindow::cardShortcutMachine() const
     m.plan = slotCards;
     // A card the live bus holds where the saved plan has none (a FujiNet the
     // CLI moved to a free slot, an HDV card plugged for a positional boot)
-    // counts as occupying its slot: planned from slotCards alone, a shortcut
-    // plugged over it without asking and the rebuild lost it (bug hunt
-    // 2026-12-09). Planning only: the draft still starts from slotCards.
+    // counts as occupying its slot, or a shortcut would plug over it without
+    // asking and the rebuild would lose it. Planning only: the draft still
+    // starts from slotCards.
     {
         auto st = controller->lockState();
         const auto live = slotConfigCoordinator_->captureLive(st.memory().slotBus());
@@ -167,7 +167,7 @@ bool MainWindow::plugCardShortcut(const pom2::CardShortcut& c, int slot)
     }
     if (c.picture == pom2::CardPicture::RgbMonitor) showRgbMonitor();
     // Plugged OVER the Chat Mauve (the "which slot?" question): the RGB
-    // monitor lost its card exactly as with a removal (bug hunt 2026-11-29).
+    // monitor lost its card exactly as with a removal.
     else if (pom2::rgbCardLeavesPlan(before, slotCards)) leaveRgbMonitorWithoutCard();
     tapeStatusMessage = c.label + " plugged into " + slotWord(slot) +
                         " — the machine cold-booted.";
@@ -270,9 +270,8 @@ bool MainWindow::premiumSoftCardTicked()
     bool psc = settings->getBool("premium_softcard", false);
     // A loaded session is the machine it describes, and a session never
     // holds the aux-slot card (captureSession refuses it): the tick follows
-    // the hardware there, not the saved option, which used to read
-    // "installed" over a machine without the card. Ticking it rebuilds from
-    // the settings, which re-seats it.
+    // the hardware there, not the saved option. Ticking it rebuilds from the
+    // settings, which re-seats it.
     if (psc && sessionMachineActive_) {
         auto st = controller->lockState();
         psc = st.memory().slotBus().peripheral(0) != nullptr;   // only it uses slot 0
@@ -284,15 +283,14 @@ void MainWindow::renderGraphicsCardMenu()
 {
     // Devices ▸ Graphics cards (owner, 2026-11-29): every RGB / video card
     // valid on this machine, each Le Chat Mauve model its own row. The same
-    // rows as the palette's "Graphics card: …" and the same path: a plug
-    // goes through Slot Configuration's Apply, an occupied slot asks first.
-    // Its first home, Display ▸ Graphics card, was removed the same day; the
+    // rows as the palette's "Graphics card: …" and the same path: a plug goes
+    // through Slot Configuration's Apply, an occupied slot asks first. The
     // monitor that shows a card stays in Display and in the Card Monitor.
     pom2::openMenuIfAsked(ICON_FA_DISPLAY "  Graphics cards");
     if (!ImGui::BeginMenu(ICON_FA_DISPLAY "  Graphics cards")) return;
 
-    // The graphics cards' own panels first (Le Chat Mauve's settings window:
-    // it sat under "Other cards" until 2026-11-29), then the cards to plug.
+    // The graphics cards' own panels first (Le Chat Mauve's settings window),
+    // then the cards to plug.
     bool anyPanel = false;
     for (const pom2::PanelInfo& info : pom2::kPanelCatalog)
         if (info.group == pom2::PanelGroup::DevGraphics) { panelMenuItem(info.id); anyPanel = true; }
@@ -322,7 +320,7 @@ void MainWindow::renderMegaAudioMenu()
                 // The guest reads it (R1/R3/R5: a whole byte or the low
                 // nibble) and a session carries it: a recording or a Step
                 // Back across the toggle would replay the other part. Same
-                // barrier as VidHD's colours (bug hunt 2026-12-22).
+                // barrier as VidHD's colours.
                 controller->noteChangedByHand();
                 changed = true;
             }

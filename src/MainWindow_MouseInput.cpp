@@ -32,10 +32,8 @@
 
 // ─── Mouse Card input routing ───────────────────────────────────────────
 
-// `MouseGrab.h` stays GLFW-free so a headless test can link it. Prove its
-// mirrored tokens still match the real ones here, where <GLFW/glfw3.h> is
-// in scope — an upstream renumbering becomes a compile error, not a chord
-// that silently stops working.
+// `MouseGrab.h` stays GLFW-free so a headless test can link it: its mirrored
+// tokens are checked against the real ones here.
 static_assert(pom2::mousegrab::kKeyG         == GLFW_KEY_G);
 static_assert(pom2::mousegrab::kKeyEnter     == GLFW_KEY_ENTER);
 static_assert(pom2::mousegrab::kKeyKpEnter   == GLFW_KEY_KP_ENTER);
@@ -51,15 +49,10 @@ pom2::mousegrab::Context MainWindow::mouseGrabContext() const
     c.cardPlugged = mouseCoordinator_->capture().plugged();
     c.grabbed     = mouseGrabbed_;
     c.voxelView   = show(pom2::PanelId::Voxel);
-    // Hover, NOT rect containment. `screenHovered_` is ImGui's own z-order
-    // aware verdict, captured next to the screen Image (renderScreenWindow).
-    // A raw "is the cursor between screenRectMin and screenRectMax" test
-    // cannot see what is drawn on top: an open dropdown, a popup or a panel
-    // docked over the screen all sit *inside* that rect, so every click the
-    // user aimed at the menu also reached the Mouse Card — and, worse, armed
-    // `shouldGrabOnPress` into capturing the pointer behind the menu.
-    // The rect itself is still the right tool for the *coordinate* mapping
-    // in onMouseMove; it is only wrong as an ownership test.
+    // Hover, NOT rect containment: ImGui's z-order aware verdict, captured
+    // next to the screen Image (renderScreenWindow). A menu or panel drawn
+    // over the screen sits *inside* the rect, so a rect test would hand its
+    // clicks to the Mouse Card. The rect is for coordinate mapping only.
     c.screenHovered = screenHovered_;
     return c;
 }
@@ -102,9 +95,9 @@ void MainWindow::setMouseGrab(bool on)
     // click panels the user cannot see. The GLFW backend already skips its
     // own cursor-shape updates while GLFW_CURSOR_DISABLED is set
     // (imgui_impl_glfw.cpp `ImGui_ImplGlfw_UpdateMouseCursor`), so the two
-    // do not fight over the input mode — but a browser grants the lock later,
-    // says NORMAL until then, and the backend's cursor update cancelled the
-    // request every time: NoMouseCursorChange.
+    // do not fight over the input mode — but a browser grants the lock later
+    // and says NORMAL until then, so the backend's cursor update would cancel
+    // the request: hence NoMouseCursorChange too.
     ImGuiIO& io = ImGui::GetIO();
     constexpr int kAway = ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
     if (on) io.ConfigFlags |=  kAway;
@@ -128,11 +121,8 @@ void MainWindow::setMouseGrab(bool on)
         ? "Mouse captured — Ctrl+Alt+G or middle click to release"
         : "Mouse released";
     tapeStatusUntil     = lastFrameTime + (on ? 4.0 : 2.0);
-    // The bar-side "how to get out" hint. 4 s was tuned for a caption
-    // painted over the emulated screen, where it had to get out of the way
-    // fast; in the status bar it costs only bar width, and the person who
-    // needs it is the one still working out where their pointer went. Long
-    // enough to notice, read and act on without it becoming furniture.
+    // The status bar's "how to get out" hint: 30 s, long enough to notice,
+    // read and act on for a user still looking for their pointer.
     mouseGrabHintUntil_ = on ? lastFrameTime + 30.0 : 0.0;
 }
 
@@ -151,11 +141,9 @@ bool MainWindow::syncMouseAbsolute(double x, double y)
     //     screen holes (MouseCoordinator::IIcSnapshot).
     // The host position is projected onto the widget rect (saturating
     // outside, so leaving the widget pins the Apple cursor at that edge)
-    // and the delta toward the projected target is pushed. The earlier
-    // closed-loop attempt (reverted in commit ccd9a95) failed because it
-    // assumed the clamp range equalled the display resolution — wrong for
-    // MousePaint's 0..559 or A2DeskTop's //c 0..139. The firmware-reported
-    // window sidesteps that guess entirely.
+    // and the delta toward the projected target is pushed. Never assume the
+    // clamp range equals the display resolution (that attempt was reverted in
+    // commit ccd9a95): MousePaint uses 0..559, A2DeskTop's //c 0..139.
     // Each push is bounded to ±127 (the MCU's 8-bit signed wrap range);
     // large gaps converge over several pushes. Returns true when the sync
     // owns the motion (pushed or waiting on a push in flight).
@@ -168,11 +156,9 @@ bool MainWindow::syncMouseAbsolute(double x, double y)
         !pom2::mousegrab::allowAbsoluteSync(grabCtx))
         return false;
 
-    // The policy — and the rule that fixed the A2FILECMD jump — lives in
-    // MouseSync.h: a correction is computed against the card's position
-    // only once the previous push has been consumed; computing it against a
-    // stale position stacked two corrections for one move and the cursor
-    // overshot the pointer on every fast event.
+    // The policy lives in MouseSync.h: a correction is computed only once the
+    // previous push has been consumed; against a stale position two
+    // corrections would stack and the cursor overshoot the pointer.
     const auto mouseInventory = mouseCoordinator_->capture();
     pom2::mousesync::CardState cs;
     if (mouseInventory.appleWinPlugged) {
@@ -230,46 +216,30 @@ void MainWindow::onMouseMove(double x, double y)
     lastMouseHostY = y;
     if (diskSwapHold_) return;
 
-    // Either MAME-faithful MouseCard or AppleWin HLE MouseCardAppleWin can be
-    // plugged (mutually exclusive). MouseCoordinator re-resolves both from the
-    // live SlotBus under the machine lock, so the absolute / relative cursor
-    // logic below stays variant-agnostic AND cannot write through a card that
-    // a slot replacement has already destroyed.
+    // MouseCard and MouseCardAppleWin are mutually exclusive. MouseCoordinator
+    // re-resolves them from the live SlotBus under the machine lock, so
+    // nothing here can write through a card a slot replacement destroyed.
     const pom2::mousegrab::Context grabCtx = mouseGrabContext();
-    // Card plugged + (pointer captured, or hovering the screen widget).
-    // Uncaptured motion outside the widget belongs to ImGui — see MouseGrab.h.
     if (!pom2::mousegrab::shouldRouteMotion(grabCtx)) return;
-    // Need a valid Apple II Screen widget rect to map host pixels into
-    // Apple-cursor coordinates. Bail until renderScreen has populated it.
+    // No widget rect until renderScreen has populated it.
     const float widgetW = screenRectMax.x - screenRectMin.x;
     const float widgetH = screenRectMax.y - screenRectMin.y;
     if (widgetW <= 0.0f || widgetH <= 0.0f) return;
 
     if (syncMouseAbsolute(x, y)) return;
 
-    // ── Relative drive (fallback, and the only path while captured) ──
-    // Used by the MAME-faithful MouseCard (no iX/iY exposed — firmware
-    // lives inside the 68705P3 MCU's internal RAM), by the AppleWin HLE
-    // card before the firmware enables MOUSE_ON, and by BOTH whenever the
-    // pointer is captured (a grabbed cursor has no meaningful position in
-    // the widget, only deltas — see MouseGrab.h). The cursor-inside-widget
-    // gate was already applied by `shouldRouteMotion` above.
-
-    // ── Speed mapping (relative drive) ──────────────────────────────
-    // The proportional drive below — what AppleWin/MAME do — gives no
-    // centre-jump and lets the app's own firmware clamp at its own edges.
-    // Used when syncMouseAbsolute above does not own the motion: the
-    // pointer captured, the MAME-faithful card (its clamp window is inside
-    // the MCU), or the firmware off / its clamp window unknown. Convert host-pixel
-    // deltas to Apple-cursor units so 1 host pixel of motion = 1 host
-    // pixel of cursor motion visually in the widget.
+    // ── Relative drive ──────────────────────────────────────────────
+    // When syncMouseAbsolute does not own the motion: the pointer captured
+    // (only deltas mean anything then — MouseGrab.h), the MAME-faithful card
+    // (its clamp window is in the 68705P3 MCU's internal RAM), or the
+    // firmware off / its clamp window unknown. Proportional, as AppleWin/MAME
+    // do: no centre-jump, and the app's own firmware clamps at its own edges.
+    //
+    // 1 host pixel of motion = 1 host pixel of cursor motion in the widget:
     //   apple_per_host_px = logical_screen_dim / widget_host_dim
     // The widget is ALWAYS drawn at kWidth(280)×kHeight(192) aspect
-    // (drawScreenImage), so the X mapping must use kWidth, NOT
-    // display->width() — the latter returns 560 in DHGR/80-col, which made
-    // X track 2× faster than Y in 80-column mode (where A2Desktop runs).
-    // Both axes now share the same logical→widget scale. Sub-pixel motion
-    // accumulates across events.
+    // (drawScreenImage), so X must use kWidth, NOT display->width(): that is
+    // 560 in DHGR/80-col, and X would track 2× faster than Y.
     const double sxRatio = double(Apple2Display::kWidth)  / double(widgetW);
     const double syRatio = double(Apple2Display::kHeight) / double(widgetH);
     mouseSubAppleX += rawDx * sxRatio;
@@ -325,29 +295,18 @@ void MainWindow::onMouseButton(int button, int action)
     if (press && diskSwapHold_) return;
     const pom2::mousegrab::Context grabCtx = mouseGrabContext();
 
-    // Middle click TOGGLES the capture, matching what every VM viewer trains
-    // into the user's fingers, and it is one of exactly two gestures that
-    // can — Ctrl+Alt+G is the other. Checked first and on PRESS only:
-    // releasing the wheel button must not toggle back, and while captured
-    // ImGui has no mouse, so nothing else wants this event.
-    //
-    // A left press does NOT capture. That contract is gone on purpose: it
-    // made an ordinary click silently change the meaning of every later
-    // click, and the capturing press had to be swallowed (the guest cursor
-    // is wherever its firmware left it, not under the host pointer), so the
-    // user's first click simply vanished. Left presses now always route by
-    // shouldRouteButton below and mean what they look like.
+    // Middle click TOGGLES the capture (so does Ctrl+Alt+G), on PRESS only:
+    // releasing the wheel button must not toggle back. A left press never
+    // captures, on purpose: it would have to be swallowed (the guest cursor
+    // is not under the host pointer) and change what later clicks mean.
     if (pom2::mousegrab::isToggleButton(button)) {
         if (press && pom2::mousegrab::shouldToggleGrab(grabCtx))
             setMouseGrab(!mouseGrabbed_);
         return;
     }
 
-    // Only the primary button is wired to the Apple Mouse Card (PB7 of the
-    // MCU). Captured, every press is the guest's; uncaptured, only presses
-    // over the Apple II Screen widget are (the rest belong to ImGui —
-    // menus, panels). A RELEASE always passes through, so a button pressed
-    // inside the screen but released outside still gets cleared on the card.
+    // Primary button only (PB7 of the MCU). A RELEASE always passes through,
+    // so a press inside the screen released outside still clears on the card.
     if (!pom2::mousegrab::shouldRouteButton(grabCtx, button, press)) return;
 
     mouseButtonHeld = press;

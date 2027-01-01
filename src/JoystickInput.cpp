@@ -57,20 +57,15 @@ float JoystickInput::validVelocitySpeed(float speed)
 
 void JoystickInput::applySquareGate(float& x, float& y)
 {
-    // Circle→square gate. A modern analog stick is limited by a ROUND gate:
-    // a full diagonal only reaches (~0.707, ~0.707), so both paddles top out
-    // near 217/255 at once and the extreme corners are physically
-    // unreachable. The original Apple II stick rode in a SQUARE gate, so the
-    // four corners (full X *and* full Y together) were reachable — which
+    // Circle→square gate. A modern stick has a ROUND gate: a full diagonal
+    // reaches only (~0.707, ~0.707), both paddles near 217/255. The original
+    // Apple II stick rode in a SQUARE gate and reached the four corners, which
     // games like Wings of Fury need to take off.
     //
-    // Scale the vector out along its own ray until its largest component
-    // hits the square edge: s = mag / max(|x|,|y|). This maps the inscribed
-    // unit circle onto the full unit square (45° full-tilt → (1,1)) while
-    // leaving the pure-axis directions untouched (there s = 1). Partial
-    // tilts scale proportionally, so the L∞ norm of the result equals the
-    // L2 norm of the input — a faithful model of a stick whose travel is
-    // bounded by a square, not a disc.
+    // Scale the vector along its own ray by s = mag / max(|x|,|y|): the unit
+    // circle maps onto the unit square (45° full-tilt → (1,1)), pure axes are
+    // untouched (s = 1), and partial tilts scale proportionally (the L∞ norm
+    // of the result equals the L2 norm of the input).
     const float m = std::max(std::fabs(x), std::fabs(y));
     if (m <= 1e-4f) return;                       // centered: nothing to do
     const float mag = std::sqrt(x * x + y * y);
@@ -89,10 +84,8 @@ uint8_t JoystickInput::axisToPaddle01(float axis)
     // ordered comparison below and hits static_cast<uint8_t>(NaN) — UB.
     // Treat it as centered.
     if (std::isnan(axis)) return 128;
-    // Map [-1, +1] → [0, 255]. The +0.5 round-to-nearest puts 0.0 on 128
-    // (center, matching paddleValue()'s 128 fallback) and +1.0 on 255
-    // cleanly. Clamp guards against callers passing slightly out-of-range
-    // values.
+    // The +0.5 round-to-nearest puts 0.0 on 128 (center, matching
+    // paddleValue()'s 128 fallback) and +1.0 on 255.
     float v = (axis + 1.0f) * 127.5f;
     if (v < 0.0f)   v = 0.0f;
     if (v > 255.0f) v = 255.0f;
@@ -102,8 +95,8 @@ uint8_t JoystickInput::axisToPaddle01(float axis)
 void JoystickInput::poll()
 {
 #ifdef __EMSCRIPTEN__
-    // Refused where the page's policy blocks the Gamepad API, and the count
-    // then throws, which ended the main loop.
+    // Refused where the page's policy blocks the Gamepad API; the count then
+    // throws, which would end the main loop, so it is asked only on success.
     const int browserPads = emscripten_sample_gamepad_data() == EMSCRIPTEN_RESULT_SUCCESS
                                 ? emscripten_get_num_gamepads() : 0;
     for (int h = 0; h < kHostCount; ++h) {
@@ -386,19 +379,17 @@ void JoystickInput::stickToPaddles(float x, float y, const Binding& b,
         x = 0.0f;
         y = 0.0f;
     } else {
-        // Radial deadzone, RESCALED: kill stick drift by magnitude (a
-        // per-axis deadzone would notch the diagonals), and remap
-        // [dz..1] → [0..1] along the ray so the paddle reading is
-        // continuous across the engage threshold — a hard cutoff stepped
-        // ~12 counts (128 → ~140 on a diagonal at dz=0.10) the instant the
-        // stick left the dead zone. Full deflection still lands exactly on
-        // 1.0, so the gate's corner guarantee is untouched.
+        // Radial deadzone, RESCALED: kill stick drift by magnitude (a per-axis
+        // deadzone would notch the diagonals) and remap [dz..1] → [0..1] along
+        // the ray, so the reading is continuous across the engage threshold (a
+        // hard cutoff steps ~12 counts at dz=0.10). Full deflection still lands
+        // on 1.0, which the gate's corners need.
         const float scale = (mag - dz) / ((1.0f - dz) * mag);
         x *= scale;
         y *= scale;
         // Axis-snap notch: during a strong single-axis push, zero the other
         // axis while it sits inside the same dz *proportion* of the big one
-        // (5 % Y drift at full X used to read PDL(1)≈134 and creep the
+        // (else 5 % Y drift at full X reads PDL(1)≈134 and creeps the
         // game). The threshold scales with the dominant component, so
         // diagonals — where both components are comparable — are never
         // notched and the square-gate corners stay reachable.

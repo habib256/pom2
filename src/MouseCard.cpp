@@ -15,10 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MouseCard — see header. Port of MAME `bus/a2bus/mouse.cpp` @ mame0289,
-// re-expressed for POM2's slot bus + the M68705P3 / MC6821 emulators
-// just landed in Phases 2 + 3. Read this side-by-side with MAME's
-// `a2bus_mouse_device::pia_out_a/b`, `mcu_port_a/b/c_*`, and
-// `update_axis<>`.
+// on POM2's slot bus + the M68705P3 / MC6821 emulators. Read it beside MAME's
+// `a2bus_mouse_device::pia_out_a/b`, `mcu_port_a/b/c_*`, `update_axis<>`.
 
 #include "MouseCard.h"
 #include "ByteIO.h"
@@ -42,8 +40,9 @@ namespace {
 // pixel moved), PB7 the button. NOTE the X labels: POM2 names them
 // lower-bit-first (X0=PB0=direction, X1=PB1=gate); Apple's drawing and MAME
 // use the opposite digits (X1=direction, X0=gate). Same bits, same
-// behaviour. The Y labels (Y0=direction, Y1=gate) match both. Pinned by tests/mouse_card_axis_parity_test.cpp (real firmware,
-// X==Y for an identical ramp).
+// behaviour. The Y labels (Y0=direction, Y1=gate) match both. Pinned by
+// tests/mouse_card_axis_parity_test.cpp (real firmware, X==Y for an
+// identical ramp).
 constexpr uint8_t MCU_PB_X0     = 0x01;     // PB0  X direction (0=left, 1=right)
 constexpr uint8_t MCU_PB_X1     = 0x02;     // PB1  X gate (toggles per pixel)
 constexpr uint8_t MCU_PB_Y0     = 0x04;     // PB2  Y direction (0=up,   1=down)
@@ -78,9 +77,8 @@ void mtrace(const char* fmt, ...)
 
 // MCU machine cycles per Apple II cycle. The 68705 divides its 2043600 Hz
 // clock input by 4 (M68705P3.h; MAME's m6805 core, execute_clock_to_cycles), so
-// it retires 510 900 machine cycles a second — half the 1.02 MHz bus. POM2
-// ran it at 2:1, four times too fast, and the VBL-mode interrupt came at
-// 240 Hz instead of 60 (bug hunt 2026-09-17).
+// it retires 510 900 machine cycles a second — half the 1.02 MHz bus. The
+// VBL-mode interrupt rate (60 Hz) depends on it (mouse_card_smoke).
 constexpr int MCU_CLOCK_NUMERATOR   = 1;
 constexpr int MCU_CLOCK_DENOMINATOR = 2;
 
@@ -201,7 +199,7 @@ void MouseCard::setHostMouse(uint8_t rawX, uint8_t rawY, bool button)
 {
     // Banked per host update, not diffed from the 8-bit counter at MCU poll
     // time: several updates can land before a poll, and past 128 the diff
-    // wrapped and reversed the motion (bug hunt 2026-10-23).
+    // would wrap and reverse the motion.
     if (rawX != hostSetX_ || rawY != hostSetY_ ||
         button != hostButton.load(std::memory_order_relaxed))
         pom2::noteHostIo();         // host input: no Step Back replays across it
@@ -276,22 +274,16 @@ void MouseCard::advanceCycles(int cycles)
 {
     if (!isReady() || cycles <= 0) return;
 
-    // MCU retires half a machine cycle per bus cycle (its 2 MHz clock input ÷ 4) — accumulate fractional cycles to
-    // keep the ratio exact across calls. `mcu.run()` finishes whatever
-    // instruction is in flight when the budget runs out (2..11 machine
-    // cycles on the 68705; the firmware's idle loop is all 10-cycle
-    // BRCLRs), so it overshoots. Bill the ACTUAL cycles retired against
-    // the accumulator — which then goes negative and suppresses the next
-    // run until the debt is repaid. This is MAME's own contract: its
-    // `m6805_base_device::execute_run` is a do/while that runs
-    // `while (m_icount > 0)` and leaves `m_icount` negative, and the
-    // scheduler advances the device's local time by
-    // `cycles_running - m_icount`, i.e. by what actually ran.
-    // advanceCycles is called per 6502 instruction, so budgets are 1-4
-    // MCU cycles here; dropping the overshoot instead ran the 68705 at
-    // 1.26-1.50× its 2043600 Hz ([D] MAME mouse.cpp:188 @ mame0289
-    // `M68705P3(config, m_mcu, 2043600);`; [B] MC68705P5 Advance
-    // Information, Motorola 1983 — internal clock = fOSC ÷ 4).
+    // Half a machine cycle per bus cycle, the fraction kept in the
+    // accumulator. `mcu.run()` finishes the instruction in flight (2..11
+    // machine cycles; the firmware's idle loop is all 10-cycle BRCLRs), so it
+    // overshoots: bill the ACTUAL cycles retired, and
+    // the negative accumulator suppresses runs until the debt is repaid
+    // (MAME's `m6805_base_device::execute_run` has the same contract). With
+    // budgets of 1-4 cycles per 6502 instruction, dropping the overshoot runs
+    // the 68705 at 1.26-1.50× its clock.
+    // [B] MC68705P5 Advance Information, Motorola 1983 — internal clock = fOSC ÷ 4.
+    // [D] MAME mouse.cpp:188 @ mame0289 `M68705P3(config, m_mcu, 2043600);`.
     const int ticks = static_cast<int>(busClock_.busTicks(static_cast<uint64_t>(cycles)));
     mcuCycleAccum += ticks * MCU_CLOCK_NUMERATOR;
     const int mcuCycles = mcuCycleAccum / MCU_CLOCK_DENOMINATOR;
@@ -300,10 +292,8 @@ void MouseCard::advanceCycles(int cycles)
         mcuCycleAccum -= ran * MCU_CLOCK_DENOMINATOR;
         mcuCyclesRun_ += static_cast<uint64_t>(ran);
         if (traceEnabled()) {
-            // Log only on PC change. Suppress the firmware's main idle
-            // loop ($03F3 / $0403 / $0405 / $0409 / $0469) which spins
-            // waiting for a command strobe — otherwise it floods the
-            // trace and we lose the *interesting* transitions.
+            // Log only on PC change, and not inside the firmware's idle loop
+            // (waiting for a command strobe), which floods the trace.
             static uint16_t lastPc = 0xFFFF;
             const uint16_t pcAfter = mcu.getPC();
             auto inIdle = [](uint16_t pc) {
@@ -332,12 +322,9 @@ void MouseCard::onReset()
     romBank = 0;           // [B] schematic 050-0101-A: R5-R7 pull PB1-PB3 down
     portAtoMcu = 0xFF;     // PIA Port A pulled up (MAME pull-ups present)
     portCtoMcu = 0x00;     // PIA PB4-7 / MCU PC0-3 NOT pulled up (MAME tspb=0)
-    // Seed the per-axis delta trackers from the CURRENT host counters,
-    // not zero: MAME initialises m_last/m_count once in device_start, not
-    // per reset. Zeroing here made the first post-reset mcuPortBRead see
-    // diff = host - 0 (wrap-clamped to ±128) and fabricate up to 128
-    // quadrature steps per axis — a visible cursor jump after every
-    // Ctrl-Reset / profile switch.
+    // Seed the per-axis trackers from the CURRENT host counters, not zero: a
+    // reset must not fabricate motion (a cursor jump after Ctrl-Reset). MAME
+    // initialises m_last/m_count once in device_start, not per reset.
     lastAxis[0] = hostX.load(std::memory_order_relaxed);
     lastAxis[1] = hostY.load(std::memory_order_relaxed);
     countAxis[0] = countAxis[1] = 0;
@@ -351,9 +338,7 @@ void MouseCard::onReset()
 
 void MouseCard::onUnplug()
 {
-    // SlotBus::detachFromBus() auto-releases any pending IRQ before
-    // unplug, so nothing to do here. Kept as a no-op override for
-    // clarity / symmetry with onReset.
+    // SlotBus::detachFromBus() auto-releases any pending IRQ.
 }
 
 // ─── PIA → MCU bridge ───────────────────────────────────────────────────
@@ -454,9 +439,8 @@ uint8_t MouseCard::mcuPortBRead()
 
 void MouseCard::updateAxis(int axis, uint8_t dirBit, uint8_t clkBit)
 {
-    // Read the current host position for this axis as an unsigned 8-bit
-    // running counter. Compute delta from last seen value with 8-bit
-    // wrap correction (matches MAME's diff-wrap handling).
+    // The motion comes from hostAcc_, where setHostMouse banked it already
+    // wrap-corrected (as MAME's diff-wrap handling).
     const uint8_t cur = (axis == 0)
         ? hostX.load(std::memory_order_relaxed)
         : hostY.load(std::memory_order_relaxed);
@@ -552,13 +536,10 @@ void MouseCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // mouse.cpp:342-352 @ mame0289 `mcu_port_b_w`: `if (!BIT(data, 6)) raise_slot_irq();
     // else lower_slot_irq();`). The PIA's IRQ-A/B outputs are NC on the card and
     // dead — MAME's `pia_irqa_w` / `pia_irqb_w` (mouse.cpp:296-302 @ mame0289) are
-    // empty stubs — so deriving the line from them published a constant
-    // false and swallowed any interrupt that was pending at snapshot time.
-    // The pin state itself rides in the MCU blob restored just above; the
-    // wire-OR lives in SlotPeripheral, so it has to be re-published here.
-    // Nothing else re-arms it: `onMcuPortWrite` only fires when the
-    // firmware WRITES port B, which it next does after the host services
-    // the request that was already outstanding.
+    // empty stubs. The pin state rides in the MCU blob restored just above, but
+    // the wire-OR lives in SlotPeripheral and nothing else re-publishes it:
+    // the firmware next WRITES port B only after the host has serviced the
+    // request already outstanding.
     assertIrq((mcu.getPortPins(1) & 0x40) == 0);
 }
 

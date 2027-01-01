@@ -79,15 +79,10 @@ struct DetachedTeardowns {
 
 DetachedTeardowns& detachedTeardowns()
 {
-    // IMMORTAL, deliberately leaked. The teardown threads are DETACHED: they
-    // outlive every scope that could join them, and at least one of them can
-    // still be inside `graceStep()` when static destructors run. A plain
-    // function-local static registers a destructor with atexit, and a
-    // survivor then locks a destroyed mutex and waits on a destroyed
-    // condition variable — undefined behaviour on the exit path, where a
-    // crash looks like "POM2 crashed on quit" and reproduces once a month.
-    // One struct's worth of memory, released by the OS. Same shape as
-    // Logger's singleton.
+    // IMMORTAL, deliberately leaked: a detached teardown thread can still be
+    // inside `graceStep()` when static destructors run, and a plain
+    // function-local static would leave it locking a destroyed mutex (UB, a
+    // rare crash on quit). Same shape as Logger's singleton.
     static DetachedTeardowns& state = *new DetachedTeardowns();
     return state;
 }
@@ -153,15 +148,11 @@ void ChildProcess::drainDetached(int maxWaitMs)
     if (maxWaitMs < 0) maxWaitMs = 0;
     d.cv.wait_for(lk, std::chrono::milliseconds(maxWaitMs),
                   [&d] { return d.pending == 0; });
-    // Lowered again on the way out — but ONLY when everybody finished. A
-    // caller that drains early (a test, or a future "close all helpers"
-    // button) must not turn every LATER stopDetached() into an instant kill.
-    // On a TIMEOUT the flag stays LATCHED: the survivors are, by definition,
-    // threads we gave up waiting for, and lowering the flag would put them
-    // back to sleep for the rest of their 2 s grace — sleeping inside a
-    // process that is exiting, on state nobody is left to keep alive. Latched,
-    // their next graceStep() returns false immediately and they escalate to
-    // the SIGKILL sweep, which is the whole point of the drain.
+    // Lowered only when everybody finished, so that a caller that drains
+    // early (a test) does not turn every LATER stopDetached() into an instant
+    // kill. On a TIMEOUT it stays LATCHED: lowered, the survivors would sleep
+    // out the rest of their 2 s grace inside an exiting process; latched,
+    // their next graceStep() returns false and they go to the SIGKILL sweep.
     if (d.pending == 0) d.draining = false;
 }
 
@@ -203,10 +194,8 @@ namespace {
 ///
 ///   * `GS_OPTIONS` / `GS_LIB` / `GS_FONTPATH` — Ghostscript reads GS_OPTIONS
 ///     as extra COMMAND LINE arguments, and `-dNOSAFER` there overrides the
-///     `-dSAFER` PostScriptRender passes explicitly. The whole point of that
-///     flag is that a guest-authored PostScript job cannot touch the host
-///     filesystem; a variable inherited from the launching shell silently
-///     turned it off.
+///     `-dSAFER` PostScriptRender passes, the flag that keeps a guest-authored
+///     PostScript job away from the host filesystem.
 ///   * `LD_PRELOAD` / `LD_AUDIT` / `LD_LIBRARY_PATH` / `DYLD_*` — dynamic
 ///     loader overrides that can redirect the helper to untrusted code.
 ///
@@ -245,7 +234,7 @@ Leader leaderState(pid_t group)
 /// leader is a corpse and the sweeps after that have found whoever was left.
 ///
 /// One sweep is not enough: a process forked by a member while the sweep walks
-/// the group can miss the signal, and lived on with our output pipe and the
+/// the group can miss the signal, and live on with our output pipe and the
 /// loopback port. Measured on macOS 15 (2026-12-29): a shell killed while it
 /// started six background jobs left a survivor about one time in two.
 ///
@@ -307,9 +296,8 @@ bool ChildProcess::start(const std::string& exePath,
     if (isRunning()) stop();
 
     if (exePath.empty()) { errOut = "no helper program configured"; return false; }
-    // Resolve against the parent's current directory before the child chdirs.
-    // Otherwise access() checks one file but execve() can launch another
-    // (or fail) using the same relative spelling in the new working directory.
+    // Resolve before the child chdirs: otherwise access() checks one file and
+    // execve() can launch another with the same relative spelling.
     std::error_code pathError;
     const std::string executablePath = pom2::utf8(std::filesystem::absolute(pom2::fsPath(exePath), pathError));
     if (pathError) {
@@ -333,9 +321,8 @@ bool ChildProcess::start(const std::string& exePath,
     for (auto& s : owned) argv.push_back(const_cast<char*>(s.c_str()));
     argv.push_back(nullptr);
 
-    // The child's environment, filtered — built here for the same reason argv
-    // is: no allocation between fork() and exec(). See
-    // environmentVarIsUnsafe() for what comes out and why.
+    // The filtered environment (environmentVarIsUnsafe), built before the fork
+    // for the same reason as argv.
     std::vector<char*> envp;
     if (char** e = POM2_ENVIRON) {
         for (; *e != nullptr; ++e)
@@ -400,18 +387,12 @@ bool ChildProcess::start(const std::string& exePath,
             if (::chdir(workingDir.c_str()) != 0) failLaunch(1);
         }
 
-        // Close every inherited descriptor above stdio.
-        //
-        // fork() dups the ENTIRE descriptor table, and nothing in POM2 opens
-        // its sockets with SOCK_CLOEXEC. Without this loop the helper holds a
-        // live copy of the SP-over-SLIP listener on 1985, the AI-control
-        // server on 6503 and any SSC telnet listener — and keeps them BOUND
-        // after POM2 closes its own copy. "Drop peer" then fails to re-bind
-        // with EADDRINUSE, and a crash or a SIGKILL of POM2 (no destructor runs, so
-        // helper_.stop() never fires) leaves an orphan squatting the port for
-        // the next session. That is trap 2 in child_process_test.cpp, and the
-        // header's "nothing is inherited beyond stdio" promise — the Win32
-        // branch keeps it with bInheritHandles=FALSE, this is the POSIX half.
+        // Close every inherited descriptor above stdio (ChildProcess.h). POM2
+        // opens no socket with SOCK_CLOEXEC, so the helper would keep the
+        // SP-over-SLIP listener on 1985, the AI-control server on 6503 and any
+        // SSC telnet listener BOUND: "Drop peer" then fails to re-bind with
+        // EADDRINUSE, and after a crash or SIGKILL of POM2 an orphan squats
+        // the port for the next session. Trap 2 in child_process_test.cpp.
         //
         // close_range() is one syscall for the whole range; the loop is the
         // fallback for kernels older than 5.9. Both are async-signal-safe.
@@ -432,9 +413,7 @@ bool ChildProcess::start(const std::string& exePath,
             }
         }
 
-        // execve, not execv: the third argument is the SCRUBBED environment
-        // built above. execv() hands the child `environ` verbatim, GS_OPTIONS
-        // and DYLD_INSERT_LIBRARIES included.
+        // execve, not execv, which would hand over `environ` unfiltered.
         ::execve(argv[0], argv.data(), envp.data());
         failLaunch(2);
     }
@@ -480,9 +459,8 @@ bool ChildProcess::isRunning()
 {
     if (pid_ < 0) return false;
 
-    // waitpid, NOT kill(pid, 0): a child that has exited but not been reaped
-    // still answers kill(), so the naive check reports it alive forever AND
-    // leaves a zombie behind.
+    // waitpid, NOT kill(pid, 0): an unreaped corpse still answers kill()
+    // (trap 1 in ChildProcess.h).
     int   status = 0;
     const pid_t r = ::waitpid(pid_, &status, WNOHANG);
     if (r == 0) return true;             // still running
@@ -500,16 +478,11 @@ void ChildProcess::stop(int graceMs)
 {
     if (pid_ < 0) return;
 
-    // Signal the whole PROCESS GROUP, not just the child.
-    //
-    // A helper that spawns its own children — a launcher script, or a shell
-    // wrapper — leaves them running when only the direct child is killed, and
-    // they inherit our stdout pipe. That is not theoretical: it made this
-    // file's own test hang under ctest, which waits for every process holding
-    // the pipe, while the same test passed when run by hand. In production it
-    // would mean a stray FujiNet still holding the loopback port after POM2
-    // "stopped" it. The child is its own group leader (setpgid above), so the
-    // negated pid addresses exactly its group and nothing else.
+    // Signal the whole PROCESS GROUP, not just the child: a launcher script's
+    // own children would otherwise live on, holding the loopback port and our
+    // stdout pipe (ctest then hangs: it waits for every process holding the
+    // pipe). The child is its own group leader (setpgid above), so the negated
+    // pid addresses exactly its group.
     ::kill(-pid_, SIGTERM);
 
     // Give it the grace period to shut down cleanly — a FujiNet flushing an
@@ -523,25 +496,19 @@ void ChildProcess::stop(int graceMs)
         ::usleep(static_cast<useconds_t>(stepMs) * 1000);
     }
 
-    // Sweep the whole GROUP with SIGKILL no matter how the direct child
-    // went. Returning as soon as the direct child exited skipped this, so
-    // a wrapper script (run-fujinet) that dies on SIGTERM instantly left
-    // its SIGTERM-trapping fujinet grandchild alive after "stop" — still
-    // holding the loopback port and contending with the next "start".
-    // Killing survivors at stop's conclusion is exactly what the Win32
-    // branch's Job Object does when it closes. (A group liveness probe with
-    // kill(-group, 0) is NOT usable as a wait condition here: a grandchild
-    // zombie still counts as a member, which would stall every stop for the
-    // full grace.)
+    // Sweep the whole GROUP with SIGKILL even when the direct child exited: a
+    // wrapper script (run-fujinet) that dies on SIGTERM leaves a
+    // SIGTERM-trapping fujinet grandchild holding the loopback port. The Win32
+    // branch's Job Object does the same when it closes. (kill(-group, 0) is
+    // NOT usable as a wait condition: a grandchild zombie still counts as a
+    // member, which would stall every stop for the full grace.)
     //
-    // Bounded, for the reason stopDetached() gives: SIGKILL is not instant
-    // while the child sits in uninterruptible I/O, and stop() runs on the UI
-    // thread (NetworkCoordinator) — a blocking wait there froze the window
-    // for as long as the kernel kept the process. Past the grace the zombie
-    // stays in the process table until POM2 exits (init adopts it only
-    // then) — one slot, no memory, nothing running. At least a second even
-    // for a zero grace: an ordinary SIGKILLed child needs a few ms to become
-    // reapable.
+    // Bounded: SIGKILL is not instant while the child sits in uninterruptible
+    // I/O, and stop() runs on the UI thread (NetworkCoordinator), where a
+    // blocking wait would freeze the window. Past the grace
+    // the zombie costs one process-table slot until POM2 exits. At least a
+    // second even for a zero grace: an ordinary SIGKILLed child needs a few ms
+    // to become reapable.
     killGroup(group, graceMs > 1000 ? graceMs : 1000);
     // Reap the corpse; without this the zombie outlives us until POM2 exits.
     (void)isRunning();
@@ -553,9 +520,8 @@ void ChildProcess::stopDetached()
 {
     if (pid_ < 0) return;
 
-    // The polite ask happens HERE, synchronously, so the helper starts
-    // shutting down at the instant the caller asked for it — only the WAIT is
-    // handed off. Same negated pid as stop(): the whole process group.
+    // The polite ask is synchronous; only the WAIT is handed off. Negated pid:
+    // the whole process group, as in stop().
     const pid_t group = pid_;
     ::kill(-group, SIGTERM);
 
@@ -565,20 +531,16 @@ void ChildProcess::stopDetached()
     reset();
     exitCode_ = -1;
 
-    // The exception barrier CLAUDE.md requires on every long-lived thread,
-    // written out by hand: `pom2::guardedThread` lives in ThreadGuard.h, which
-    // is a RUNTIME header, and this file is FOUNDATION — the layer check
-    // (cmake/Pom2Architecture.cmake) refuses the include. Nothing in the body
-    // below can throw, and if that ever changes the catch is what keeps an
-    // escaping exception from calling std::terminate() on the whole emulator.
-    // Registered HERE, before the thread starts, so drainDetached() cannot
-    // miss a teardown it should have waited for (see DetachedTicket).
+    // The exception barrier every long-lived thread wears, by hand:
+    // `pom2::guardedThread` (ThreadGuard.h) is a RUNTIME header and this file
+    // is FOUNDATION — the layer check (cmake/Pom2Architecture.cmake) refuses
+    // the include.
+    // The ticket is taken HERE, before the thread starts, so drainDetached()
+    // cannot miss this teardown (DetachedTicket).
     std::thread([group, ticket = DetachedTicket{}] {
         try {
-            // The same grace poll stop() does, with the same 25 ms step, and
-            // then the same unconditional SIGKILL sweeps of the group — a
-            // wrapper script that dies on SIGTERM leaves a SIGTERM-trapping
-            // grandchild otherwise, still holding the loopback port.
+            // The same grace poll, then the same unconditional SIGKILL sweeps
+            // of the group, as stop().
             constexpr int kGraceMs = 2000;
             constexpr int kStepMs  = 25;
             for (int waited = 0; waited < kGraceMs; waited += kStepMs) {
@@ -588,14 +550,11 @@ void ChildProcess::stopDetached()
                 // thread dying with the process still owing it.
                 if (!DetachedTicket::graceStep(kStepMs)) break;
             }
-            // BOUNDED, not a blocking wait. SIGKILL is not instant when
-            // the child is stuck in uninterruptible I/O (an NFS mount, a USB
-            // device that stopped answering), and a blocking wait there pins
-            // this thread — and therefore its DetachedTicket — forever, so
-            // drainDetached() always times out and main() never gets its
-            // quiesced shutdown. Sweep for the same grace we already granted,
-            // then give up: the process is a zombie the kernel reparents to
-            // init when we exit, which costs nothing.
+            // BOUNDED, not a blocking wait: a child stuck in uninterruptible
+            // I/O (an NFS mount, a USB device that stopped answering) would
+            // pin this thread and its DetachedTicket forever, and
+            // drainDetached() would always time out. Past the grace, give up:
+            // init adopts the zombie when we exit.
             killGroup(group, kGraceMs);
             // Reap, or the zombie outlives us until POM2 exits. Last: the
             // group id is not ours once this is done.
@@ -614,21 +573,15 @@ std::string ChildProcess::findOnPath(const std::string& name)
                ::access(p.c_str(), X_OK) == 0;
     };
 
-    // A directory ANY other user can write to is a directory that can hand us
-    // a "curl" or a "gs" of somebody else's choosing. On a stock Homebrew
-    // macOS `/usr/local/bin` is group-writable by `admin`, and it sat ahead of
-    // nothing — PATH was searched first, and whatever PATH said won. Test
-    // every candidate directory, wherever it came from, and skip the ones the
-    // group or the world can write. Sticky directories (/tmp) are still
-    // refused: the sticky bit protects existing entries, not the ability to
-    // CREATE the name we are about to look up.
+    // A directory another user can write can hand us a "curl" or a "gs" of
+    // their choosing: skip every candidate directory the group or the world
+    // can write, wherever it came from. Sticky ones (/tmp) too: the sticky bit
+    // protects existing entries, not the ability to CREATE the name.
     //
-    // One exception, macOS only: a directory writable by the `admin` group
-    // (gid 80) or `wheel` (gid 0). Homebrew creates `/opt/homebrew/bin` as
-    // `drwxrwxr-x <user>:admin`, so the rule found no Ghostscript on a stock
-    // Apple Silicon install (CARDS-011). Every member of those groups can
-    // already `sudo`: a planted binary there is nothing they could not do
-    // anyway. Any other group, and the world bit, are still refused.
+    // One exception, macOS only: a directory writable by `admin` (gid 80) or
+    // `wheel` (gid 0), whose members can already `sudo`. Homebrew creates
+    // `/opt/homebrew/bin` as `drwxrwxr-x <user>:admin`; without this a stock
+    // Apple Silicon install has no Ghostscript (CARDS-011).
     auto dirIsTrustworthy = [](const std::string& dir) {
         struct stat st{};
         if (::stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return false;
@@ -653,12 +606,9 @@ std::string ChildProcess::findOnPath(const std::string& name)
     if (name.find('/') != std::string::npos)
         return executable(name) ? name : std::string{};
 
-    // The system directories FIRST, then PATH. The old order let a PATH entry
-    // shadow /usr/bin/curl for every helper POM2 launches, `gs -dSAFER`
-    // included. `/opt/homebrew/bin` is here because that is where an Apple
-    // Silicon Homebrew puts the tools. A default install makes it
-    // <user>:admin and group-writable, which the filter above allows on
-    // macOS; one the world or another group can write is skipped.
+    // The system directories FIRST, then PATH, so that no PATH entry shadows
+    // /usr/bin/curl. `/opt/homebrew/bin`: where an Apple Silicon Homebrew puts
+    // the tools (the filter above still applies).
     static const char* kSystemDirs[] = {
         "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin",
     };
@@ -732,7 +682,7 @@ std::wstring quoteWindowsArg(const std::wstring& a)
 /// The POSIX branch's environmentVarIsUnsafe, for Windows: the Ghostscript
 /// family is an instruction to the child (`GS_OPTIONS=-dNOSAFER` overrides
 /// the `-dSAFER` PostScriptRender passes), and CreateProcessW with a null
-/// environment handed it to gswin64c whole. Names are case-insensitive here.
+/// environment would hand it to gswin64c. Names are case-insensitive here.
 /// Empty result = could not read the environment; the caller inherits.
 std::vector<wchar_t> helperEnvironmentBlock()
 {
@@ -1039,10 +989,10 @@ std::string ChildProcess::findOnPath(const std::string& name)
     const std::wstring wideExe = utf8ToWide(exe);
     if (wideExe.empty()) return {};
     // An explicit search path, as the POSIX branch does: System32 first, then
-    // the ABSOLUTE PATH entries. SearchPathW(nullptr, …) searched the
-    // application directory and then the CURRENT directory before System32,
-    // so a curl.exe / gswin64c.exe sitting in the folder POM2 was launched
-    // from (a double-clicked disk image in an extracted archive) shadowed the
+    // the ABSOLUTE PATH entries. SearchPathW(nullptr, …) searches the
+    // application directory and then the CURRENT directory before System32:
+    // a curl.exe / gswin64c.exe in the folder POM2 was launched from (a
+    // double-clicked disk image in an extracted archive) would shadow the
     // real one.
     std::wstring searchPath;
     wchar_t sys[MAX_PATH];

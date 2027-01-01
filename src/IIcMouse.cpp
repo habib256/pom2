@@ -13,12 +13,10 @@ void IIcMouse::setHostMouse(uint8_t x, uint8_t y, bool button)
     auto delta = [](int v) { return v > 128 ? v-256 : v < -128 ? v+256 : v; };
     // TWO queued steps per commanded cursor unit. `step()` spends one queued
     // unit per X0/Y0 TRANSITION, and the ROM's IRQ handler advances the screen
-    // hole once per complete PERIOD — two transitions. Queuing one per unit
-    // therefore moved the guest cursor exactly half as far as the host asked,
-    // so the same drag that crossed the screen on a //e with `mouseaw` reached
-    // the middle on a //c. MAME scales this at its input port instead; POM2's
-    // host seam is here, and this is the only place that knows a host unit is
-    // meant to be one cursor unit.
+    // hole once per complete PERIOD — two transitions. One per unit would move
+    // the guest cursor half as far as the host asked. MAME scales this at its
+    // input port; POM2's host seam is here, the only place that knows a host
+    // unit is meant to be one cursor unit.
     // [B] Apple IIc Technical Note #1 (Nov. 1988): the real //c "responds
     // one-half as frequently to mouse movements as does the mouse card, which
     // means the mouse must be moved twice as far". The doubling is a host
@@ -60,8 +58,8 @@ bool IIcMouse::iicMouseAccess(uint8_t low, bool write, bool ioudis,
     // draft Table 3-10, 2nd ed. Tables 3-6 and 9-2). Their same words for $C019
     // were withdrawn by Apple's IIc Technical Note #9.
     // [D] MAME apple2e.cpp:2244-2252 @ mame0289 lowers the line at $C015 and
-    // $C017 and keeps the flag: POM2's rule until 2026-12-25. A program that
-    // looked at the flag with interrupts masked then lost that interrupt.
+    // $C017 and keeps the flag; not followed: a program that looks at the
+    // flag with interrupts masked would lose that interrupt.
     // Not measured. A //c would show it: SEI, move, LDA $C015, CLI, and see
     // whether the handler runs.
     out = bus;
@@ -119,8 +117,8 @@ void IIcMouse::advanceCycles(int cycles)
     // input model once per scanline, 65 cycles of the beam, NTSC and PAL
     // alike. The beam keeps the crystal's time under an accelerator (the
     // //c Plus's 4x): these are bus ticks, so a fast //c Plus steps the
-    // mouse once per line too, not ~3.9 times (2026-12-01). Without an
-    // accelerator the divider passes the cycles through untouched.
+    // mouse once per line too, not ~3.9 times. Without an accelerator the
+    // divider passes the cycles through untouched.
     if (cycles <= 0) return;
     const uint64_t ticks0 = busClock_.busTicks(uint64_t(cycles));
     if (ticks0 == 0) return;
@@ -143,10 +141,9 @@ void IIcMouse::step()
     //
     // Back-pressure: while an axis' interrupt latch is still pending, that
     // axis holds its next transition. One transition per scanline (65
-    // cycles) is far faster than the ROM's IRQ handler, so a fast host move
-    // used to produce edges the firmware never saw — A2DeskTop received ~42%
-    // of a full-screen drag and the cursor could not reach the screen edges
-    // even with the pointer captured. A real mouse never outruns the handler;
+    // cycles) is far faster than the ROM's IRQ handler: unheld, a fast host
+    // move makes edges the firmware never sees (A2DeskTop received ~42% of a
+    // full-screen drag). A real mouse never outruns the handler;
     // holding the queue until $C048 clears the latch keeps every unit.
     // Only in IRQ mode: with the interrupt off nothing latches, and software
     // polling X0/X1 directly keeps the plain per-scanline pace.
@@ -182,8 +179,8 @@ void IIcMouse::step()
 
 void IIcMouse::appendSnapshotState(std::vector<uint8_t>& out) const
 {
-    // Byte 13 is 1 while a latched flag has not been read. Up to 1.3.3 it was
-    // the line's level, which a read released: the same value either way.
+    // Byte 13 is 1 while a latched flag has not been read. In blobs up to
+    // 1.3.3 it is the line's level, which a read released: the same value.
     const uint8_t flags[] = {'I','O','U','1', uint8_t(enabled_), uint8_t(xEdge_),
         uint8_t(yEdge_), uint8_t(x0_), uint8_t(y0_), uint8_t(x1_), uint8_t(y1_),
         uint8_t(xIrq_), uint8_t(yIrq_), uint8_t((xIrq_ || yIrq_) && !flagRead_), uint8_t(phase_)};
@@ -191,10 +188,10 @@ void IIcMouse::appendSnapshotState(std::vector<uint8_t>& out) const
     for (int v : {countX_, countY_}) {
         out.push_back(uint8_t(v)); out.push_back(uint8_t(uint16_t(v) >> 8));
     }
-    // Optional 20th byte (2026-11-07): the stale-latch counter. Without it a
-    // restore reset it to 0, so a latch already given up on was held again
-    // for kStaleLatchLines more scanlines (bug hunt 2026-11-01 round 4). Only
-    // its saturation matters, hence the clamp.
+    // Optional 20th byte (absent from older blobs): the stale-latch counter.
+    // Without it a latch already given up on is held again for
+    // kStaleLatchLines more scanlines. Only its saturation matters, hence
+    // the clamp.
     out.push_back(uint8_t(std::min(releasedFor_, kStaleLatchLines)));
 }
 

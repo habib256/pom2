@@ -32,7 +32,6 @@ namespace pom2 {
 
 namespace {
 
-// Does this hotspot describe a latch the panel holds down?
 bool isLatch(const KeyHotspot& k)
 {
     return k.kind == KeyKind::Modifier;
@@ -76,10 +75,8 @@ Keyboard_ImGui::render(bool* open, unsigned int texture, int texW, int texH,
     }
 
     // ── Latch row ───────────────────────────────────────────────────────
-    // The same five latches are clickable on the picture; they are repeated
-    // here because a latch you have to spot on a photo is a latch you will
-    // forget is down — and a stuck Open-Apple looks exactly like a broken
-    // emulator to the guest.
+    // The same five latches are clickable on the picture; repeated here so a
+    // latch left down is seen: a stuck Open-Apple looks like a broken emulator.
     {
         auto chip = [&](const char* label, bool* flag, const char* tip) {
             const ImVec4 col = u32(*flag ? pal.accent : pal.textDim);

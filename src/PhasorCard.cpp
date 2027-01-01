@@ -31,22 +31,13 @@
 
 namespace {
 
-// AY-3-8913 input clock — same wiring as the Mockingboard's (pin 20 =
-// slot phase 0 = 1.0227 MHz). Phasor doubles the chip clock in
-// native mode (`PhasorCard::clockScale() == 2`); the synth multiplies
-// the per-sample step by `clockScale` so registers produce notes one
-// octave higher in Phasor mode than the same values would on a
-// Mockingboard.
-// NTSC nominal — the power-on default of `AudioSrc::cpuClockHz`. The AYs
-// run from `busClockHz` once PhasorCard::setStandardClock has set it (the
-// AY's pin-20 CLOCK is the slot's phase-0 line, so on a PAL machine the
-// chip really does run at 1 015 625 Hz, and under a TransWarp it does NOT
-// run 3.5x faster).
+// NTSC nominal (1.0227 MHz) — the power-on default of `AudioSrc::cpuClockHz`.
+// The AYs run from `busClockHz` once PhasorCard::setStandardClock has set it:
+// the AY's pin-20 CLOCK is the slot's phase-0 line, so it is 1 015 625 Hz on
+// a PAL machine and a TransWarp does NOT raise it. Native mode doubles it
+// (`clockScale()`).
 constexpr double kAyClockHz      = static_cast<double>(POM2_CPU_CLOCK_HZ);
 
-// Amplitude table lives in AyPsgSynth.h since 2026-08-01, shared with
-// MockingboardCard (the old "MAME build_single_table" citation on both
-// copies was wrong — see the header).
 using pom2::ay::kVolumeTable;
 
 constexpr int kAyNumRegs = pom2::Ay3_8910::kAyNumRegs;
@@ -59,31 +50,14 @@ constexpr uint8_t kGalDeselected = 0x40;
 
 // ─── AudioSrc ─────────────────────────────────────────────────────────────
 //
-// 4-AY stereo mix, ported from `MockingboardCard::AudioSrc` (2-chip) and
-// widened: 4 `ChipState` slots, 4 register-bank snapshots, one VIA pair
-// per channel divided by 6 (peak = 2 chips × 3 channels × 1.0 per side).
-// The synth loop body is verbatim from MAME-parity Mockingboard — same
-// tone counter (integer + fractional accumulator), same 17-bit LFSR
-// noise, same 4-flag envelope state machine.
-//
-// What differs from Mockingboard's AudioSrc:
-//
-//   * 4 chips instead of 2 (and the matching wider snapshot arrays).
-//   * The clock scale rides the timeline — Phasor-native mode (mode_
-//     == PH_Phasor) doubles the AY input clock, so the per-sample
-//     step rate for tone/noise/envelope counters is `clockScale × base
-//     step`. `applyModeSwitch` stamps a `kRegClockScale` pseudo-register
-//     event and the audio thread's `liveClockScale` changes at that
-//     event's sample, mid-buffer (seeded from the snapshot only on the
-//     first fill and after a break).
-//   * Mix divisor = 6 PER SIDE (vs MB's 3), because a Phasor side
-//     carries two chips where a Mockingboard side carries one. So
-//     MB-mode software — which only drives AY1 + AY3, the primary of
-//     each pair — still sounds ~6 dB quieter on a Phasor than on a real
-//     Mockingboard at the same knob position; the user can crank
-//     Phasor's slider. The alternative (matching MB's per-side level)
-//     would clip when a 4-AY native driver hits full amplitude on both
-//     chips of a side. Predictable headroom wins.
+// The design of `MockingboardCard::AudioSrc`, with two differences:
+//   * The clock scale rides the timeline: `applyModeSwitch` stamps a
+//     `kRegClockScale` event and `liveClockScale` changes at that event's
+//     sample, mid-buffer.
+//   * Mix divisor = 6 PER SIDE (vs MB's 3): a Phasor side carries two chips.
+//     MB-mode software drives one of them, so it sounds ~6 dB quieter than on
+//     a Mockingboard; MB's per-side level would clip a native 4-AY driver.
+// See docs/dev/card-phasor.md § Phasor (Applied Engineering).
 
 struct PhasorCard::AudioSrc : public AudioSource, public RateAware
 {
@@ -106,12 +80,10 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
     /// PhasorCard::setStandardClock; 0 = never given, follow `cpuClockHz`.
     /// An accelerator raises `cpuClockHz` and must not raise the pitch.
     std::atomic<double>   busClockHz { 0.0 };
-    /// The speed menu's factor k, published in ONE store by
-    /// setMachineCpuClock from the pair it completes (HostPacing.h). Read as
-    /// two atomics, the audio thread could take the new paced clock with the
-    /// old machine one between the controller's two calls and render a whole
-    /// buffer at k = the accelerator's factor (4, or 1/4) on every
-    /// accelerator change (bug hunt 2026-12-09). 1 until a machine clock.
+    /// The speed menu's factor k (HostPacing.h), published in ONE store by
+    /// setMachineCpuClock. Read as two atomics, the audio thread could pair
+    /// the new paced clock with the old machine one and render a whole buffer
+    /// at k = the accelerator's factor (4, or 1/4). 1 until a machine clock.
     std::atomic<double>   pacingK { 1.0 };
     double ayClockHz() const
     {
@@ -119,8 +91,6 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         return bus > 0.0 ? bus : cpuClockHz.load(std::memory_order_relaxed);
     }
 
-    /// The speed menu's factor k (HostPacing.h), 1 until a host gives both
-    /// clocks. Same as MockingboardCard::AudioSrc::pacing.
     double pacing() const { return pacingK.load(std::memory_order_relaxed); }
     /// k times the bus clock: the replay cursor and the four AYs' generators
     /// both run on it (HostPacing.h), exactly `ayClockHz()` at x1.
@@ -139,22 +109,15 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         for (auto& s : speechScratch) s.reserve(kSpeechScratchReserve);
     }
 
-    // Per-chip synthesis state + the per-tick generators live in
-    // AyPsgSynth.h, shared with MockingboardCard since 2026-08-01.
-    // Before that both cards carried verbatim copies (~130 lines, 4
-    // differing lines) and had already drifted apart — Phasor never
-    // gained the cycle-stamped event queue, and would also have missed
-    // the band-limiting rework.
+    // Synthesis state and generators: AyPsgSynth.h, shared with MockingboardCard.
     using ChipState = pom2::ay::ChipSynthState;
 
     ChipState chip[4];
 
-    /// Two-pole 20 Hz Butterworth high-pass per side (`ay::DcBlocker`,
-    /// shared with the Mockingboard since 2026-08-02) — MAME's per-speaker
-    /// filter ([D] `src/emu/audio_effects/filter.cpp:39-44` @ a2b6ba2d,
-    /// the same lines @ mame0289), and MAME really
-    /// does put one on each of the Phasor's two speakers.
-    /// Implementation in AyPsgSynth.h.
+    /// Two-pole 20 Hz Butterworth high-pass per side (AyPsgSynth.h) — MAME's
+    /// per-speaker filter, one on each of the Phasor's two speakers:
+    /// [D] `src/emu/audio_effects/filter.cpp:39-44` @ a2b6ba2d, the same
+    /// lines @ mame0289.
     pom2::ay::DcBlocker dcL;
     pom2::ay::DcBlocker dcR;
 
@@ -169,8 +132,8 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
     // [A] A real Phasor (tomcw, mb-audit issue #11): $Cn00's two AYs are on the
     // left, $Cn80's on the right.
     //
-    // As on the Mockingboard, `right == nullptr` renders the mono
-    // fold-down, which reproduces the old `/12` summed render exactly.
+    // `right == nullptr` renders the mono fold-down.
+
     // Audio-thread replay state (see PhasorCard.h, the stamped queue).
     uint8_t  liveRegs[4][kAyNumRegs] = {};
     bool     regsPrimed = false;
@@ -224,12 +187,9 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
     }
 
     // Reserved in setSampleRate, off the audio thread, and only ever grown
-    // in render: a heap allocation inside the realtime callback is the
-    // canonical source of underruns, and the device-buffer ladder
-    // (AudioBufferPolicy.h) climbs 256 -> 1024 -> 2048 -> 4096 precisely
-    // WHEN callbacks are already arriving late — so the old `resize` added an
-    // allocation stall to a system that was underrunning. The Mockingboard,
-    // the card this one was extracted from, has reserved it all along.
+    // in render: a heap allocation in the realtime callback causes underruns,
+    // and the device-buffer ladder (AudioBufferPolicy.h) climbs precisely
+    // WHEN callbacks are already arriving late.
     static constexpr std::size_t kSpeechScratchReserve = 8192;
     std::vector<float> speechScratch[2];   // [0] left = ssi_[0], [1] right = ssi_[1]
 
@@ -358,19 +318,15 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         // counter ticks twice as fast per audio sample -> registers
         // produce notes one octave up.
         //
-        // Derived from replayClockHz() = the bus clock × the speed menu's k
-        // (see MockingboardCard::AudioSrc): the AY's pin-20 CLOCK is the
-        // slot's phase-0 line, so a PAL machine clocks these chips at 1 015 625 Hz.
-        // Synthesising PAL music at the NTSC rate put every note 0.699 %
-        // sharp = 12.05 cents.
-        // ...and the scale is the one AT THE CURSOR (advanced by the stamped
+        // The scale is the one AT THE CURSOR (advanced by the stamped
         // kRegClockScale events), not `clockScale()` at CPU-now, which is up
-        // to two bursts (~40 ms) ahead of what is being rendered.
+        // to two bursts (~40 ms) ahead of what is being rendered. PAL music
+        // at the NTSC rate would be 0.699 % = 12.05 cents sharp.
         float ticksPerSample    = 0.0f;
         float invTicksPerSample = 0.0f;
         const auto deriveTicks = [&]() {
             // Phase 0, not the CPU clock: a TransWarp speeds the 6502 up
-            // and leaves the AYs' CLOCK pin alone (MockingboardCard note).
+            // and leaves the AYs' CLOCK pin alone.
             // Times the speed menu's pacing k, as the replay cursor is: x2
             // is an octave up as well as twice the tempo (HostPacing.h).
             ticksPerSample = static_cast<float>(
@@ -419,11 +375,10 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
 
         for (int i = 0; i < frameCount; ++i) {
             // The cursor walks the emulated clock one output sample at a
-            // time. A sample is SPLIT at each register write inside it (bug
-            // hunt #19) so the write lands at its own sub-sample position;
-            // the exception is a clock-scale event (a mode switch), which
-            // changes `ticksPerSample` for the sample as a whole and is
-            // therefore applied the old way, before any of it is integrated.
+            // time. A sample is SPLIT at each register write inside it so the
+            // write lands at its own sub-sample position; the exception is a
+            // clock-scale event (a mode switch), which changes `ticksPerSample`
+            // for the whole sample and is applied before any of it is integrated.
             const double sampleStart =
                 static_cast<double>(audioCursor) + cursorFrac;
             cursorFrac += cyclesPerSample;
@@ -450,11 +405,9 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
             float side[2] = { 0.0f, 0.0f };
             for (int ci = 0; ci < 4; ++ci) {
                 // Box-integrate the mixer across the ~2.9 base ticks this
-                // output sample spans, instead of point-sampling it once
-                // at the end. See AyPsgSynth.h for why: the old loop threw
-                // away the sub-sample edge position it had just computed,
-                // which folded every harmonic above Nyquist back into the
-                // audible band.
+                // output sample spans: point-sampling it once at the end
+                // folds every harmonic above Nyquist back into the audible
+                // band (AyPsgSynth.h).
                 float  acc      = 0.0f;
                 double segStart = 0.0;
                 for (std::size_t k = evFirst; k < evLast; ++k) {
@@ -477,12 +430,9 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
                     voicing[ci]);
                 side[ci >> 1] += acc * invTicksPerSample;
             }
-            // 2 chips x 3 channels x peak 1.0 = 6.0 per side. Headroom-safe
-            // and strictly LINEAR — see the matching note in
-            // Mockingboard.cpp for why the `tanh` soft knee tried here on
-            // 2026-08-01 was reverted (it distorted any mix that used more
-            // than one AY). The mono fold-down below restores the `/12` the
-            // 4-chip summed render used.
+            // 2 chips x 3 channels x peak 1.0 = 6.0 per side. Strictly
+            // LINEAR: a `tanh` soft knee distorts any mix that uses more
+            // than one AY.
             // DC blocker: the AY channel model is unipolar, so gating
             // channels on and off steps the offset.
             if (gainRamp < gainTarget)
@@ -502,9 +452,8 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
             else       { left[i] = 0.5f * (l + r); }
         }
         pending.eraseFront(nextEvent);
-        // Bound the jitter buffer the way MockingboardCard::AudioSrc does:
-        // if this thread ever stops consuming (device closed, starvation)
-        // the CPU side would otherwise grow it without limit. Drop by
+        // Bound the jitter buffer: if this thread stops consuming (device
+        // closed, starvation) the CPU side would grow it without limit. Drop by
         // APPLYING, so the register bank stays coherent with the CPU side.
         if (pending.size() > kMaxAyEvents) {
             const size_t drop = pending.size() - kMaxAyEvents;
@@ -593,9 +542,9 @@ void PhasorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     pom2::byteio::Reader r(data, len);
     if (!r.has(6)) return;
     if (r.u8() != 'P' || r.u8() != 'H' || r.u8() != 'S') return;
-    // v1 blobs carry 24-byte VIA sections, v2 carry 25 (portAIn added
-    // 2026-07-30 for the AY read-bus latch). The layout change must bump
-    // this byte, or an old snapshot's every later field shifts by one.
+    // v1 blobs carry 24-byte VIA sections, v2 carry 25 (portAIn, for the AY
+    // read-bus latch). A layout change must bump this byte, or an old
+    // snapshot's every later field shifts by one.
     const uint8_t blobVer = r.u8();
     if (blobVer != 1 && blobVer != 2 && blobVer != 3) return;
     const std::size_t viaBytes = (blobVer >= 2)
@@ -603,11 +552,9 @@ void PhasorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // Range, not a whitelist of the three NAMED modes. `applyModeSwitch`
     // builds this byte out of the ADDRESS low three bits ($C0(8+s)X, bit 3 =
     // clear-then-OR), so every value 0-7 is a state the guest can latch — one
-    // READ of $C0n1 leaves it at 1. Rejecting the un-named values threw away
-    // the WHOLE blob (both 6522s, all four AYs, the timers and the IRQ line)
-    // and left the card sitting on its live state through every rewind frame.
-    // Undefined values select no VIA but still retain a real mode latch;
-    // restoring one must reproduce the machine that captured it.
+    // READ of $C0n1 leaves it at 1. Rejecting the un-named values would drop
+    // the WHOLE blob and leave the card on its live state through a rewind.
+    // Undefined values select no VIA but are still a real mode latch.
     const uint8_t mode = r.u8();
     if (mode > PH_EchoPlus) return;   // 0-7 is all applyModeSwitch can latch
     const uint8_t present = r.u8();
@@ -662,30 +609,19 @@ void PhasorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     }
 
     // ── Re-anchor the derived state the restore just invalidated ────────
-    // Three things the Phasor was missing that MockingboardCard already
-    // does at the end of ITS loadSnapshotState:
-    //
     //  1. `lastSyncCycle_` is an ABSOLUTE emuCycles stamp and is not in the
-    //     blob (it would be meaningless there — what matters is the restored
-    //     CPU counter). Left alone, a snapshot taken LATER than the live
-    //     machine leaves the stamp in the past and the next lazy sync
-    //     advances both 6522s by the whole gap in one `advance()` — a burst
-    //     of phantom T1 underflows and IRQs. Re-anchor it on the machine we
-    //     have actually landed on. (A BACKWARDS jump was already survivable:
-    //     `syncToCpuCycleAt` pins the stamp down. Forwards was not.)
-    //  2. `ayResetCount_` is bumped as telemetry; the audio thread learns of
-    //     the restore through `invalidateAyTimeline(false)` (ayQueueGen_),
-    //     which re-primes its register banks. History: it used to re-seed
-    //     only when the counter CHANGED against `lastSeenResetCount`.
-    //     Restored registers with an unchanged counter meant the synth kept
-    //     playing the pre-restore note — bump, don't assign (see onReset).
-    //  3. The restored IFR/IER may not match the IRQ line the card is
-    //     currently driving on the slot bus, and nothing else re-evaluates
-    //     it until the next VIA access — which a guest waiting in its IRQ
-    //     handler never makes.
-    // The TRUE now: a restore runs between instructions, where
-    // getCycleCountNow() still counts the live machine's last one (bug hunt
-    // 2026-11-17; the same correction as resetCard and advanceCycles).
+    //     blob. Left alone, a snapshot taken LATER than the live machine
+    //     leaves it in the past and the next lazy sync advances both 6522s by
+    //     the whole gap — a burst of phantom T1 underflows and IRQs. Anchor on
+    //     the TRUE now: a restore runs between instructions, where
+    //     getCycleCountNow() still counts the live machine's last one (the
+    //     same correction as resetCard and advanceCycles).
+    //  2. `ayResetCount_` is telemetry: bump, don't assign (see resetCard).
+    //     The audio thread learns of the restore through
+    //     `invalidateAyTimeline(false)`, which re-primes its register banks.
+    //  3. The restored IFR/IER may not match the IRQ line the card drives on
+    //     the slot bus, and nothing else re-evaluates it until the next VIA
+    //     access — which a guest waiting in its IRQ handler never makes.
     lastSyncCycle_ = cpu_ ? cpu_->getCycleCountNow() -
         static_cast<uint64_t>(std::max(0, cpu_->getCurrentInstructionCycles())) : 0;
     busNow_ = lastSyncCycle_;
@@ -694,8 +630,8 @@ void PhasorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 }
 
 // As MockingboardCard::onTimeJump: a file snapshot that moves the clock
-// forward restores no record of this card, and the next sync handed the
-// 6522s the whole gap.
+// forward restores no record of this card; without a re-anchor the next sync
+// hands the 6522s the whole gap.
 void PhasorCard::onTimeJump()
 {
     std::lock_guard<std::mutex> lk(mtx_);
@@ -716,12 +652,11 @@ void PhasorCard::resetCard(bool powerCycle)
     std::lock_guard<std::mutex> lk(mtx_);
     // RESET between two instructions: Memory has already counted the last
     // one, M6502 still carries its cycles, so getCycleCountNow() overshoots
-    // "now" by them — the correction advanceCycles applies (same fix as MockingboardCard::resetCard). The 6522 keeps
+    // "now" by them — the correction advanceCycles applies. The 6522 keeps
     // its counters and latches through RES ([B] W65C22 data sheet § 3.9,
     // Via6522.h), so on a warm reset they are caught up to the TRUE now
-    // first, and the card re-anchors there. Re-anchoring on the overshoot
-    // left every free-running T1/T2 2-7 cycles behind the CPU for good
-    // (bug hunt 2026-11-17).
+    // first, and the card re-anchors there. Anchoring on the overshoot would
+    // leave every free-running T1/T2 2-7 cycles behind the CPU for good.
     const uint64_t now = cpu_ ? cpu_->getCycleCountNow() -
         static_cast<uint64_t>(std::max(0, cpu_->getCurrentInstructionCycles())) : 0;
     if (cpu_ && !powerCycle) syncToCpuCycleAt(now);
@@ -746,19 +681,10 @@ void PhasorCard::resetCard(bool powerCycle)
         ayWriteCount_[i]    = 0;
         ayEnvWriteCount_[i] = 0;
     }
-    // BUMP, don't zero — the same contract MockingboardCard::onReset
-    // documents. The counter is telemetry today: the reset reaches the audio
-    // thread through `invalidateAyTimeline()` above (ayQueueGen_). History:
-    // the audio thread re-seeded a chip's generators only when
-    // `ayResetCount_[ci]` CHANGED against `lastSeenResetCount`; assigning 0
-    // is a no-op whenever the counter is already 0, which is every reset that
-    // is not preceded by an AY reset strobe (a second F12, or a cold boot on
-    // a driver that never strobes). The CPU-side `ay_[i]->reset()` above then
-    // cleared the register bank while the audio thread kept the old tone and
-    // the card held its last note through the reset — verbatim the symptom
-    // the Mockingboard fix was written to remove, reintroduced here in the
-    // sibling. Zeroing also made the counter non-monotonic, which is what let
-    // the two implementations diverge silently.
+    // BUMP, don't zero: the counter stays monotonic, so a reader comparing it
+    // with the last value it saw always sees the reset (assigning 0 to a 0
+    // counter is invisible). It is telemetry: the reset reaches the audio
+    // thread through `invalidateAyTimeline()` above (ayQueueGen_).
     for (int i = 0; i < 4; ++i) ++ayResetCount_[i];
 }
 
@@ -867,15 +793,11 @@ void PhasorCard::syncToCpuCycle()
     // +1: the bus access lands on the FINAL (data) cycle of the
     // instruction, which `getCycleCountNow()` (= cycleCounter + cpu.cycles)
     // does not yet count — a real 6522 has already decremented T1/T2 on that
-    // φ2. Without it every MMIO read sampled its VIA counter one too high,
-    // wrapping a free-running T1 phase measurement $00 -> $FF. Full rationale
-    // (and the OLDSKOOL FORT ET VERT crash it caused) in
-    // `MockingboardCard::syncToCpuCycle`; the Phasor runs the same two 6522s
-    // behind the same lazy-sync, so it needs the same correction.
-    // NOTE: there is no `phasor_t1_irq_phase` ctest — the name this comment
-    // used to give resolves to nothing. The equivalent is
-    // `mockingboard_t1_irq_phase` (same VIA, same lazy-sync data-cycle fix);
-    // `phasor_card_smoke` covers this card's own register decode.
+    // φ2. Without it every MMIO read samples its VIA counter one too high,
+    // wrapping a free-running T1 phase measurement $00 -> $FF. Rationale in
+    // `MockingboardCard::syncToCpuCycle`; pinned there by
+    // `mockingboard_t1_irq_phase` (no Phasor twin; `phasor_card_smoke` covers
+    // this card's register decode).
     syncToCpuCycleAt(cpu_->getCycleCountNow() + 1);
 }
 
@@ -900,8 +822,8 @@ void PhasorCard::syncToCpuCycleAt(uint64_t now)
         lastSyncCycle_ = now;
         // The line still has to be re-evaluated: `updateIrq()` is what
         // publishes IFR&IER onto the slot bus, and an MMIO access that
-        // cleared an interrupt flag and then took this early-out left the
-        // card asserting IRQ with nothing pending (or the reverse).
+        // cleared an interrupt flag and then took this early-out would leave
+        // the card asserting IRQ with nothing pending (or the reverse).
         updateIrq();
         return;
     }
@@ -969,7 +891,6 @@ void PhasorCard::slotRomWrite(uint8_t low8, uint8_t v)
             // busNow_, not lastSyncCycle_: the render cursor is anchored to
             // busNow_ and paced at the bus clock, so a CPU-clock stamp runs
             // away from it under any accelerator and the speech never plays.
-            // See the Mockingboard's copy of this call for the long form.
             ssi_[i].queuePlaybackEvent(low8 & 7, v, busNow_);
         }
     }
@@ -980,16 +901,13 @@ void PhasorCard::slotRomWrite(uint8_t low8, uint8_t v)
 
 uint8_t PhasorCard::deviceSelectRead(uint8_t low4)
 {
-    // Real Phasor mode-switch responds to BOTH reads and writes, with
-    // identical bit decoding (the address — not the data — drives the
-    // mode). The read returns the FLOATING BUS, and both references say so:
-    // [D] MAME's `a2bus_phasor_device::read_c0nx` ends on `return
+    // The mode switch responds to BOTH reads and writes; the address, not the
+    // data, drives the mode. The read returns the FLOATING BUS, never the
+    // mode value (a readable register real hardware does not have):
+    // [D] MAME `a2bus_phasor_device::read_c0nx` ends on `return
     // get_open_bus();` (a2mockingboard.cpp:576 @ a2b6ba2d; $FF at
     // mame0289), AppleWin's `PhasorIOInternal` on `return
-    // MemReadFloatingBus(...)`. POM2 answered a hard $FF until 2026-09-12,
-    // as MAME itself did up to mame0289. Returning the
-    // mode value, as POM2 did before that, gave detection routines a
-    // readable register real hardware does not have.
+    // MemReadFloatingBus(...)`.
     applyModeSwitch(low4);
     return openBus();
 }
@@ -1007,7 +925,7 @@ void PhasorCard::applyModeSwitch(uint8_t offset)
     // it where it happened instead of two bursts (~40 ms) early. Sync first
     // — nothing else on this path advances `lastSyncCycle_`, and an event
     // stamped in the past is applied by the render loop's front-drain on the
-    // very next fill, which is the bug all over again.
+    // very next fill, i.e. early again.
     syncToCpuCycle();
     const int before = clockScale();
     const bool wasEcho = mode_ == PH_EchoPlus;
@@ -1063,12 +981,11 @@ void PhasorCard::onViaPortBChange(int viaIdx)
     // In compatibility mode the second chip is hidden, not immune to reset:
     // otherwise its old tone returns when native mode is restored.
     if ((pb & pom2::Ay3_8910::kPbBitReset) == 0) {
-        // Stamp only the FALLING edge, exactly as MockingboardCard's
-        // ResetOnly branch does with `ayResetHeld_`. `onViaPortBChange` runs
-        // on every port-A/B output change and holding /RESET low across a
-        // run of writes is legal, so an un-gated push queued one idempotent
-        // reset per write: 16384 of them break the timeline (queueAyEvent's
-        // overflow guard) and take the whole live backlog with them.
+        // Stamp only the FALLING edge: this function runs on every port-A/B
+        // output change and holding /RESET low across a run of writes is
+        // legal, so an un-gated push would queue one idempotent reset per
+        // write, and 16384 of them break the timeline (queueAyEvent's
+        // overflow guard) with the whole live backlog.
         // `ayResetCount_` stays per-strobe — it is UI telemetry.
         ay_[ayBase]->reset();
         ++ayResetCount_[ayBase];
@@ -1125,9 +1042,8 @@ void PhasorCard::onViaPortBChange(int viaIdx)
         if (res == pom2::Ay3_8910::ApplyResult::Wrote) {
             ++ayWriteCount_[chipIdx];
             // R13 (envelope shape) restarts the envelope on every store,
-            // even of the same value (set_shape runs on every R13 store):
-            // the stamped event below sets `envRetrigger` (applyEvent). The
-            // counter is telemetry.
+            // even of the same value: the stamped event below sets
+            // `envRetrigger` (applyEvent). The counter is telemetry.
             const uint8_t reg = static_cast<uint8_t>(ay_[chipIdx]->latchedAddr & 0x0F);
             if (reg == 13) {
                 ++ayEnvWriteCount_[chipIdx];
@@ -1184,21 +1100,16 @@ void PhasorCard::invalidateAyTimeline(bool resetChips)
 
 void PhasorCard::advanceCycles(int cycles)
 {
-    // Same guard as MockingboardCard::advanceCycles. A zero slice is a
-    // no-op, and a negative one would be cast to uint64_t below — turning
-    // `getCycleCountNow() - cycles` into a jump ~2^64 cycles into the
-    // future, which pins lastSyncCycle_ there and kills both VIAs' timers
-    // for the rest of the session.
+    // A negative slice would be cast to uint64_t below: a jump ~2^64 cycles
+    // into the future, which pins lastSyncCycle_ there and kills both VIAs'
+    // timers for the rest of the session.
     if (cycles <= 0) return;
     std::lock_guard<std::mutex> lk(mtx_);
     if (cpu_) {
-        // Same protocol as MockingboardCard::advanceCycles — sync up to
-        // (now - cycles) only. Memory::advanceCycles folded `cycles` into
-        // cycleCounter BEFORE dispatching, yet cpu->cycles still holds
-        // them, so getCycleCountNow() overshoots the true "now" by
-        // exactly one instruction. Subtracting `cycles` lands us at the
-        // real end-of-instruction time; the VIAs are then correctly at
-        // that point. Adding another via_->advance(cycles) here would
+        // Sync up to (now - cycles) only: Memory::advanceCycles folded
+        // `cycles` into cycleCounter BEFORE dispatching, yet cpu->cycles
+        // still holds them, so getCycleCountNow() overshoots the true "now"
+        // by exactly one instruction. Another via_->advance(cycles) here would
         // double-charge T1 by one instruction per slice (pinned by
         // testNoEndOfStepOvershoot in phasor_card_smoke).
         syncToCpuCycleAt(cpu_->getCycleCountNow() -

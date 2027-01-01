@@ -283,11 +283,10 @@ void OsCallTrace::mliStep(uint16_t pc)
     if (!cpu_) return;
     const uint8_t s = cpu_->getStackPointer();
     if (pc == 0xBF00) {
-        // JSR pushed the address of its own last byte.
-        // The two bytes JSR pushed live at $0100+((SP+1)&$FF) and
-        // $0100+((SP+2)&$FF) — the wrap belongs INSIDE the 8-bit add, which
-        // `0x0101 + uint8_t(s + 1)` gets wrong by a page at SP=$FE (and the
-        // low byte at SP=$FF). Same idiom as pascalStep's `param` lambda.
+        // JSR pushed the address of its own last byte, at $0100+((SP+1)&$FF)
+        // and $0100+((SP+2)&$FF): the wrap belongs INSIDE the 8-bit add.
+        // `0x0101 + uint8_t(s + 1)` is wrong by a page at SP=$FE (and for
+        // the low byte at SP=$FF).
         const uint16_t jsrLast = uint16_t(peek(uint16_t(0x0100 + uint8_t(s + 1))) |
                                           peek(uint16_t(0x0100 + uint8_t(s + 2))) << 8);
         const uint16_t cmdAt = uint16_t(jsrLast + 1);
@@ -413,10 +412,7 @@ void OsCallTrace::spStep(uint16_t pc)
             pc != uint16_t(page + peek(uint16_t(page + 0xFF)) + 3)) {
             if (spPending_.empty() || pc != spPending_.back().ret) return;
         } else {
-            // The two bytes JSR pushed live at $0100+((SP+1)&$FF) and
-    // $0100+((SP+2)&$FF) — the wrap belongs INSIDE the 8-bit add, which
-    // `0x0101 + uint8_t(s + 1)` gets wrong by a page at SP=$FE (and the
-    // low byte at SP=$FF). Same idiom as pascalStep's `param` lambda.
+            // The stack wrap goes inside the 8-bit add: see mliStep.
     const uint16_t jsrLast = uint16_t(peek(uint16_t(0x0100 + uint8_t(s + 1))) |
                                       peek(uint16_t(0x0100 + uint8_t(s + 2))) << 8);
             const uint16_t cmdAt = uint16_t(jsrLast + 1);
@@ -587,11 +583,9 @@ std::string OsCallTrace::bdosCall(const Z80& z, uint8_t fn, uint16_t de) const
 
 // One stack of BDOS calls in flight PER card Z80, keyed on the Z80 itself:
 // SlotBus hangs this one observer on every card Z80, and two of them can run
-// CP/M at once (a Premium SoftCard //e beside an Applicard). With one stack
-// for all, the second card's entry closed the first's call as "(no return)"
-// and its return could be paired with the other's entry (bug hunt
-// 2026-12-04). A stack leaves the map when it empties, so the map holds at
-// most the cards with a call open.
+// CP/M at once (a Premium SoftCard //e beside an Applicard); one stack for
+// all would mix their entries and returns. A stack leaves the map when it
+// empties, so the map holds at most the cards with a call open.
 void OsCallTrace::onZ80Instruction(const Z80& z)
 {
     if (muted_) return;                 // a replay of history (setMuted)

@@ -54,8 +54,8 @@ bool plausible(uint8_t op, Cpu6502Set set)
     return op == 0xEA || std::strcmp(mnemonic, "NOP") != 0;
 }
 
-// The vote's window (the step back's only rule until 2026-12-16): sixteen
-// bytes, five to sixteen instructions.
+// The vote's window (disasmPrevious, step 3): sixteen bytes, five to sixteen
+// instructions.
 constexpr int kVoteWindow = 16;
 // Going down, a line whose own run of plausible instructions is shorter than
 // kResyncCheck (data, most likely) is cut where a run of kResyncRun starts

@@ -41,9 +41,6 @@ namespace pom2 {
 namespace {
 
 // ── ROM layout (offsets from $Cn00) ──────────────────────────────────────
-// The signature bytes are real instructions so that a JMP $Cn00 — which is
-// how both the autostart scan and PR#n enter a card — executes them
-// harmlessly and falls straight into the boot code.
 constexpr uint8_t kBootOff   = 0x08;
 constexpr uint8_t kBootErr   = 0x30;
 constexpr uint8_t kErrExit   = 0x42;
@@ -94,21 +91,13 @@ FujiNetCard::~FujiNetCard()
     transport_->stop();
 
     // stopDetached(), not stop(): this destructor is called by
-    // `SlotBus::plug()`, which POM2 runs with the emulator's state mutex held
-    // on every slot rebuild and every profile switch. `stop()` polls for its
-    // whole 2 s grace — on purpose, so a FujiNet flushing an SD-card image
-    // gets to finish — and under that lock those two seconds are the CPU
-    // worker blocked on its next chunk and the UI thread blocked trying to
-    // paint: the freeze CLAUDE.md forbids, cancel button included. The
-    // detached form sends the same SIGTERM from here, right now, and only
-    // hands the WAITING to a guarded thread; the helper still gets its grace,
-    // still gets the SIGKILL sweep, and is still reaped.
-    //
-    // The one case that shape does NOT cover on its own is the LAST teardown
-    // of all: at quit the detached thread dies with the process, so a helper
-    // that traps SIGTERM would outlive POM2 holding the loopback port. That
-    // is why main() calls `ChildProcess::drainDetached()` on the way out —
-    // it wakes every thread parked here and waits for the SIGKILL sweep.
+    // `SlotBus::plug()` with the state mutex held, and stop() polls for its
+    // whole 2 s grace (so a FujiNet flushing an SD-card image can finish),
+    // freezing CPU and UI. The detached form sends the same SIGTERM now and
+    // leaves the wait, the SIGKILL sweep and the reaping to a guarded thread.
+    // At quit that thread dies with the process, so main() must call
+    // `ChildProcess::drainDetached()`, or a helper that traps SIGTERM
+    // outlives POM2 holding the loopback port.
     helper_.stopDetached();
 }
 
@@ -195,9 +184,8 @@ void FujiNetCard::buildRom()
 
     // ── Boot failure ($Cn30) ─────────────────────────────────────────────
     // No FujiNet, or no bootable volume on unit 1. If we got here from the
-    // autostart SLOT SCAN, continue it so the Disk II in slot 6 still boots —
-    // without this, plugging a FujiNet card into slot 7 would break booting
-    // whenever the FujiNet is not running. The scan is recognised the way the
+    // autostart SLOT SCAN, continue it so the Disk II in slot 6 still boots
+    // when no FujiNet is running. The scan is recognised the way the
     // Monitor leaves it: $00/$01 hold the $Cn00 it jumped to, and MSLOT
     // ($07F8) holds $Cn.
     a.region("bootErr", kBootErr, kErrExit)
@@ -229,9 +217,9 @@ void FujiNetCard::buildRom()
                    static_cast<uint8_t>(kBasic >> 8) });
 
     // ── The driver ($Cn60) ───────────────────────────────────────────────
-    // THE WHOLE POINT OF THE CARD. Two entry points three bytes apart, as the
-    // Apple convention requires (ProDOS entry at $CnFF's offset, SmartPort
-    // entry at that + 3), both of which just tell the host to take over.
+    // Two entry points three bytes apart, as the Apple convention requires
+    // (ProDOS entry at $CnFF's offset, SmartPort entry at that + 3), both of
+    // which just tell the host to take over.
     //
     // `CMP #$01` after the trap turns the status byte the host left in A into
     // the carry flag ProDOS and SmartPort both expect: carry clear iff A == 0.
@@ -287,11 +275,10 @@ bool FujiNetCard::peekSlotRom(uint8_t low8, uint8_t& out) const
 
 uint8_t FujiNetCard::slotRomRead(uint8_t low8)
 {
-    // NETWORK-006: `PR#n` with no FujiNet peer attached used to print
-    // "FN ERROR", the same as a peer that answered and failed — the first
-    // thing anyone hits, with no hint. The message bytes are served live:
-    // "NO PEER" while the link has no one on the other end. Same 8 bytes,
-    // same reversed order, so the 6502 printer loop is untouched.
+    // NETWORK-006: the message bytes are served live, so `PR#n` prints
+    // "NO PEER" while nobody is on the other end and "FN ERROR" when a peer
+    // answered and failed. Same 8 bytes, same reversed order, so the 6502
+    // printer loop serves both.
     if (low8 >= kErrText && low8 < kErrText + 8 && link_ && !link_->isConnected()) {
         static constexpr char kNoPeer[8] = { ' ', 'R', 'E', 'E', 'P', ' ', 'O', 'N' };
         return static_cast<uint8_t>(kNoPeer[low8 - kErrText] | 0x80);
@@ -373,8 +360,7 @@ void FujiNetCard::finish(uint8_t status, uint8_t x, uint8_t y)
 
     // The ROM's `CMP #$01` recomputes N/Z/C from A immediately after we
     // return, so these are for callers that enter the driver body directly.
-    // Keeping them consistent with what the CMP will produce means the two
-    // paths can never disagree.
+    // They must match what the CMP will produce.
     uint8_t p = cpu_->getStatusRegister();
     if (status == 0) p |=  M6502::Status::Z; else p &= static_cast<uint8_t>(~M6502::Status::Z);
     if (status == 0) p &= static_cast<uint8_t>(~M6502::Status::C); else p |= M6502::Status::C;
@@ -439,7 +425,7 @@ void FujiNetCard::handleSmartPortCall()
     // Step the return address past the inline bytes so the ROM's RTS lands on
     // the instruction after them: three for a standard call, five for an
     // extended one (command bit 6 set, 4-byte list pointer — IIgs Firmware
-    // Reference, SmartPort chapter). Stepping 3 on an extended call returned
+    // Reference, SmartPort chapter). Stepping 3 on an extended call returns
     // into the pointer's high bytes, usually $00 = BRK.
     const uint32_t inlineWide = static_cast<uint32_t>(callRet) + 1;
     const bool inlineReadable = inlineWide <= 0xFFFF &&
@@ -479,10 +465,8 @@ void FujiNetCard::handleSmartPortCall()
 
     const bool connected = link().isConnected();
 
-    // Trace what the GUEST asks for, not only what POM2 forwards. Without
-    // this, a call served locally — or refused before it ever reached the
-    // link — leaves no trace at all, and the log shows POM2 talking to itself
-    // while the guest's real conversation is invisible.
+    // Trace what the GUEST asks for, not only what POM2 forwards: a call served
+    // locally, or refused before the link, would leave no trace at all.
     if (std::getenv("POM2_TRACE_FUJINET"))
         log().info("FujiNet", "guest: cmd=" + std::to_string(command) +
                               " unit=" + std::to_string(unit) +
@@ -490,9 +474,8 @@ void FujiNetCard::handleSmartPortCall()
 
     // POM2's own N:, when enabled, answers for the peer's NETWORK unit.
     // `paramsWide <= 0xFFFF` before the narrowing, exactly as the relay path
-    // below checks it: a cmdList of $FFFE wraps to $0002, and without this the
-    // built-in device would read its byte count out of zero page and answer
-    // kSpOk with a bogus length where the relay answers kSpIoError.
+    // below checks it: a cmdList of $FFFE wraps to $0002, and the built-in
+    // device would read its byte count out of zero page.
     if (builtInNetwork_ && paramsWide <= 0xFFFF &&
         serveBuiltInNetwork(command, unit, params, payload))
         return;
@@ -508,9 +491,7 @@ void FujiNetCard::handleSmartPortCall()
     //     code): a command past $09 → $01; INIT → JSR LCDED (re-initialise
     //     the bus) then $00; STATUS code $00 → the device count, any other
     //     code $21 BADCTL; CONTROL code $00/$01 → $1F NOINT, any other $21;
-    //     every other call → $11 BADUNIT. Until 2026-12-10 POM2 answered all
-    //     of them but the device count with $28 once the chain was known,
-    //     and forwarded them to the peer before that.
+    //     every other call → $11 BADUNIT.
     // [C] fujinet-lib 7a54ad3, bus/apple2/sp_find_device.s and
     // sp_status_control_dispatch.s: the controller scan uses sp_status(0,0)
     // with three parameters. Network-unit calls use a distinct entry point.
@@ -537,10 +518,10 @@ void FujiNetCard::handleSmartPortCall()
     // reply for a bus ID it has no device for ([C] FujiNet firmware
     // lib/bus/iwm/iwm.cpp :514-540 @ v1.5.2 a42569f: the loop finds no
     // match; :624-641 @ 8fde0c2c, no device → `_activeDev` null → nothing
-    // sent), so each such call cost a whole budget under the state lock —
-    // 250 ms, or 5 s — and three in a row dropped a healthy peer (bug hunt
-    // 2026-12-03). Only once the chain is known: before that, every call but
-    // OPEN / WRITE / CONTROL (the fence below) is forwarded as before.
+    // sent), so forwarding such a call costs a whole budget under the state
+    // lock — 250 ms, or 5 s — and three in a row drop a healthy peer. Only
+    // once the chain is known: before that, every call but OPEN / WRITE /
+    // CONTROL (the fence below) is forwarded.
     // [C] Liron ROM (BMOW disasm.asm @ 3148876, .LCCCF): a unit above the
     //     device count found at INIT fails with $28 NODRIVE, as here; [B]
     //     IIgs Firmware Reference ch. 7 p. 156 (OCR), $28 NODRIVE: "The device
@@ -571,8 +552,8 @@ void FujiNetCard::handleSmartPortCall()
     // fence would be open by default. The same three calls get $28 there, the
     // "no device" a guest already gets with no peer and for a unit past the
     // chain. Not keyed on `connected`: the link re-checks its transport under
-    // its own lock, so a peer that connected after the read above got the
-    // call (bug hunt 2026-12-22). (The built-in N: has had its chance above.)
+    // its own lock, so a peer that connected after the read above would get
+    // the call. (The built-in N: has had its chance above.)
     if (chain.empty() && dialsOut && !allowLoopback_) {
         finish(kSpNoDevice);
         return;
@@ -608,26 +589,17 @@ void FujiNetCard::handleSmartPortCall()
     case kSpStatus: {
         if (!paramsSafe(1)) { finish(kSpIoError); return; }
         const uint8_t code = readGuest(params);
-        // (Unit 0 — the device count — was answered above, locally, so a
-        // scanning guest gets a sane answer with no peer attached.)
         const auto r = link().status(unit, code, scCount, scNetUnit);
         if (!r.ok()) { finish(statusFor(r, connected)); return; }
         const std::size_t n = r.data.size();
-        // A STATUS LIST IS NOT UNBOUNDED. Every sibling command caps what the
-        // peer may put in guest RAM — kSpReadBlock copies exactly 512,
-        // kSpRead clamps to the guest's own `count` — but STATUS has no count
-        // in its parameter list, so `n` was whatever the relay sent. The link
-        // layer accepts a 70 KB frame (SlipFramer::kMaxFrameBytes), and
-        // rangeIsSafe only refuses the peripheral window, so one 3-byte
-        // STATUS request
-        // with payload=$0300 could have the peer overwrite $0300-$BFFF —
-        // 48 896 bytes — where the guest expects 25 (a DIB) or 4 (general
-        // status). The transferred count reported back in Y/X is 16 bits
-        // besides, so anything past 65535 was misreported as well.
-        // The ceiling is kSpMaxPayload (767), the peer's own data buffer: it
-        // was 512 until 2026-12-03, below what the peer can legitimately send
-        // (HEAD's directory block mode answers num_pages x 256 bytes, [C]
-        // fujinet-firmware lib/device/fujiDevice/fujiDevice.cpp:882-966 @ 3e27b25).
+        // STATUS has no count in its parameter list, so the cap is here: the
+        // link accepts a 70 KB frame (SlipFramer::kMaxFrameBytes) and
+        // rangeIsSafe only refuses the peripheral window, so the peer could
+        // overwrite $0300-$BFFF where the guest expects 25 bytes (a DIB) or 4.
+        // The ceiling is kSpMaxPayload (767), the peer's own data buffer; 512
+        // is below what it can legitimately send (HEAD's directory block mode
+        // answers num_pages x 256 bytes, [C] fujinet-firmware
+        // lib/device/fujiDevice/fujiDevice.cpp:882-966 @ 3e27b25).
         if (n > kSpMaxPayload) { finish(kSpIoError); return; }
         if (!writeGuestBlock(payload, r.data.data(), n)) { finish(kSpIoError); return; }
         finish(kSpOk, static_cast<uint8_t>(n & 0xFF),
@@ -658,9 +630,8 @@ void FujiNetCard::handleSmartPortCall()
         const auto r = link().writeBlock(unit, block, buf, kBlockBytes);
         // Irreversible: it landed on the relay's SD / image. The rewind ring
         // must not span it (CLAUDE.md), whatever the status — a write the
-        // relay may have half-applied is just as final. Missing, so a scrub
-        // back over a ProDOS SAVE to a FujiNet volume and a run on
-        // cross-linked the remote volume (bug hunt 2026-09-29).
+        // relay may have half-applied is just as final. Otherwise a scrub
+        // back over a ProDOS SAVE cross-links the remote volume.
         pom2::noteMediaWrite();
         finish(statusFor(r, connected), 0x00, 0x02);
         return;
@@ -680,11 +651,15 @@ void FujiNetCard::handleSmartPortCall()
         }
         const uint8_t code = readGuest(params);
 
-        // RESET ($00) to the peer's PRINTER unit is answered here instead of
-        // being forwarded, and that is a deliberate, narrow exception to
-        // "relay everything".
-        //
-        // The peer ABORTED on it. [F] Observed on fujinet-go-apple2-desktop
+        // RESET ($00) to the peer's PRINTER unit is answered here, a narrow
+        // exception to "relay everything": the peer ABORTS on it, and EVERY
+        // FujiNet program (CONFIG, NETCAT, the Contiki browser) sweeps the
+        // chain with this call at start-up, so the peer would die seconds into
+        // each session and the guest report "connection error" or "FujiNet not
+        // found". Resetting a printer that has printed nothing is a no-op.
+        // Scoped to the printer unit AND code $00: no other control call is
+        // answered here. Remove it once upstream stops aborting.
+        // [F] Observed on fujinet-go-apple2-desktop
         // (the peer software, not hardware; build not recorded) 2026-08-21,
         // three runs out of three: the request is byte-identical in shape to
         // the ones its neighbouring units answer normally (`04 03 0D 00 00 00
@@ -696,19 +671,6 @@ void FujiNetCard::handleSmartPortCall()
         // the go-desktop build. Settled by: re-running it against v1.5.2 or
         // master. It is the same unit whose DIB already advertises the
         // modem's type byte, so its device code is known-shaky upstream.
-        //
-        // Why this matters more than it looks: EVERY FujiNet program sweeps
-        // the SmartPort chain with exactly this call at start-up — CONFIG,
-        // NETCAT, the Contiki browser. So the peer died a few seconds into
-        // every single session, and the guest then reported whatever it was
-        // doing at the time ("connection error", "FujiNet not found") rather
-        // than the truth. Answering the reset locally with success costs the
-        // guest nothing — resetting a printer that has printed nothing is a
-        // no-op — and keeps the peer alive for the rest of the session.
-        //
-        // Scoped to the printer unit AND to code $00 so every other control
-        // call, including the printer's own, still goes to the peer
-        // untouched. Remove it once upstream stops aborting.
         if (code == 0x00) {
             for (const auto& d : link().devices()) {
                 if (d.unit == unit && d.isPrinter()) {
@@ -805,9 +767,8 @@ void FujiNetCard::handleSmartPortCall()
     }
 
     default:
-        // Unknown standard calls (extended ones are refused above). Answering
-        // "bad command" is what a real controller that does not implement
-        // them does.
+        // Unknown standard calls (extended ones are refused above): a real
+        // controller that does not implement them answers "bad command".
         finish(kSpBadCommand);
         return;
     }
@@ -877,15 +838,12 @@ void FujiNetCard::answerDeviceCount(uint16_t payloadAddr)
     // bytes. Eight bytes total, which is what X/Y report.
     uint8_t list[8] = {};
     std::size_t count = link().deviceCount();
-    // The built-in N: is a device the guest must be able to FIND. The count
-    // comes from the peer's chain, and that chain is empty whenever no peer
-    // is attached — so without this the guest is told "no devices", never
-    // probes, and reports a network failure that is really an absent peer.
-    // Claim at least up to our own unit so the scan reaches it.
+    // The peer's chain is empty when no peer is attached: claim at least up
+    // to the built-in N:'s unit, or the guest's scan never reaches it.
     if (builtInNetwork_) count = std::max<std::size_t>(count, builtInNetUnit());
     list[0] = static_cast<uint8_t>(std::min<std::size_t>(count, 255));
     // Interrupt status: bit 6 set = no interrupt pending (TN SmartPort #2).
-    // A zero told an interrupt handler polling the chain to service us.
+    // A zero tells an interrupt handler polling the chain to service us.
     list[1] = 0x40;
     if (!writeGuestBlock(payloadAddr, list, sizeof(list))) { finish(kSpIoError); return; }
     finish(kSpOk, static_cast<uint8_t>(sizeof(list)), 0x00);
@@ -915,9 +873,7 @@ uint8_t FujiNetCard::builtInNetUnit() const
     // not a highest-unit-number, and every standard chain walk — POM2's own
     // included (SpOverSlipLink::enumerateDevices) — stops at the first unit
     // that answers "no device". So the built-in device has to sit INSIDE the
-    // chain. Parking it at a fixed 11 made it unreachable by the very scan
-    // meant to find it: with no peer, the guest probed unit 1, got nothing,
-    // and never looked further.
+    // chain: at a fixed unit, with no peer, no scan would ever reach it.
     for (const auto& d : link().devices())
         if (d.name == "NETWORK" || d.type == kSpTypeNetwork) {
             const_cast<FujiNetCard*>(this)->netUnit_ = d.unit;   // override in place
@@ -962,8 +918,7 @@ static bool netControlIsServed(uint8_t code, const std::vector<uint8_t>& list,
 bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
                                       uint16_t params, uint16_t payload)
 {
-    // `params` already fits 16 bits here (the caller narrowed it), so the
-    // guard the relay path spells as a lambda is just a range check.
+    // `params` already fits 16 bits here (the caller checked before narrowing).
     const auto paramsSafe = [params](std::size_t n) {
         return FujiNetCard::rangeIsSafe(params, n);
     };
@@ -978,10 +933,8 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
     // While a CONNECTED peer is still enumerating, its chain is unknown and
     // devices() is empty — the list is cleared on peer loss and only
     // republished at the end of the whole INIT sweep. Claiming a unit in that
-    // window would shadow whatever the peer is about to publish there, so
-    // wait rather than guess. With no peer at all there is nothing to shadow
-    // and the built-in device answers immediately, which is the case it
-    // exists for.
+    // window would shadow whatever the peer is about to publish there. With no
+    // peer at all there is nothing to shadow and the built-in device answers.
     if (link().isConnected() && link().deviceCount() == 0) return false;
 
     // And never shadow a device the PEER really has at that unit. The chosen
@@ -998,8 +951,8 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
     // lib/device/iwm/network.cpp:532-536, 685-690, 777-781 @ a42569f: a
     // parameter count of 4 (STATUS, CONTROL) or 5 (READ) says it follows the
     // code or the byte count; the older counts mean N1:. ONE connection is
-    // served here, so N2: and up get an error: opening them on it closed N1:
-    // and gave both the same bytes.
+    // served here, so N2: and up get an error: opening them on it would close
+    // N1: and give both the same bytes.
     const std::size_t numberAt = command == kSpRead ? 2 : 1;
     const bool numbered = (command == kSpRead || command == kSpControl || command == kSpStatus) &&
         params >= 4 && readGuest(static_cast<uint16_t>(params - 4)) == numberAt + 3;
@@ -1033,10 +986,8 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
             // The control list is aux1 (open mode), aux2 (translation), THEN
             // the devicespec — [C] measured off the wire from the FujiNet Contiki
             // browser: `04 00 4E 3A 68 74 74 70 ...` = mode 4, translation 0,
-            // "N:http://…". Taking the whole list as the spec put two binary
-            // bytes in front of the URL and every open failed with an empty
-            // host. The guest may or may not terminate the spec, so trim at
-            // the first NUL rather than trusting the declared length.
+            // "N:http://…". The guest may or may not terminate the spec, so
+            // trim at the first NUL rather than trusting the declared length.
             const std::size_t specOff = (list.size() >= 2) ? 2 : 0;
             std::string spec(reinterpret_cast<const char*>(list.data() + specOff),
                              list.size() - specOff);
@@ -1071,11 +1022,6 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
             // name, type, subtype, version.
             static const char kName[] = "NETWORK";
             uint8_t dib[25] = {};
-            // General status bits (IIgs Firmware Ref. ch. 7): b7 block device,
-            // b6 write allowed, b5 read allowed, b4 online, b3 format allowed.
-            // This is a CHARACTER device, so b7 must be CLEAR — 0xF8 told the
-            // guest it was a block device with a zero block count that could
-            // be formatted, which is three claims at once and all wrong.
             dib[0] = kGeneralStatusChar;
             dib[4] = static_cast<uint8_t>(sizeof(kName) - 1);
             std::memset(dib + 5, ' ', 16);
@@ -1088,10 +1034,8 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
         }
         if (code == 0x00) {
             // The STANDARD general-status call, which is not the network
-            // status. Answering the network reply here put a $00 in byte 0
-            // whenever nothing was open, and byte 0 is the status byte: bit 4
-            // clear reads as "device offline, no read, no write", so a chain
-            // walker concluded N: was dead before ever opening anything.
+            // status: that reply has $00 in byte 0 when nothing is open, and
+            // bit 4 clear there reads as "device offline" to a chain walker.
             const uint8_t gen[4] = { kGeneralStatusChar, 0x00, 0x00, 0x00 };
             if (!writeGuestBlock(payload, gen, sizeof gen)) { finish(kSpIoError); return true; }
             finish(kSpOk, static_cast<uint8_t>(sizeof gen), 0x00);
@@ -1108,10 +1052,8 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
     case kSpRead: {
         if (!paramsSafe(5) || otherConnection) { finish(kSpIoError); return true; }
         const uint16_t count = readGuest16(params);
-        // Check the DESTINATION before touching the cursor. net_->read()
-        // CONSUMES, and a write refused afterwards left those bytes gone for
-        // good: the guest retried at a good address, received the NEXT chunk,
-        // and the page silently lost a piece with no error anywhere in sight.
+        // Check the DESTINATION first: net_->read() CONSUMES, and a write
+        // refused afterwards would silently lose those bytes.
         const std::size_t want = std::min<std::size_t>(count, net_->available());
         if (want && !rangeIsSafe(payload, want)) { finish(kSpIoError); return true; }
         std::vector<uint8_t> buf(want);
@@ -1154,7 +1096,7 @@ void FujiNetCard::handleProDosCall()
     // units 3 and 4 into another slot and calls THIS driver for them. [C] The
     // Liron's decode ($CC1E, roms/liron.rom), as SmartPortCard's ($CD80):
     // unit = 1 + D + 2 x (S2 of $43 differs from this slot's). Bit 7 alone
-    // sent a mirrored S2,D1 READ/WRITE/FORMAT to unit 1.
+    // would send a mirrored S2,D1 READ/WRITE/FORMAT to unit 1.
     const uint8_t unit = static_cast<uint8_t>(1 + ((unitByte & 0x80) ? 1 : 0)
                        + (((unitByte ^ (slot_ << 4)) & 0x40) ? 2 : 0));
 
@@ -1167,8 +1109,8 @@ void FujiNetCard::handleProDosCall()
         if (!r.ok()) { finish(statusFor(r, connected)); return; }
         // General status: status byte, then a 3-byte block count. ProDOS
         // wants the low 16 bits of that count in X/Y — but only from a device
-        // that says it is ONLINE (bit 4): an empty FujiNet slot used to come
-        // back as an online volume of 0 blocks. [D] AppleWin fork @ 67a5056,
+        // that says it is ONLINE (bit 4), or an empty FujiNet slot reads as an
+        // online volume of 0 blocks. [D] AppleWin fork @ 67a5056,
         // SmartPortOverSlip::handle_prodos_status, answers $27 unless the
         // byte has $70 set and the list holds 3 bytes; POM2 asks for the
         // online bit, so a device that refuses writes still mounts, and bit 7,
@@ -1195,11 +1137,7 @@ void FujiNetCard::handleProDosCall()
         uint8_t buf[kBlockBytes];
         if (!readGuestBlock(buffer, buf, kBlockBytes)) { finish(kSpIoError); return; }
         const auto r = link().writeBlock(unit, block, buf, kBlockBytes);
-        // Irreversible: it landed on the relay's SD / image. The rewind ring
-        // must not span it (CLAUDE.md), whatever the status — a write the
-        // relay may have half-applied is just as final. Missing, so a scrub
-        // back over a ProDOS SAVE to a FujiNet volume and a run on
-        // cross-linked the remote volume (bug hunt 2026-09-29).
+        // Irreversible, whatever the status: see kSpWriteBlock above.
         pom2::noteMediaWrite();
         finish(statusFor(r, connected), 0x00, 0x02);
         return;
@@ -1229,8 +1167,7 @@ void FujiNetCard::onReset()
     // ejects a partial page, and to make sure a response still in flight for
     // the pre-reset request cannot be mistaken for the next answer.
     link().notifyGuestReset();
-    // POM2's own N: channel goes with the reset too, as it does at a session
-    // load: an open connection outlived Ctrl-Reset until 2026-12-03.
+    // POM2's own N: channel goes with the reset too, as at a session load.
     if (net_) net_->close();
 }
 
@@ -1252,24 +1189,15 @@ void FujiNetCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         data[3] != 'T' || data[4] != 0x01)
         return;
 
-    // THE HONEST LIMITATION. A rewind moves the guest's clock backwards; the
-    // FujiNet's does not move at all. Blocks it wrote stay written and HTTP
-    // requests stay made. All this can do is make sure the LINK is coherent
-    // afterwards: bump the sequence number so a response in flight for a
-    // request that (from the guest's point of view) never happened is
-    // rejected as stale.
+    // A rewind does not move the FujiNet: blocks it wrote stay written, HTTP
+    // requests stay made. resync() below only bumps the sequence number, so a
+    // response in flight for a request the guest never made is rejected as
+    // stale. Deliberately NOT notifyGuestReset(): the machine did not reset,
+    // and a scrub must not hang up somebody's modem.
     //
-    // Deliberately NOT notifyGuestReset(): the user rewound, the machine did
-    // not reset, and hanging up somebody's modem because they scrubbed the
-    // timeline would be wrong.
-    //
-    // data[5] is the link state AT CAPTURE. `appendSnapshotState` has always
-    // written it and this loader used to ignore it — a byte in the wire
-    // format with no reader, which is how a format grows a field nobody can
-    // change safely. It is worth exactly one diagnostic: if the link came or
-    // went across the jump, the guest's SmartPort device map now describes a
-    // relay that is not the one answering, and the user is the only one who
-    // can act on that.
+    // data[5] is the link state AT CAPTURE, for one diagnostic: if the link
+    // came or went across the jump, the guest's SmartPort device map describes
+    // a relay that is not the one answering.
     const bool wasConnected = data[5] != 0;
     const bool nowConnected = link().isConnected();
     if (wasConnected != nowConnected) {

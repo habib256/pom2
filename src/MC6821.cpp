@@ -109,24 +109,16 @@ uint8_t MC6821::read(uint8_t offset)
     case 0x00: {
         if (output_selected(ctl_a)) {
             uint8_t ret = getInAValue();
-            // IRQ flags implicitly cleared by reading port A.
+            // Reading the port clears its IRQ flags.
             irq_a1 = false;
             irq_a2 = false;
             updateInterrupts();
             // CA2 read-strobe: when CA2 is an output in pulse/strobe mode,
             // reading port A pulses it low (and back high if strobe-E-reset
-            // is selected). MAME `6821pia.cpp:403-412` (`port_a_r`):
-            //
-            //   if (c2_output(m_ctl_a) && c2_strobe_mode(m_ctl_a)) {
-            //       if (m_out_ca2) set_out_ca2(false);
-            //       if (strobe_e_reset(m_ctl_a)) set_out_ca2(true);
-            //   }
-            //
-            // `set_out_ca2` has NO change guard of its own (unlike
-            // `set_out_cb2`, `:362-385`) — it fires the handler every call —
-            // so the `if (m_out_ca2)` at the call site is what keeps an
-            // already-low CA2 from re-notifying the wire on every port-A
-            // read. POM2 called it unconditionally.
+            // is selected). MAME `6821pia.cpp:403-412` (`port_a_r`).
+            // setOutCa2 has NO change guard (unlike setOutCb2; MAME `:362-385`):
+            // the `if (out_ca2)` here keeps an already-low CA2 from
+            // re-notifying the wire on every port-A read.
             if (!c2_set_mode(ctl_a) && c2_output(ctl_a)) {
                 if (out_ca2) setOutCa2(false);
                 if (c2_set(ctl_a)) setOutCa2(true);
@@ -168,7 +160,6 @@ void MC6821::write(uint8_t offset, uint8_t data)
     switch (offset & 0x03) {
     case 0x00:
         if (output_selected(ctl_a)) {
-            // port A write
             out_a = data;
             sendOutA();
         } else {
@@ -218,7 +209,6 @@ void MC6821::write(uint8_t offset, uint8_t data)
         }
         break;
     case 0x03: {
-        // CRB write.
         data &= 0x3F;
         const bool wasOutput = c2_output(ctl_b);
         ctl_b = data;

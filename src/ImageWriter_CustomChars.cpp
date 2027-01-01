@@ -15,10 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // ImageWriter_CustomChars.cpp — the ImageWriter II's downloadable character
-// set (Technical Reference ch. 7), split out of ImageWriter.cpp (file-size
-// ratchet). The parser hooks — ESC - / + / I / ' / * / $ and the load
-// intercept in printCharInternal — stay in ImageWriter.cpp; this file owns
-// the loading state machine and the drawing.
+// set (Technical Reference ch. 7): the loading state machine and the drawing.
+// The parser hooks — ESC - / + / I / ' / * / $ and the load intercept in
+// printCharInternal — are in ImageWriter.cpp.
 
 #include "ImageWriter.h"
 #include "PrinterSoundSink.h"
@@ -88,8 +87,8 @@ void ImageWriter::execCustomCharEscape(uint8_t cmd)
         // character with ESC ' still needs "the ESC Z command ... to
         // recognize the eighth data bit" (pp. 45, 99). The load takes raw
         // bytes (feedCustomLoad runs before the text mask), so B-6 is left
-        // alone; POM2 used to open it here, and every later Applesoft byte
-        // (bit 7 set) then printed as high ASCII — $8D a glyph, not a CR.
+        // alone: opening it here would print every later Applesoft byte
+        // (bit 7 set) as high ASCII — $8D a glyph, not a CR.
         // [C] IW II ROM $317B / $317E (iw2analysis @ d05862c0, docs/rom-
         // command-map.md — a third party's trace): ESC - / ESC + pick the
         // load width, wait for the output, clear the custom RAM $A200-$A85F,

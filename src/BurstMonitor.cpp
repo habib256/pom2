@@ -96,12 +96,10 @@ LineColour PalDecoder::observe(const LineBurst& b)
     // [F] That last case: no photograph covers a cut shorter than the fade.
     //     It is the header's reading — one capacitor on the saturation
     //     control, discharging then charging — carried through: the control
-    //     restarts at the level that shows what the fade still showed. The
-    //     rule of the morning of 2026-12-05 restarted it from the bottom and
-    //     let the fade run on underneath: grey for as many lines as the cut,
-    //     a few lines later (found by a reviewer's probe the same day).
-    //     Settled by: a photograph of a 2-state run of about ten lines in
-    //     the middle of the picture.
+    //     restarts at the level that shows what the fade still showed.
+    //     Restarted from the bottom, it would show grey for as many lines as
+    //     the cut, a few lines later. Settled by: a photograph of a 2-state
+    //     run of about ten lines in the middle of the picture.
     const bool on = colour && !recharging;
     if (on && !wasOn && fade > 0.0f)
         saturation = k.satThreshold + fade * (1.0f - k.satThreshold);
@@ -197,9 +195,8 @@ void crossColourOfLine(const std::uint8_t* dots, int width, int line, float sw,
     const int w = std::min(width, kMax);
     auto dot = [&](int x) { return (x >= 0 && x < w && dots[x]) ? 1.0f : 0.0f; };
     // The reference's phase is a dot's part plus a line's part: the dots'
-    // sines are a table, the line's one pair — 1120 sin/cos a line cost
-    // 6.6 ms a frame, on pipelines that paint under the state lock (bug hunt
-    // 2026-12-04).
+    // sines are a table, the line's one pair. Computed per dot, 1120 sin/cos
+    // a line cost 6.6 ms a frame, on pipelines that paint under the state lock.
     struct DotPhase { std::array<float, kMax> s, c; };
     static const DotPhase tab = [] {
         DotPhase t{};
@@ -366,17 +363,14 @@ void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
     // Has the monitor settled on this frame? Nearly always: one more frame
     // leaves it where it was, and the answer is read on it (header). When it
     // has not — the burst pattern and the identification beat against each
-    // other — the monitor's state walks from frame to frame and comes round
-    // after some frames: the picture shown is then the one of THIS frame in
-    // that round, so the pattern crawls as the model says it does, instead
-    // of standing still on one instant of it (until 2026-12-05). The frame
-    // index is the emulated one: a frame painted twice is the same bytes.
-    // The round is looked for among the states themselves — the first state
-    // that comes back, whichever it is — not by waiting for the state after
-    // the third frame to return: a frame that only settles on the fourth or
-    // fifth was taken for one that never does, and showed that early state
-    // once every 64 frames (a reviewer's fuzz, 2026-12-05: 5 patterns in
-    // 5 792).
+    // other — its state walks and comes round after some frames: the picture
+    // shown is the one of THIS frame in that round, so the pattern crawls as
+    // the model says. The frame index is the emulated one: a frame painted
+    // twice is the same bytes.
+    // The round starts at the first state that comes back, whichever it is,
+    // not at the state after the third frame: some frames only settle on the
+    // fourth or fifth (5 patterns in 5 792, fuzz of 2026-12-05) and would be
+    // taken for ones that never do.
     {
         const PalDecoder at3 = d;
         wholeFrame();

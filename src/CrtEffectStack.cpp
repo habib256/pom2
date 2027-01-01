@@ -686,9 +686,8 @@ int CrtEffectStack::clampTexDim(int v) const
 
 void CrtEffectStack::destroyGL()
 {
-    // Only touch GL if we ever reached it: initialize() bails before creating
-    // anything when the entry points are missing, and a never-initialised
-    // instance must not call into a driver that was never loaded.
+    // A never-initialised instance must not call into a driver that was never
+    // loaded.
     if (!initialized) return;
     if (fbo[0] || fbo[1])             glDeleteFramebuffers(2, fbo);
     if (outputTex[0] || outputTex[1]) glDeleteTextures(2, outputTex);
@@ -834,15 +833,8 @@ void CrtEffectStack::buildBloom()
 
 bool CrtEffectStack::createTextures(int w, int h)
 {
-    // w,h are the OUTPUT dimensions: the screen widget's size in ImGui units.
-    // Rendering the effect pass at the widget's size, not the source's, is
-    // what lets the scanline / shadow-mask patterns be sampled finely enough
-    // to be analytically anti-aliased (fwidth in the shader) instead of
-    // moiréing. ImGui draws the result 1:1 where its units are physical
-    // pixels (a standard-density screen; Windows and X11 at any scale); on a
-    // 2x screen under macOS (Retina) or Wayland they are points and ImGui
-    // stretches it 2x each way, and in the browser they are CSS pixels and
-    // the compositor stretches the whole canvas — see process() in the header.
+    // w,h are the OUTPUT dimensions: the screen widget's size in ImGui units,
+    // not the source's. Why, and the HiDPI limit: CrtEffectStack.h (process).
     outW = clampTexDim(w);
     outH = clampTexDim(h);
 
@@ -883,9 +875,8 @@ unsigned int CrtEffectStack::applyBandwidth(unsigned int srcTex,
     if (params.rgbBandwidthMHz <= 0.0f || srcW <= 0) return 0;
 
     const float cutoff = crtBandwidthCutoff(params.rgbBandwidthMHz, srcW, srcDotHz_);
-    // At or above Nyquist the filter is transparent: skip the pass entirely
-    // instead of burning a draw on an identity. This is what makes a 5 MHz
-    // cable a no-op on the 280-wide modes without a special case anywhere.
+    // At or above Nyquist the filter is transparent: skip the pass. This is
+    // what makes a 5 MHz cable a no-op on the 280-wide modes.
     if (cutoff >= 0.5f) return 0;
     buildBandwidth();
     if (bwProgram == 0) return 0;
@@ -911,9 +902,7 @@ unsigned int CrtEffectStack::applyBandwidth(unsigned int srcTex,
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glDeleteFramebuffers(1, &bwFbo);
             glDeleteTextures(1, &bwTex);
-            // Delete the program too: zeroing the handle only made it
-            // unreachable — the compiled program stayed resident in the
-            // driver for the rest of the session.
+            // The program too, or it stays resident in the driver.
             pom2::deleteShaderProgram(bwProgram);
             bwFbo = 0; bwTex = 0; bwProgram = 0;
             pom2::log().warn("CRT", "analog-bandwidth FBO incomplete — knob disabled");
@@ -990,12 +979,11 @@ unsigned int CrtEffectStack::applyBloom(unsigned int srcTex, int srcW, int srcH)
     float stepX = params.bloomRadius / 560.0f;
     float stepY = stepX * float(outW) / float(outH);
     // The shader holds a step at 8 texels (kMaxStepTexels, [F] a cost bound:
-    // see kBloomFragmentShader). Held per axis, the two axes stopped at
-    // different radii and the halo became an ellipse: a 1440x216 picture
-    // shown 4:3 reached 8 texels across at radius 3.1 and never down, so at
-    // radius 6 the halo's RMS width was 8.4 px across against 15.8 px down
-    // (measured on this shader, 2026-12-05). Both steps shrink by ONE factor
-    // instead, so the halo stops widening round.
+    // see kBloomFragmentShader). Both steps shrink by ONE factor, so the halo
+    // stops widening round. Held per axis it becomes an ellipse: a 1440x216
+    // picture shown 4:3 reaches 8 texels across at radius 3.1 and never down;
+    // at radius 6 the halo's RMS width is 8.4 px across against 15.8 px down
+    // (measured on this shader, 2026-12-05).
     {
         constexpr float kMaxStepTexels = 8.0f;   // the shader's own constant
         const float longest = std::max(stepX * float(srcW), stepY * float(srcH));
@@ -1052,14 +1040,9 @@ unsigned int CrtEffectStack::process(unsigned int srcTex, int srcW, int srcH,
     dstW = std::max(1, dstW);
     dstH = std::max(1, dstH);
 
-    // srcW/srcH are the LOGICAL source dimensions (drive uSrcSize, i.e. the
-    // scanline/mask frequency tied to source rows); outW/outH are the output
-    // FBO size = the on-screen target. They are now decoupled.
-    // Save the caller's framebuffer BEFORE the allocate/resize block: that
-    // block binds our own FBOs to check completeness and used to hand the
-    // binding back as 0. On a resize frame (window drag, zoom, 80-col toggle)
-    // — and on every early `return 0` inside it — the caller's render target
-    // was silently swapped for the default framebuffer.
+    // Save the caller's framebuffer BEFORE the allocate/resize block, which
+    // binds our own FBOs: a resize frame, and every early `return 0` in it,
+    // must hand the caller's render target back, not the default framebuffer.
     int prevFbo = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
 
@@ -1070,8 +1053,7 @@ unsigned int CrtEffectStack::process(unsigned int srcTex, int srcW, int srcH,
                 std::to_string(dstH) + " glass-pass target (" + errorMsg +
                 ") — effects disabled");
             ready = false;
-            // createTextures() leaves the default framebuffer bound on its
-            // failure path; hand the caller back the one it gave us.
+            // createTextures() leaves the default framebuffer bound on failure.
             glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned int>(prevFbo));
             return 0;
         }
@@ -1079,8 +1061,7 @@ unsigned int CrtEffectStack::process(unsigned int srcTex, int srcW, int srcH,
         // Window/zoom changed (or 80-col toggled) — resize the ping-pong pair.
         // Clamped, and the completeness re-checked: a reallocation past
         // GL_MAX_TEXTURE_SIZE (a 5K display on a 4096-limited GPU) leaves the
-        // attachment invalid, and the old code kept drawing into a broken FBO
-        // — a black screen with nothing said anywhere.
+        // attachment invalid, and drawing into it is a silent black screen.
         outW = clampTexDim(dstW); outH = clampTexDim(dstH);
         bool complete = true;
         for (int i = 0; i < 2; ++i) {
@@ -1117,10 +1098,8 @@ unsigned int CrtEffectStack::process(unsigned int srcTex, int srcW, int srcH,
     pingPongIdx = readIdx;
 
     // ── Analog RGB bandwidth pre-pass ────────────────────────────────────
-    // Band-limit on the source grid first, then everything below treats the
-    // result as if it had always been the framebuffer. Returns 0 when the
-    // knob is off or the cutoff sits above the mode's Nyquist, in which case
-    // we simply keep the caller's texture.
+    // On the source grid first; everything below takes the result as the
+    // framebuffer. 0 = knob off or cutoff above Nyquist: keep the caller's.
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -1133,12 +1112,9 @@ unsigned int CrtEffectStack::process(unsigned int srcTex, int srcW, int srcH,
     glBindFramebuffer(GL_FRAMEBUFFER, fbo[writeIdx]);
     glViewport(0, 0, outW, outH);
 
-    // The UI uploads screenTexture / OE demod with GL_NEAREST for crisp 1:1
-    // integer scaling when CRT is off. For the effect pass we temporarily
-    // switch to LINEAR. sampleSrc() itself does not rely on it — every one of
-    // its taps sits on a texel centre, where both filters return the texel
-    // and the kernel weights are its own — and the filter is put back after
-    // the draw.
+    // The UI uploads its textures with GL_NEAREST for crisp 1:1 scaling when
+    // CRT is off; LINEAR for this pass, put back after the draw. sampleSrc()
+    // does not rely on it: every one of its taps sits on a texel centre.
     GLint prevMinFilter = GL_NEAREST;
     GLint prevMagFilter = GL_NEAREST;
     glBindTexture(GL_TEXTURE_2D, glassSrc);
@@ -1170,17 +1146,12 @@ unsigned int CrtEffectStack::process(unsigned int srcTex, int srcW, int srcH,
     if (uSaturation  >= 0) glUniform1f(uSaturation,  params.saturation);
     if (uHue         >= 0) glUniform1f(uHue,         params.hue);
     if (uSharpness   >= 0) glUniform1f(uSharpness,   params.sharpness);
-    // Persistence needs a PREVIOUS OUTPUT to decay. On a firstFrame there is
-    // none — outputTex[readIdx] was just allocated and holds undefined bytes —
-    // so the bind above hands the shader `glassSrc` instead, and that is the
-    // RAW source: un-warped, un-glassed, full brightness. `max(rgb, prev*p)`
-    // then re-lights everything the glass pass darkened, most visibly the
-    // black border OUTSIDE the barrel-warped picture (edgeMask = 0 there, yet
-    // the corner came back at 0.4 x white = 102/255 at the shipped
-    // persistence). One flash would be tolerable; a window drag makes EVERY
-    // frame a firstFrame, so the halo is a permanent bright frame around the
-    // tube for as long as the drag lasts. There is no history: switch the
-    // blend off for exactly that frame — max(rgb, -0.5/256) == rgb.
+    // Persistence off on a firstFrame: there is no PREVIOUS OUTPUT (the texture
+    // holds undefined bytes), so the bind above hands the shader the RAW
+    // source, and `max(rgb, prev*p)` would re-light everything the glass pass
+    // darkened, the border outside the barrel first. A window drag makes EVERY
+    // frame a firstFrame, so the halo would last as long as the drag. 0 turns
+    // the blend off exactly: max(rgb, -0.5/256) == rgb.
     if (uPersistence >= 0)
         glUniform1f(uPersistence, firstFrame ? 0.0f
                                              : crtRetention(params.persistence,
@@ -1197,9 +1168,7 @@ unsigned int CrtEffectStack::process(unsigned int srcTex, int srcW, int srcH,
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindVertexArray(0);
 
-    // Restore the caller's NEAREST filter (integer-scale path without CRT).
-    // glassSrc is our own bwTex when the bandwidth pass ran, and that one was
-    // created LINEAR, so this is a no-op there rather than a wrong restore.
+    // Restore the caller's filter (a no-op on our own bwTex, created LINEAR).
     glBindTexture(GL_TEXTURE_2D, glassSrc);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, prevMinFilter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, prevMagFilter);

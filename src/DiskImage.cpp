@@ -59,11 +59,9 @@ constexpr uint8_t kGcrTable[64] = {
 };
 
 // [C] Apple DOS 3.3 System Master boot sector, $084D (file offset $4D),
-// contains the logical-to-physical table. The table below is its inverse.
-// DOS 3.3 sector skewing: physical sector P on disk holds the data for
-// logical sector kDos33LogicalForPhysical[P]. The .dsk file stores
-// sectors in *logical* order (sector 0 first); on disk we write them in
-// *physical* order, pulling each slot's data via this mapping.
+// contains the logical-to-physical table; this is its inverse: physical
+// sector P on disk holds logical sector kDos33LogicalForPhysical[P]. A .dsk
+// stores sectors in logical order, the disk carries them in physical order.
 constexpr int kDos33LogicalForPhysical[16] = {
     0, 7, 14, 6, 13, 5, 12, 4, 11, 3, 10, 2, 9, 1, 8, 15
 };
@@ -146,18 +144,12 @@ inline uint8_t decode4and4(const uint8_t* p)
     return static_cast<uint8_t>(((p[0] << 1) & 0xAA) | (p[1] & 0x55));
 }
 
-// Can the host filesystem accept a write-back to this image at all?
-// Same probe (and same rationale) as `Block512Backing::loadFile` and
-// `Disk35Image::loadFile`: a chmod-read-only .dsk used to mount as a
-// perfectly writable disk, take a whole session of guest writes, and then
-// have `saveDirty()` REPLACE the file anyway — writeFileAtomic renames a
-// sibling temp over it, and POSIX rename only needs write permission on
-// the DIRECTORY, not on the file. The user's deliberate read-only marking
-// was silently defeated (and the file's mode reset to the umask default).
-// Where the directory is read-only too, the rename fails instead and the
-// whole session's writes are lost with only a log line. Surfacing the
-// condition as physical write-protect makes the guest see the error at
-// write time, exactly like the notch on a real sleeve.
+// A read-only host file mounts as physically write-protected, so the guest
+// sees the error at write time. Without the probe the save would defeat the
+// marking: writeFileAtomic renames a sibling over the file, and POSIX rename
+// needs write permission on the DIRECTORY only (with that read-only too, the
+// save fails and the session's writes are lost). Same probe as
+// `Block512Backing::loadFile` and `Disk35Image::loadFile`.
 bool hostFileIsReadOnly(const std::string& path)
 {
     return pom2::mediaFileIsReadOnly(path);   // MediaNotch.h — one probe everywhere
@@ -179,12 +171,8 @@ uint8_t DiskImage::nibbleAt(int track, int index) const
 
 // ── Content-driven format detection ────────────────────────────────────────
 //
-// `detectFormat()` is the single decision point for what an image file is.
-// loadFile() slurps the file once, hands the bytes to detectFormat, and
-// dispatches per ImageKind. Each kind has a matching per-format buffer
-// loader. Adding a new format (2MG, MacBinary wrapper, CNib2, …) means
-// extending the kind enum + adding a detection branch here, not editing
-// the dispatch logic.
+// The single decision point for what an image file is: loadFile() reads the
+// file once and dispatches on the ImageKind found here.
 DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
                                                 const std::vector<uint8_t>& bytes)
 {
@@ -212,8 +200,8 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
                std::memcmp(q, "WOZ1", 4) == 0 ||
                std::memcmp(q, "WOZ2", 4) == 0;
     };
-    // The data-fork length, not "everything after the header": a padded
-    // CNib2 or a fork with resources was refused (bug hunt 2026-10-16).
+    // The data-fork length, not "everything after the header": the fork may
+    // be padded, or followed by a resource fork.
     const std::size_t dataForkLen = pom2::macbinary::dataForkLength(bytes.data(), totalLen);
     if (forkOffset &&
         !knownPayloadLength(totalLen) &&
@@ -233,12 +221,9 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
         if (macBinaryStripped) {
             if (!res.diag.empty()) res.diag += "; ";
             res.diag += "MacBinary header stripped";
-            // Record the wrapper through the same envelope plumbing 2IMG
-            // uses, so write-back re-emits the 128 header bytes. Without
-            // this, saveDirty()'s pre-fill read started at file offset 0
-            // (header + shifted tracks) and then truncated the file to a
-            // bare image — every NON-dirty track was silently corrupted
-            // on the first guest write to a MacBinary-wrapped image.
+            // The wrapper goes through the 2IMG envelope plumbing: write-back
+            // re-emits its 128 header bytes, and the save's pre-fill read
+            // starts past them (else every non-dirty track is corrupted).
             // A 2IMG inside MacBinary already set its own (wider) window.
             if (!res.twoImgWrap) {
                 res.twoImgWrap         = true;
@@ -295,9 +280,8 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
             return r;
         }
 
-        // Flags-word semantics live in TwoImg.h (shared with Disk35Image
-        // and Block512Backing — the lock bit was misread identically in
-        // all three loaders once; one definition now).
+        // Flags-word semantics: TwoImg.h, shared with Disk35Image and
+        // Block512Backing.
         const uint8_t vol = pom2::twoImgVolume(flags);
         const bool    wp  = pom2::twoImgWriteProtected(flags);
 
@@ -419,8 +403,7 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
 
     // ── 143 360-byte sector image — DOS 3.3 vs ProDOS skew ─────────────
     if (n == static_cast<std::size_t>(kBytesPerImage)) {
-        // Default from extension hint. `.po` → ProDOS, else DOS 3.3.
-        // Will be overridden below if the vol-dir content sniff disagrees.
+        // Extension hint: `.po` → ProDOS, else DOS 3.3.
         const bool extIsProdos = endsWithCi(path, ".po");
         SectorOrder order = extIsProdos ? SectorOrder::ProDOS
                                         : SectorOrder::Dos33;
@@ -480,11 +463,8 @@ bool DiskImage::loadNibFromBuffer(const uint8_t* data, std::size_t len,
     // WOZ2 INFO value left by a previous image in this (reused) drive slot.
     optimalBitTiming = 32;
     for (int t = 0; t < kTracks; ++t) {
-        // Copy the source nibbles, then pad the remainder of the
-        // 6656-wide track buffer with $FF (sync gap). For the standard
-        // 6656/track case the pad loop is empty; for CNib2's 6384/track
-        // it backfills the 272 trailing nibbles so the LSS sees a normal
-        // sync run at the track wrap-around point.
+        // CNib2 (6384/track): the 272 trailing nibbles become $FF, a normal
+        // sync run at the track's wrap-around point.
         std::memcpy(tracks[t].data(),
                     data + static_cast<std::size_t>(t) * nibblesPerTrack,
                     static_cast<std::size_t>(nibblesPerTrack));
@@ -644,10 +624,9 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath)
     // half-assembled from the previous disk must not land on this one.
     writeFraming.fill(WriteFraming{});
     // Every failure below leaves `loaded == false`; the per-format loaders
-    // set `path` only on success. Drop the old one here so a FAILED insert
-    // can't leave the drive reporting "empty, but the previous disk's path"
-    // — the AI control server publishes `path` and `loaded` as independent
-    // fields, so the stale pair read as a mounted disk.
+    // set `path` only on success. Drop the old one here: the AI control
+    // server publishes `path` and `loaded` as independent fields, so a stale
+    // path reads as a mounted disk.
     path.clear();
 
     const DetectResult det = detectFormat(imgPath, bytes);
@@ -770,10 +749,8 @@ bool DiskImage::loadFile(const std::string& imgPath, SectorOrder order)
 
 bool DiskImage::loadFileUnchecked(const std::string& imgPath, SectorOrder order)
 {
-    // Manual sector-order override (bypasses content sniff). Reads the
-    // file and pipes it straight to the sector-image loader regardless
-    // of what `detectFormat` would have concluded. Useful for a future
-    // "Force DOS / Force ProDOS" UI option when the auto-detect mis-fires.
+    // Manual sector-order override: straight to the sector-image loader,
+    // whatever `detectFormat` would have concluded.
     pom2::MediaFileStamp stamp = pom2::stampMediaFile(imgPath, /*withHash=*/false);
     std::ifstream f(pom2::fsPath(imgPath), std::ios::binary);
     if (!f) {
@@ -828,17 +805,12 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath, SectorOrder order)
 // Started as a port of [D] MAME `lib/formats/woz_dsk.cpp` (since renamed
 // `as_dsk.cpp`: woz_format::load, :308-397 @ mame0289); the reference is
 // now [B] the WOZ 2.1 specification, which wins where they differ (a bad CRC
-// mounts read-only, an INFO version above 3 loads — DEV.md § .woz). The WOZ format
-// stores raw bit cells (the LSS's natural input) instead of nibbles or
-// sectors; that's why .woz disks survive copy protections that tweak
-// inter-byte timing or bit alignment, where re-encoded .dsk synthesises
-// idealised GCR and loses the protection signature.
+// mounts read-only, an INFO version above 3 loads). See docs/dev/storage-woz.md § Reference and layout.
 //
 // File layout (both versions):
 //   12-byte header: magic "WOZ1\xFF\n\r\n" or "WOZ2\xFF\n\r\n"
 //                  + 4-byte CRC32 of the rest of the file (LE; 0 = "not
-//                    computed"). It IS validated: a mismatch mounts the
-//                    image write-protected with `integrityWarning()` set.
+//                    computed"); checked in the body.
 //   chunks: 4-byte chunk_id + 4-byte LE length + payload, repeated.
 //           Mandatory: INFO, TMAP, TRKS. Optional: META, WRIT, FLUX.
 //
@@ -871,11 +843,6 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath, SectorOrder order)
 //     hdr  starting_block (LE u16, 0 = unused; offset = block × 512)
 //          block_count    (LE u16)
 //          bit_count      (LE u32)
-//
-// All 160 TMAP quarter-track slots are unpacked (FLUX takes precedence
-// over TMAP for a populated slot), so per-quarter-track bit data used by
-// protections like David-DOS or Locksmith is preserved — see the loader
-// body below.
 bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPath)
 {
     if (buf.size() < 12 || buf.size() > pom2::wozlimits::kMaxFileBytes) {
@@ -904,8 +871,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     //     write-protected, with the reason on record: the readable tracks
     //     stay readable, nothing is written over the damage (a save would
     //     stamp a fresh CRC on it). [D] MAME as_dsk.cpp:324-327 @ mame0289
-    //     rejects it, as POM2 did until 2026-11-05: one flipped META byte
-    //     made every track unreachable.
+    //     rejects it: one flipped META byte makes every track unreachable.
     // [D] Casso WozLoader.cpp:581-596 @ 2d899adf — read-only on mismatch.
     std::string integrity;   // why this image is held read-only; empty = sound
     {
@@ -1016,14 +982,13 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
             // INFO+38 (v2) boot_sector_format. [B] WOZ 2 reference: 0 =
             // unknown, 1 = 16-sector boot sector, 2 = 13-sector, 3 = both.
             // 2 routes a DOS 3.2 .woz to the 13-sector boot PROM; 1 and 3
-            // are as authoritative and keep the 16-sector one (they used to
-            // be sniffed like 0, which a 5-and-3 prologue could override).
+            // are as authoritative and keep the 16-sector one, unsniffed.
             if (infoVersion >= 2 && len >= 39) bootFormat = buf[dataOff + 38];
             // INFO version 3 (WOZ2 v2.1+) adds flux_block / largest_flux_track
             // at offsets +46 / +48 ([B] WOZ 2.1, INFO chunk). Older versions
             // report 0. [D] MAME `as_dsk.cpp:341-345` @ mame0289.
-            // WOZ2 only: a WOZ1 whose INFO claims version 3 had WOZ2 TRK
-            // headers read out of its track bits, and a save wrote into them.
+            // WOZ2 only: in a WOZ1 whose INFO claims version 3, TRK headers
+            // would be read out of its track bits, and a save write into them.
             if (isWoz2 && infoVersion >= 3 && len >= 50) {
                 fluxBlock        = static_cast<uint16_t>(readU16LE(dataOff + 46));
                 fluxLargestTrack = static_cast<uint16_t>(readU16LE(dataOff + 48));
@@ -1053,7 +1018,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     //     Version field. The INFO chunk will always be upgraded in a safe way
     //     for older consumers": a version above 3 loads, its v3 fields read
     //     by the `>=` tests above. 0 is no version. [D] MAME as_dsk.cpp:337-339
-    //     @ mame0289 rejects >3, as POM2 did until 2026-12-10: do not follow.
+    //     @ mame0289 rejects >3: do not follow.
     if (infoVersion < 1) {
         lastError = "WOZ info_version " + std::to_string(infoVersion)
                   + " is not a WOZ INFO version (they start at 1)";
@@ -1081,14 +1046,9 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     wozQtFluxPeriodTicks.fill(0);
     wozQtFluxHeaderOff.fill(0);
 
-    // FLUX FIDX lookup: when WOZ2 v2.1+ provides a FLUX chunk, each
-    // quarter-track may carry a flux delta stream that overrides the
-    // bit-cell stream from TRKS. The FLUX chunk's payload starts with
-    // an 8-byte chunk header followed by 160 bytes of FIDX (one per
-    // QT) mapping to the same TRK header table used by bit cells
-    // (just with a different fidx index — the TRK header's
-    // `track_size` field is then a count of delta bytes rather than
-    // a bit count).
+    // FLUX map: 160 bytes, one per quarter-track, indexing the same TRK
+    // header table as TMAP; for a flux record the header's third field is a
+    // count of delta bytes, not of bits.
     std::array<uint8_t, 160> fluxFidx{};
     fluxFidx.fill(0xFF);
     bool haveFlux = false;
@@ -1102,9 +1062,8 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         }
         // The 8-byte chunk header (4-byte ID "FLUX" + 4-byte size)
         // precedes the FIDX array. [D] MAME `as_dsk.cpp:382` @ mame0289 reads
-        // `img[off_flux*512 + 8 + trkid]` directly without verifying
-        // the chunk ID; we add a defensive verification to avoid
-        // misreading a non-aligned blob as flux.
+        // `img[off_flux*512 + 8 + trkid]` without checking the chunk ID;
+        // POM2 checks it, so a misplaced blob is not read as flux.
         if (chunkOff <= wozSize && wozSize - chunkOff >= 8 + 160
             && std::memcmp(buf.data() + chunkOff, "FLUX", 4) == 0) {
             std::memcpy(fluxFidx.data(), buf.data() + chunkOff + 8, 160);
@@ -1150,19 +1109,14 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     //   - Otherwise emit one flux event at cumulative cpos ticks.
     //   - The LAST byte is a transition too: the one that closes the
     //     loop, at cumulative tick == period, i.e. angular position 0.
-    //     It is stored at 0 (front of the sorted list). POM2 used to drop
-    //     it, reading MG_F|0 as a time marker: one transition lost per
-    //     revolution, a "1" turned into a "0" at the seam (audit
-    //     parite-flopimg-as_dsk-wozfdc-2026-11-01, constat 1).
+    //     It is stored at 0 (front of the sorted list). Dropped as a mere
+    //     time marker, a "1" reads as a "0" at the seam: audit
+    //     parite-flopimg-as_dsk-wozfdc-2026-11-01, constat 1.
     //
-    // POM2 storage: the exact 125 ns positions in wozQtFluxTicks[qt]
-    // — the surface, kept for writes and for the save — and their
-    // projection onto LSS cycles in fluxStream[qt], which is what the
-    // read path sees (`projectFluxTrack`; an LSS cycle is 3.911 ticks
-    // on an NTSC machine, not 4 — DiskImage.h, fluxBusHz_). bitStream[qt]
-    // is synthesised with a 1 at every cell that holds a flux event, so
-    // trackBitLength / trackPeriod / bitAt keep returning sensible
-    // values. The projection is made on first use, not here.
+    // The 125 ns positions in wozQtFluxTicks[qt] are the surface, kept for
+    // writes and for the save; fluxStream / bitStream are their projection
+    // onto LSS cycles, made on first use (`projectFluxTrack`; DiskImage.h,
+    // fluxBusHz_).
     auto loadFluxTrack = [&](int qt, uint8_t fidx) -> bool {
         if (fidx >= kWoz2TrkRecords) return false;   // see woz2Capacity
         const size_t hdrOff = trksOff + static_cast<size_t>(fidx) * 8;
@@ -1222,11 +1176,9 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
                 std::rotate(ticks.begin(), wrap, ticks.end());
             }
         }
-        // The LSS-cycle view is projected on first use (expandTrackFlux /
-        // expandTrackBits → projectFluxTrack): the drive that takes this
-        // image may run from another clock than the one assumed here
-        // (setFluxClockHz), and projecting 160 quarter tracks twice is
-        // work the mount would do under the machine's lock.
+        // Projected on first use, not here: the drive that takes this image
+        // may run from another clock (setFluxClockHz), and projecting 160
+        // quarter tracks twice would be done under the machine's lock.
         bitStream[qt].clear();
         fluxStream[qt].clear();
         bitStreamValid[qt]  = false;
@@ -1235,10 +1187,8 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         // same total MAME accumulates for a flux track ([D] `as_dsk.cpp:
         // 87-89` @ mame0289). `trackPeriod` must serve this rather than
         // `cellCount × cyc`: the ceil-rounded synthetic cell count
-        // multiplied back out overshoots by up to `cyc-1` LSS cycles,
-        // and for optimal_bit_timing ≠ 32 the old 8-cycle hard-coding
-        // was off by the whole obt/32 ratio — either way the flux
-        // timeline slipped against the angular wrap every revolution.
+        // overshoots by up to `cyc-1` LSS cycles, and the flux timeline
+        // would slip against the angular wrap every revolution.
         fluxQtPeriodLss[qt] = static_cast<int>(periodLss);
         wozQtFluxPeriodTicks[qt] = static_cast<int>(totalTicks);
         wozQtFluxHeaderOff[qt] = hdrOff;
@@ -1248,17 +1198,17 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         return true;
     };
 
-    // Walk all 160 TMAP entries, every quarter-track — not tmap[t*4], which
-    // lost the data copy-protected disks keep at qt%4 != 0. [B] WOZ 2.1
+    // Walk all 160 TMAP entries, every quarter-track, not tmap[t*4]: copy
+    // protections (David-DOS, Locksmith) keep data at qt%4 != 0. [B] WOZ 2.1
     // reference § FLUX Chunk — a track with "valid entries in both the 'TMAP'
     // and 'FLUX' maps, the 'FLUX' one should be used". [D] MAME
     // as_dsk.cpp:381-390 @ mame0289 agrees.
     int populatedSlots = 0;
     int populatedWholeTracks = 0;
     int populatedFluxSlots = 0;
-    // Quarter-tracks the index names but whose record cannot be read. They
-    // used to be skipped in silence and the image mounted WRITABLE, so the
-    // first save rewrote a file whose table was already inconsistent.
+    // Quarter-tracks the index names but whose record cannot be read. Any one
+    // holds the image read-only: a save would rewrite a file whose table is
+    // already inconsistent.
     std::vector<int> damagedQts;
     for (int qt = 0; qt < kQuarterTracks; ++qt) {
         // FLUX path: highest precedence for v2.1+ images.
@@ -1344,9 +1294,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
                 (buf[bitDataOff + byteIdx] >> bitInByte) & 1);
         }
         bitStreamValid[qt] = true;
-        // Record the file offset / capacity / bit count for the
-        // write-back path: saveDirty() re-packs the live bitStream[qt]
-        // back into `wozRaw` at this exact location.
+        // Where the write-back re-packs bitStream[qt] into `wozRaw`.
         wozQtByteOff[qt]  = bitDataOff;
         wozQtByteLen[qt]  = bitDataBytes;
         wozQtBitCount[qt] = bitCount;
@@ -1360,7 +1308,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     // track gets its record at the first write (growWozForTrack). Entries that
     // lead nowhere are a damaged file.
     // One with half or quarter tracks only is what that disk becomes when its
-    // first write lands off a whole track: POM2 wrote it, and refused it.
+    // first write lands off a whole track, so it loads.
     const bool blank = !haveFlux && fluxBlock == 0 && std::all_of(std::begin(tmap), std::end(tmap),
                                                 [](uint8_t t) { return t == 0xFF; });
     if (populatedSlots == 0 && !blank) {
@@ -1388,10 +1336,8 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     // 13-sector routing. INFO+38 (v2) is authoritative; WOZ1 and v2
     // images with boot_sector_format 0 ("unknown") fall back to sniffing
     // track 0's bit stream for the 5-and-3 address prologue D5 AA B5 vs
-    // the 6-and-2 D5 AA 96 — same spirit as the byte-level .nib sniff in
-    // loadFile, but bit-aligned since WOZ tracks need not start on a
-    // nibble boundary. DiskIICard keys serving13_/boot-PROM choice on
-    // is13Sector(), which loadWozBytes previously never set.
+    // the 6-and-2 D5 AA 96, bit by bit: a WOZ track need not start on a
+    // nibble boundary. DiskIICard picks the boot PROM on is13Sector().
     // A FLUX track 0 has its cells projected on first use; this is it.
     const bool sniff = bootFormat == 0 || bootFormat > 3;   // unknown only
     if (sniff && wozQtFluxPeriodTicks[0] != 0 && !bitStreamValid[0])
@@ -1430,9 +1376,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     twoImgTrailerRaw.clear();
     sectorOrder = SectorOrder::Dos33;     // not meaningful for .woz
     lastError.clear();
-    // Move the entire WOZ file bytes into wozRaw — saveDirty() will
-    // splice modified bitStream[qt] back into these bytes and rewrite
-    // the file in one shot. `buf` is no longer needed after this.
+    // The whole file: a save splices the modified tracks into these bytes.
     wozRaw = std::move(buf);
     // WOZ2: track data over the TRK table or another record's is read, never
     // written (woz2RecordOverlap, DiskImageWozFlux.cpp).
@@ -1482,11 +1426,6 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         pom2::log().warn("Disk II", imgPath + " is damaged and was mounted "
                          "write-protected: " + integrityWarning_);
     }
-    // FLUX tracks retain their original tick positions for lossless splices.
-    // fileWriteProtected is folded into isWriteProtected(); WOZ now
-    // participates in the same writeBackEnabled / fileWriteProtected
-    // gate as .dsk/.nib (the `wozFormat ||` blanket was removed when
-    // write-back landed).
     pom2::log().info("Disk II",
         std::string("Loaded ") + imgPath + " (.woz "
         + (isWoz2 ? "v2" : "v1")
@@ -1555,13 +1494,10 @@ void DiskImage::writeNibbleAt(int track, int index, uint8_t value)
     if (!loaded || track < 0 || track >= kTracks) return;
     if (isFileWriteProtected()) return;   // physical WP inhibits the write current
     // A WOZ's surface is `bitStream[qt]` / `wozRaw`, NOT the nibble buffer —
-    // writes to one go through writeFlux. Letting a nibble write through
-    // here did two wrong things at once: it dirtied a buffer saveDirty's WOZ
-    // branch never reads (so `hasUnsavedChanges()` went true with nothing to
-    // save), and `invalidateWholeTrack` cleared `bitStream[track*4]` while
-    // `expandTrackBits` refuses to rebuild it for a WOZ — the quarter-track
-    // was left with ZERO bit cells and zero flux events, i.e. the track
-    // vanished from the medium for the rest of the session.
+    // writes to one go through writeFlux. A nibble write here would dirty a
+    // buffer the WOZ save never reads, and `invalidateWholeTrack` would clear
+    // `bitStream[track*4]`, which `expandTrackBits` does not rebuild for a
+    // WOZ: the track would vanish for the session (woz_nibble_write).
     if (wozFormat) return;
     const int n = ((index % kNibblesPerTrack) + kNibblesPerTrack) % kNibblesPerTrack;
     if (tracks[track][n] != value) {
@@ -1569,10 +1505,6 @@ void DiskImage::writeNibbleAt(int track, int index, uint8_t value)
         dirty[track]     = true;
         anyDirty         = true;
         autosave_.noteWrite();
-        // Bit-cell cache for the whole track is now stale; next bitAt()
-        // call rebuilds it from the new nibble buffer. Non-WOZ formats
-        // only ever populate the slot at `qt = track*4`, so a single
-        // invalidate covers all four aliased quarter-track positions.
         invalidateWholeTrack(track);
     }
 }
@@ -1585,24 +1517,16 @@ void DiskImage::eraseSurface()
     // buffers would dirty a store saveDirty's WOZ branch never reads and
     // leave the medium unchanged — the same trap writeNibbleAt documents.
     if (wozFormat) return;
-    // The erased tracks are NOT marked dirty. An unformatted track has no
-    // sector to decode, so `saveDirty` refuses it — and one refused track
-    // refuses the whole save, which is what eject, swap and flush all go
-    // through. Marking all 35 dirty (the first version, 2026-09-16) left a
-    // New Blank diskette impossible to eject, swap or save until the guest
-    // had formatted EVERY track, and an aborted INIT stranded the tracks it
-    // did format in memory for good (bug hunt, same day). Nothing is owed
-    // to the file for them anyway: the unformatted state is not persistable
-    // in this container, and the backing file New Blank makes is zeros
-    // already. Tracks the guest writes are dirtied by writeFlux as usual.
+    // The erased tracks are NOT marked dirty: an unformatted track has no
+    // sector to decode, and one refused track refuses the whole save, so
+    // every eject, swap and flush. Nothing is owed to the file for them (the
+    // backing file New Blank makes is zeros already): DiskImage.h.
     for (int t = 0; t < kTracks; ++t) {
         tracks[t].fill(0x00);
         invalidateWholeTrack(t);
     }
-    // The head is over a surface that has never been written, so no burst
-    // continues anything: drop the framing cursors or the first format
-    // would resume a nibble slot belonging to the medium that was here
-    // before (see writeFlux).
+    // Or the first format would resume a nibble slot of the medium that was
+    // here before (see writeFlux).
     writeFraming.fill(WriteFraming{});
 }
 
@@ -1650,13 +1574,10 @@ void DiskImage::loadMediaSnapshot(const uint8_t* data, std::size_t len)
     anyDirty = false;
     for (int t = 0; t < kTracks; ++t) {
         dirty[t] = (data[p++] != 0) || owed[t];
-        // eraseSurface's rule: an all-$00 track is the unformatted surface,
-        // which has no sector to decode and nothing it owes the file. A
-        // rewind to before an INIT on a New Blank disk restored those tracks
-        // AND dirtied them, and from then on every save — autosave, eject,
-        // swap, flush — was refused as "no longer decodes" (bug hunt
-        // 2026-09-29). A rewind never spans a capture, so the file still
-        // holds what it held before the format.
+        // eraseSurface's rule: an all-$00 track is unformatted surface, which
+        // owes the file nothing. Dirtied by a rewind to before an INIT, it
+        // would have every later save refused. A rewind never spans a
+        // capture, so the file still holds what it held before the format.
         if (dirty[t] &&
             std::all_of(tracks[t].begin(), tracks[t].end(),
                         [](uint8_t b) { return b == 0; }))
@@ -1672,11 +1593,7 @@ void DiskImage::loadMediaSnapshot(const uint8_t* data, std::size_t len)
 
 // ── LSS bit-cell stream expansion ────────────────────────────────────────
 //
-// Walks the 6656-byte nibble buffer once and emits the LSS-shaped bit
-// stream into bitStream[track]. Sync $FF runs get 2 zero cells appended
-// per byte so the byte boundary drifts +2 bits across each gap — that's
-// the timing artefact real Disk II software uses to recover sync after
-// the head crosses a track boundary or the controller drops alignment.
+// Why a sync $FF takes 10 cells: DiskImage.h (LSS bit-cell stream).
 void DiskImage::computeCellWidths(int track, uint8_t* widths) const
 {
     std::fill_n(widths, kNibblesPerTrack, uint8_t{8});
@@ -1734,9 +1651,7 @@ void DiskImage::expandTrackBits(int qt) const
         projectFluxTrack(slot);
         return;
     }
-    // For WOZ images, slot == qt and the bit data was already populated
-    // by `loadWozBytes`; `bitStreamValid[slot]` is true so callers short-
-    // circuit before reaching here. Defensive bail in case of a refactor.
+    // A WOZ's cells come from `loadWozBytes`; nothing here can rebuild them.
     if (wozFormat) {
         bitStreamValid[slot] = true;
         return;
@@ -1754,24 +1669,12 @@ void DiskImage::expandTrackBits(int qt) const
     }
     const auto& buf = tracks[wholeTrack];
 
-    // Detect whether nibble[i] is part of a SYNC GAP $FF run vs an
-    // in-field $FF that happens to be encoded as the on-disk byte $FF.
-    //
-    // The previous "any run of ≥2" rule was unsafe: the 4-and-4 address
-    // field encodes its checksum as two consecutive disk $FF bytes
-    // whenever `vol ^ track ^ sector == $FF`, and `mario.dsk` SHAMUS
-    // (boot path) hits the same kind of in-field $FF-pair in its data
-    // field via running-XOR coincidence. Inserting +2 zero cells per
-    // byte for those pairs shifted the LSS bit stream out of phase
-    // partway through a data field — visible as Shamus failing to boot
-    // and as the cc65-Chess.po partial truncation pattern.
-    //
-    // `nibblizeTrack` always lays down ≥5-byte $FF gaps (5 between
-    // address/data fields, 14 between sectors, and a long $FF tail
-    // that wraps into the next-revolution leader). The run rule itself
-    // (kSyncMinRun, tight against the encoder so naturally occurring
-    // 2-3 byte in-field $FF runs don't get treated as sync) lives in
-    // computeCellWidths — the SAME timeline writeFlux re-packs against.
+    // Sync gap or in-field $FF? A short run is no sync: a 4-and-4 checksum is
+    // two $FF whenever `vol ^ track ^ sector == $FF`, and data fields hold
+    // 2-3 byte runs by running-XOR coincidence. Padded, they put the LSS out
+    // of phase mid-field (SHAMUS on `mario.dsk` fails to boot, cc65-Chess.po
+    // is cut short). `nibblizeTrack` lays gaps of 5 or more, hence
+    // kSyncMinRun. writeFlux re-packs against the SAME widths.
     uint8_t widths[kNibblesPerTrack];
     computeCellWidths(wholeTrack, widths);
 
@@ -1812,28 +1715,16 @@ uint8_t DiskImage::bitAt(int qt, int bitIdx) const
 
 // ── MAME flux event view ───────────────────────────────────────────────
 //
-// Verbatim port of `floppy_image_device::cache_fill` data layout, adapted
-// to LSS cycles. For each "1" bit cell at index k in the bit-cell stream,
-// we emit one flux event at LSS cycle `k * cyc + cyc/2` (cell center).
-// For "0" cells we emit nothing — the LSS sees those as the gap between
-// events, which is exactly MAME's continuous-flux model: flux changes
-// are point events; absence of an event over a `cyc`-LSS-cycle window
-// means a "0".
-//
-// `cyc` = LSS cycles per bit cell. Default 8 (= 4 µs at 2 MHz LSS clock,
-// matching the standard 5.25" cell). WOZ2's optimal_bit_timing INFO
-// field overrides this on a per-image basis: `cyc = optimalBitTiming /
-// 4` (since optimal_bit_timing is in 125 ns units and 1 LSS cycle =
-// 500 ns). Non-WOZ formats and WOZ1 keep the 32→8 default. The WOZ read,
-// period and splice paths do not use `cyc` itself but the quarter-cycle
-// grid (`cellQuarters`, DiskImage.h), so a value that is not a multiple of 4
-// is honoured: 33 is 8.25 cycles, not the 8 this integer truncates it to.
+// After MAME's `floppy_image_device::cache_fill`, in LSS cycles: each "1"
+// cell is one point event at its centre, a "0" cell is the absence of one.
+// Cell width (WOZ INFO+39): DiskImage.h (optimalBitTiming, cellQuarters) and
+// docs/dev/storage-woz.md § WOZ2 `optimal_bit_timing`.
 //
 // ── The 500 ns is nominal, and a BIT track runs 2.2 % fast. KNOWN. ──────
 //
-// Bit-cell tracks only: a FLUX track records time, and since 2026-11-06 its
-// ticks are converted with the true LSS cycle (DiskImage.h, fluxBusHz_). A
-// bit track records cells and a NOMINAL width; 8 LSS cycles per 4 µs cell
+// Bit-cell tracks only: a FLUX track records time, and its ticks are
+// converted with the true LSS cycle (DiskImage.h, fluxBusHz_). A bit
+// track records cells and a NOMINAL width; 8 LSS cycles per 4 µs cell
 // is a convention, and it is the cell a Disk II writes ([C] DOS 3.3 RWTS:
 // a nibble every 32 cycles).
 //
@@ -1847,22 +1738,14 @@ uint8_t DiskImage::bitAt(int qt, int bitIdx) const
 // ~2.2 % fast (a revolution is 195.6 ms rather than 200; a GCR byte
 // arrives every 32 CPU cycles rather than 32.7).
 //
-// NOT changed, deliberately (2026-09-07 audit). `lssCyclesPerCell` returns
-// an INTEGER, so the only way to carry 8.17 is to re-base the whole 5.25"
-// timeline on a finer unit — the same surgery the IWM tick clock needed —
-// and that unit is shared by `expandTrackFlux`, `trackPeriod`,
-// `getNextTransition`, the weak-gap threshold below, `writeFlux`'s
-// `k*8 + 1 .. k*8 + 7` cell windows and every angular anchor. It cannot be
-// done as a constant swap, and it moves the byte cadence every pinned disk
-// test, the DIX/OLDSKOOL raster probes and the write-splice geometry are
-// calibrated against. Recorded here with the numbers so the next reader
-// starts from the measurement instead of rediscovering it; the fix belongs
-// with a re-basing pass that can re-bless the corpus hashes.
-//
-// Cells per byte mirrors `expandTrackBits` (8 cells/byte; sync $FF runs
-// pad +2 zero cells per byte). So the total period in LSS cycles equals
-// `bitStream.size() * cyc`, and PULSE timing under the flux model
-// matches PULSE timing the bit-cell view would produce — by construction.
+// NOT changed, deliberately (2026-09-07 audit). Carrying 8.17 means
+// re-basing the whole 5.25" timeline on a finer unit, shared by
+// `expandTrackFlux`, `trackPeriod`, `getNextTransition`, the weak-gap
+// threshold below, `writeFlux`'s cell windows and every angular anchor: no
+// constant swap. It would move the byte cadence that every pinned disk test,
+// the DIX/OLDSKOOL raster probes and the write-splice geometry are
+// calibrated against, so it belongs with a pass that can re-bless the
+// corpus hashes.
 int DiskImage::lssCyclesPerCell() const
 {
     // Not always a multiple of 4 (Passport.py writes 29, Prisoner 2 needs
@@ -1919,30 +1802,9 @@ const std::vector<int>& DiskImage::fluxEvents(int qt) const
     return fluxStream[slot];
 }
 
-// MAME `floppy_image_device::get_next_transition` — returns the time of
-// the next flux event at or after `fromLssCycle`. If none in the current
-// revolution, wraps and returns the first event of the next revolution
-// (offset by one period, so the result remains ≥ fromLssCycle). Only
-// returns kFluxNever when the track has no flux events at all (blank
-// disk), matching MAME's `attotime::never` for the empty-track case.
-//
-// `revolutionStart` anchors the disk's angular position. MAME
-// `floppy_image_device::find_position(base, when)`:
-//
-//     base = m_revolution_start_time;
-//     delta = when - base;
-//     while (delta >= m_rev_time) { delta -= m_rev_time; base += m_rev_time; }
-//     cell_idx = delta * m_angular_speed
-//
-// The POM2 equivalent expressed in LSS cycles is:
-//
-//     cell_offset = (fromLssCycle - revolutionStart) mod track_period
-//     result      = revolutionStart + (#full_revolutions * track_period)
-//                                   + cell_offset_of_next_event
-//
-// When `revolutionStart < 0` we fall back to the pre-anchor behaviour
-// (`fromLssCycle mod track_period`) — used during boot before any
-// motor-on (`mon_w(false)`) transition anchors the drive.
+// nextTransitionRaw, below, follows MAME `floppy_image_device::
+// get_next_transition` / `find_position`. Its contract and `revolutionStart`:
+// DiskImage.h (getNextTransition).
 //
 // NOT equivalent on its own: MAME's `m_rev_time` is one constant, POM2's
 // `track_period` is per track. The caller makes up the difference by
@@ -1952,48 +1814,29 @@ namespace {
 // ── Weak-bit noise ───────────────────────────────────────────────────────
 //
 // A read channel with no flux to follow emits spurious pulses. By grade
-// (DEV § Storage, "Weak bits are a 30 % draw", has the long form):
+// (long form: docs/dev/storage-disk2-surface.md § Flux events and the revolution anchor, "Weak bits are a 30 % draw"):
 // [B] WOZ 2.1 reference, "Freaking Out Like a MC3470": while a 4-bit window
 //     of the track's bits is zero, output a random bit, "roughly 30%" of
-//     them 1. The ONE primary statement of a density — POM2's since
-//     2026-11-06 (`kWeakOnes`); it was MAME's 50 %.
+//     them 1. The ONE primary statement of a density, POM2's (`kWeakOnes`).
 // [B] MC3470 data sheet: fixed gain, no AGC — the "amplifier hunts" story
 //     has no support in the chip.
 // [D] MAME `floppy.cpp` @ mame0289: freakout time 16 µs (:297),
-//     `cache_weakness_setup` (:1158-1173), the walk below (:1180-1200) at
+//     `cache_weakness_setup` (:1158-1173), then candidates at the middle of
+//     fixed 4 µs intervals, drawn on bit 0 of a hash (:1180-1200), so at
 //     50 %. AppleWin Disk.cpp:1440 @ d3c98bae and Casso @ 2d899adf use 30 %.
 // [A] None found; no known protection counts the ones.
-// [B] And its PLACEMENT (2026-11-24): a 4-cell window, so a 4-zero run
-//     (20 µs) is weak from its 3rd zero, 12 µs after the last transition.
-//     MAME's 16 µs walk never let Decimal and Percent Word Problems frame
-//     its runs differently from turn to turn (DEV § Storage). On the
-//     cell grid, off the platter's drift (measured the sturdiest, DEV).
+// [B] And its PLACEMENT: a 4-cell window, so a 4-zero run (20 µs) is weak
+//     from its 3rd zero, 12 µs after the last transition. MAME's 16 µs walk
+//     never lets Decimal and Percent Word Problems frame its runs
+//     differently from turn to turn. On the cell grid, off the platter's
+//     drift (measured the sturdiest, DEV.md).
 //
-// MAME's walk: any gap between two consecutive transitions at or beyond the
-// threshold makes the zone "weak", and `get_next_transition` then serves
-// hash-drawn blips instead of silence —
+// The zone is a pulse TRAIN for its whole length, redrawn each revolution:
+// that is what makes a weak-bit protection read differently on two passes.
 //
-//     m_cache_weak_start = m_cache_start_time + 16 µs;
-//     interval = (from_when - weak_start) / 4 µs;
-//     for(;;) {
-//         weak_time = weak_start + interval*4 µs + 2 µs;
-//         if (weak_time >= next real transition) break;
-//         if (weak_time > from_when && (hash32(...) & 1)) return weak_time;
-//         ++interval;
-//     }
-//
-// — a pulse train at 4 µs spacing for the WHOLE length of the zone (MAME
-// tests bit 0 of the hash; POM2 tests `kWeakOnes`), which is what makes a
-// weak-bit protection read differently on two
-// passes over the same surface. Without it the "unreliable" bytes those
-// protections check came back identical every revolution, so the check
-// either always passed or always failed instead of being a coin toss.
-//
-// POM2's flux timeline is LSS cycles (taken as 500 ns, 2 MHz: lssCyclesPerCell), so 16 µs is 32
-// cycles and MAME's 4 µs interval is 8 (fixed — MAME uses wall time here,
-// not the image's optimal_bit_timing). A normal GCR surface never gets
-// here: the widest legal run is a sync $FF's two pad cells, 3 cells =
-// 24 LSS cycles at the standard 4 µs cell.
+// Times in LSS cycles, taken as 500 ns (lssCyclesPerCell). A normal GCR
+// surface never gets here: the widest legal run is a sync $FF's two pad
+// cells, 3 cells = 24 LSS cycles at the standard 4 µs cell.
 constexpr int64_t kWeakGapLss  = 36;   // 4.5 cells: a 4-zero run (20 µs) is weak
 /// The walk steps one 4 µs cell at a time (8 LSS cycles), as MAME's does
 /// whatever the image's optimal_bit_timing; the first candidate is the 3rd
@@ -2049,38 +1892,22 @@ int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revol
     const int period = trackPeriod(qt);
     if (period <= 0) return kFluxNever;
 
-    // If the caller anchored the drive's revolution, shift fromLssCycle
-    // into "angular-offset" space before the modulo. This matches
-    // MAME's `find_position` walk: events that lie at angular position
-    // P always sit at `revolutionStart + N*period + P`, regardless of
-    // what `cycles` was when the controller last spun this drive up.
-    //
-    // Why this matters: the previous "lssCycle mod period" branch made
-    // the disk's angular position depend on the *absolute* controller
-    // clock at motor-on time. Two drives spinning at different start
-    // times (or the same drive after a track step into a buffer with a
-    // slightly different period) would land at unrelated angular slots
-    // even though the head's physical position hadn't changed enough
-    // to justify the jump.
+    // An event at angular position P sits at `revolutionStart + N*period + P`,
+    // as in MAME's `find_position`. Without an anchor the angle depends on
+    // the absolute controller clock.
     const bool anchored = (revolutionStart >= 0);
     const int64_t origin = anchored ? revolutionStart : int64_t{0};
     const int64_t delta  = fromLssCycle - origin;
-    // Truncate toward minus infinity so the cell offset is always in
-    // [0, period). Mirrors MAME's `while (delta < attotime::zero)` /
-    // `while (delta >= m_rev_time)` walk. For typical operation
-    // `delta >= 0` so this collapses to a single division.
+    // Floored, so the cell offset is always in [0, period).
     int64_t fullRevs = delta / period;
     int64_t cellOff  = delta - fullRevs * period;
     if (cellOff < 0) { cellOff += period; --fullRevs; }
     const int pos = static_cast<int>(cellOff);
 
     // ── lower_bound, resumed from the previous answer ────────────────────
-    // `idx` must end up as the true std::lower_bound(flux, pos), i.e. the
-    // smallest index with flux[idx] >= pos. The cursor only changes HOW it
-    // is found (see the lbHint_ comment in the header): the hint is
-    // *verified* against the lower-bound predicate, so a stale one costs a
-    // failed test and nothing else. Output is identical by construction —
-    // pinned by diskii_lss_smoke and disk_boot_smoke.
+    // `idx` must end up as the true std::lower_bound(flux, pos). The cursor
+    // only changes HOW it is found: the hint is verified, never trusted
+    // (DiskImage.h, lbHintQt_). Pinned by diskii_lss_smoke, disk_boot_smoke.
     const size_t n = flux.size();
     const int*   f = flux.data();
     size_t idx;
@@ -2089,10 +1916,9 @@ int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revol
     if ((hint == 0 || f[hint - 1] < pos) && (hint == n || f[hint] >= pos)) {
         idx = hint;                               // hit: 2 comparisons
     } else if (hint < n && f[hint] < pos) {
-        // The usual miss: the head advanced past a handful of events since
-        // the previous call. Walk forward a bounded number of steps before
-        // giving up — an unbounded walk would be worse than the binary
-        // search on a long seek.
+        // The usual miss: the head advanced past a handful of events. A
+        // bounded walk; an unbounded one loses to the binary search on a
+        // long seek.
         size_t j = hint;
         const size_t stop = (n - j) < 8 ? n : j + 8;
         while (j < stop && f[j] < pos) ++j;
@@ -2120,29 +1946,20 @@ int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revol
     const int64_t prevPos = (idx == 0) ? (int64_t{f[n - 1]} - period)
                                        : int64_t{f[idx - 1]};
 
-    // Weak zone — see the comment block above this function. MAME does NOT
-    // serve one blip and then go quiet: `get_next_transition` walks the zone
-    // in 4 µs intervals from `from_when` and returns the first one the hash
-    // draws, i.e. a pulse train (30 % of the intervals) for as long as the
-    // zone lasts. Serving a single blip per revolution (and none at all
-    // whenever the caller asked after it had passed — measured: 2 of every 4
-    // revolutions on a one-event track) left the sequencer shifting zeros,
-    // so `lssData` bit 7 never came up and `LDA $C08C,X / BPL -3` starved
-    // over a long unformatted stretch that DOES have flux either side of it
-    // (`blankTrackPulse` only covers a track with NO flux at all).
+    // Weak zone (block above). A pulse train for as long as the zone lasts,
+    // not one blip per revolution: on a long unformatted stretch with flux
+    // either side, the sequencer would shift zeros, `lssData` bit 7 never
+    // come up and `LDA $C08C,X / BPL -3` starve (`blankTrackPulse` only
+    // covers a track with NO flux at all).
     if (nextPos - prevPos >= kWeakGapLss) {
         const int64_t base      = origin + fullRevs * period;
         const int64_t weakStart = base + prevPos + kWeakFirstLss;
         const int64_t endTime   = base + nextPos - kWeakCellLss - kWeakCellLss / 2;
-        // MAME's first hash input is `m_revolution_count`, which advances
-        // once per revolution. `fullRevs` cannot serve: `DiskIICard::lssSync`
-        // re-bases the drive's anchor forward by whole periods every
-        // revolution (so a period change cannot act retroactively), which
-        // pins `fullRevs` at 0 — the zone would then hash identically on
-        // every pass and the "unreliable" bytes would be perfectly
-        // repeatable, i.e. not weak at all. `base` is the absolute LSS
-        // cycle this revolution started at under BOTH anchoring modes, so
-        // `base / period` is the revolution counter.
+        // The revolution counter (MAME's `m_revolution_count`). Not
+        // `fullRevs`: `DiskIICard::lssSync` re-bases the anchor every
+        // revolution, which pins it at 0, and the zone would read the same on
+        // every pass. `base` is this revolution's absolute start under BOTH
+        // anchoring modes.
         const int64_t revIndex = base / period;
         // One candidate a cell, on the grid, 30 % of them drawn.
         int64_t interval = (fromLssCycle < weakStart)
@@ -2160,51 +1977,24 @@ int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revol
     return base + nextPos;
 }
 
-// MAME `floppy_image_device::write_flux` — splice `count` flux events
-// (LSS-cycle timestamps in `transitions`) into the track over the LSS-
-// cycle range `[startLssCycle, endLssCycle)`. The operation is
-// idempotent: any prior flux events in that range are replaced.
+// Splice a window of flux into a track of NIBBLES: the transitions become
+// cells on the WRITE's own clock, framed into nibbles as the read sequencer
+// frames them and laid down from the nibble under the head when the burst
+// began. `writeFraming[track]` carries what a flush cuts in two.
+// Long form: docs/dev/storage-disk2-surface.md § Flux events and the revolution anchor, "Write framing (non-WOZ)".
 //
-// POM2 stores tracks as nibbles, not as a flux array, so the splice is
-// realised by:
-//   1. Computing the cell-index range covered by [start, end) (each cell
-//      is 8 LSS cycles wide).
-//   2. Setting a cell's bit when any supplied transition falls in it — the
-//      cells counted on the WRITE's own clock from `origin` (the LSS cycle
-//      the burst began), lssCyclesPerCell() cycles each.
-//   3. Framing the cells into nibbles as the read sequencer does (skip
-//      0-cells to a 1; that 1 and the next seven cells are one nibble),
-//      laid down sequentially from the nibble under the head when the burst
-//      began. The shift accumulator and a cell a flush splits carry over to
-//      the next call (`writeFraming[track]`).
-//
-// The existing track's PADDED cell timeline (8 data cells per nibble, +2
-// per sync $FF) is consulted only once per burst, to find the nibble the
-// head is over when the burst starts (computeCellWidths); the written
-// cells are then framed on their own, not mapped onto the old layout —
-// that older re-pack mangled every sector write (see the body).
-//
-// `revolutionStart` mirrors [D] MAME: `floppy_image_device::write_flux`
-// maps start / end / every transition through `find_position(base,
-// when)`, anchored on `m_revolution_start_time` (MAME
-// `imagedev/floppy.cpp` write_flux :1209-1243, find_position
-// :1067-1089 @ mame0289) — the same anchor `get_next_transition` uses on the read
-// side. The angular reduction here must subtract the same anchor before
-// the modulo, or a drive whose revolution anchor isn't a multiple of
-// the period writes at an angular offset the read path will never
-// report (`< 0` = unanchored fallback, matching getNextTransition).
+// [D] MAME `imagedev/floppy.cpp` write_flux :1209-1243, find_position
+// :1067-1089 @ mame0289 — `revolutionStart` is the read side's anchor: reduce
+// by the same one, or the write lands at an angle no read will report.
 void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
                           int count, const int64_t* transitions,
                           int64_t revolutionStart)
 {
     if (!loaded || qt < 0 || qt >= kQuarterTracks) return;
     if (endLssCycle <= startLssCycle) return;
-    // A PHYSICALLY write-protected medium (WOZ INFO+2 / 2IMG WP flag) inhibits
-    // the write current on real hardware, so the bit-cell buffer must never be
-    // mutated even if software ignores the $C0nD WP sense and writes anyway —
-    // otherwise the user's source file is corrupted on the next saveDirty().
-    // (The write-back TOGGLE is still honoured separately via saveDirty(); a
-    // non-fileWriteProtected image can still splice in-memory for unit tests.)
+    // A PHYSICALLY protected medium inhibits the write current, so the surface
+    // must not change even if software ignores the $C0nD sense. The write-back
+    // TOGGLE does not stop a splice here; the save honours it.
     if (isFileWriteProtected()) return;
     if (wozFormat) {   // DiskImageWozFlux.cpp: a FLUX track, or a bit-cell one
         if (wozQtFluxPeriodTicks[qt] != 0)
@@ -2227,18 +2017,11 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
     // the two stay consistent (non-WOZ images keep the 32-default → 8).
     const int cyc = lssCyclesPerCell();
 
-    // The cell grid for a WRITE is the WRITE's own clock, not the track's
-    // revolution phase. The head emits one cell every `cyc` LSS cycles from
-    // the moment write mode came on, so transitions from one burst are
-    // always an exact multiple of `cyc` apart. Quantising them against the
-    // revolution anchor instead (`(t - revolutionStart) mod period / cyc`)
-    // put that grid at an arbitrary sub-cell phase: adjacent transitions
-    // rounded into the SAME cell, one of the two was dropped, the nibble
-    // lost a bit and the framing below slipped — a written data field came
-    // back as garbage and DOS 3.3 answered I/O ERROR. The revolution anchor
-    // is still what says WHERE on the track the burst starts, but it is
-    // consulted once, when the burst is anchored to a nibble (below), not
-    // per transition.
+    // The cell grid is the WRITE's own clock: one cell every `cyc` LSS cycles
+    // since write mode came on, so a burst's transitions are exact multiples
+    // of `cyc` apart. Quantised against the revolution anchor they would sit
+    // at an arbitrary sub-cell phase and two could round into the SAME cell,
+    // losing a bit. The anchor only says WHERE the burst starts, once, below.
     WriteFraming& fr = writeFraming[track];
     const bool continues = (fr.nextCycle == startLssCycle && fr.nibbleIdx >= 0);
     // A burst that re-arms within a few nibble-times of the last one is the
@@ -2246,17 +2029,16 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
     // Q7 for ~50 CPU cycles between a sector's address field and its data
     // field. Re-deriving the angle there walks a `computeCellWidths` map the
     // burst that just ended rewrote (data nibbles became 10-cell sync $FFs),
-    // so the head appeared to jump backwards by ~2 nibbles. Carry the nibble
-    // cursor forward and step it by the nibble-times that elapsed instead,
-    // which is what the head actually does (bug hunt #7).
+    // and the head would jump backwards by ~2 nibbles. Step the nibble cursor
+    // by the nibble-times that elapsed instead.
     const bool resumes = !continues && fr.nibbleIdx >= 0
         && startLssCycle > fr.nextCycle
         && (startLssCycle - fr.nextCycle) <= 8 * 8 * cyc;   // <= 8 nibbles
     if (!continues) fr.origin = startLssCycle;
-    // One endless burst (a guest held in write-load mode) keeps continuing:
-    // its cell indices grew without bound — past the 2^24 a session load
-    // accepts, then past an int (bug hunt 2026-12-09). Every index here is
-    // relative to the origin, so moving it by whole cells changes nothing.
+    // One endless burst (a guest held in write-load mode) would grow its cell
+    // indices past the 2^24 a session load accepts, then past an int. Every
+    // index is relative to the origin: moving it by whole cells changes
+    // nothing.
     if (continues && (startLssCycle - fr.origin) / cyc > (int64_t{1} << 20)) {
         const int64_t shift = (startLssCycle - fr.origin) / cyc;
         fr.origin += shift * cyc;
@@ -2286,33 +2068,16 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
         }
     }
 
-    // FRAME the written cells into nibbles the way the read sequencer does
-    // — do NOT try to align them to the nibble grid of the track that was
-    // there before. That was the old approach: walk the existing track's
-    // PADDED cell timeline (8 data cells per nibble, +2 for each $FF in a
-    // sync run of ≥ kSyncMinRun) and overwrite the nibbles the window
-    // covers. It is only correct while the new content pads exactly like
-    // the old one did, and a sector write never does: DOS lays its own
-    // sync run down (a 40-cycle write loop = a 10-cell $FF) wherever it
-    // likes, so from the first sync byte on, the old grid and the new
-    // stream disagree and every subsequent nibble is assembled from cells
-    // belonging to its neighbours. Rewriting a track with its own contents
-    // was idempotent — which is why this survived so long — but writing an
-    // actual data field mangled ~345 of its 353 nibbles and spilled into
-    // the next sector's address field. DOS 3.3 answered I/O ERROR and the
-    // track was unreadable from then on (CATALOG failed too).
-    //
-    // The head has no grid: it writes a continuous bit stream and the
-    // reader self-syncs on it — skip 0-cells until a 1, then that 1 plus
-    // the next seven cells are the nibble (the two 0-cells trailing a sync
-    // $FF are simply skipped, which is exactly what makes them sync). So
-    // frame the incoming cells and lay the resulting nibbles down
-    // sequentially from wherever the head is. `writeFraming[track]` carries
-    // the shift accumulator across flushes, because DiskIICard flushes
-    // every ~30 transitions and a nibble straddles chunks routinely.
+    // FRAME the written cells as the read sequencer does: skip 0-cells until a
+    // 1, then that 1 plus the next seven cells are the nibble (the two 0-cells
+    // trailing a sync $FF are skipped, which is what makes them sync).
+    // Do NOT align them to the nibble grid of the track that was there: DOS
+    // lays its own sync run down (a 40-cycle write loop = a 10-cell $FF), so
+    // the grids disagree from the first sync byte on, though rewriting a track
+    // with its own contents hides it. The accumulator lives in `writeFraming`
+    // because DiskIICard flushes every ~30 transitions, mid-nibble.
     // [D] MAME stores flux natively (`imagedev/floppy.cpp` write_flux
-    // :1209-1243 @ mame0289) and needs no such step; this is POM2's nibble-store
-    // equivalent of the same physics.
+    // :1209-1243 @ mame0289) and needs no such step.
     auto& buf = tracks[track];
     const int slots = trackNibbles(track);
 
@@ -2332,11 +2097,10 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
         int anchor    = 0;
         for (int n = 0; n < slots; ++n) {
             if (angularCell < cellStart + cellWidth[n]) {
-                // Mid-nibble splice: the nibble the head is part-way
-                // through keeps its old value (a real write splice leaves
-                // exactly that stub on the medium) and the new stream is
-                // framed into the following slot. Anchoring ON the straddled
-                // nibble instead shifted the whole write one slot early.
+                // Mid-nibble splice: the straddled nibble keeps its old value
+                // (a real write splice leaves that stub) and the new stream
+                // goes into the following slot; anchoring ON it would put the
+                // whole write one slot early.
                 anchor = (cellStart == angularCell) ? n : n + 1;
                 break;
             }
@@ -2366,12 +2130,10 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
     if (continues && fr.nextCell >= firstCell && fr.nextCell <= lastCell)
         from = fr.nextCell;
     int to = lastCell;                       // exclusive
-    // Partial-cell test on the WRITE-CLOCK grid — the same grid firstCell/
-    // lastCell were computed on. Testing the revolution-anchor phase here
-    // (`endMod % cyc`) held back a COMPLETE cell whenever the two grids
-    // disagreed mod cyc (anchor is latched at motor-on, origin at Q7-on, so
-    // they only agree by luck), and the next flush seam then discarded it —
-    // one bit lost per ~30-transition chunk shredded the framed nibbles.
+    // Partial-cell test on the WRITE-CLOCK grid, as firstCell / lastCell. The
+    // revolution anchor's phase agrees with it only by luck (latched at
+    // motor-on, the origin at Q7-on): tested there, a COMPLETE cell would be
+    // held back and lost at the next flush seam.
     if (((endLssCycle - fr.origin) % cyc) != 0 && to > from) {
         --to;
         fr.heldValid = true;
@@ -2408,9 +2170,8 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
     }
     fr.nextCell  = to;
     fr.nextCycle = endLssCycle;
-    // And at the END: ONE long window (Q7 held with no reversal for a
-    // minute) also left nextCell past what a session load accepts (bug hunt
-    // 2026-12-10). The same uniform shift of every relative index.
+    // And at the END: ONE long window (Q7 held with no reversal for a minute)
+    // also takes nextCell past what a session load accepts. Same shift.
     if (fr.nextCell > (1 << 20)) {
         const int shift = fr.nextCell;
         fr.origin += int64_t{shift} * cyc;
@@ -2559,18 +2320,14 @@ bool DiskImage::decodeNibbles(const TrackBuffer& buf, int expectedTrack,
                 uint8_t pair[2] = { at(i + 3 + k * 2), at(i + 4 + k * 2) };
                 addr[k] = decode4and4(pair);
             }
-            // Route on the header only when it checks out and names the
-            // physical track being saved. RWTS does
-            // (Beneath Apple DOS: chk = vol ^ trk ^ sec), and
-            // Sony35Gcr::decodeSectors already does on the 3.5" side. Without
-            // it ONE bad nibble in a sector number silently relocated the
-            // following data field on write-back: the payload landed in a
-            // different sector of the user's image and destroyed whatever was
-            // there, under a "Saved 1 modified track(s)" success. Skipping the
-            // field leaves that sector out of the mask, and the save refuses the
-            // track (DiskImage_WriteBack.cpp, rule 2). The DE AA epilogue is deliberately NOT checked:
-            // some .nib dumps carry non-standard epilogues that decode fine
-            // today, and the checksum is what routes.
+            // Route on the header only when it checks out (RWTS does; Beneath
+            // Apple DOS: chk = vol ^ trk ^ sec) and names the physical track
+            // being saved: ONE bad nibble in a sector number would otherwise
+            // write the data field over another sector of the image. Skipped,
+            // the sector stays out of the mask and the save refuses the track
+            // (DiskImage_WriteBack.cpp, rule 2). The DE AA epilogue is
+            // deliberately NOT checked: some .nib dumps carry non-standard
+            // ones that decode fine.
             if (static_cast<uint8_t>(addr[0] ^ addr[1] ^ addr[2]) != addr[3] ||
                 addr[1] != expectedTrack) {
                 curSector = -1;
@@ -2591,11 +2348,8 @@ bool DiskImage::decodeNibbles(const TrackBuffer& buf, int expectedTrack,
             uint8_t high6[256];
             uint8_t prev = 0;
             bool ok = true;
-            // The encoder's stream order is `for j=85 down to 0: write
-            // low2_enc[j]`, where low2_enc[85-i] = src[i]'s packed low2.
-            // After decoding disk[0..85] in stream order, decoded[j] =
-            // low2_enc[85-j] = src[j]'s packed low2 bits. So our local
-            // `low2[j]` (indexed by source byte slot) gets decoded[j].
+            // The encoder writes low2_enc[85..0] with low2_enc[85-i] =
+            // src[i]'s packed low2: in stream order, nibble j is src[j]'s.
             for (int j = 0; j < 86; ++j) {
                 const uint8_t disk = at(dataStart + j);
                 const uint8_t v6   = kGcrInverse[disk];
@@ -2678,8 +2432,8 @@ bool DiskImage::decodeNibbles13(const TrackBuffer& buf, int expectedTrack,
             // A sector DOS 3.2 has formatted and never written carries no data
             // field at all: [C] DOS 3.2.1 $BF3C-$BF56 lays 2 x $AD bytes of $FF
             // there, and reading it is an I/O ERROR until a program writes it.
-            // Nothing is lost when a sector image stores it as zeros — and
-            // without this a .d13 formatted by INIT could not be saved. A
+            // Nothing is lost when a sector image stores it as zeros, and a
+            // .d13 formatted by INIT can be saved. A
             // damaged field is never taken for one: its nibbles are not $FF.
             int blank = 0;
             while (blankAsZeros && blank < 340 && at(i + 14 + blank) == 0xFF) ++blank;
@@ -2749,11 +2503,9 @@ bool DiskImage::decodeNibbles13(const TrackBuffer& buf, int expectedTrack,
 
 namespace {
 
-/// The WOZ counterpart of `reportUndecodable`: a dirty quarter-track whose
-/// bit stream has no slot to go back into (no TRKS entry captured at load, an
-/// empty stream, or a slot that would run past the buffer). Same reasoning —
-/// skipping it clears the dirty flag and reports success, which loses the
-/// guest's writes silently; failing keeps them in memory for a retry.
+/// The WOZ counterpart of `reportUndecodable`: dirty quarter-tracks whose bit
+/// stream has no slot to go back into. Failing keeps the guest's writes in
+/// memory for a retry.
 bool reportUnsplicableWoz(const std::vector<int>& qts, std::string& lastError)
 {
     std::string list;
@@ -2815,12 +2567,10 @@ bool DiskImage::takeWriteBack(PendingWriteBack& out)
         }
         // A dirty quarter-track with no usable slot in `wozRaw` — no TRKS
         // entry captured at load, an empty bit stream, or a slot that runs
-        // past the buffer — cannot be spliced back. Refuse the WHOLE save
-        // rather than skipping it: skipping cleared the dirty flag and
-        // reported success, so the guest's writes to that track were dropped
-        // silently. Same rule (and same escape hatch — turn write-back off)
-        // as `reportUndecodable` for the sector formats. Checked BEFORE any
-        // splice so a refusal leaves `wozRaw` untouched too.
+        // past the buffer — cannot be spliced back. Refuse the WHOLE save:
+        // skipping it would clear the dirty flag and drop the guest's writes
+        // silently. Same rule as `reportUndecodable` for the sector formats.
+        // Checked BEFORE any splice, so a refusal leaves `wozRaw` untouched.
         std::vector<int> unsplicable;
         for (int qt = 0; qt < kQuarterTracks; ++qt) {
             if (!wozQtDirty[qt] || wozQtFluxPeriodTicks[qt] != 0) continue;
@@ -2843,12 +2593,10 @@ bool DiskImage::takeWriteBack(PendingWriteBack& out)
             const size_t byteOff = wozQtByteOff[qt];
             const size_t bitCnt  = wozQtBitCount[qt];
             const auto&  bits    = bitStream[qt];
-            // Re-pack MSB-first within each byte — same encoding as
-            // loadWozBytes's unpack loop. Untouched trailing bits in the
-            // final byte and the rest of the slot stay at their
-            // original wozRaw value (Applesauce zero-pads after
-            // bitCount, but preserving the on-disk pad keeps the file
-            // byte-identical when no writes happened on this track).
+            // MSB-first, as loadWozBytes unpacks. The bits past bitCount and
+            // the rest of the slot keep their original value (Applesauce
+            // zero-pads them), so a track rewritten as it was stays
+            // byte-identical.
             for (size_t b = 0; b < bitCnt; ++b) {
                 const size_t byteIdx   = b / 8;
                 const int    bitInByte = 7 - static_cast<int>(b % 8);
@@ -2869,14 +2617,10 @@ bool DiskImage::takeWriteBack(PendingWriteBack& out)
         out.summary = "Saved " + std::to_string(dirtyQts) +
                       " modified quarter-track(s) to " + path + " (.woz)";
     } else if (nibFormat) {
-        // .nib: the raw nibble buffers verbatim. CNib2 source images use 6384
-        // bytes/track instead of 6656; the load path padded each track up to
-        // the runtime width with $FF and only the first 6384 go back — so
-        // nibbles 6384..6655 are a WRITE BLACK HOLE covering ~4 % of every
-        // track. The pad is $FF, which is also what sync bytes are, so a
-        // write that happens to be sync loses nothing and must not fail the
-        // save. Compare instead of guessing: only real, differing content is
-        // a loss, and a loss is worth refusing over.
+        // .nib: the raw nibble buffers verbatim. Of a CNib2 track only the
+        // first 6384 nibbles go back: 6384..6655 (~4 % of the track) have
+        // nowhere to go. $FF there is the load pad, or sync, and loses
+        // nothing; anything else is a loss, and refuses the save.
         if (cnib2Format) {
             std::vector<int> lossy;
             for (int t = 0; t < kTracks; ++t) {
@@ -2944,9 +2688,9 @@ bool DiskImage::takeWriteBack(PendingWriteBack& out)
     out.holder  = autosave_.holdToken();
     // The point of no return for the rewind ring. Nibble writes do not bump
     // the media epoch (the ring captures them), but this payload is bound for
-    // the FILE, and a rewind across it left a file of two timelines — a ProDOS
-    // volume cross-links that way (bug hunt 2026-09-16). Bumping at capture
-    // leaves no window for a scrub to reach back past it.
+    // the FILE, and a rewind across it would leave a file of two timelines (a
+    // ProDOS volume cross-links that way). Bumped at capture, so no scrub can
+    // reach back past it meanwhile.
     pom2::noteMediaWrite();
     return true;
 }
@@ -2975,11 +2719,9 @@ void DiskImage::writeDataField(uint8_t*& dst, const uint8_t* src)
     uint8_t high6[256];
     uint8_t low2[86];
     for (int i = 0; i < 256; ++i) high6[i] = static_cast<uint8_t>(src[i] >> 2);
-    // Index reversal: the boot PROM's $0300+X buffer reads in the order
-    // disk-nibble 0 → $0300+85, disk-nibble 1 → $0300+84, … so on the
-    // combine pass it pulls byte[i]'s low-2 bits from low2[85 - i mod 86]
-    // (slot i / 86), NOT low2[i mod 86]. Mirror that here so the on-disk
-    // layout matches what the controller's RWTS reconstructs.
+    // Index reversal: the boot PROM fills $0300+X downwards (disk nibble 0 →
+    // $0300+85), so its combine pass takes byte[i]'s low-2 bits from
+    // low2[85 - i mod 86], NOT low2[i mod 86].
     for (int i = 0; i < 86; ++i) {
         uint8_t v = rev2(src[i] & 3);
         if (i + 86  < 256) v |= static_cast<uint8_t>(rev2(src[i + 86]  & 3) << 2);
@@ -3007,10 +2749,9 @@ void DiskImage::writeDataField(uint8_t*& dst, const uint8_t* src)
 }
 
 // Read a 2IMG envelope's payload length (header bytes 28-31, little-endian),
-// validating the magic and that the declared window actually fits the file.
-// Returns nullopt when the file is not a readable 2IMG — callers then fall
-// back to size heuristics rather than refusing the image. Mirrors the header
-// parse in Block512Backing::loadImage.
+// if the magic is there and the declared window fits the file; else nullopt,
+// and the caller falls back to size heuristics. Mirrors the header parse in
+// Block512Backing::loadImage.
 static std::optional<uint64_t> read2mgPayloadLength(const std::string& path)
 {
     std::ifstream f(pom2::fsPath(path), std::ios::binary);
@@ -3053,12 +2794,8 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
     std::string ext = pom2::utf8(pom2::fsPath(path).extension());
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
-    // A WOZ says which drive it came off, so ask it rather than guessing:
-    // `INFO.disk_type` is 1 for 5.25" and 2 for 3.5". Every other extension
-    // below is sniffed by size, which cannot work for flux — the file size
-    // is a property of the DUMP. Sending an 800K 3.5" WOZ to the Disk II
-    // (which is what a bare `.woz` rule did) fails at mount time with an
-    // error about the wrong drive.
+    // A WOZ says which drive it came off: `INFO.disk_type` is 1 for 5.25" and
+    // 2 for 3.5". Its file size is a property of the DUMP and says nothing.
     if (ext == ".moof") return DiskSlotClass::Sony35;
     if (ext == ".woz") {
         std::ifstream f(pom2::fsPath(path), std::ios::binary);
@@ -3089,15 +2826,11 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
     }
 
     // ── 2IMG: classify from the HEADER, never from the file size ────────
-    // The envelope carries an arbitrary data offset and an optional comment
-    // / creator trailer, so `sz` says nothing reliable about the payload —
-    // exactly what the loaders key off (`Block512Backing` parses dataOff /
-    // dataLen and only requires the PAYLOAD to be 512-aligned). Guessing by
-    // size refused ordinary CiderPress output (a hard-disk .2mg with a
-    // comment block landed in no bucket at all) and dead-ended every
-    // ProDOS volume between 143 KB and 800 KB into the 5.25" loader, which
-    // rejects it with "larger volumes belong on the HDV card" — a route
-    // classification then made unreachable.
+    // The envelope carries an arbitrary data offset and an optional comment /
+    // creator trailer (ordinary CiderPress output has one), so `sz` says
+    // nothing reliable about the payload, which is what the loaders key off.
+    // A ProDOS volume of any other size (between 143 KB and 800 KB too) goes
+    // to the HDV card: the 5.25" loader rejects it.
     const bool twoImg = ext == ".2mg" || ext == ".2img";
     if (twoImg) {
         if (const auto payload = read2mgPayloadLength(path)) {
@@ -3114,13 +2847,10 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
         // size heuristics below so behaviour degrades rather than breaks.
     }
 
-    // 5.25" Disk II. The 800K `.po` is NOT caught
-    // here (only the 143360-byte 5.25" ProDOS size); it falls through to
-    // the Sony35 bucket below. A `.dsk` is likewise only 5.25" at a 5.25"
-    // size: `Disk35Image` accepts a bare 800K payload under .po, .dsk AND
-    // .image (it even special-cases .dsk for write protection), so an 800K
-    // .dsk used to be handed to the 5.25" loader and refused with a message
-    // listing only 5.25" sizes.
+    // 5.25" Disk II. A `.dsk` of a 3.5" size is not one: `Disk35Image`
+    // accepts a bare 800K payload under .po, .dsk AND .image (it even
+    // special-cases .dsk for write protection). An 800K `.po` falls through
+    // to the Sony35 bucket below.
     if (ext == ".dsk" || ext == ".do" || ext == ".nib" || ext == ".nb2"
         || ext == ".d13") {
         if (ext == ".dsk" && (sz == 819200 || sz == 409600 || sz == 1474560))
@@ -3146,10 +2876,9 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
     // ProDOS hard disk. A `.hdv` is UNAMBIGUOUSLY a hard-disk volume (AppleWin
     // lineage) — never a Sony 3.5" floppy — so it lands here at ANY valid
     // 512-aligned size, including exactly 800K (1600 blocks, e.g.
-    // AppleWorks_AW.hdv). The old `> 819200` bound silently dropped exactly-800K
-    // .hdv images into Unknown ("unrecognised disk image"). A `.2mg` IS
-    // ambiguous, so it only reaches the HDV bucket when LARGER than 800K — a
-    // ≤800K .2mg was already claimed by the Sony35 rule above.
+    // AppleWorks_AW.hdv). A `.2mg` IS ambiguous, so it only reaches the HDV
+    // bucket when LARGER than 800K — a ≤800K .2mg was already claimed by the
+    // Sony35 rule above.
     if (ext == ".hdv" && sz >= 512 &&
         ((sz % 512 == 0) || (sz > 64 && (sz - 64) % 512 == 0)))
         return DiskSlotClass::Hdv;

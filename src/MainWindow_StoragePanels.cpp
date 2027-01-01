@@ -84,8 +84,8 @@ void MainWindow::renderSmartPortPanelWindow()
     }
 
     // Settings under the lock; type changes, ejects, mounts after it, each
-    // saving the outgoing unit unlocked (a failed save aborts it, bug hunt 4
-    // #3); each drops the rewind ring and ends an input recording.
+    // saving the outgoing unit unlocked (a failed save aborts it); each drops
+    // the rewind ring and ends an input recording.
     const auto status =
         storageCoordinator_->applySmartPortPanel(*controller, *settings,
                                                  snap.slot, r);
@@ -116,16 +116,12 @@ void MainWindow::renderHdvPanelWindow()
         snap.persistenceError  = primaryHdvCard()->backing().persistenceError();
     }
 
-    // Library scan — hdv/ for .hdv and .2mg, sorted alphabetically so the
-    // list stays stable across frames regardless of dirent order. Plus a
-    // synthetic entry for prodos_folder/ if that folder exists (host-folder
-    // mount: contents are synthesised into a ProDOS volume on click, see
-    // kProDOSHostSentinel below; guest changes reach the folder only with
-    // the opt-in folder sync).
+    // Library scan of hdv/, plus a synthetic entry for prodos_folder/ if that
+    // folder exists (kProDOSHostSentinel: synthesised into a ProDOS volume on
+    // click; guest changes reach the folder only with the opt-in folder sync).
     {
-        // Cached and non-throwing — this ran a RECURSIVE walk of hdv/ on
-        // every frame the panel was open, with the throwing overloads. See
-        // MediaDirectoryCache.
+        // Cached and non-throwing: a recursive walk must not run every frame.
+        // See MediaDirectoryCache.
         const auto& library = mediaDirs_.images(lastFrameTime,
             "hdv:panel", { "hdv", "../hdv", "../../hdv" },
             pom2::image_files::kHardDisk, /*recursive=*/true);
@@ -188,12 +184,10 @@ void MainWindow::renderHdvPanelWindow()
         const std::string sentinel(kProDOSHostSentinel);
 
         if (path.rfind(sentinel, 0) == 0) {
-            // Host-folder mount: synthesise a ProDOS volume from
-            // the folder contents and load it into drive 1 of the first HDV
-            // card (`primaryHdvCard()`, whatever its slot). We do
-            // NOT auto-boot — block 0 is zero, so the volume isn't
-            // bootable. The user boots ProDOS from elsewhere (Disk II or
-            // an HDV) and ProDOS then sees /HOST/ as a second drive.
+            // Host-folder mount into drive 1 of the first HDV card, whatever
+            // its slot. NOT auto-booted: block 0 is zero, so the volume isn't
+            // bootable. The user boots ProDOS from elsewhere, which then sees
+            // /HOST/ as a second drive.
             const std::string hostDir = path.substr(sentinel.size());
             std::vector<std::uint8_t> bytes;
             auto br = pom2::buildVolumeFromFolder(
@@ -203,11 +197,10 @@ void MainWindow::renderHdvPanelWindow()
                 tapeStatusUntil   = lastFrameTime + 5.0;
                 return;
             }
-            // Through the coordinator: `loadImageFromBytes` SAVES whatever
-            // is mounted before replacing it, and this held `stateMutex`
-            // across that write — up to 30 ms for a 32 MiB HDV, against a
-            // 20 ms PAL frame. The coordinator flushes the outgoing image
-            // two-phase and refuses the mount if it could not be saved.
+            // Through the coordinator, never `loadImageFromBytes` under
+            // `stateMutex`: that SAVES the outgoing image first, up to 30 ms
+            // for a 32 MiB HDV against a 20 ms PAL frame. The coordinator
+            // flushes it two-phase and refuses the mount if the save fails.
             const auto mounted = storageCoordinator_->mountBlockBytes(
                 *controller, *settings, primaryHdvCard()->getSlot(),
                 std::move(bytes), std::string("[host folder] ") + hostDir,
@@ -246,10 +239,8 @@ void MainWindow::renderHdvPanelWindow()
         std::string err;
         std::string notice;
         {
-            // Through the coordinator: same two-phase read (32 MiB off the
-            // lock), plus the hdv_path key written with the mount. The bare
-            // helper left the key stale, so the panel and settings disagreed
-            // until the next shutdown.
+            // The coordinator also writes the hdv_path key with the mount; the
+            // bare helper would leave panel and settings disagreeing.
             {
                 const auto r = storageCoordinator_->mountMediaBay(
                     *controller, *settings, primaryHdvCard()->getSlot(), 0,
@@ -282,9 +273,6 @@ void MainWindow::renderHdvPanelWindow()
     }
     if (!result.requestMountOnly.empty() && primaryHdvCard()) {
         // Right-click "mount only": swap the image without booting.
-        // Host-folder sentinel is handled the same as mount-and-boot
-        // above (it never auto-boots anyway), so funnel both branches
-        // here when no Apple II reset is wanted.
         const std::string path = result.requestMountOnly;
         const std::string sentinel(kProDOSHostSentinel);
 
@@ -301,9 +289,7 @@ void MainWindow::renderHdvPanelWindow()
                 tapeStatusUntil   = lastFrameTime + 5.0;
                 return;
             }
-            // Same as the mount-and-boot branch above: the coordinator
-            // flushes the outgoing image off the lock and refuses the mount
-            // when that write fails.
+            // Through the coordinator, as in the mount-and-boot branch above.
             const auto mounted = storageCoordinator_->mountBlockBytes(
                 *controller, *settings, primaryHdvCard()->getSlot(),
                 std::move(bytes), std::string("[host folder] ") + hostDir,
@@ -319,10 +305,7 @@ void MainWindow::renderHdvPanelWindow()
                 hdvStatus = err;
             }
         } else {
-            // Through the coordinator: same two-phase read (32 MiB off the
-            // lock), plus the hdv_path key written with the mount. The bare
-            // helper left the key stale, so the panel and settings disagreed
-            // until the next shutdown.
+            // Through the coordinator, as in the mount-and-boot branch above.
             {
                 const auto r = storageCoordinator_->mountMediaBay(
                     *controller, *settings, primaryHdvCard()->getSlot(), 0,

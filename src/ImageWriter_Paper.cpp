@@ -1,12 +1,8 @@
 // POM2 Apple II Emulator — GPL-3.0-or-later
 // Copyright (C) 2026 VERHILLE Arnaud
 //
-// ImageWriter_Paper.cpp — the paper, apart from the form (2026-12-09).
-//
-// Until now a form WAS a sheet raster: a form feed ejected the sheet, the
-// form length was clamped to the sheet, reverse feeds stopped at the sheet's
-// top edge, and the top of form was always the sheet's top. The ImageWriter
-// II separates them, and so does this file:
+// ImageWriter_Paper.cpp — the paper, apart from the form. The ImageWriter II
+// separates them, and so does this file:
 //
 //   * the PAPER is a strip of sheets of the host's paper length, joined at
 //     perforations (fanfold) or one sheet at a time (cut sheets). A sheet is
@@ -84,9 +80,8 @@ void ImageWriter::retireSheet(Page& sheet)
     // sheets hold — see kMaxPageStackBytes. Room is made BEFORE the copy so
     // the stack never stands above the budget. The oldest BLANK sheet goes
     // first, then the oldest: one form feed can cross 70 perforations (ESC H
-    // 9999 on one-inch paper), and oldest-first pushed the one printed sheet
-    // before them off the stack inside that unit, before the history saw it
-    // (bug hunt 2026-12-09).
+    // 9999 on one-inch paper), and oldest-first would push a printed sheet off
+    // the stack before the history saw it.
     sheet.serial = sheetsEjected_;
     sheet.blank = sheet.pix.empty() ||
                   std::all_of(sheet.pix.begin(), sheet.pix.end(),
@@ -251,8 +246,8 @@ void ImageWriter::lineFeed()
         // The perforation skip: past the last half inch of a form to the
         // next form's top half inch (TR p. 25). Tested on the head's place
         // IN its form — after a shorter ESC H the head can stand several
-        // forms down, and skipping one form from there ran the paper BACK
-        // (bug hunt 2026-12-09) — and the top half inch is skipped only when
+        // forms down, and skipping one form from there would run the paper
+        // BACK — and the top half inch is skipped only when
         // the feed crossed into a new form: after ESC v or a power-on the
         // head is inside the top half inch on purpose, and its first line
         // feed is one line, not half an inch.
@@ -295,10 +290,10 @@ void ImageWriter::formFeed()
     if (!blank) retireSheet(current_);
     std::fill(current_.pix.begin(), current_.pix.end(), uint8_t{0});
     // A sheet torn off moves the paper a whole sheet on; a BLANK platen
-    // keeps its sheet (only the paper fed under the head is used up) — or
+    // keeps its sheet (only the paper fed under the head is used up), or
     // every host reset (Reset printer, a resolution or model change, the
-    // launch's restore) took a blank sheet off a finite stack, and a
-    // one-sheet stack came up out of paper (bug hunt 2026-12-09).
+    // launch's restore) would take a blank sheet off a finite stack, and a
+    // one-sheet stack would come up out of paper.
     sheetTopAbs_ = blank ? std::max(sheetTopAbs_, formTopAbs_ + curY_)
                          : std::max(sheetTopAbs_ + defaultPageHeight_, formTopAbs_ + curY_);
     formTopAbs_ = sheetTopAbs_;
@@ -357,7 +352,7 @@ bool ImageWriter::pressFormFeed()
 void ImageWriter::restartStack()
 {
     // Where the paper ends: one sheet for a cut sheet, the stack for a
-    // finite fanfold, nowhere for an endless one (the default, as before).
+    // finite fanfold, nowhere for an endless one (the default).
     if (paperKind_ == PaperKind::CutSheet)
         paperEndAbs_ = sheetTopAbs_ + defaultPageHeight_;
     else if (stackSheets_ > 0)
@@ -377,7 +372,7 @@ void ImageWriter::setPaperKind(PaperKind k, int stackSheets)
     stackSheets_ = stackSheets;
     // The tear-off measures the paper against the OLD end (a cut sheet's
     // one sheet): its paper-out is not this paper's, and it must not leave
-    // the printer deselected (bug hunt 2026-12-09).
+    // the printer deselected.
     const bool wasOut = paperOut_, wasOnline = online_;
     formFeed();                           // what was printed goes to the tray…
     noPaper_ = false;                     // …and the new paper is in
@@ -416,10 +411,10 @@ void ImageWriter::loadPaper()
     // line (the TOF there), or a sheet through Paper Load, its top of form
     // 1/6 inch below its top edge on the ImageWriter II ([B] Owner's Manual
     // p. 44; formFeed below sets it).
-    // The Select light stays out until SELECT is pressed (Owner's Manual
-    // p. 42): paper out had turned `online_` off, and nothing here turns it
-    // back on. Only a REAL paper-out does that: the tear-off below, measured
-    // against the old end, must not deselect a printer that had paper.
+    // After a paper-out the Select light stays out until SELECT is pressed
+    // (Owner's Manual p. 42): nothing here turns `online_` back on. The
+    // tear-off below, measured against the old end, must not deselect a
+    // printer that had paper.
     const bool wasOut = paperOut_, wasOnline = online_;
     formFeed();
     noPaper_ = false;
@@ -539,8 +534,8 @@ inline uint64_t addInk(uint64_t v, uint64_t ink, uint64_t lane, uint64_t bandAll
 void ImageWriter::inkBox(Page& pg, double xInch, double y0in, double wInch, double hInch,
                          double cellW, double cellH, double wire, uint8_t color)
 {
-    // Square: the whole box, full ink, the colour bands OR'd — POM2's look
-    // until 2026-12-09 and the heads with no wire diameter.
+    // Square: the whole box, full ink, the colour bands OR'd — the square dot
+    // setting, and the heads with no wire diameter.
     if (wire <= 0.0) {
         int x0 = static_cast<int>(std::floor(xInch * dpi_ + 0.5));
         int x1 = static_cast<int>(std::floor((xInch + wInch) * dpi_ + 0.5));
@@ -604,8 +599,8 @@ void ImageWriter::inkBox(Page& pg, double xInch, double y0in, double wInch, doub
     // edge (one pixel of ramp), at the page's resolution. Ink ADDS,
     // saturating: where two dots overlap the paper takes both strikes, and a
     // pixel two rows of dots each half cover is whole — which is what keeps
-    // an area of overlapping dots solid. The colour bands are OR'd per pixel
-    // as before, so an overprint mixes per dot.
+    // an area of overlapping dots solid. The colour bands are OR'd per pixel,
+    // so an overprint mixes per dot.
     const double s  = static_cast<double>(dpi_);
     const double r  = 0.5 * wire * s;
     const double cw = (cellW > 0.0 && cellW < wInch) ? cellW : wInch;
@@ -916,7 +911,7 @@ unsigned ImageWriter::strikeColumn(double xInch, double yInch, const uint8_t* co
         columnPool_.clear();
         columnHalf8_ = static_cast<int>(std::floor(4.0 * dotH * dpi_ * 8.0 + 0.5));
     }
-    // [the walk] C. Itoh packs pin 1 (top) in bit 0, Epson in bit 7: the
+    // C. Itoh packs pin 1 (top) in bit 0, Epson in bit 7: the
     // tables take the top dot in bit 0.
     static constexpr uint8_t kRev4[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
     const double ox = xInch * dpi_;

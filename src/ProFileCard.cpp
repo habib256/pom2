@@ -101,10 +101,9 @@ void ProFileCard::selectLine(uint8_t offset)
         // exchange with no $55, and takes any bit of the next status byte 1
         // as an error ($CE7D-$CEA4).
         // Bits 0-6 of the four bytes are what the last operation left on a
-        // real drive; POM2 offers them clear.
-        // History: until 2026-12-22 POM2 kept the state and offered it again
-        // ([D] Casso c57c591 ProFileDrive::EndHandshake); until 2026-12-23 it
-        // went back to $01 without the status bytes.
+        // real drive; POM2 offers them clear. [D] Casso c57c591
+        // ProFileDrive::EndHandshake differs: it keeps the state and offers
+        // it again.
         std::fill_n(buffer_.begin(), 4, uint8_t{0});
         buffer_[0] = 0x80;
         takeResetBit();
@@ -137,7 +136,7 @@ void ProFileCard::acknowledge()
     case Written: {
         // The image file is written when the card goes (~ProFileCard saves,
         // or rescues): no file I/O inside a slot access, which runs under
-        // stateMutex (CLAUDE.md). A per-block saveDirty() was here.
+        // stateMutex (CLAUDE.md).
         const bool inRange = block_ < disk_.blockCount();
         // [B] p. 4: status byte 1 bit 6, "aborted because >532 bytes of data were
         // sent"; bit 0, the operation failed.
@@ -165,14 +164,14 @@ void ProFileCard::command()
     state_ = Command;
     // [C] 341-0080-B $E5 and the 10 MB 3.99 $203: a command above 3 is
     // dropped with no answer, back to $01. The card's ROM relies on it for
-    // its $FF (selectLine). Until 2026-12-23 only $FF was.
+    // its $FF (selectLine).
     if (op > 3) return;
     // [B] ProFile Communication Protocol p. 2 (page image read): a write
     // ($01) is answered $03, a write/verify ($02) $04. [C] Hackaday project
     // 206886 log 6, the drive's Z8 firmware disassembled: "the command plus
     // 2". [C] 341-0299-B $CCB5 sends $02 and expects $04: the card's own
     // firmware never sends $01. [D] Casso c57c591 RunCommand answers $04 to
-    // both, and POM2 did the same until 2026-12-22. [C] 341-0080-B $EC, $2B4:
+    // both; POM2 does not follow it. [C] 341-0080-B $EC, $2B4:
     // command $03, answered $05, is a write that also moves the block to a
     // spare. An image has no spares: it is a write/verify here.
     if (op != 0) {
@@ -197,7 +196,7 @@ void ProFileCard::command()
         // [C] Revision: the read/write firmware stamps its own, 03 98 in
         // 341-0080-B ($A2), 03 99 in the dumped 10 MB one ($1B4; a later
         // 10 MB firmware writes 04 04). [B] The document says "currently
-        // 03 90". Until 2026-12-23 both sizes named themselves a 5 MB drive.
+        // 03 90".
         const bool tenMeg = disk_.blockCount() == 19456;
         std::memcpy(data, tenMeg ? "PROFILE 10M\0\0" : "PROFILE      ", 13);
         data[15] = tenMeg ? 0x10 : 0;

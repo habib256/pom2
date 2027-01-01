@@ -63,9 +63,9 @@
 #include <utility>
 #include <vector>
 
+#include "Utf8Path.h"
 // The commit this archive was built from. cmake/Pom2CoreBuildId.cmake writes it
 // on every build, so it cannot go stale the way a configure-time value does.
-#include "Utf8Path.h"
 #if __has_include("Pom2CoreBuildId.h")
 #include "Pom2CoreBuildId.h"
 #else
@@ -125,8 +125,7 @@ Core::Impl::Impl(const CoreConfig& requested)
         mouse->setCpuClock(cpuClockHz); mouse->setStandardClock(cpuClockHz);
         // The firmware's screen holes follow its page: port 7 on the
         // //c+ ([C] apple2cp.rom bank 1 reads $047F/$04FF), port 4 on the
-        // //c. setMouse read port 4's on a //c+ and never saw the cursor
-        // move (bug hunt 2026-11-07).
+        // //c. Reading port 4's on a //c+ never sees the cursor move.
         mouseSlot = machine == Machine::AppleIIcPlus ? 7 : 4;
         plug(4, std::move(mouse));
     }
@@ -251,9 +250,8 @@ namespace {
 // bootFromSlot makes. [B] ProDOS 8 Technical Note #20, "Mirrored Devices and
 // SmartPort": ProDOS "checks each interface card ... for the ProDOS
 // block-device signature bytes ($Cn01 = $20, $Cn03 = $00, and $Cn05 = $03)".
-// (Cited to the 1979 Apple II Reference Manual before 2026-11-07, which
-// predates ProDOS by four years.) $Cn07 is not checked: a SmartPort reads
-// $00 there and the //c-class block stub $01.
+// $Cn07 is not checked: a SmartPort reads $00 there and the //c-class block
+// stub $01.
 template <typename Read>
 bool hasBootSignature(Read read)
 {
@@ -1012,9 +1010,9 @@ bool Core::attachEzColor(int slot, bool siliconStrict)
     card->setCpu(&impl_->cpu);
     // The card converts the Apple's cycles to its VDP's own crystal time, so
     // it must know the clock the CPU runs at NOW: applySpeed only fans out
-    // when the multiplier changes, and without this a PAL core's VDP ran at
-    // 59.51 Hz and an already-fast accelerator multiplied its frame rate
-    // (bug hunt 2026-12-08; the desktop's fix of 2026-10-31, EzColorCard.h).
+    // when the multiplier changes. Without this a PAL core's VDP runs at
+    // 59.51 Hz and an already-fast accelerator multiplies its frame rate
+    // (EzColorCard.h).
     {
         const double hz = impl_->cpuClockHz * impl_->appliedSpeed;
         card->setCpuClock(hz);
@@ -1129,7 +1127,7 @@ bool Core::bootSlot(int slot)
     // pp. 5-23, 5-28, OCR); a //c forces INTCXROM ([D] MAME apple2e.cpp:1424-1427
     // @ mame0289) and shows a slot-5 card only while armed — the arm every reset
     // clears and EmulationController::bootFromSlot re-applies. Checking the card
-    // alone returned true there and jumped into the machine's own firmware.
+    // alone would jump into the machine's own firmware there.
     coldBoot();
     impl_->memory.setIicSmartPortArmed(slot == 5);
     const auto cnxx = static_cast<std::uint16_t>(0xC000 | (slot << 8));
@@ -1216,8 +1214,9 @@ void Core::armCassetteRecording()
 
 void Core::clearCassetteRecording()
 {
-    // Nothing to clear: leave the deck's live audio alone (the libretro
-    // core called this every frame; it now turns the capture off once, setCassetteCaptureEnabled).
+    // Nothing to clear: leave the deck's live audio alone. A host that
+    // wants no capture calls setCassetteCaptureEnabled(false) once, not this
+    // every frame.
     if (!impl_->cassette.hasRecordedTape() && !impl_->cassette.isRecordingArmed()) return;
     impl_->cassette.clearRecordedTape();
 }
@@ -1467,8 +1466,7 @@ bool Core::setMouse(int x, int y, bool button)
         curY = static_cast<std::int16_t>(curY);
         // Replayed, not yet read back — for a while. Past kMaxPushWaits
         // calls the push moved nothing (an edge, the mouse off): drop it and
-        // aim again, so a reachable target still converges (bug hunt
-        // 2026-11-07).
+        // aim again, so a reachable target still converges.
         constexpr int kMaxPushWaits = 30;   // [F] ~0.5 s of 60 Hz calls
         if (impl_->mousePushOut && curX == impl_->mousePushHoleX &&
             curY == impl_->mousePushHoleY && ++impl_->mousePushWaits < kMaxPushWaits) {
@@ -1506,10 +1504,10 @@ void Core::hardReset()
         impl_->plus->hub.reset();
     }
     // The Disk II keeps a shadow of the IWM's mode register (iwmMode); it
-    // goes with the chip's, as in EmulationController::hardResetLocked —
-    // left set, the card's motor coast stayed disabled until a cold boot
-    // (which clears it through onPowerCycle). Unconditional there too: the
-    // card's shadow does not depend on this core owning an IWM.
+    // goes with the chip's, as in EmulationController::hardResetLocked: left
+    // set, the card's motor coast stays disabled until a cold boot
+    // (onPowerCycle clears it).
+    // Unconditional: the shadow does not depend on this core owning an IWM.
     impl_->memory.slotBus().iwmReset();
     impl_->speaker.reset();
     impl_->cassette.resetForTimeJump();     // the output keeps its level (resetCpuSide())
@@ -1525,8 +1523,7 @@ void Core::coldBoot()
     // A POWER cycle, as EmulationController::coldBoot sends: every card's
     // onPowerCycle() runs (the E-Z Color's VRAM, a 6522's $FFFF timer latches,
     // the Sound II's SSI263, which a bus RESET never reaches) and the $C800
-    // owner is released. A plain reset() here kept all of that alive across
-    // the SDK's cold boot (bug hunt 2026-11-01).
+    // owner is released. A plain reset() keeps all of that alive.
     impl_->memory.slotBus().reset(/*powerCycle=*/true);
     if (impl_->plus) {
         impl_->plus->iwm.reset();
@@ -1682,9 +1679,9 @@ std::uint8_t* ramCell(Memory& memory, RamBank bank, std::uint32_t at, bool iieMe
 bool ramRangeValid(Memory& memory, RamBank bank, std::uint16_t address, std::size_t length,
                    bool iieMemory, std::string& error)
 {
-    // `length` bounded FIRST: a size_t underflow (end - start, end < start)
-    // wrapped `last` back inside the bank and the copy ran off the caller's
-    // buffer (bug hunt 2026-12-10). No bank is larger than 48 KiB.
+    // `length` bounded FIRST: a caller's size_t underflow (end - start, end <
+    // start) would wrap `last` back inside the bank and the copy would run off
+    // the caller's buffer. No bank is larger than 48 KiB.
     const bool sized = length != 0 && length <= 0x10000u - address;
     const std::uint64_t last = static_cast<std::uint64_t>(address) + (sized ? length : 1) - 1;
     const bool inside = sized && last <= 0xFFFF
@@ -1932,12 +1929,8 @@ std::size_t Core::pullAudio(float* interleavedStereo,
     setAudioSampleRate(sampleRate);
 
     // THE mixer — the same law `AudioDevice` plays through (`AudioMix.h`),
-    // over this core's own bus state. This used to be a SECOND, divergent
-    // mixer: speaker + cassette + one Mockingboard, summed and clamped, with
-    // no pan, no master gain, no mute, no mono downmix, no suspend, no
-    // meters and no second sound card. Every later fix to the real mixer
-    // missed it, which is what makes divergence worth REMOVING rather than
-    // patching.
+    // over this core's own bus state. Never a second mixer here: fixes to the
+    // real one would miss it.
     impl_->mixList.clear();
     impl_->mixList.push_back(&impl_->speaker);
     impl_->mixList.push_back(&impl_->cassette);
@@ -1977,8 +1970,8 @@ void Core::setCpuState(const CpuState& state)
     cpu.setStackPointer(state.stackPointer);
     cpu.setProgramCounter(state.programCounter);
     // "The next step()/run() executes at programCounter": a CPU halted by
-    // STP, KIL or WAI idled there instead (bug hunt 2026-12-09). Released,
-    // as --run and /program/load release it (ProgramLoad.cpp).
+    // STP, KIL or WAI would idle there instead. Released, as --run and
+    // /program/load release it (ProgramLoad.cpp).
     cpu.setHalted(false);
 }
 

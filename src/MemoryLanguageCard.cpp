@@ -45,12 +45,10 @@ uint8_t Memory::languageCardSwitchAccess(uint16_t addr, bool isWrite)
     //     (so flipping the bank with `STA $C08x` mid-write keeps writes on);
     //   - the first odd READ arms prewrite; a second consecutive odd READ
     //     commits write-enable.
-    // The previous formula (`writeEnable = odd && prevPrewrite`, recomputed
-    // every access) diverged from this — it dropped/re-armed write-enable on
-    // repeated odd writes/reads, so a game that streams data into Language-
-    // Card RAM while toggling banks (Nox Archaist's city decompressor, into
-    // aux LC at $D000) had its LC writes silently dropped → corrupt $D000
-    // code → crash. Pin: tests/iie_langcard_writeenable_smoke_test.cpp.
+    // So never recompute it as `odd && prevPrewrite` on every access: Nox
+    // Archaist's city decompressor streams into aux LC RAM at $D000 while it
+    // toggles banks, and its writes would be dropped.
+    // Pin: tests/iie_langcard_writeenable_smoke_test.cpp.
     if ((low4 & 1) == 0) {            // even access: disable prewrite + writing
         lcPrewrite    = false;
         lcWriteEnable = false;
@@ -138,10 +136,9 @@ void Memory::languageCardWrite(uint16_t addr, uint8_t value)
     // [D] MAME apple2e.cpp a2bus_inh_w @ mame0289 gives the card BOTH
     //     directions under INH_READ ("TODO: this assumes /INH only on ROM"),
     //     and AppleWin @ d3c98bae "only stores to the last accessed RAM
-    //     card". POM2 followed MAME from 2026-11-01 to 2026-12-20: a Saturn
-    //     reading RAM with its writes off DROPPED the write. On the iron of
-    //     this class of card the //e's language card takes it when
-    //     write-enabled — which a reset leaves it.
+    //     card". Not followed: with a Saturn reading RAM and its writes off,
+    //     the iron of this class of card lets the //e's language card take
+    //     the write when write-enabled — which a reset leaves it.
     if (lcInhibitor_ && lcInhibitor_->inhibitsWrite()) {
         lcInhibitor_->inhWrite(addr, value);
         // [B] Sather, Understanding the Apple II p. 5-42: the slot 0
@@ -191,11 +188,9 @@ void Memory::setAuxSlotPort(AuxSlotPort* port)
     // One auxiliary slot: a card in it (the Premium SoftCard //e) IS the aux
     // memory, so RamWorks cannot be fitted beside it, and nothing decodes
     // $C071/3/5/7 as a bank register ([D] MAME apple2e.cpp:2615 @ mame0289 hands $C07x to
-    // the aux card; only a2eramworks3 implements write_c07x). POM2 let both
-    // coexist, and a 6502 `STA $C073` swapped 64 KB of other RAM in under
-    // the running Z80. The aux memory then comes
-    // back as one bank, wiped to the power-on fill (setRamWorksBanks fills it
-    // whatever bank was selected), and the card owns that.
+    // the aux card; only a2eramworks3 implements write_c07x). With both, a
+    // 6502 `STA $C073` would swap 64 KB of other RAM in under the running
+    // Z80. The aux memory comes back as one bank, wiped to the power-on fill.
     if (port && ramWorksBanks_ > 1) {
         ramWorksSwapToBank(0);
         pom2::log().info("RamWorks", "an aux-slot card is seated: RamWorks off (one aux slot)");
@@ -213,11 +208,10 @@ void Memory::setRamWorksBanks(uint32_t banks)
     ramWorksBanks_ = banks;
     ramWorksBank_  = 0;
     ramWorksAbsent_ = false;
-    // "Wipes aux contents" (Memory.h, and the SDK's core.hpp) — and until the
-    // bug hunt of 2026-12-03 it did not: the VISIBLE arrays kept whatever
-    // bank the guest had selected (or the $FF of an absent one) and that
-    // became bank 0, the bank the display reads. Same power-on fill as
-    // clearRam, for the visible bank and every backed one.
+    // "Wipes aux contents" (Memory.h, and the SDK's core.hpp) includes the
+    // VISIBLE arrays: they hold whatever bank the guest had selected (or the
+    // $FF of an absent one) and become bank 0, which the display reads.
+    // Same power-on fill as clearRam.
     auto fill00FF = [](auto& span) {
         for (size_t i = 0; i < span.size(); ++i) span[i] = (i & 1) ? 0xFF : 0x00;
     };
@@ -225,9 +219,8 @@ void Memory::setRamWorksBanks(uint32_t banks)
     fill00FF(auxLcBank1);
     fill00FF(auxLcBank2);
     fill00FF(auxLcHigh);
-    // Backing holds ONE slot per bank (including bank 0 — we snapshot
-    // the visible buffers into it whenever leaving bank 0). When
-    // banks == 1 the backing is empty — stock IIe path, no swap.
+    // One backing slot per bank, bank 0 included (the visible buffers are
+    // copied into it on leaving bank 0). Empty on a stock IIe (banks == 1).
     if (banks > 1) {
         ramWorksBacking_.assign(
             static_cast<size_t>(banks) * kRamWorksBankStride, 0u);

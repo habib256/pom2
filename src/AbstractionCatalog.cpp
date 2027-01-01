@@ -60,15 +60,12 @@ bool levelIsLle(AbsLevel l)
 //
 // Mirrors the master table of `docs/lle_vs_hle.md`, with the same verdicts.
 // The doc carries the evidence (file:line citations, MAME references); these
-// one-liners carry only the conclusion, because a table cell the user has to
-// scroll is a table cell they will not read.
+// cells carry only the conclusion, short enough to read without scrolling.
 //
-// Grouped, not in the doc's order: the panel prints a group heading whenever
-// the group changes, so each group must be ONE contiguous run — an entry
-// filed among another group's rows printed its heading a second time
-// (`abstraction_catalog` checks it). Every card the Slot Configuration picker
-// offers must resolve to a row through `abstractionEntryForCardKey` (same
-// test), or the picker shows it with no level.
+// Grouped, not in the doc's order. Each group must be ONE contiguous run: the
+// panel prints a heading whenever the group changes. Every card the Slot Configuration picker offers must
+// resolve to a row through `abstractionEntryForCardKey`, or the picker shows
+// it with no level. The `abstraction_catalog` test checks both.
 
 const std::vector<AbsEntry>& abstractionCatalog()
 {

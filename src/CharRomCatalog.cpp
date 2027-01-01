@@ -30,18 +30,14 @@ namespace {
 
 const std::vector<CharRomEntry>& catalogStorage()
 {
-    // Order matters: the dropdown renders in this order so locales of
-    // related origin (FR / FR-CA, UK enh / unenh, DE / DE improved)
-    // group together visually.
+    // The dropdown renders in this order: keep related locales together.
     static const std::vector<CharRomEntry> all = {
         { CharRomLocale::ProfileDefault,
           "Default (per profile)",                 "",                                  /*isIIeClass=*/true },
         { CharRomLocale::ProfileDefault,
           "Default (per profile)",                 "",                                  /*isIIeClass=*/false },
-        // The two ProfileDefault entries are functionally identical but
-        // we duplicate them so the dropdown always offers at least one
-        // entry for any profile — see charRomFitsProfile. They share a
-        // tag so the persistence round-trip stays simple.
+        // Two ProfileDefault entries, one tag: charRomFitsProfile shows one
+        // per profile family.
 
         // ── II / II+ (2 KB, uppercase only) ───────────────────────────
         { CharRomLocale::AppleIIClassic,
@@ -72,7 +68,8 @@ const std::vector<CharRomEntry>& catalogStorage()
         // [D] MAME apple2e.cpp @ 4033598f: this set + the 1983 US one is
         // 341-0161-A (CRC32 0862a145). Apple's Enhanced German part, 342-0275-A
         // (dac59882), is this set with MouseText at $40-$5F, and is built so
-        // (addMouseText); the "Improved" file is not it: its ä ö ü ß are redrawn, by whom is unknown [F].
+        // (addMouseText); the "Improved" file is not it: its ä ö ü ß are
+        // redrawn, by whom is unknown [F].
         { CharRomLocale::AppleIIeGerman,
           "//e — German (341-0161-A)",             "roms/apple2e_char_de.rom",          true },
         { CharRomLocale::AppleIIeGermanEnhanced,
@@ -117,11 +114,9 @@ const std::vector<CharRomEntry>& charRomCatalog()
 
 bool charRomFitsProfile(const CharRomEntry& e, SystemProfile p)
 {
-    // The profile drives the char ROM layout: II / II+ load a 2 KB file
-    // (Memory::loadCharRom accepts either size, but IIe paging on a 2 KB
-    // ROM gives no mousetext — and vice-versa the IIe 4 KB ROMs render
-    // garbage on a II+ because the upper 2 KB are unused). So we strictly
-    // partition the dropdown by profile family.
+    // Strict partition by family. Memory::loadCharRom accepts either size,
+    // but a 2 KB ROM has no MouseText on a IIe, and a IIe 4 KB ROM renders
+    // garbage on a II+ (the upper 2 KB are unused).
     const bool iieProfile =
         (p == SystemProfile::AppleIIe              ||
          p == SystemProfile::AppleIIeUnenhanced    ||
@@ -132,7 +127,6 @@ bool charRomFitsProfile(const CharRomEntry& e, SystemProfile p)
          p == SystemProfile::AppleIIcPAL);
 
     if (e.locale == CharRomLocale::ProfileDefault) {
-        // Show exactly one "Default" entry, whichever side matches.
         return e.isIIeClass == iieProfile;
     }
     return e.isIIeClass == iieProfile;
@@ -182,11 +176,7 @@ int charRomBank(CharRomLocale l)
 std::string resolveCharRomPath(const std::string& catalogPath)
 {
     if (catalogPath.empty()) return {};
-    // The catalog stores paths as `roms/foo.rom`. findResource probes the
-    // CWD, the build/-relative `../` `../../` roots (dev), and the
-    // executable-relative / FHS-install roots (portable bundle, AppImage,
-    // /usr/bin) — so the catalog resolves identically on the MainWindow
-    // restore path and the live toolbar swap. See ResourcePaths.h.
+    // The catalog stores `roms/foo.rom`; ResourcePaths.h has the roots probed.
     return findResource(catalogPath);
 }
 

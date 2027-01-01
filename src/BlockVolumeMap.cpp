@@ -226,9 +226,9 @@ void BlockVolumeScan::step(const Work& w, const uint8_t* b)
                 // (ProDOSDiskFs.cpp).
                 const uint32_t n = rd16(e + 0x13);
                 // Stop at the first block it cannot claim (past the volume,
-                // already owned): 13 such entries a block over a chained
-                // directory were 65 535 failed claims each, under the state
-                // lock every UI frame (bug hunt 2026-12-19).
+                // already owned): a hostile chained directory can hold 13
+                // such entries a block, each worth 65 535 failed claims, under
+                // the state lock every UI frame.
                 for (uint32_t k = 0; k < n && claim(key + k, BlockUse::Data, owner, k); ++k) {}
             } else {
                 addFork(storage, key, use, owner);

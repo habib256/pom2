@@ -169,9 +169,9 @@ bool decode(const std::vector<uint8_t>& text, std::vector<File>& out, std::strin
         }
         i += 3 + dataLines;
 
-        // One file: the same name and the same attributes in every segment.
-        // Found through an index: a linear search per segment made a text of
-        // 32 000 one-segment files take 9 s (bug hunt 2026-12-22).
+        // One file = the same name and attributes in every segment.
+        // Found through an index: a linear search per segment takes 9 s on a
+        // text of 32 000 one-segment files.
         const FileKey key{info.name, info.length, info.fileType, info.auxType, info.access, info.storageType};
         auto found = byKey.find(key);
         if (found == byKey.end()) {

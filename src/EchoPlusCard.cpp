@@ -41,10 +41,9 @@ struct EchoPlusCard::AudioSrc : public AudioSource, public RateAware
     std::atomic<double>   machineHz  { 0.0 };
     /// The speed menu's factor k, published in ONE store by
     /// setMachineCpuClock from the pair it completes (HostPacing.h). Read as
-    /// two atomics, the audio thread could take the new paced clock with the
-    /// old machine one between the controller's two calls and render a whole
-    /// buffer at k = the accelerator's factor (4, or 1/4) on every
-    /// accelerator change (bug hunt 2026-12-09). 1 until a machine clock.
+    /// two atomics, the audio thread could mix the new paced clock with the
+    /// old machine one and render a whole buffer at k = the accelerator's
+    /// factor (4, or 1/4). 1 until a machine clock.
     std::atomic<double>   pacingK { 1.0 };
 
     // Host gain only: muting must never pause the chip's playback cursor.
@@ -67,11 +66,10 @@ struct EchoPlusCard::AudioSrc : public AudioSource, public RateAware
         const uint32_t sr = sampleRate.load(std::memory_order_relaxed);
         if (!gainPrimed) { gainRamp = target; gainPrimed = true; }
         const float step = 1.0f / (0.005f * static_cast<float>(sr));
-        // Render under the parent mutex so the chip's playback cursor
-        // is consistent with CPU-thread register writes. Render directly
-        // into the output, without callback allocation, so the chip's own
-        // amplitude register stays in `Ssi263::fillAudio` (single
-        // source of truth for chip-side scaling).
+        // Under the parent mutex so the chip's playback cursor is consistent
+        // with CPU-thread register writes; directly into the output, with no
+        // allocation in the callback. The chip's own amplitude register is
+        // applied in `Ssi263::fillAudio` and nowhere else.
         {
             std::lock_guard<std::mutex> lk(parent->mtx_);
             parent->ssi_.fillAudio(output, frameCount, sr,
@@ -104,10 +102,9 @@ void EchoPlusCard::onUnplug()
 void EchoPlusCard::onReset()
 {
     // A warm reset is at most PD/RST low, which keeps the registers
-    // ([B] SSI 263A data sheet, pin 18 — cited in Ssi263::reset). Until
-    // 2026-11-29 this ran the power-on wipe: FILFREQ went to $FF, the silence
-    // value, and a program that sets the filter once at start-up was mute
-    // after Ctrl-Reset.
+    // ([B] SSI 263A data sheet, pin 18 — cited in Ssi263::reset). Not the
+    // power-on wipe: it sets FILFREQ to $FF, the silence value, and a program
+    // that sets the filter once at start-up would be mute after Ctrl-Reset.
     // [F] Whether this card wires pin 18 to the bus RESET at all. Settled by:
     //     the card's schematic or a continuity check on a real one. If it
     //     does not, CTL would also survive; software lowers CTL either way.
@@ -154,7 +151,7 @@ uint8_t EchoPlusCard::slotRomRead(uint8_t low8)
     // (CLAUDE.md; `openBus()` answers $FF anyway on a bus with no source,
     // which is what the harnesses see).
     //
-    // [F] OPEN QUESTION (hunt #18): the CHIP aliases registers 4-7 onto
+    // [F] OPEN QUESTION: the CHIP aliases registers 4-7 onto
     // FILFREQ ([B] SSI 263A data sheet p. 4: address HI X X), and the
     // Mockingboard path reaches those aliases because it forwards
     // `low8 & 0x07`. Whether such a card's own decode passes A0-A2
@@ -163,8 +160,7 @@ uint8_t EchoPlusCard::slotRomRead(uint8_t low8)
     // in the corpus that writes there. Settled by: a schematic of such a card.
     if (low8 > pom2::Ssi263::REG_FILFREQ) return openBus();
     // The chip drives bit 7 (A/!R) only; the rest is the floating bus, as
-    // PhasorCard already merges it (AppleWin SSI263::Read → MemReadFloatingBus).
-    // This returned the chip byte raw, a constant $00/$80.
+    // PhasorCard merges it (AppleWin SSI263::Read → MemReadFloatingBus).
     return static_cast<uint8_t>((openBus() & 0x7F) | ssi_.read(low8));
 }
 
@@ -215,9 +211,8 @@ void EchoPlusCard::advanceCycles(int cycles)
 
 void EchoPlusCard::updateIrqFromChip()
 {
-    // Called by loadSnapshotState; the running card goes
-    // through advanceCycles / slotRomWrite which already manage the
-    // IRQ line transitions.
+    // For loadSnapshotState only: on the running card advanceCycles /
+    // slotRomWrite manage the IRQ line's transitions.
     assertIrq(ssi_.aRequest() && ssi_.irqEnabled());
 }
 

@@ -280,7 +280,7 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
         const auto& cfg = pom2::profileConfig(profile);
         display->setAuxMemory(cfg.iieMode ? state.memory().auxData() : nullptr);
         // The board's rule follows the machine, as in a profile switch
-        // (MainWindow_Slots.cpp): a ][ session loaded on a //e kept the //e's.
+        // (MainWindow_Slots.cpp).
         display->setBurstBoard(pom2::burstBoardFor(profile));
         const auto live = slotConfigCoordinator_->captureLive(state.memory().slotBus());
         for (int i = 1; i <= 7; ++i) {
@@ -295,9 +295,8 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
             }
             if (auto* rgb = dynamic_cast<LeChatMauveCard*>(card)) {
                 // A display preference, not machine state: the session builds
-                // the card without it (bug hunt 2026-11-18). The Video-7's
-                // text colour is its DIP switches, and travels in the
-                // session's identity since 2026-11-30.
+                // the card without it. The Video-7's text colour is its DIP
+                // switches, and travels in the session's identity.
                 if (settings)
                     rgb->setInvertBit7(settings->getBool("chatmauve_invert_bit7", false));
                 display->setChatMauveCard(rgb);

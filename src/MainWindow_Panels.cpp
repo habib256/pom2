@@ -15,23 +15,12 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MainWindow_Panels — the panel registry's one binding table, and the four
-// views derived from it.
-//
-// Before this file, a panel existed in six places at once: 32 lines to load
-// its visibility, 32 to save it, 38 to offer it in the command palette, 38
-// more to dispatch that command, 37 menu rows, and a 28-assignment block that
-// hid "every" panel on the browser build. Nothing checked any of them against
-// the others, and they had already drifted — seven panels the palette could
-// open had no settings key at all, so they never came back after a restart.
-//
-// Now there is `PanelCatalog.h` (what a panel is), `registerPanels()` below
-// (which `bool` it lives in, and what makes it available), and four short
-// functions that DERIVE the menus, the palette, the palette's dispatch and the
-// settings round-trip from those. Adding a panel is a catalog row plus a bind
-// line; forgetting the bind is caught at startup by `undrawn()`.
-//
-// It lives outside MainWindow.cpp for the reason the file-size ratchet exists:
-// the god-object does not get to grow by 250 lines of table.
+// views derived from it: the menus, the palette, the palette's dispatch and
+// the settings round-trip. `PanelCatalog.h` says what a panel is;
+// `registerPanels()` binds its label and availability, `registerPanelDraws()`
+// its draw call. Adding a panel is a catalog row plus a draw line (a bind too
+// if it sits behind a card); a missing draw is logged at startup (`undrawn()`).
+// See docs/dev/ui-panel-registry.md § Panel registry.
 
 #include "Pom2DiskInspector.h"
 #include "AudioCoordinator.h"
@@ -69,9 +58,7 @@
 
 namespace {
 
-/// "(slot N)" for a plugged card, "(no card plugged)" for an empty bay. The
-/// menus used to spell this out per panel, five times over, each slightly
-/// differently.
+/// "(slot N)" for a plugged card, "(no card plugged)" for an empty bay.
 template <typename Card>
 std::string slotSuffix(Card* card)
 {
@@ -88,10 +75,8 @@ void MainWindow::registerPanels()
     using P  = pom2::PanelId;
     using RT = pom2::PanelRegistry::Runtime;
 
-    // Most panels need nothing here at all: their title is fixed, they are
-    // always available, and their draw call is attached below. Only the ones
-    // sitting behind a card have anything to say, and what they say is the
-    // same two things — "is it plugged" and "which slot does the label name".
+    // Only panels sitting behind a card bind anything: "is it plugged" and
+    // "which slot does the label name".
     // The 3.5" panel is the //c Plus's Sony drives and nothing else, so its
     // catalog title says so and nothing is bound for it. The HDV row names the
     // slot of the card it shows (the window keeps its own title).
@@ -136,8 +121,6 @@ void MainWindow::registerPanels()
         [this] {
             return !audioCoordinator_->captureInventory().echoPlusSlots.empty();
         } });
-    // Availability and label both come from the coordinator's snapshot: there
-    // is no PrinterCard alias to test the address of any more.
     panels_.bind(P::Printer, RT{
         [this] {
             const int slot =
@@ -225,9 +208,8 @@ void MainWindow::registerPanels()
 
 // ── What each panel draws ────────────────────────────────────────────────
 //
-// The registry calls these only while the panel is visible, which is why the
-// bodies below can be bare calls: the `if (!showXxx) return;` that used to
-// open each render function is now the loop's business, in one place.
+// The registry calls these only while the panel is visible, except the ones
+// registered with `always`.
 
 void MainWindow::registerPanelDraws()
 {
@@ -258,9 +240,9 @@ void MainWindow::registerPanelDraws()
     draw(P::ChatMauve,    [this] { renderChatMauvePanelWindow(); });
     draw(P::VidHD,        [this] { renderVidHdPanel(); });
     draw(P::Joystick,     [this] { renderJoystickPanelWindow(); });
-    // The first panel drawn even while closed (ten more below): it has to release the
-    // Open-Apple / Solid-Apple latches on the frame it is shut, or the guest
-    // sees a key held forever. It keeps its own guard and acts on that edge.
+    // Always drawn: it releases the Open-Apple / Solid-Apple latches on the
+    // frame it is shut, or the guest sees a key held forever. It keeps its own
+    // guard and acts on that edge.
     draw(P::Keyboard, [this] { renderKeyboardPanel(); }, /*always=*/true);
     draw(P::Rewind,       [this] { renderRewindWindow(panelDelta_); });
     draw(P::Mouse,        [this] { renderMouseInspectorWindow(); });
@@ -335,8 +317,7 @@ void MainWindow::registerPanelDraws()
     // "Keep this page on screen" lets go on that frame (noteWindowHidden,
     // idempotent: one test of `hold.armed` a frame while closed), and the
     // Text editor sees its open flag fall (noteWindowOpen(false), inside
-    // renderTextEditorWindow). Not drawn while closed, they let go only when
-    // they opened again (bug hunt 2026-12-22, round 3).
+    // renderTextEditorWindow).
     draw(P::HgrPaint,     [this] {
         if (!show(P::HgrPaint)) { hgrPaintEditor->noteWindowHidden(); return; }
         renderHgrPaintWindow();
@@ -525,8 +506,8 @@ void MainWindow::savePanelVisibility()
     if (!settings) return;
     panels_.forEachPersisted([this](const char* key, bool& flag) {
         // Hidden only because this machine has no slots: still the user's
-        // open panel. Saved closed, a quit on a //c kept Slot Configuration
-        // shut on the next //e (applyProfile hides it again on a //c).
+        // open panel, to be saved open for the next //e (applyProfile hides
+        // it again on a //c).
         const bool hiddenByProfile = slotConfigHiddenByProfile_ &&
             std::strcmp(key, "show_slot_config") == 0;
         settings->setBool(key, flag || hiddenByProfile);
@@ -551,9 +532,7 @@ void MainWindow::hideAllPanels()
 
 void MainWindow::renderPanels(float deltaSeconds)
 {
-    // Two panels want the frame delta and the registry's draw signature does
-    // not carry one — a member is cheaper than threading a parameter through
-    // 38 closures that ignore it.
+    // Two panels want the frame delta; the registry's draw signature has none.
     panelDelta_ = deltaSeconds;
     panels_.drawAll();
 }

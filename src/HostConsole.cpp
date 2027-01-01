@@ -44,7 +44,7 @@ bool gFailureNeedsDialog = false;
 /// stderr goes to a file or a pipe: whoever started POM2 reads it. A parent
 /// without a console that passes pipes (a script, a service, a CI step, a
 /// .NET or Python launcher with CreateNoWindow) gives POM2 no console or one
-/// of its own, and a modal dialog there blocked an unattended start forever.
+/// of its own, and a modal dialog there blocks an unattended start forever.
 bool stderrIsCaptured()
 {
     const HANDLE err = GetStdHandle(STD_ERROR_HANDLE);

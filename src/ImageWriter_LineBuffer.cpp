@@ -81,9 +81,9 @@ constexpr uint8_t kSwitchASoftSelectOff = 0x10;   // A-5, as in ImageWriter.cpp
 // feeds, each line of text overprints the previous line"; p. 83, on ESC R:
 // "the excess characters print over other characters on the same line unless
 // the 'automatic line feed when line is full' function is enabled". Set and
-// cleared by `ESC D SP NUL` / `ESC Z SP NUL` (Table 5-16). POM2 and the
-// GSport reference always fed; web-a2e does too — three emulators against
-// the manual. `docs/audits/parite-imagewriter-2026-11-01.md`, constat 1.
+// cleared by `ESC D SP NUL` / `ESC Z SP NUL` (Table 5-16). The GSport
+// reference and web-a2e always feed, against the manual:
+// `docs/archive/parite-imagewriter-2026-11-01.md`, constat 1.
 constexpr uint8_t kSwitchALfWhenLineFull = 0x20;
 /// The band a line can ink below its line start: the NLQ cell (18 rows at
 /// 1/144 in), an underline on wire 9 (8/72 + 1/72), ESC t's shift — 12/72

@@ -33,10 +33,10 @@
 //
 // The command line's `--session-load s --load a:f --run a` for a POM2 that is
 // already open: the assembler's post-build step calls it, and the window, the
-// panels and the debugger's breakpoints stay where they are. The three steps
-// existed as /session/load, /mem and /cpu; what they could not give is the
-// machine standing still between them (ProgramLoad.h has the measurement of
-// what ran in the gap), nor a file read by path, nor the language card.
+// panels and the debugger's breakpoints stay where they are. Unlike
+// /session/load, /mem and /cpu in turn, it holds the machine still between the
+// steps (ProgramLoad.h measures what runs in the gap), reads the file by path
+// and reaches the language card.
 //
 // Same perimeter as every route: the token / Host fence ahead of the
 // dispatch, and both paths through the working-directory fence.
@@ -145,7 +145,7 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
         sendJsonError(fd, 400, "run must be an integer 0..65535"); return;
     }
     // "bank": the debugger's bank syntax, a string. Absent: the mapping
-    // rules of storeProgramImage, as before.
+    // rules of storeProgramImage.
     DebugBank bank{};
     if (jsonFindValueAt(top, "bank") != std::string::npos) {
         const std::string text = jsonGetString(top, "bank");

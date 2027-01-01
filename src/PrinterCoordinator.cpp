@@ -135,9 +135,8 @@ bool PrinterCoordinator::clearPrinterPanelSpool(
     card->clearSpool();
     // Rewind the drain cursor HERE, under the same lock, rather than leave
     // prepareDrain to infer the clear from a shorter spool next frame: a
-    // guest that spooled at least `consumed_` new bytes in between hid the
-    // clear, and the first `consumed_` bytes of the next printout were
-    // skipped (bug hunt 2026-10-23).
+    // guest that spools at least `consumed_` new bytes in between hides the
+    // clear, and the first `consumed_` bytes of that printout are skipped.
     if (source_.address == reinterpret_cast<std::uintptr_t>(card)) consumed_ = 0;
     return true;
 }
@@ -221,24 +220,16 @@ PrinterCoordinator::captureHost(EmulationController& controller) const
 }
 
 // Paper is irreversible output. Bump the rewind ring's "effects that cannot
-// be undone" epoch whenever bytes actually reach the ImageWriter, so the ring
-// clears and a later scrub can never span a print.
+// be undone" epoch whenever bytes reach the ImageWriter, so the ring clears
+// and a later scrub can never span a print. Resetting `consumed_` on a restore
+// instead would REPRINT the whole spool: the card spools are deliberately NOT
+// rewound (append-only output logs; see GrapplerCard.h), and no cursor defends
+// against the guest replaying the print after a rewind.
 //
-// Resetting `consumed_` on a restore — the other candidate fix — would be
-// exactly backwards here: the card spools are deliberately NOT rewound (they
-// are append-only output logs; see GrapplerCard.h), so a cursor reset would
-// REPRINT the whole spool rather than avoid a duplicate. What the cursor
-// cannot defend against is the guest replaying the print after a rewind and
-// appending the same bytes a second time; only refusing to rewind across the
-// print does, and that is what this is.
-//
-// The coordinator is the single funnel where bytes stop being a card's buffer
-// and start being paper. It is no longer the only bump, though: the spool
-// appends bump too (CentronicsPrinter, GrapplerCard, PrinterCard, the SSC tap,
-// FujiNet), because between the guest's write and the next UI-frame drain a
-// held F6 began its scrub with the epoch unchanged, rewound past the bytes,
-// and the drain then printed them while the guest sent them again (bug hunt
-// 2026-10-27). This one stays as the belt to those braces.
+// The spool appends bump too (CentronicsPrinter, GrapplerCard, PrinterCard,
+// the SSC tap, FujiNet): otherwise a held F6 that begins its scrub between the
+// guest's write and the next drain rewinds past the bytes, and they print
+// twice. This one is the belt to those braces.
 void PrinterCoordinator::notePrinted(const FeedBatch& batch)
 {
     if (!batch.bytes.empty()) pom2::noteMediaWrite();
@@ -392,9 +383,8 @@ PrinterCoordinator::BusyUpdate PrinterCoordinator::setBusyLocked(SlotBus& bus, b
     BusyUpdate result;
 
     // The Apple Parallel Interface and the 1981 Grappler model BUSY on their
-    // CentronicsPrinter, and only the Grappler+ used to hear this: those two
-    // never waited on the ImageWriter, their jobs queued without bound, and
-    // past kHardBacklog the printer dropped input (bug hunt 2026-09-29).
+    // CentronicsPrinter. Undriven, they never wait on the ImageWriter: their
+    // jobs queue without bound, and past kHardBacklog the printer drops input.
     // Driven on EDGES of this value only, so a BUSY the user set by hand
     // through PrinterPortControl is not cleared on every frame.
     CentronicsPrinter* parallel = nullptr;
@@ -422,8 +412,7 @@ PrinterCoordinator::BusyUpdate PrinterCoordinator::setBusyLocked(SlotBus& bus, b
     }
     result.grapplerPlugged = true;
     // Edges of this value only, as above: written by level, a BUSY set by
-    // hand (`--printer-port 1:busy=on`, POST /printer-port) lasted one frame
-    // on the one card that had no such guard (bug hunt 2026-11-18).
+    // hand (`--printer-port 1:busy=on`, POST /printer-port) lasts one frame.
     const auto grappler = reinterpret_cast<std::uintptr_t>(card);
     if (grappler != grapplerTarget_) {
         grapplerTarget_ = grappler;

@@ -95,9 +95,8 @@ void MainWindow::applyDockLayout(DockLayout preset)
     // reference capture, 914 x 780 points: the screen in its frame over the
     // keyboard, Drives beside them); every other layout adapts to the window
     // as it is. The window is resized first and the layout built on the NEXT
-    // frame: the split sizes are computed from the dock space's size, and
-    // built in the same frame they kept the old window's (the side column
-    // came out at 58 % instead of 37.5 %).
+    // frame: the splits are computed from the dock space's size, which in
+    // this frame is still the old window's.
     if (preset == DockLayout::Reset && dockLayoutByUser_ && window && !kioskMode() && !miniSizeAsked_) {
         const int tw = static_cast<int>(914.0f * uiScale_), th = static_cast<int>(780.0f * uiScale_);
         int x = 0, y = 0, w = 0, h = 0;
@@ -105,7 +104,7 @@ void MainWindow::applyDockLayout(DockLayout preset)
 #ifndef __EMSCRIPTEN__
         // Through the screen fit every other path takes (WindowFit.h): at
         // 914 x 780 points on a scaled UI the window can be taller than a
-        // laptop's work area, and its title bar went above the screen.
+        // laptop's work area, which puts its title bar above the screen.
         glfwGetWindowPos(window, &x, &y);
         const pom2::WindowRect fit = pom2::fitWindowToMonitors(window, {x, y, tw, th});
 #else
@@ -140,21 +139,19 @@ void MainWindow::applyDockLayout(DockLayout preset)
     ImGuiID right = 0, rightLower = 0, bottom = 0;
 
     // A layout is a set of panels as much as a place for them: choosing one
-    // shows ITS panels and closes every other, so no stray tab crowds it
-    // (a dozen tabs beside the Debugger is not a debug layout). Any panel
-    // is one menu click away again. Two are never closed: the card monitor
-    // opens itself when a card has a picture, and the welcome page is the
-    // first-run guide.
+    // shows ITS panels and closes every other, so no stray tab crowds it.
+    // Two are never closed: the card monitor opens itself when a card has a
+    // picture, and the welcome page is the first-run guide.
     using P = pom2::PanelId;
     // Slot Configuration is offered by a layout only on a machine that HAS
-    // slots: a //c or a //c Plus has ports, and a tab about slots there is a
-    // tab about nothing (it stays reachable from the Devices menu).
+    // slots: a //c or a //c Plus has ports (it stays reachable from the
+    // Devices menu).
     //
     // Only for a layout the user CHOSE. The one POM2 applies by itself on a
-    // first run places the windows and touches no visibility: a fresh
-    // install keeps the catalog's defaults, and the browser's persistence
-    // smoke test opens Drives from the Devices menu — with Drives forced
-    // open at start-up its click closed the panel (CI, 2026-11-25).
+    // first run places the windows and touches no visibility: a fresh install
+    // keeps the catalog's defaults, and the browser's persistence smoke test
+    // opens Drives from the Devices menu, a click that would CLOSE the panel
+    // if it were already open.
     const bool byUser = dockLayoutByUser_;
     dockLayoutByUser_ = false;
     const bool hasSlots = !pom2::profileConfig(activeProfile).noPhysicalSlots;
@@ -243,10 +240,9 @@ void MainWindow::applyDockLayout(DockLayout preset)
     // A card's own monitor is a tab beside it, in every preset.
     ImGui::DockBuilderDockWindow("###cardMonitor", centre);
 
-    // Everything below docks by literal title. Panels that are hidden right
-    // now still get assigned — the assignment is what makes them open as a
-    // tab in the right group later instead of floating over the screen, which
-    // is most of the value of doing this at all.
+    // Everything below docks by literal title. Hidden panels are assigned too:
+    // that is what makes them open later as a tab in the right group instead
+    // of floating over the screen.
     auto dock = [](const char* title, ImGuiID node) {
         ImGui::DockBuilderDockWindow(title, node);
     };

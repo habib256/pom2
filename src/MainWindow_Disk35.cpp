@@ -34,18 +34,14 @@
 
 bool MainWindow::convertWoz35ToPo(int drive, bool useSmartPort35)
 {
-    // The way out of a read-only 3.5" WOZ, and the reason it exists: POM2
-    // decodes Sony GCR but cannot encode it, so a `.woz` mounted at 800K can
-    // never take a guest write — which breaks any program that keeps its
-    // configuration on its own program disk (The New Print Shop's printer
-    // setup is the canonical case). The decode already produced the exact
-    // 1600 blocks a `.po` holds, so the conversion is a file write and
-    // nothing more. The WOZ is never touched: it stays the archival master.
+    // The way out of a read-only 3.5" WOZ: POM2 decodes Sony GCR but cannot
+    // encode it, so a `.woz` mounted at 800K never takes a guest write, which
+    // breaks any program that keeps its configuration on its own disk (The New
+    // Print Shop's printer setup). The decode already produced the exact 1600
+    // blocks a `.po` holds. The WOZ is never touched: it stays the master.
     //
-    // The coordinator picks the source image by the same routing rule as
-    // mount and eject, writes the `.po`, re-mounts it in place of the WOZ and
-    // persists the new path — so the drive the panel is showing is the drive
-    // that gets converted.
+    // The coordinator picks the source by the same routing rule as mount and
+    // eject, writes the `.po`, re-mounts it in place and persists the path.
     const auto r = storageCoordinator_->convertDisk35WozToPo(*controller,
                                                              *settings, drive, !useSmartPort35);
     if (!r.ok) {
@@ -131,9 +127,7 @@ void MainWindow::renderDisk35PanelWindow()
         if (result.requestEject[d]) {
             // Routed like the mount: the coordinator decides whether the
             // medium lives in a SmartPort unit or the on-board pair, ejects
-            // there and clears the matching settings key. The two branches
-            // here duplicated that decision and only the SmartPort one
-            // persisted, so an on-board eject came back on the next launch.
+            // there and clears the matching settings key.
             const auto e = storageCoordinator_->ejectDisk35(*controller,
                                                             *settings, d, true);
             tapeStatusMessage = e.ok
@@ -142,11 +136,6 @@ void MainWindow::renderDisk35PanelWindow()
                 : ("3.5\" eject failed: " + e.error);
             tapeStatusUntil = lastFrameTime + 4.0;
         }
-        // Per-drive write-back toggle. The coordinator applies it under the
-        // machine lock — a save-on-eject race against the worker must not
-        // half-flip the flag — and persists after unlocking. The on-board
-        // branch here never wrote a settings key at all, so that toggle was
-        // forgotten every launch.
         if (result.requestWriteBackToggle[d]) {
             // The tab on the disk (MediaNotch.h): the file's read-only bit.
             const bool protect = !result.newWriteBack[d];

@@ -222,9 +222,9 @@ void PorteParoleCard::pushSample(int16_t level, uint32_t rate)
     // The chip's 48 kHz output is EMULATED time. Under the speed menu's
     // pacing k it is rendered at `rate`, the host rate over k (HostPacing.h),
     // so x2 plays the voice twice as fast AND an octave up, as the speaker
-    // does; until 2026-11-30 it was resampled at the host rate whatever k
-    // was, and x2 kept the pitch while the backlog rule (AudioSrc) dropped
-    // half of the words. At x1 `rate` is `rate_` and nothing moves.
+    // does. Resampled at the host rate whatever k is, x2 would keep the pitch
+    // and the backlog rule (AudioSrc) would drop half of the words. At x1
+    // `rate` is `rate_`.
     if (rate < rate_) {
         // Faster than x1: a host sample now spans more of the chip's output
         // than one 48 kHz step, and interpolating between two of them would
@@ -250,9 +250,9 @@ void PorteParoleCard::pushSample(int16_t level, uint32_t rate)
         // A full queue takes nothing more until the audio thread drains it:
         // rendering on would only push its oldest samples out, and slow motion
         // makes that unbounded — at 0.1 % one 48 kHz step spans ~900 host
-        // samples, so the disk turbo's million cycles a tick rendered ~44
-        // million of them under the machine lock. The phase ends where the
-        // loop would have left it (rate is at most 2^31, so the sum fits).
+        // samples, so the disk turbo's million cycles a tick are ~44 million
+        // of them, under the machine lock. The phase ends where the loop would
+        // leave it (rate is at most 2^31, so the sum fits).
         if (pcm_.size() >= kMaxQueue) { samplePhase_ %= kNativeRate; break; }
         samplePhase_ -= kNativeRate;
         const double t = 1.0 - double(samplePhase_) / rate;

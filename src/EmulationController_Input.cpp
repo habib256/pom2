@@ -16,52 +16,19 @@
 
 // EmulationController_Input — host input reaching the machine: the mouse's
 // routing, and the RECORDING and PLAYBACK of everything that comes in from
-// outside (2026-11-27).
+// outside.
 //
-// What makes a recording replay to the cycle. The machine itself is
-// deterministic: from one state and one sequence of inputs it runs the same
-// way every time (Step Back is built on the same fact, and checks it). What
-// is not deterministic is WHEN an input lands: the UI thread writes a key or
-// a paddle while the CPU worker is in the middle of a slice, at whatever
-// instruction it has reached. So, while recording, Memory hands every host
-// input to the tap below instead (Memory::setInputTap), and the worker
-// applies them at the start of its next slice — an instruction boundary —
-// stamping each with that cycle. A key is then up to one slice late (4096
-// cycles, 4 ms), which no one can hear or see. A playback, started from the
-// same session, cuts its slices to end exactly on each entry's cycle and
-// applies the same inputs there.
+// The machine is deterministic; WHEN an input lands is not. So while
+// recording, Memory hands every host input to the tap below
+// (Memory::setInputTap) and the worker applies it at the start of its next
+// slice — an instruction boundary — stamped with that cycle (up to one slice,
+// 4096 cycles / 4 ms, late). A playback cuts its slices to end exactly on
+// each entry's cycle, compares the machine's fingerprint every 15 frames and
+// stops at the first difference, saying where.
 //
-// What is recorded besides keys, pastes, the game port and the mouse: the
-// three resets (made at a slice boundary under the lock, so they are
-// stamped where they ran), and every change of the CPU clock an accelerator
-// or the speed menu makes (applyAcceleratorClock: it changes what the Disk
-// II's platter and the beam see, so it is machine state). The clocks a
-// program reads the date from (No-Slot Clock, ThunderClock) read a clock of
-// the recording's own: its start instant and UTC offset plus the EMULATED
-// time since (HostClock.h), so a date replays the same bytes on another day
-// and in another time zone.
-//
-// What a recording cannot keep ends it, at that cycle, saying why: bytes
-// that come in from a peer (serial, network, FujiNet — HostIoEpoch.h's
-// exchange counter), a change made by hand (noteChangedByHand: the Memory
-// viewer, the PC), a disk mounted, ejected or retyped, or an external 3.5"
-// drive connected (MediaMount.cpp's noteHostMediaSwap, StorageCoordinator's
-// invalidateRewindForMediaChange), a jump in time (rewind, snapshot, session), a
-// profile switch, a change of the machine's cards (Slot Config's Apply, a
-// card shortcut: MainWindow's slot rebuild), a game-port or keyboard wiring
-// changed by hand (noteWiringChangedLocked), a boot from a slot, the
-// cassette deck operated by hand, the Zip Chip or FASTChip installed or
-// removed by hand (EmulationController_Socket.cpp), and the entry and
-// file-size caps (kMaxRecordedEntries, kMaxRecordingFileBytes: what the file
-// decoder reads back). What
-// it records up to there stays good. A time jump and a change by hand are reported AFTER the fact, so
-// that recording closes at its own last slice boundary, without a closing
-// fingerprint (endInputJournalLocked, machineAlreadyChanged).
-//
-// THE PLAYBACK IS CHECKED. Every 15 frames the recording stores the
-// machine's fingerprint (cycle, registers, the 64 KiB the CPU sees); the
-// playback compares at the same cycle and stops at the first difference,
-// saying where — a recording never "plays" something else silently.
+// What is recorded, what ends a recording (a disk mounted, ejected or retyped
+// among others), the start's levels and the mouse baseline:
+// docs/dev/state-input-recording.md § Recording host input (`.pom2rec`)
 
 #include "EmulationController.h"
 
@@ -168,7 +135,7 @@ namespace {
 // plus the EMULATED seconds since (HostClock.h). On the CPU thread. Counted
 // on the beam's clock (Memory::videoNow), not the CPU's cycle counter: an
 // accelerator (the //c Plus's 4 MHz, a Zip, a TransWarp) runs more CPU
-// cycles a second, and the date ran that much fast until 2026-12-04.
+// cycles a second, and the date would run that much fast.
 std::tm journalTime(void* context)
 {
     auto* j = static_cast<EmulationController::InputJournalState*>(context);
@@ -188,8 +155,8 @@ int journalCentiseconds(void* context)
 // The game port's and the keyboard's LEVELS — paddles, PB0-2, the Apple /
 // Shift / Ctrl wires, the key latch and its strobe, the keys held — as the
 // Start entry carries them (InputEvent.h). The session does not hold them,
-// and a recording only stores a level when it CHANGES: without these the
-// playback ran on the playing host's levels until the first one moved. The
+// and a recording only stores a level when it CHANGES: without these a
+// playback runs on the playing host's levels until the first one moves. The
 // same bytes the rewind ring keeps per frame for Step Back
 // (rememberKeyboardForFrame, EmulationController_TimeTravel.cpp).
 std::string startLevels(const Memory& mem)
@@ -305,18 +272,11 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
     start.event.when = j.epoch;
     start.event.a = static_cast<int32_t>(j.utcOffset);
     start.event.text = startLevels(mem);
-    // The mouse baseline: every Mouse entry is the host's counters, which a
-    // mouse turns into motion as a difference from the last ones it was
-    // given. Pin the mice on the live host's counters and button here and
-    // keep those in Start, so the playback can put the same baseline back
-    // whatever pointer the playing host has — the first entry then moves
-    // the guest exactly as it did here (a recording started mid-drag keeps
-    // its held button). The mice normally hold these counters already (they
-    // were the last routed); what seeding drops is motion banked since a
-    // mouse's last poll — at most one host event — and a fresh card's zero
-    // counters, which would have read the next update as a jump.
-    // Always stored: with no mouse on the bus it is the host pointer all the
-    // same, which no entry then uses.
+    // The mouse baseline (packMouseBaseline, InputEvent.h): pin the mice on
+    // the live host's counters and button and keep those in Start, mouse or
+    // no mouse on the bus. Seeding drops only the motion banked since a
+    // mouse's last poll (at most one host event) and a fresh card's zero
+    // counters, which would read the next update as a jump.
     (void)seedHostMiceLocked(lastHostMouse_);
     start.event.b = pom2::packMouseBaseline(lastHostMouse_.x, lastHostMouse_.y);
     start.event.c = lastHostMouse_.button ? 1 : 0;
@@ -350,9 +310,9 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
 }
 
 // While a recording runs a mouse push waits in the journal for the next CPU
-// slice. The card reported "drained" meanwhile, and the absolute cursor sync
-// stacked a correction per pointer event and per frame — to the clamp edge
-// after a paused stretch, and into the recording (bug hunt 2026-12-20).
+// slice, and the card reports "drained" meanwhile. Without this answer the
+// absolute cursor sync stacks a correction per pointer event and per frame —
+// to the clamp edge after a paused stretch, and into the recording.
 bool EmulationController::hostMousePending() const
 {
     return inputJournal_->mousePending.load();
@@ -386,17 +346,12 @@ void EmulationController::endInputJournalLocked(const char* why, bool machineAlr
         if (machineAlreadyChanged) {
             // The caller has already moved the machine off the recorded path
             // (noteTimeJump runs AFTER the restore, noteChangedByHand after
-            // the edit). Its cycle may be EARLIER than the last entry — a
-            // file whose entries go back in time is refused by the decoder —
-            // and its fingerprint is not the recorded machine's, so a closing
-            // Checkpoint would fail every playback at its last cycle. The
-            // recording ends where it last stood on its own path: its last
-            // slice boundary or its last entry, with no closing fingerprint.
-            // The inputs still waiting reach the machine as it is now, and
-            // are not recorded: the machine they reach is not the recorded one.
-            // (Not the restored machine's cycle: after a jump FORWARD, a
-            // later session or snapshot, the playback would run on unchecked
-            // to a cycle the recording never reached.)
+            // the edit), so neither its cycle nor its fingerprint is the
+            // recording's: after a jump back the decoder refuses entries that
+            // go back in time, after a jump forward the playback would run on
+            // unchecked. End on the recording's last slice boundary or entry,
+            // with no closing Checkpoint. The inputs still waiting reach the
+            // machine as it is now and are not recorded.
             now = std::max(j.lastSlice, j.entries.empty() ? uint64_t{0} : j.entries.back().cycle);
             for (const pom2::InputEvent& e : take) applyJournalInputLocked(e);
         } else {
@@ -606,15 +561,12 @@ void EmulationController::applyJournalInputLocked(const pom2::InputEvent& e)
     case K::ColdBoot:  coldBootLocked();  break;
     case K::Clock: {
         // The recording's MACHINE clock and accelerator ratio are machine
-        // state and play as recorded. Its paced clocks (hz, stockHz) were
-        // the recording host's speed menu, which is not the guest's to keep:
-        // a recording made at x1 and played at x4 told every sound source
-        // k = 1 while the worker burned four times the cycles, and ~3/4 of
-        // the audio was dropped. The playing host's pacing k goes on top of
-        // the recorded machine clock instead — the same arithmetic as
-        // applyAcceleratorClock, and the recorded values unchanged whenever
-        // the two hosts' k agree (so a playback at the recording's speed is
-        // what it always was). Nothing the guest sees depends on k (the
+        // state and play as recorded. Its paced clocks (hz, stockHz) are the
+        // recording host's speed menu: applied as they are, a x1 recording
+        // played at x4 tells the sound sources k = 1 while the worker burns
+        // four times the cycles, and ~3/4 of the audio is dropped. So the
+        // PLAYING host's pacing k goes on the recorded machine clock, as in
+        // applyAcceleratorClock. Nothing the guest sees depends on k (the
         // host-pacing law), so the fingerprints hold either way.
         const double mul = e.ratio > 0.0 ? e.ratio : 1.0;
         const double k = pom2::hostPacing(stockClockHz() * mul, machineClockHzAt(mul));
@@ -645,11 +597,10 @@ int EmulationController::routeHostMouseLocked(uint8_t x, uint8_t y, bool button)
     pom2::InputEvent e;
     e.kind = pom2::InputEvent::Kind::Mouse;
     e.a = x; e.b = y; e.c = button ? 1 : 0;
-    // The LIVE host pointer, whatever becomes of it: no mouse on the bus, a
-    // recording that defers it, a playback that drops it. The GUI keeps its
-    // own counters running through all three, so this is what a mouse must
-    // take as its baseline when it next listens to the host (a session load,
-    // the end of a playback): seedHostMiceLocked.
+    // The LIVE host pointer, whatever becomes of it (no mouse on the bus,
+    // deferred by a recording, dropped by a playback): the baseline a mouse
+    // takes when it next listens to the host — seedHostMiceLocked, at a
+    // session load or the end of a playback.
     lastHostMouse_ = { x, y, button };
     if (routed == 0 || inputJournal_->takeInput(e)) return routed;
     applyJournalInputLocked(e);

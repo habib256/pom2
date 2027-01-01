@@ -245,9 +245,7 @@ public:
     /// table is full, and every kAliasSweepMs. The cap is one more than the
     /// relays can ever name at once (every UDP flow full of IPv4-mapped and
     /// IPv6 peers, every TCP slot taken), so a sweep of a full table always
-    /// frees a slot. Before 2026-11-11 the table only grew and an alias was
-    /// spent even on a refused destination: 512 datagrams to fe80::x and
-    /// IPv6 was dead for the session (audit of 2026-11-11).
+    /// frees a slot.
     static constexpr std::size_t kMaxAliases6 =
         UdpRelay::kMaxFlows * 2 * UdpRelay::kMaxPeers + TcpRelay::kMaxConnections + 1;
     static constexpr uint32_t kAliasFirst = 0xF0000001, kAliasLast = 0xF000FFFE;
@@ -584,9 +582,9 @@ private:
             checksum6(ip.source, ip.destination, ip.protocol, ip.payload)) return;
         if (ip.protocol == kProtoUdp && (!rd16(ip.payload.data + 6) || rd16(ip.payload.data + 4) != ip.payload.size)) return;
         // The resolver by its IPv6 address, or the IPv4 one IPv4-mapped. The
-        // mapped form used to fall through to the IPv4 relay: the fence
-        // routed it to DNS, but the answer left as an IPv4 frame the guest's
-        // IPv6 socket never saw, keyed in the IPv4 proxy's dedupe.
+        // mapped form must not reach the IPv4 relay: its answer would leave as
+        // an IPv4 frame the guest's IPv6 socket never sees, and be keyed in
+        // the IPv4 proxy's dedupe.
         // `restricted` falls through to the fence below, which drops it.
         if (!policy_.restricted && ip.protocol == kProtoUdp &&
             (ip.destination == kDns6 || ip.destination == kDnsMapped6) &&
@@ -736,8 +734,8 @@ private:
         // Discover its address before accepting a forwarded connection.
         if (guestMac_ == kBroadcastMac) {
             // Never behind another frame: a Uthernet II with no raw socket
-            // open polls and reads nothing, and the queue filled up until
-            // the first DHCP offer was dropped.
+            // open polls and reads nothing, and a queue full of probes would
+            // drop the first DHCP offer.
             if (!forwards_.empty() && outbound_.empty() && t >= nextForwardArpMs_) {
                 ArpPacket probe{kArpRequest, kGatewayMac, kGatewayIp, {}, guestIp_};
                 queue(buildEthernet(kBroadcastMac, kGatewayMac, kEtherTypeArp, buildArp(probe)));

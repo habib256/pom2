@@ -38,11 +38,10 @@ constexpr int kBandRows = 8;
 inline int luminance(uint32_t abgr)
 {
     // Apple2Display packs 0xAABBGGRR (RGBA little-endian, R in the low
-    // byte — see MainWindow's screenshot swizzle). This used to decode
-    // 0xAARRGGBB, landing the 77/256 red weight on BLUE and the 28/256
-    // blue weight on RED: HGR orange (true luma ≈134) computed ≈90 and
-    // vanished from the dump, medium blue (≈121) computed ≈164 and
-    // printed as ink. Mono/text screens (r==g==b) masked the swap.
+    // byte — see MainWindow's screenshot swizzle). Decoded as 0xAARRGGBB the
+    // red and blue weights swap: HGR orange (true luma ≈134) computes ≈90 and
+    // vanishes from the dump, medium blue (≈121) computes ≈164 and prints as
+    // ink. Mono/text screens (r==g==b) mask the swap.
     const int r = static_cast<int>(abgr & 0xFF);
     const int g = static_cast<int>((abgr >> 8) & 0xFF);
     const int b = static_cast<int>((abgr >> 16) & 0xFF);
@@ -214,9 +213,9 @@ void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
         pushCount2(out, 16);
         // Not CR LF: under Auto line feed (the default) that pair is read as
         // "the guest sends its own line feeds" and latches the auto feed off
-        // for good, so after a dump a CR-only guest overprinted every line
-        // (bug hunt 2026-12-19). `US '1'` feeds one line and returns the
-        // carriage ([B] ImageWriter II Technical Reference Table 5-11 p. 71;
+        // for good, so a CR-only guest would overprint every line after a
+        // dump. `US '1'` feeds one line and returns the carriage
+        // ([B] ImageWriter II Technical Reference Table 5-11 p. 71;
         // [C] the IW II ROM $3748, which never consults the "LF after CR"
         // switch for it). No `ESC F 0000`: the printer ignores a target that
         // is not to the right.
@@ -226,8 +225,8 @@ void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
 
     // ESC T persists until ESC A/B/T, a reset or power-off: put the guest's
     // own spacing back (the caller's, ImageWriter::lineSpacing144), or the
-    // 6 lpi default when it gave none — left alone, the next text job
-    // printed at 1/9" lines; reset to 6 lpi, a guest at 8 lpi lost its own.
+    // 6 lpi default when it gave none. Left alone, the next text job prints at
+    // 1/9" lines; always reset to 6 lpi, a guest at 8 lpi loses its own.
     out.push_back(kEsc);
     if (opt.restoreSpacing144 >= 0 && opt.restoreSpacing144 <= 99) {
         out.push_back('T');
@@ -238,10 +237,9 @@ void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
     }
     if (opt.restoreReverse) { out.push_back(kEsc); out.push_back('r'); }
     // Pitch persists as well: the `ESC n/E/p/P` above chose the graphics
-    // density, and left alone it became the next text job's pitch — a
-    // listing after the dump printed at 9 cpi (72 columns to the 8" line), or
-    // proportional after a Videx-wide dump. Only the caller knows the pitch
-    // that was in effect (ImageWriter::pitchCommand()).
+    // density, and left alone it becomes the next text job's pitch (9 cpi,
+    // 72 columns to the 8" line, or proportional after a Videx-wide dump).
+    // Only the caller knows the pitch in effect (ImageWriter::pitchCommand()).
     static constexpr char kPitchCommands[] = "nNEeqQpP";
     if (opt.restorePitch != 0 &&
         std::char_traits<char>::find(kPitchCommands, 8,
@@ -317,7 +315,7 @@ void buildScreenDumpEpson(const uint32_t* pixels, int w, int h, int stride,
         if (cmd == EpsonDumpCmd::K60) { out.push_back('A'); out.push_back(8); }
         else                          { out.push_back('3'); out.push_back(24); }
         // LF alone: on this head it returns to the margin and feeds. A CR
-        // before it latched the Auto line feed off (see the C. Itoh loop).
+        // before it latches the Auto line feed off (see the C. Itoh loop).
         out.push_back('\n');
     }
 

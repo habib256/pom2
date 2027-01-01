@@ -98,11 +98,9 @@ void MainWindow::renderAudioMixerWindow()
 {
     if (!show(pom2::PanelId::Mixer)) return;
 
-    // The default size has to cover a full row — label column + volume
-    // slider + meter + Mute + pan — or the rightmost control lands outside
-    // the window with no way to reach it. Scale it, because everything the
-    // row is built from (font, padding) scales with the UI zoom while a
-    // literal pixel size would not.
+    // The default size must cover a full row (label, slider, meter, Mute, pan)
+    // or the rightmost control is out of reach. Scaled, because the row's font
+    // and padding follow the UI zoom.
     const float uiSc = uiScale_ * dpiScale_;
     ImGui::SetNextWindowPos (ImVec2(80, 80),  ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(540 * uiSc, 320 * uiSc), ImGuiCond_FirstUseEver);

@@ -68,11 +68,10 @@
 // two 0s. The load counts from the CPU's write, not from Q6 alone: `STA
 // $C0nD,X` reads the switch one cycle before it writes (M6502.cpp,
 // nmosIndexDummyRead / cmosIndexDummyRead), so Q6 is high for five
-// CPU cycles, longer than a cell. Loading for all of them lost each byte's
-// last bit in one write phase of four, and the sector with it (bug hunt
-// 2026-12-12). With it, the bit cells are Apple's sequencer's at every phase
-// [C, the P6 measured as a black box]; where in the cell a flip falls can
-// differ.
+// CPU cycles, longer than a cell. Loading for all of them would lose each
+// byte's last bit in one write phase of four, and the sector with it. The bit
+// cells are Apple's sequencer's at every phase [C, the P6 measured as a black
+// box]; where in the cell a flip falls can differ.
 //
 // Its counters are in the snapshot (D2S1 v5), so a rewind or a session
 // restored mid-read serves the same nibbles as the machine it was saved from.
@@ -148,8 +147,8 @@ void DiskIICard::recordWriteLine(DiskImage& img, int qt, int64_t revStart, bool 
 //     seven CLK (2 us) after the write begins. P. 6: a transition for each one
 //     bit; [E] that it falls at the start of the cell.
 // [C] apple2cp.rom bank 1: its 5.25" WriteBlock ($CBE5-$CC7E, entry $C64E) and
-//     Format ($F5D6) pace every nibble by bit 7 alone. Until 2026-12-30 POM2
-//     always answered "empty" and the track did not decode.
+//     Format ($F5D6) pace every nibble by bit 7 alone: always answering
+//     "empty" gives a track that does not decode.
 // One bit cell is 8 LSS cycles, 4 us, as on the 5.25" side of that ROM. [F]
 // What is left of a cell when Q7 falls: it moves no bit.
 void DiskIICard::iwmAsyncWriteStep(DiskImage& img, int qt, int64_t revStart)
@@ -266,11 +265,9 @@ void DiskIICard::applyLssOp(uint8_t op)
             // `floppy_image_device::wpt_r()` (floppy.cpp:803-806 @ f34f0250) is
             // `m_wpt || (m_phases & 2)` — stepper phase 1 drives the
             // same wire, which is why RWTS drops all phases before it
-            // asks. POM2 already modelled the WRITE half of this
-            // (`writingInhibited()`, DiskIICard.h) and not the SENSE
-            // half, so a guest that asked with phase 1 on was told
-            // the disk was writable and then found its write silently
-            // inhibited (bug hunt 4 #12).
+            // asks. Sense and write gate (`writingInhibited()`,
+            // DiskIICard.h) must agree, or a guest that asks with phase 1
+            // on is told "writable" and its write is silently inhibited.
             lssData = static_cast<uint8_t>((lssData >> 1)
                 | (senseWriteProtect() ? 0x80 : 0x00));
             break;
@@ -291,22 +288,19 @@ void DiskIICard::applyLssOp(uint8_t op)
 //     then 256 x `EOR $C0EC` — a result of 0 means "no disk in drive 2" and
 //     it asks for the original in drive 1. Written for and used on real
 //     machines with an empty drive 2, so on the iron that register does not
-//     change. The old model served a fresh random byte every 32 us instead,
-//     and Anti-M waited for a $D5 that never came (black screen; MAME shows
-//     the prompt). [D] MAME: an empty floppy device has no transitions.
+//     change. Served random bytes instead, Anti-M waits for a $D5 that never
+//     comes (black screen; MAME shows the prompt).
+// [D] MAME: an empty floppy device has no transitions.
 // [B]/[C] The P6 PROM (roms/diskii_p6.rom) run with PULSE never asserted
 //     settles on a constant register, bit 7 set from any byte in progress;
 //     only a register already at $00 stays $00. POM2's own sequencer has the
-//     same shape (DiskIICard_Sequencer.cpp). Nothing here writes: there is no
-//     medium to take the flux.
+//     same shape. Nothing here writes: there is no medium to take the flux.
 //
 // With no pulse and the switches still, the sequencer is a closed loop of a
-// few states. A long catch-up — a state restored from an older POM2, which
-// synced an empty drive only when it was read (a session's clock could stand
-// minutes behind, and a crafted one 2^62 cycles: an endless loop under the
-// state lock, bug hunt 2026-12-04) — settles, measures that loop's period
-// and skips whole periods of it: the same state, exactly, for a few hundred
-// cycles of work.
+// few states. A long catch-up (a state an older POM2 saved stands minutes
+// behind, a crafted one 2^62 cycles: stepped one by one, an endless loop under
+// the state lock) settles, measures that loop's period and skips whole periods
+// of it: the same state, exactly, for a few hundred cycles of work.
 void DiskIICard::stepEmptyDrive(uint64_t extraCycles)
 {
     const uint64_t target = cpuCycleTotal * 2 + extraCycles;

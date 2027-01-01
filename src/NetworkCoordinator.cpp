@@ -124,14 +124,9 @@ void NetworkCoordinator::applyFujiNetPanel(
             prepareBundledFujiNet(helperExecutable, prepareError);
     }
 
-    // The card is resolved ONCE, under the lock, and the two host objects it
-    // owns — the link and the helper process — are then driven with the lock
-    // released. The code this replaces resolved the card afresh for each of
-    // six separate critical sections (a slot rebuild between any two of them
-    // left the rest writing to a freed link) and applied the timeout change
-    // with no lock at all; one acquisition fixed that, and then held the lock
-    // across two teardowns that can take seconds. Why carrying the pointers
-    // out is safe is spelled out below.
+    // The card is resolved under the lock, and the two host objects it owns —
+    // the link and the helper process — are then driven with the lock
+    // released: both teardowns can take seconds.
     const bool touchesCard =
         r.transportChanged || r.portChanged || r.serialChanged ||
         r.timeoutChanged || r.requestStart || r.requestStop ||
@@ -142,42 +137,28 @@ void NetworkCoordinator::applyFujiNetPanel(
         bool startFailed = false;
         std::string helperMessage;
 
-        // Stopping the helper is not the only SLOW thing in this function:
-        // ChildProcess::stop() signals the helper's process group and then
-        // polls for the whole 2 s grace — deliberately, so a FujiNet flushing
-        // an SD-card image gets to finish. Under the machine lock that is two
-        // seconds with the CPU worker blocked on its next chunk and the UI
-        // thread blocked trying to paint: exactly the freeze CLAUDE.md forbids,
-        // cancel button included. So the stop happens BETWEEN the two critical
-        // sections below, and only the sub-millisecond spawn stays under the
-        // lock.
+        // ChildProcess::stop() signals the helper's process group, then polls
+        // for the whole 2 s grace so a FujiNet flushing an SD-card image can
+        // finish. Under the machine lock that would freeze the CPU worker and
+        // the UI thread, so it runs BETWEEN the two critical sections below;
+        // only the sub-millisecond spawn stays under the lock.
         //
-        // Carrying the helper — and the link — across that gap is safe. Both
-        // are host state whose lifetime is the CARD's, the ChildProcess is
-        // never touched by the CPU thread at all, and SlotBus topology is
-        // UI-thread-confined: the only thread that can unplug the card is the
-        // one standing right here, between these two statements.
-        //
-        // The link needs one thing more, and it has it: `SpOverSlipLink`
-        // guards its transport with its own `callMtx_`, so a SmartPort call
-        // in flight on the CPU thread and a `stop()` here cannot overlap. That
-        // is exactly why callMtx_ exists (see SpOverSlipLink::stop) — the
-        // emulator's state mutex USED to serialise the two by accident, and
-        // relying on that accident is what kept this work under the lock.
+        // Carrying both pointers across that gap is safe: their lifetime is
+        // the CARD's, and SlotBus topology is UI-thread-confined, so only this
+        // thread can unplug the card. The CPU thread never touches the
+        // ChildProcess; on the link, SpOverSlipLink's own `callMtx_` keeps a
+        // SmartPort call in flight there from overlapping a stop() here.
         ChildProcess*      helper = nullptr;
         FujiNetTransport*  link   = nullptr;
 
         {
-            // Resolving the card is a bus read and nothing else — microseconds
-            // — so it is all that stays under the lock.
             auto state = controller.lockState();
             auto* card = findFujiNet(state.memory().slotBus());
             if (card) {
                 link = &card->transportLink();
-                // Every helper request stops whatever is running first —
-                // `ChildProcess::start()` does it internally anyway, with the
-                // same 2 s grace — so pick the process up here and stop it
-                // once the lock is gone.
+                // Start and restart too: `ChildProcess::start()` would stop a
+                // running helper itself, with the same 2 s grace, under the
+                // lock.
                 if ((r.requestHelperStart || r.requestHelperStop ||
                      r.requestHelperRestart) && card->helper().isRunning())
                     helper = &card->helper();
@@ -212,18 +193,13 @@ void NetworkCoordinator::applyFujiNetPanel(
             }
             // stop() JOINS the link's worker, and that worker can be inside a
             // device enumeration — up to `kMaxUnits` round trips, each bounded
-            // by the panel's own timeout (5 s at the maximum setting). Under
-            // the machine lock that is the freeze CLAUDE.md forbids: the CPU
-            // worker blocked on its next chunk, the UI thread blocked trying
-            // to paint, and the panel's own Stop button unreachable because
-            // drawing it needs the same mutex. Every mode change above is a
-            // stop too (setTcpMode/setSerialMode/setOff all call it), which is
-            // why the whole block moved and not just the stop button.
+            // by the panel's own timeout (5 s at the maximum setting): never
+            // under the machine lock. Every mode change above is a stop too
+            // (setTcpMode/setSerialMode/setOff all call it).
             if (r.requestStop)     link->stop();
             if (r.requestDropPeer) {
-                // Stop then start: the button means "let the peer
-                // reconnect", not "turn the bridge off", so the listener
-                // comes straight back up.
+                // The button means "let the peer reconnect", not "turn the
+                // bridge off": the listener comes straight back up.
                 link->stop();
                 std::string err;
                 link->start(err);
@@ -235,10 +211,8 @@ void NetworkCoordinator::applyFujiNetPanel(
         if (helper) helper->stop();
 
         if (r.requestHelperStart || r.requestHelperRestart) {
-            // Re-resolved rather than reusing the pointer above: the spawn is
-            // sub-millisecond, so it belongs back under the lock, where the
-            // card is proven live and nothing has to escape a critical
-            // section at all.
+            // Re-resolved under the lock, where the card is proven live: the
+            // spawn is sub-millisecond.
             auto state = controller.lockState();
             auto* card = findFujiNet(state.memory().slotBus());
             if (card && prepareError.empty()) {

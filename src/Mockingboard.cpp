@@ -35,30 +35,16 @@
 
 namespace {
 
-// AY-3-8913 input clock on the Mockingboard — pin 20 (CLOCK) is wired to
-// the slot's phase 0 clock: the video standard's nominal bus clock (1.0227
-// MHz NTSC, 1.0156 MHz PAL), which equals the CPU clock only while no
-// accelerator runs (`busHz()`, SlotBusClock.h; SND-1, 2026-09-29).
-//
-// MAME `ay8910.cpp:1298 @ mame0289` allocates its synthesis stream at
-// `clock/8`, and `:1077` adds 1 to the tone counters per sample. Datasheet output
-// freq is `clock/(16*TP)` ([B] GI 1982 Data Catalog p. 5-21) — produced by a divide-by-2 T-flop on the
-// counter output (one toggle per `TP` counter ticks → output cycle =
-// `2*TP/(clock/8) = TP/(clock/16)` sec). POM2 matches MAME by stepping
-// counters at clock/8 and toggling on `counter >= TP`; the implicit
-// /2 lives in the toggle. Earlier POM2 versions used clock/16 which
-// produced **one octave too low** on every Mockingboard note. Fixed
-// 2026-05-14.
-// The render loop derives its tick rate from the live slot-bus clock
-// (`ticksPerSample` in fillAudioBuffer) so that a
-// PAL machine clocks the AY at its real 1 015 625 Hz.
+// The AYs' CLOCK (pin 20 of an 8913) is the slot's phase 0: the video
+// standard's nominal bus clock (1.0227 MHz NTSC, 1 015 625 Hz PAL), equal to
+// the CPU clock only while no accelerator runs (`busHz()`, SlotBusClock.h;
+// SND-1). The counters step at clock/8 and the output toggles on
+// `counter >= TP`, which divides by 2 again: a tone is clock/(16*TP).
+// Stepping at clock/16 would play one octave low.
+// [B] GI 1982 Data Catalog p. 5-21 — output frequency clock/(16*TP).
+// [D] MAME ay8910.cpp:1298 (stream at clock/8), :1077 (+1 a sample) @ mame0289.
 
-// Convenience aliases — the VIA register layout and AY register count
-// live as static members of the
-// shared `pom2::Via6522` / `pom2::Ay3_8910` types since 2026-05-27.
-// These using-declarations preserve the existing call sites without
-// touching the (already-tested) implementation below.
-using Via    = pom2::Via6522;
+using Via   = pom2::Via6522;
 using AyChip = pom2::Ay3_8910;
 constexpr int     kAyNumRegs    = AyChip::kAyNumRegs;
 constexpr uint8_t VIA_ORB       = Via::VIA_ORB;
@@ -66,31 +52,18 @@ constexpr uint8_t VIA_DDRB      = Via::VIA_DDRB;
 
 }  // namespace
 
-// ─── Forward types ───────────────────────────────────────────────────────
-//
-// Via6522 + Ay3_8910 live in shared headers (`Via6522.h` / `Ay3_8910.h`)
-// since 2026-05-27 so PhasorCard can reuse them verbatim — same VIA
-// timer logic, same AY register-bank + control-bus decoder. Since
-// 2026-08-01 the audio-thread synthesis is shared too (`AyPsgSynth.h`:
-// generators, mixer, box integration, DC blocker). What stays private to
-// this card is the AudioSrc *shell* — the cycle-stamped event queue and
-// its jitter-buffer cursor, which are coupled to MockingboardCard's
-// `ayResetCount_` / `ayEnvWriteCount_` telemetry and the audio thread's
-// mutex protocol. PhasorCard carries the same queue and cursor (its own
-// AudioSrc).
-
-// File-scope aliases so call sites below (constructors,
-// `via_[chip]->advance()`, `Ay3_8910::ApplyResult::Wrote`, …) stay
-// unchanged after the extraction.
+// Shared with PhasorCard: `Via6522.h`, `Ay3_8910.h` and the synthesis in
+// `AyPsgSynth.h` (generators, mixer, box integration, DC blocker). Private to
+// this card: the AudioSrc shell, i.e. the stamped event queue and its
+// jitter-buffer cursor. PhasorCard has its own copy of that shell.
 using Via6522  = pom2::Via6522;
 using Ay3_8910 = pom2::Ay3_8910;
 
 
 // ─── AudioSrc ─────────────────────────────────────────────────────────────
 //
-// Inner AudioSource, owned by the card. Holds the synthesis state for
-// both AY chips and runs entirely on the audio thread (AudioDevice's
-// callback). Per call, locks the parent mutex to take the stamped AY writes
+// Inner AudioSource, run on the audio thread (AudioDevice's callback). Per
+// call, locks the parent mutex to take the stamped AY writes
 // and the register banks, renders the speech chip under it, then replays the
 // writes into both AYs outside it — AY 1 on the left, AY 2 on the right (the
 // mono path folds them).
@@ -119,22 +92,19 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     /// MockingboardCard::setStandardClock. 0 = never given: the generators
     /// follow `cpuClockHz` (a hand-built card in a test). Kept apart from
     /// `cpuClockHz` because an accelerator raises that one and must not
-    /// raise the pitch (bug hunt 2026-09-29, round three).
+    /// raise the pitch.
     std::atomic<double>   busClockHz { 0.0 };
-    /// The speed menu's factor k, published in ONE store by
-    /// setMachineCpuClock from the pair it completes (HostPacing.h). Read as
-    /// two atomics, the audio thread could take the new paced clock with the
-    /// old machine one between the controller's two calls and render a whole
-    /// buffer at k = the accelerator's factor (4, or 1/4) on every
-    /// accelerator change (bug hunt 2026-12-09). 1 until a machine clock.
+    /// The speed menu's factor k, the paced clock over the machine clock,
+    /// published in ONE store by setMachineCpuClock (HostPacing.h). Read as
+    /// two atomics, the audio thread could mix the new paced clock with the
+    /// old machine one and render a whole buffer at k = the accelerator's
+    /// factor (4, or 1/4). 1 until a machine clock.
     std::atomic<double>   pacingK { 1.0 };
     double ayClockHz() const
     {
         const double bus = busClockHz.load(std::memory_order_relaxed);
         return bus > 0.0 ? bus : cpuClockHz.load(std::memory_order_relaxed);
     }
-    /// The speed menu's factor k (HostPacing.h): the paced clock over the
-    /// machine clock, 1 until a host gives both.
     double pacing() const { return pacingK.load(std::memory_order_relaxed); }
     /// The AY clock as the host hears it: k times the bus clock. The replay
     /// cursor AND the generators run on it (HostPacing.h), so under the
@@ -146,23 +116,17 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         return ayClockHz() * pacing();
     }
 
-    // SSI263 mix scratch — member, not a per-callback local: this runs on
-    // the realtime audio thread, where a heap allocation per buffer tick
-    // is the canonical source of underruns/clicks. Grown once, only
-    // touched by the audio thread (fillAudioBuffer is single-consumer).
-    /// Smoothed output gain, audio-thread only (bug hunt #19). `volume`
-    /// and `muted` used to be applied as a per-buffer STEP: ticking mute
-    /// during a sustained note, or dragging the mixer slider, stepped the
-    /// card's contribution by up to full scale at a buffer boundary — a pop
-    /// the card's own clicks-per-second meter counts. 5 ms is short enough
-    /// to feel instant and long enough to be inaudible.
+    /// Smoothed output gain, audio-thread only. Applied per buffer, a mute or
+    /// a mixer drag would step the card by up to full scale: a pop. 5 ms is
+    /// short enough to feel instant and long enough to be inaudible.
     float gainRamp = 0.0f;
-    // Power-on is not a transition: the ramp exists to smooth a CHANGE of
-    // gain, so the first buffer snaps to whatever the gain already is
-    // instead of fading in from silence.
+    // The first buffer snaps to the gain in force: power-on is not a
+    // transition, so no fade in from silence.
     bool  gainPrimed = false;
     static constexpr float kGainRampSeconds = 0.005f;
 
+    /// Speech mix scratch. A member because the realtime audio thread must
+    /// not allocate (underruns, clicks); only that thread touches it.
     std::vector<float> speechScratch;
     /// Generous enough for any device buffer we are handed (miniaudio asks
     /// for 256 frames here; 8192 covers a hostile one without a realloc).
@@ -173,41 +137,30 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     void setSampleRate(uint32_t hz) override
     {
         if (hz == 0) hz = kAudioSampleRate;
-        // Reserve the speech scratch ONCE, here rather than on the audio
-        // thread: `fillAudioBuffer`'s `resize` then never calls the
-        // allocator, whatever buffer size the device hands us (bug hunt
-        // #19 — the comment at the member's declaration always said so).
+        // Reserved here so that `render`'s `resize`, on the audio thread,
+        // never calls the allocator.
         if (speechScratch.capacity() < kSpeechScratchReserve)
             speechScratch.reserve(kSpeechScratchReserve);
         sampleRate.store(hz, std::memory_order_relaxed);
     }
 
-    // Per-chip synthesis state + the per-tick generators live in
-    // AyPsgSynth.h, shared with PhasorCard. Before the 2026-08-01
-    // extraction both cards carried verbatim copies and had already
-    // drifted apart.
     using ChipState = pom2::ay::ChipSynthState;
 
     ChipState chip[2];
 
     // ── emuCycles replay state (audio thread only) ────────────────────
     // `liveRegs` is this thread's register bank, advanced by replaying
-    // the CPU thread's cycle-stamped writes; `audioCursor` is the CPU
+    // the CPU thread's cycle-stamped writes; `audioCursor` is the bus
     // cycle rendered up to so far (SpeakerDevice::audioCpuCursor idiom).
     uint8_t  liveRegs[2][kAyNumRegs] = {};
     bool     regsPrimed = false;
     uint64_t audioCursor = 0;
     /// Sub-cycle remainder of the cursor. cyclesPerSample is ~23.19 at
-    /// 44.1 kHz; truncating it per sample made the cursor advance 0.8-1.4 %
-    /// SLOWER than the producer — a bigger error, in the same direction,
-    /// than the 0.7 % PAL/NTSC delta setCpuClock exists to remove. Same
-    /// idiom as SpeakerDevice::subSampleAccum.
+    /// 44.1 kHz: truncated per sample, the cursor would run 0.8-1.4 % slower
+    /// than the producer. Same idiom as SpeakerDevice::subSampleAccum.
     double   cursorFrac = 0.0;
     /// Cycle-stamped register writes not yet rendered. PERSISTENT across
-    /// callbacks — see the jitter-buffer note in fillAudioBuffer. Before
-    /// 2026-08-01 this was cleared and re-filled every callback, and
-    /// anything stamped past the buffer's cycle span was dumped wholesale
-    /// at the buffer edge.
+    /// callbacks — see the jitter-buffer note in `render`.
     /// Twice the producer's bound: the splice can bring in a full producer
     /// queue on top of a backlog that the post-loop trim has not cut yet.
     /// Allocated once — see AyEventRing.h.
@@ -219,10 +172,9 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     /// so the backlog is dropped rather than replayed.
     uint32_t lastSeenQueueGen = 0;
 
-    /// Fold one replayed event into this thread's register bank. Shared
-    /// by the three places that consume the queue — the pre-roll catch-up,
-    /// the per-sample render loop, and the overflow drop — so a new event
-    /// kind can never be honoured in one and ignored in another.
+    /// Fold one replayed event into this thread's register bank. The one
+    /// path for all three consumers of the queue: the pre-roll catch-up, the
+    /// per-sample render loop and the overflow drop.
     void applyEvent(const MockingboardCard::AyRegEvent& e)
     {
         if (e.chip >= 2) return;
@@ -242,19 +194,13 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         }
     }
 
-    // ── DC blocker ────────────────────────────────────────────────────
-    // The AY channel model is UNIPOLAR: a channel contributes
-    // `kVolumeTable[level]` or nothing, so a 50 %-duty tone carries a DC
-    // term of half its amplitude, and a channel with both tone and noise
-    // masked off in R7 (the volume-register PWM / digi technique — 54 %
-    // of Digidream 2's register traffic) is pure DC. Every note-on and
-    // every volume write therefore steps the DC level, which is an
-    // audible click, and half the headroom goes to an inaudible offset.
-    // Real hardware AC-couples through the card's output capacitor.
-    // Implementation + the MAME citation live in AyPsgSynth.h.
-    // One per side since the card went stereo: each carries its own
-    // chip, and the filter is linear, so summing the two sides gives
-    // exactly what the single blocker on the summed signal gave.
+    // ── DC blocker, one per side ──────────────────────────────────────
+    // The AY channel model is UNIPOLAR (`kVolumeTable[level]` or nothing), so
+    // every note-on and every volume write steps the DC level: a click, and
+    // headroom lost to an offset. A channel with tone and noise masked off in
+    // R7 (volume-register PWM / digis, 54 % of Digidream 2's register
+    // traffic) is pure DC. Real hardware AC-couples through the card's output
+    // capacitor. Implementation and the MAME citation: AyPsgSynth.h.
     pom2::ay::DcBlocker dcL;
     pom2::ay::DcBlocker dcR;
 
@@ -269,9 +215,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     // right, which is the pairing POM2 indexes as ay_[0] / ay_[1].
     //
     // `render` is the single implementation. With `right == nullptr` it
-    // writes the mono fold-down 0.5*(L+R), which is bit-for-bit the
-    // pre-stereo render: that one summed both chips and scaled by 1/6,
-    // and 0.5*(c0/3 + c1/3) is the same number.
+    // writes the mono fold-down 0.5*(L+R).
     void fillAudioBuffer(float* output, int frameCount) override
     {
         render(output, nullptr, frameCount);
@@ -298,10 +242,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         const float vol     = volume.load(std::memory_order_relaxed);
 
         // Snapshot both chips' register banks under the parent mutex.
-        // Brief: 32 bytes of memcpy. The CPU thread holds this same
-        // mutex on every VIA write, so contention is bounded. The two
-        // counters copied with them are telemetry: a PB2=0 reset and an
-        // R13 store reach this thread as stamped events (applyEvent).
+        // The two counters copied with them are telemetry: a PB2=0 reset and
+        // an R13 store reach this thread as stamped events (applyEvent).
         uint8_t  regSnap[2][kAyNumRegs];
         uint32_t resetCountSnap[2];
         uint32_t envWriteCountSnap[2];
@@ -327,8 +269,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             resetCountSnap[1] = parent->ayResetCount_[1];
             envWriteCountSnap[0] = parent->ayEnvWriteCount_[0];
             envWriteCountSnap[1] = parent->ayEnvWriteCount_[1];
-            // The VIA's synced "now" — the CPU cycle the emulation has
-            // actually reached. Pacing needs THIS, not the last write; see
+            // Pacing needs the VIAs' synced "now", not the last write; see
             // the guard below.
             cpuNowSnap = parent->busNow_;   // bus time, as the stamps
             // Timeline break check FIRST: `parent->ayEvents_` was emptied
@@ -342,9 +283,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                 breakResetsCursor = parent->ayBreakResetsCursor_;
                 parent->ayBreakResetsCursor_ = false;
             }
-            // Take the emuCycles-stamped register writes under the same
-            // lock, APPENDING to whatever the last callback could not
-            // render yet. See the replay loop below.
+            // APPEND to whatever the last callback could not render yet.
             pending.appendAndClear(parent->ayEvents_);
             latestEventCycle = parent->latestAyEventCycle_.load(
                 std::memory_order_relaxed);
@@ -353,12 +292,9 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // ── emuCycles replay of AY register writes ────────────────────
         // `liveRegs` is the audio thread's OWN register bank: it starts
         // from the CPU-side snapshot on the first buffer, then advances
-        // ONLY by replaying stamped events at their exact sample offset.
-        // Before this, the once-per-buffer snapshot collapsed every write
-        // inside the window to its last value, so an arpeggio written at
-        // ~1 ms intervals came out quantised to the ~10 ms buffer (notes
-        // merged or dropped). A PB2 reset still resyncs the whole bank
-        // from the CPU side, since that path zeroes registers wholesale.
+        // ONLY by replaying stamped events at their exact sample offset. A
+        // once-per-buffer snapshot would collapse every write of a ~10 ms
+        // window to its last value (arpeggio notes merged or dropped).
         if (!regsPrimed || timelineBroke) {
             // Resync the AY bank after a break. Rewind and power cycle
             // also re-anchor the cursor; a Sound II warm reset keeps it
@@ -366,13 +302,11 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             std::memcpy(liveRegs, regSnap, sizeof(liveRegs));
             regsPrimed = true;
             if (timelineBroke) {
-                // Only when the CHIPS went with the timeline — a card reset
-                // or a queue overflow. A rewind restores the register banks
-                // and re-anchors the cursor, and the generators must carry
-                // on from where they are: re-seeding them there put every
-                // envelope back at the top of its ramp (a note the guest
-                // never re-triggered) and re-phased every tone, once per
-                // seek of a scrub. See invalidateAyTimeline(bool).
+                // Re-seed only when the CHIPS went with the timeline (a card
+                // reset, a queue overflow). After a rewind the generators
+                // carry on: re-seeding would re-attack every envelope and
+                // re-phase every tone, once per seek of a scrub. See
+                // Mockingboard.h (invalidateAyTimeline).
                 for (int ci = 0; ci < 2; ++ci) {
                     if (breakResetsGens) chip[ci].resetGenerators();
                     else pom2::ay::settleRestoredEnvelope(chip[ci], liveRegs[ci], parent->ayVoicing(ci));
@@ -383,11 +317,9 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                 }
             }
         }
-        // LIVE clock, not the NTSC constant: under PAL the CPU produces
-        // 1 015 625 cycles/s, and a cursor advancing 0.7 % faster than the
-        // producer outruns every queued event — they would all land on the
-        // first sample of the buffer, undoing the sub-buffer timing on the
-        // PAL demos that need it most.
+        // LIVE clock, not the NTSC constant: PAL runs at 1 015 625 Hz, and a
+        // cursor 0.7 % faster than the producer outruns every queued event,
+        // which then all land on the first sample of the buffer.
         // The stamps are slot-bus ticks (busNow_), so the cursor runs at the
         // bus clock, scaled by the speed menu's pacing. A hardware accelerator
         // leaves it alone; x2/x4 produce that many bus ticks per host second.
@@ -402,41 +334,20 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // covers `cyclesPerSample * frameCount` (256 frames = 5937 cycles
         // at 44.1 kHz).
         // A burst therefore lands ~3 callbacks' worth of future writes in
-        // the queue at once.
+        // the queue at once. So the cursor runs deliberately BEHIND the
+        // producer and un-rendered events stay queued. Never park it on
+        // `pending.back().cycle` (zero lag): ~90 % of writes (measured at 1
+        // per 1000 cycles) then collapse onto the buffer edge, where only the
+        // last value of each register survives: volume PWM and digis are lost.
         //
-        // Until 2026-08-01 the loop drained the entire queue every
-        // callback, replayed whatever fitted inside this buffer's cycle
-        // span, dumped ALL the rest at the buffer edge, and then set
-        // `audioCursor = pending.back().cycle` — parking the cursor ON
-        // the newest event, i.e. at zero lag. Consequences, measured on a
-        // producer emitting 1 write per 1000 cycles: ~90 % of writes
-        // collapsed to the buffer edge, and because the tail dump applies
-        // them in order to the same register bank, only the LAST value
-        // written to each register in the burst survived. Volume-register
-        // PWM (Digidream 2's channel-A "SID voice" — 54 % of its register
-        // traffic) and digi playback were destroyed outright; the cursor
-        // then over-ran the next burst and tripped the backward re-anchor
-        // roughly every third buffer, re-quantising the timeline.
+        // SIZING THE LAG: between bursts the lag falls by one full burst,
+        // then jumps back when the next one lands. A target of ONE burst
+        // would oscillate between one burst and ZERO, on the re-anchor
+        // threshold, where any scheduling jitter trips a resync every frame.
+        // TWO keep it in [1, 2] bursts.
         //
-        // The fix is to run the cursor deliberately BEHIND the newest
-        // event, so there is always a backlog to render in time order,
-        // and to keep un-rendered events queued instead of dumping them.
-        //
-        // SIZING THE LAG (got this wrong on the first attempt, 2026-08-01,
-        // and Digidream 1 exposed it as tempo glitches). Between bursts
-        // `latestEventCycle` is frozen while the cursor free-runs, so the
-        // lag falls by one full burst every producer tick and then jumps
-        // back up when the next burst lands. A target of ONE burst
-        // therefore makes the lag oscillate between one burst and ZERO —
-        // it sits exactly on the re-anchor threshold, and any scheduling
-        // jitter trips a resync every frame. The target has to be TWO
-        // bursts so the lag oscillates in [1, 2] bursts and the minimum
-        // stays at the one burst that spreading a burst actually needs.
-        //
-        // `kBurst` is one PAL video frame — the slower of the two refresh
-        // rates, hence the safe bound. Cost: ~40 ms of added latency on
-        // this card, which is inaudible for a music/SFX peripheral and far
-        // cheaper than a resync.
+        // `burst` is one PAL video frame, the slower of the two refresh
+        // rates. Cost: ~40 ms of added latency on this card.
         const uint64_t burst = static_cast<uint64_t>(
             replayHz / 50.0);
         // Plus this callback's own span: the whole buffer is rendered at
@@ -446,50 +357,19 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         const uint64_t span = static_cast<uint64_t>(
             cyclesPerSample * static_cast<double>(frameCount));
         const uint64_t targetLag = 2 * burst + span;
-        // TWO preconditions, both learned the hard way (2026-08-01):
+        // Pace against NOW (`busNow_`, which advances every emulated
+        // instruction), never against the last WRITE. A music driver writes
+        // the AY in one clump per frame: on Digidream 1 the card is
+        // write-silent for 88 % of a frame, worst gap 17.6 ms. Measured from
+        // the last write, that silence reads as the cursor catching up (margin
+        // left: 1.06 ms on DD1, 9.6 ms on DD2, whose writes are 40x denser).
+        // Each false trip is a dropout: the cursor jumps back ~30 ms and the
+        // bank freezes for 40-46 ms. Measured 4-71 times per 25 s with a host
+        // 0.5 % slow or one dropped frame per 200 ms. A synthetic harness with
+        // an unbroken write stream never shows it.
         //
-        //   `!pending.empty()` — re-anchoring is only meaningful when there
-        //   is a backlog whose placement the cursor decides. With an IDLE
-        //   producer (card plugged, nothing driving it; a gap between
-        //   patterns; a disk load) `latestEventCycle` freezes while the
-        //   cursor keeps free-running, so `caughtUp` goes true and STAYS
-        //   true — it fired on every single callback, slamming the cursor
-        //   backwards each time. Harmless while there is nothing to render,
-        //   but the moment writes resume the cursor is mis-anchored and the
-        //   resumed events go out in a lump. That is the mechanism behind
-        //   the tempo glitches reported on Digidream 1, whose music has
-        //   exactly those gaps. A synthetic harness with an unbroken write
-        //   stream never reproduces it, which is why the first version of
-        //   this guard measured clean and shipped broken.
-        //
-        //   `latestEventCycle > targetLag` — without it, `desired` fell
-        //   back to 0 during the first ~40 ms of a session (and forever, if
-        //   the software only ever pokes the AY once), so the "re-anchor"
-        //   was a slam to cycle 0 rather than to a sane lag.
-        // Pace against CPU-NOW, never against the last WRITE. This is the
-        // Digidream 1 bug, and it is worth stating precisely because the
-        // difference looks cosmetic and is not.
-        //
-        // A music driver writes the AY in one dense clump per frame and
-        // then leaves it alone: measured on DD1, the card is write-silent
-        // for 88 % of every frame, with a worst inter-write gap of 17.6 ms.
-        // If the guard measures lag as `latestAyEventCycle_ - audioCursor`,
-        // that 17.6 ms of legitimate silence is charged against the budget
-        // as if the cursor had caught up, because `latestAyEventCycle_`
-        // stops moving while the cursor does not. Measured margin before
-        // the guard falsely trips: 1076 cycles = **1.06 ms** on DD1, vs
-        // 9.6 ms on DD2 (whose writes are 40x denser). Hence one demo
-        // glitching and the other not.
-        //
-        // Each false trip is a real dropout: the cursor jumps back ~30 ms
-        // and the register bank then freezes for 7-8 consecutive callbacks
-        // = 40-46 ms, i.e. two frames of music. Under ordinary conditions
-        // (host 0.5 % slow, or one dropped frame per 200 ms) it fired
-        // 4-71 times per 25 s.
-        //
-        // `busNow_` (the VIAs' synced bus time) is "now", advanced every
-        // emulated instruction, so it keeps moving through write silence
-        // and the guard measures what it actually means to measure.
+        // `producerNow > targetLag`: otherwise `desired` would be cycle 0
+        // during the first ~40 ms of a session.
         const uint64_t producerNow =
             (cpuNowSnap > latestEventCycle) ? cpuNowSnap : latestEventCycle;
         if (producerNow > targetLag) {
@@ -508,53 +388,28 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                 cursorFrac  = 0.0;
             }
         }
-        // Queue hygiene, and the reason there is no separate backward-jump
-        // guard any more. Anything at or behind the cursor — events the
-        // re-anchor above just skipped over — is folded into `liveRegs`
-        // here as silent state catch-up, so the render loop's queue front
-        // is always in the future.
+        // Anything at or behind the cursor (events the re-anchor above just
+        // skipped over) is folded into `liveRegs` as silent state catch-up, so
+        // the render loop's queue front is always in the future. Do not add a
+        // guard that pulls the cursor BACK to `pending.front()`: it fights
+        // the re-anchor every callback (audible tempo instability).
         //
-        // The first version of this code kept a second guard that yanked
-        // the cursor BACKWARD whenever `pending.front()` sat behind it.
-        // With a persistent queue that guard fired on the re-anchor above
-        // rather than on a real rewind: forward snap, immediate backward
-        // snap, repeat. The two fought every callback, which is what
-        // Digidream 1's dense digidrum stream turned into audible tempo
-        // instability.
-        //
-        // A rewind is NOT covered by either of them, and the note that
-        // used to stand here claiming `caughtUp` handled it had the
-        // reasoning inverted: `caughtUp` moves the CURSOR, while the
-        // damage is in the QUEUE — a rolled-back cycleCounter leaves
-        // `pending` full of events stamped in the pre-rewind future,
-        // which the render loop's strict front-ordering then treats as
-        // "not yet due" and blocks on for the whole rewind depth. That is
-        // what `ayQueueGen_` / `timelineBroke` above exist for.
+        // A rewind is not covered here: the damage is in the QUEUE, whose
+        // events are stamped in the pre-rewind future and block the
+        // front-ordered render loop. `ayQueueGen_` / `timelineBroke` do that.
         while (!pending.empty() && pending.front().cycle <= audioCursor) {
             applyEvent(pending.front());
             pending.pop_front();
         }
         size_t nextEvent = 0;
         for (int ci = 0; ci < 2; ++ci) {
-            // NEITHER counter drives this thread, for the same reason:
-            // both are CPU-NOW counters while the cursor deliberately runs
-            // ~40 ms behind CPU-now, so acting on one applies its effect
-            // 40 ms EARLY.
-            //
-            // For R13 that was measured at 202 spurious retriggers in 25 s
-            // of Digidream 1 (its 103 R13 stores x 2 chips), moving 13.8 %
-            // of the render's RMS. For the /RESET strobe it was worse than
-            // early: the bank was wiped at CPU-now and the ~40 ms of
-            // pre-reset writes still queued behind the cursor then
-            // replayed straight back on top of the zeros, so a board the
-            // driver had just silenced went on holding its last note
-            // forever. Both now arrive as ordinary cycle-stamped events
-            // (`kRegAyReset`, and the reg-13 case in `applyEvent`), which
-            // also covers same-value stores because the producer queues an
-            // event for every write regardless of value.
-            //
-            // Kept in sync so a later reader does not think they were
-            // forgotten; `ayResetCount_` remains live as UI telemetry.
+            // NEITHER counter may drive this thread: both count at CPU-NOW,
+            // ~40 ms ahead of the cursor, so a retrigger would come early
+            // (13.8 % of the render's RMS on Digidream 1) and a /RESET would
+            // be overwritten by the pre-reset writes still queued (the last
+            // note held for ever). Both effects arrive as
+            // stamped events instead (`kRegAyReset`, reg 13 in `applyEvent`),
+            // queued for every write, same value included.
             chip[ci].lastSeenResetCount    = resetCountSnap[ci];
             chip[ci].lastSeenEnvWriteCount = envWriteCountSnap[ci];
         }
@@ -564,22 +419,12 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // stream at `master_clock / 8`, `ay8910.cpp:1298 @ mame0289`), so one figure
         // serves all three.
         //
-        // Derived from the LIVE bus clock, not the NTSC compile-time
-        // constant: the AY's pin-20 CLOCK is wired to the slot's phase-0
-        // line, so on a PAL machine the chip really does run at
-        // 1 015 625 Hz. Synthesising PAL music at the NTSC rate put every
-        // note 0.699 % sharp = 12.05 cents — small, but Digidream 2 and
-        // the rest of the French Touch / DIX corpus are PAL-timed, which
-        // is exactly the material this path exists for.
-        //
-        // Phase 0, NOT the CPU clock: an accelerator (TransWarp 3.3x, the
-        // //c+ 4x) speeds the 6502 and leaves phase 0 alone. Deriving this
-        // from `cpuClockHz` put every note that much sharp under a TransWarp.
-        // The speed menu's pacing k is another matter: it scales the whole
-        // universe, so the generators run on the SAME paced clock as the
-        // replay cursor above — x2 is an octave up as well as twice the
-        // tempo (owner's ruling 2026-11-30, HostPacing.h). Until then they
-        // kept the bare AY clock: the tempo doubled and the pitch did not.
+        // From the LIVE phase-0 clock: the NTSC constant would put PAL music
+        // 0.699 % (12.05 cents) sharp, and `cpuClockHz` every note as sharp as
+        // the accelerator is fast (TransWarp 3.3x, the //c+ 4x). The speed
+        // menu's k scales the whole universe, so the generators run on the
+        // SAME paced clock as the replay cursor: x2 is an octave up as well as
+        // twice the tempo (owner's ruling 2026-11-30, HostPacing.h).
         // At x4 a sample spans ~11.6 base ticks; the box integration below
         // band-limits it exactly as it does the ~2.9 of x1.
         const float ticksPerSample = static_cast<float>(
@@ -602,13 +447,10 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             1.0f / (kGainRampSeconds * static_cast<float>(sr));
 
         // ── Speech: Sound II's SSI263, Sound/Speech I's SC-01A ─────────
-        // Render the speech chip's PCM into a temp buffer under the
-        // parent mutex (fillAudio advances the chip's playback cursor,
-        // which the CPU thread also touches on DURPHON writes) — same
-        // pattern as EchoPlusCard::AudioSrc::fillAudioBuffer. Mixed into
-        // the output below at unity (pre-volume) gain, matching the
-        // EchoPlus loudness; the chip's own amplitude register scaling
-        // stays inside Ssi263::fillAudio.
+        // Under the parent mutex: rendering advances the chip's playback
+        // cursor, which the CPU thread also touches on DURPHON writes. Mixed
+        // in below at unity (pre-volume) gain, matching the EchoPlus loudness;
+        // the chip applies its own amplitude register.
         const float* speechBuf = nullptr;
         if (parent->ssi_ || parent->sc_) {
             if (speechScratch.size() < static_cast<size_t>(frameCount))
@@ -655,32 +497,15 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                 // ── Box-integrate the mixer across this output sample ──
                 // [D] MAME renders the PSG on the chip's own clock/8 grid
                 // (`ay8910.cpp:1298 @ mame0289`) and hands the result to a decimating
-                // resampler (`src/emu/resampler.cpp`). POM2 renders
-                // straight to the device rate, so the decimation has to
-                // happen right here: averaging the mixer output over the
-                // ~2.9 base ticks each output sample spans is an exact
-                // one-sample box filter.
-                //
-                // It buys two distinct things. It band-limits the square
-                // waves — the old point-sampler folded every harmonic
-                // above Nyquist straight back into the audible band,
-                // measured at -11 dB of inharmonic energy on an ordinary
-                // mid-register note, and at envelope periods below 2 it
-                // skipped whole envelope steps without ever sampling
-                // them. And, because the partial ticks at both ends of
-                // the sample are weighted by their true duration, it
-                // restores the sub-sample edge position that the old code
-                // computed and then threw away. That second property is
-                // what fixes CPU-driven volume-register PWM (Digidream
-                // 2's channel-A "SID voice"), whose edges land on
-                // arbitrary CPU cycles rather than on tick boundaries.
-                // …and the write placement is only sub-sample if the
-                // sample is SPLIT at the write (bug hunt #19). Before that,
-                // every event inside a sample was applied before any of it
-                // was integrated, so a register-driven edge — the whole of a
-                // volume-PWM digidrum — landed on the output grid, 0 to one
-                // sample early, never late. Tone/noise/envelope edges were
-                // always sub-sample placed; these were not.
+                // resampler (`src/emu/resampler.cpp`). POM2 renders straight
+                // to the device rate, so it decimates here: a one-sample box
+                // over the ~2.9 base ticks a sample spans. That band-limits
+                // the square waves (point sampling folds back -11 dB of
+                // inharmonic energy on a mid-register note and skips envelope
+                // steps at periods below 2) and weights the partial end ticks by their duration.
+                // The sample is also SPLIT at each register write, so
+                // CPU-driven edges (volume-PWM digidrums, Digidream 2's
+                // channel-A "SID voice") keep their sub-sample position.
                 float  acc      = 0.0f;
                 double segStart = 0.0;   // fraction of the sample done
                 for (std::size_t k = evFirst; k < evLast; ++k) {
@@ -704,27 +529,12 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                 chipOut[ci] = acc * invTicksPerSample;
             }
             // ── Level + DC blocking ───────────────────────────────────
-            // ONE AY x 3 channels x peak 1.0 = 3.0 per side, so `/3` is
-            // the headroom-safe normalisation now that each channel
-            // carries a single chip, and the mono fold-down below is the
-            // `/6` the summed render used. The mix stays strictly LINEAR.
-            //
-            // An earlier pass on 2026-08-01 tried `/3` plus a `tanh` soft
-            // knee, reasoning that single-AY software (the common case —
-            // Digidream 2 never touches the second chip) was sitting 6 dB
-            // down. That was a regression, and Digidream 1 showed it
-            // immediately: DD1 drives BOTH AYs, so its 6-channel sum
-            // routinely exceeds unity, and `tanh` then compressed and
-            // intermodulated it continuously — timbres audibly wrong,
-            // while single-AY DD2 never reached the nonlinearity and
-            // sounded fine. Loudness is a knob the user already has; a
-            // waveshaper across the whole mix is not something to spend
-            // it on. The honest fix for single-AY level was the stereo
-            // split this code now does, where each side carries one chip
-            // and `/3` falls out naturally.
+            // ONE AY x 3 channels x peak 1.0 = 3.0 per side, so `/3` is the
+            // headroom-safe normalisation. Keep the mix strictly LINEAR: a
+            // `tanh` soft knee audibly intermodulates software that drives
+            // both AYs (Digidream 1). Loudness is the user's knob.
             const float dcOutL = dcL.process(chipOut[0] * (1.0f / 3.0f));
             const float dcOutR = dcR.process(chipOut[1] * (1.0f / 3.0f));
-            // Walk the gain toward its target instead of stepping to it.
             if (gainRamp < gainTarget)
                 gainRamp = std::min(gainTarget, gainRamp + gainStep);
             else if (gainRamp > gainTarget)
@@ -742,14 +552,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             }
         }
 
-        // Drop only what was actually rendered. Everything still queued
-        // is stamped past this buffer's cycle span and belongs to a LATER
-        // buffer — it stays put and gets replayed at its true sample
-        // offset next time round. (Until 2026-08-01 the leftovers were
-        // instead applied in bulk right here, which meant only the last
-        // value written to each register in a burst survived, and the
-        // cursor was then yanked to `pending.back().cycle`. See the
-        // jitter-buffer note above.)
+        // Drop only what was rendered: the rest is stamped past this buffer's
+        // cycle span and belongs to a LATER one (jitter-buffer note above).
         pending.eraseFront(nextEvent);
         // Bound the queue: if the audio thread stops consuming (device
         // closed, buffer starvation) the CPU side would otherwise grow it
@@ -827,13 +631,10 @@ void MockingboardCard::onUnplug()
 }
 
 // ─── Rewind / snapshot ──────────────────────────────────────────────────────
-// VIA + AY register/timer state — the audible music state of the card. The
-// SSI263 (Sound II) is captured too, including its phoneme playback cursor
-// (Ssi263::appendSnapshot), and its A/!R→VIA2.CA1 IRQ latch (the SECOND
-// 6522 — see the wiring note in the SSI263 IRQ path below) is restored via
-// that VIA's ifr. Blob is self-describing (magic + version + present mask) so
-// a foreign card on this slot ignores it. Both Mockingboard and Phasor reuse
-// Via6522/Ay3_8910::append/loadSnapshot.
+// VIA + AY registers and timers, plus the Sound II's SSI263 with its phoneme
+// playback cursor; its A/!R→VIA2.CA1 IRQ latch comes back through that VIA's
+// ifr. Self-describing (magic + version + present mask), so a foreign card on
+// this slot ignores the blob.
 void MockingboardCard::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     using namespace pom2::byteio;
@@ -908,9 +709,9 @@ void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     pom2::byteio::Reader r(data, len);
     if (!r.has(6)) return;
     if (r.u8() != 'M' || r.u8() != 'B' || r.u8() != 'S') return;
-    // v1 blobs carry 24-byte VIA sections, v2 carry 25 (portAIn added
-    // 2026-07-30 for the AY read-bus latch). The layout change must bump
-    // this byte, or an old snapshot's every later field shifts by one.
+    // v1 blobs carry 24-byte VIA sections, v2 carry 25 (portAIn, the AY
+    // read-bus latch). A layout change must bump this byte, or every later
+    // field of an old snapshot shifts.
     const uint8_t blobVer = r.u8();
     if (blobVer != 1 && blobVer != 2 && blobVer != 3) return;
     const std::size_t viaBytes = (blobVer >= 2)
@@ -954,16 +755,10 @@ void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         r.pos += ssiBytes;
         return true;
     };
-    // A restore re-anchors the machine at a cycle that is almost always in
-    // the PAST of whatever is queued (rewind, snapshot load —
-    // `MachineSnapshot.cpp` sets the cycle counter in the same pass that
-    // calls us). Those stamps describe a timeline the machine has left, so
-    // both queues go. Without this the audio thread's `pending` front sits
-    // in the pre-restore future, the render loop's strict front-ordering
-    // blocks on it, and the card is SILENT for the whole rewind depth.
-    //
-    // …but the CHIPS did not go with it: this restores their registers, and
-    // the generators must carry on from where they are (see the bool).
+    // A restore usually lands in the PAST of whatever is queued, so both
+    // queues go: otherwise `pending`'s front blocks the render loop and the
+    // card is SILENT for the whole rewind depth. The chips did not go with
+    // it, so their generators carry on (Mockingboard.h, invalidateAyTimeline).
     invalidateAyTimeline(/*resetChips=*/false);
     ayResetHeld_[0] = ayResetHeld_[1] = false;
     if ((present & 0x01) && !loadVia(via_[0])) return;
@@ -979,16 +774,12 @@ void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         sc_->inflection(via_[0]->readPortB());
     }
 
-    // `lastSyncCycle_` is an absolute emuCycles stamp that is deliberately
-    // not in the blob. `syncToCpuCycleAt` already survives a BACKWARDS jump
-    // (it pins the stamp down), but a snapshot taken LATER than the live
-    // machine left the stamp in the past and the next lazy sync handed both
-    // 6522s the whole gap in one `advance()` — a burst of phantom T1
-    // underflows. Re-anchor on the machine we actually landed on — at the
-    // TRUE now: a restore runs between instructions, where getCycleCountNow()
-    // still counts the live machine's last one (bug hunt 2026-11-17; the
-    // same correction as resetCard and advanceCycles, and PorteParoleCard's
-    // boundaryCycle).
+    // `lastSyncCycle_` is an absolute stamp, deliberately not in the blob.
+    // `syncToCpuCycleAt` survives a BACKWARDS jump, but after a snapshot taken
+    // LATER than the live machine the next lazy sync would hand both 6522s the
+    // whole gap: a burst of phantom T1 underflows. Re-anchor at the TRUE now:
+    // between instructions getCycleCountNow() still counts the last one (same
+    // correction in resetCard, advanceCycles, PorteParoleCard's boundaryCycle).
     lastSyncCycle_ = cpu_ ? cpu_->getCycleCountNow() -
         static_cast<uint64_t>(std::max(0, cpu_->getCurrentInstructionCycles())) : 0;
     busNow_ = lastSyncCycle_;
@@ -1155,12 +946,11 @@ bool MockingboardCard::loadSdkAudio(const uint8_t* data, std::size_t size, bool 
 }
 
 // A restore that brings no record for this card (a .pom2snap file:
-// --snapshot-load, POST /snapshot/load) and moves the clock FORWARD left
-// lastSyncCycle_ in the past: the next sync handed the 6522s the whole gap
-// (a phantom underflow) and a Sound I's SC-01 rendered it sample by sample
-// under the machine lock — 9 s for a snapshot 35 minutes ahead (measured on
-// Sc01a::advance, bug hunt 2026-12-20). The re-anchor loadSnapshotState
-// makes; a jump back is syncToCpuCycleAt's.
+// --snapshot-load, POST /snapshot/load) and moves the clock FORWARD needs
+// loadSnapshotState's re-anchor: otherwise the next sync hands the 6522s the
+// whole gap (a phantom underflow) and a Sound I's SC-01 renders it sample by
+// sample under the machine lock — 9 s for a snapshot 35 minutes ahead
+// (measured on Sc01a::advance). A jump back is syncToCpuCycleAt's.
 void MockingboardCard::onTimeJump()
 {
     std::lock_guard<std::mutex> lk(mtx);
@@ -1193,8 +983,7 @@ void MockingboardCard::resetCard(bool powerCycle)
     // its counters and latches through RES ([B] W65C22 data sheet § 3.9,
     // Via6522.h), so on a warm reset they are caught up to the TRUE now
     // first, and the card re-anchors there. Re-anchoring on the overshoot
-    // left every free-running T1/T2 2-7 cycles behind the CPU for good
-    // (bug hunt 2026-11-17).
+    // leaves every free-running T1/T2 2-7 cycles behind the CPU for good.
     const uint64_t now = cpu_ ? cpu_->getCycleCountNow() -
         static_cast<uint64_t>(std::max(0, cpu_->getCurrentInstructionCycles())) : 0;
     if (cpu_ && !powerCycle) syncToCpuCycleAt(now);
@@ -1208,8 +997,8 @@ void MockingboardCard::resetCard(bool powerCycle)
     // mb-audit issue #36, 2025-06-08), where the AP honours RESET on a
     // Phasor. [F] Sweet Micro's own Mockingboard C ("unknown if RESET is
     // connected", tomcw, AppleWin issue #175). Settled by: a scope on pin 18
-    // of one during Ctrl-Reset. (Were it
-    // wired, the data sheet's PD/RST keeps the registers: Ssi263::reset(false).)
+    // of one during Ctrl-Reset. (Were it wired, the data sheet's PD/RST keeps
+    // the registers: Ssi263::reset(false).)
     // [B] T. Arnold's clone schematic v1.0 (2010-05-17, wiki.reactivemicro.com
     // Mockingboard_Schematic_Arnold.pdf) ties pin 18 to the chip's own TP1
     // (pin 3), not to the RST net.
@@ -1236,21 +1025,16 @@ void MockingboardCard::resetCard(bool powerCycle)
     ayWriteCount_[0]  = ayWriteCount_[1]  = 0;
     ayEnvWriteCount_[0] = ayEnvWriteCount_[1] = 0;
     ayResetHeld_[0] = ayResetHeld_[1] = false;
-    // Drop any cycle-stamped writes queued before the reset — replaying
-    // them afterwards would resurrect the pre-reset tone. Clearing only
-    // this side was not enough: the audio thread's own `pending` backlog
-    // (the deliberate ~40 ms of replay lag) still held pre-reset stamps
-    // and replayed them straight over the zeroed bank, so F12 / a profile
-    // switch left the card droning its last note. `invalidateAyTimeline`
-    // purges BOTH sides.
+    // Writes queued before the reset would replay over the zeroed bank and
+    // leave the card droning its last note, so `invalidateAyTimeline` purges
+    // BOTH sides: this queue and the audio thread's ~40 ms backlog.
     // The speech queue survives a warm reset, so keep its shared audio
     // cursor while flushing AY writes and resetting the PSG generators.
     // Preserve an earlier, unconsumed rewind/power-cycle cursor reset.
     const bool resetCursor = powerCycle || !ssi_ || ayBreakResetsCursor_;
     invalidateAyTimeline(/*resetChips=*/true, resetCursor);
-    // BUMP, don't zero — telemetry only today: the audio thread no longer
-    // compares this counter, a reset reaches it through invalidateAyTimeline
-    // (ayQueueGen_) just above.
+    // BUMP, don't zero. Telemetry only: a reset reaches the audio thread
+    // through invalidateAyTimeline (ayQueueGen_) just above.
     ++ayResetCount_[0];
     ++ayResetCount_[1];
 }
@@ -1324,11 +1108,12 @@ void MockingboardCard::setStandardClock(double hz)
 // Caller holds `mtx`.
 void MockingboardCard::advanceVias(uint64_t cpuCycles)
 {
-    // Tick the SSI263 (Sound II only) and surface A/!R end-of-phoneme
-    // to VIA2.CA1 — the A/R pin is wired straight to CA1 and falls on a request
-    // (D7, our aRequest(), is its inverse), so a 0→1 of aRequest() = negative edge on CA1, matching PCR.0 == 0 (the
-    // default config used by stock Sound II drivers). Here, on the CPU clock and up
-    // to each access as on the Phasor: a phoneme is not charged for the store that starts it.
+    // Tick the SSI263 (Sound II only) and surface A/!R end-of-phoneme to
+    // VIA2.CA1. The A/R pin is wired straight to CA1 and falls on a request
+    // (D7, our aRequest(), is its inverse), so a 0→1 of aRequest() is a
+    // negative edge on CA1, matching PCR.0 == 0 (stock Sound II drivers). On
+    // the CPU clock and up to each access, as on the Phasor: a phoneme is not
+    // charged for the store that starts it.
     //
     // [D] AppleWin SSI263.cpp at 6c579da5bd94:806-838, SetSpeechIRQ(): the
     // latched SSI enableInts gates CA1, while D7 status is set regardless.
@@ -1341,9 +1126,8 @@ void MockingboardCard::advanceVias(uint64_t cpuCycles)
         // schematic v1.0 (page image): the SSI 263 with CS0 = A6 has its A/!R
         // (pin 4) on CA1 of the 6522 whose CS1 is A7. [D] AppleWin
         // Mockingboard.cpp:464, :844 @ 6c579da5: the same ("at $Cn80").
-        // POM2 latched it in VIA1 until 2026-09-12, so a stock
-        // driver that enables IER.CA1 on $Cn8E and services $Cn8D never saw
-        // the phoneme-done interrupt and stalled after its first sound.
+        // Stock drivers enable IER.CA1 on $Cn8E and service $Cn8D; latched in
+        // VIA1, they stall after the first sound.
         if (!arBefore && ssi_->aRequest() && ssi_->irqEnabled())
             via_[1]->setCa1NegativeEdge();
     }
@@ -1392,16 +1176,12 @@ bool MockingboardCard::snapshotSsi263(Ssi263Snap* out) const
     return true;
 }
 
-// Lazy timer catch-up. The Mockingboard's 6522 VIA T1/T2 counters tick
-// once per phase-0 cycle, the bus clock (advanceVias). POM2's host loop advances slot
-// peripherals once per instruction, after it has run (Memory::advanceCycles),
-// so without a sync an access in the middle of an instruction would see the
-// timers as they stood at its start, while the tight write-T1-then-read-IFR
-// sequences detection routines rely on (Nox Archaist, Skyfox, Broadside —
-// DEV.md § Mockingboard, "Lazy timer sync") need the exact value. Sync the
-// VIAs to "now" before every MMIO access so the IFR the routine reads
-// reflects the cycles that have actually elapsed since its T1 write.
-// Caller must hold `mtx`.
+// Lazy timer catch-up. Slot peripherals are advanced once per instruction,
+// after it has run (Memory::advanceCycles), so a mid-instruction access would
+// see the timers as they stood at its start; detection routines that write T1
+// then read IFR (Nox Archaist, Skyfox, Broadside) need the exact value. Sync
+// the VIAs before every MMIO access. Caller must hold `mtx`.
+// See docs/dev/audio-mockingboard.md § Mockingboard: 6522s, bus, interrupts, clocks ("Lazy timer sync").
 void MockingboardCard::syncToCpuCycle()
 {
     if (!cpu_) return;
@@ -1409,30 +1189,19 @@ void MockingboardCard::syncToCpuCycle()
     // instruction, but `getCycleCountNow()` = cycleCounter + cpu.cycles and
     // cpu.cycles does NOT yet count that in-flight data cycle (e.g. `SBC
     // $C404`, a 4-cycle abs read, calls memRead with cpu.cycles == 3). A real
-    // 6522 has already decremented T1/T2 on the φ2 of that cycle, so syncing
-    // to the pre-cycle count samples the timers one cycle early — every
-    // Mockingboard MMIO read/write saw its VIA counter one too high.
+    // 6522 has already decremented T1/T2 on the φ2 of that cycle.
     //
-    // Invisible to steady-state music and to write-then-read detection idioms
-    // (Nox Archaist / Skyfox): those read RELATIVE to their own arm, so the
-    // +1 on the read and the +1 on the arm write cancel. It only moves reads
-    // taken relative to a FREE-RUNNING underflow — the stable-raster T1-IRQ
-    // dispatch French Touch's OLDSKOOL FORT ET VERT does: its handler reads
-    // $C404 to phase-measure the beam and self-modifies a BVC by
-    // `mem[$03] - T1CL - $19`. One-too-high T1CL made that phase wrap
-    // $00 -> $FF, jumping the dispatch into a slice that RTS'd off the 3-byte
-    // IRQ frame -> SP=0 -> crash (~10 s in). TRIBU's raster is unaffected: it
-    // re-arms every link (closed loop), so a constant read+write offset
-    // cancels and the 5-link/frame chain stays drift-free (via_t1_rearm_chain,
-    // dix_menu_raster_probe). Pinned by mockingboard_t1_irq_phase.
+    // The offset cancels in anything that reads relative to its own arm
+    // (detection idioms, TRIBU's closed-loop raster: via_t1_rearm_chain,
+    // dix_menu_raster_probe). It shows against a FREE-RUNNING underflow:
+    // OLDSKOOL FORT ET VERT's T1-IRQ handler phase-measures the beam from
+    // $C404 and self-modifies a BVC by `mem[$03] - T1CL - $19`; one too high
+    // wraps $00 -> $FF and crashes it. Pinned by mockingboard_t1_irq_phase.
     syncToCpuCycleAt(cpu_->getCycleCountNow() + 1);
 }
 
-// Advance the VIAs to an explicit absolute CPU cycle. Split out from
-// syncToCpuCycle() so the end-of-step batch path can pass the CORRECTED
-// "now": at that point Memory::advanceCycles has already folded the slice
-// into cycleCounter while cpu->cycles still holds it, so getCycleCountNow()
-// overshoots by one instruction (see advanceCycles).
+// Advance the VIAs to an explicit absolute CPU cycle: the end-of-step batch
+// path passes a CORRECTED "now" (see advanceCycles).
 void MockingboardCard::syncToCpuCycleAt(uint64_t now)
 {
     if (now <= lastSyncCycle_) {
@@ -1440,10 +1209,9 @@ void MockingboardCard::syncToCpuCycleAt(uint64_t now)
         // one instruction (see its comment), so any MMIO access that
         // already synced later in the same instruction lands ahead of it.
         // A LARGE one is the cycle counter being rolled back under us —
-        // rewind, or `MachineSnapshot`'s `mem.setCycleCounter`. The
-        // threshold only has to clear one instruction (7 cycles at most);
-        // 1024 leaves three orders of magnitude of margin below the
-        // shallowest meaningful rewind (one video frame, 17030 cycles).
+        // rewind, or `MachineSnapshot`'s `mem.setCycleCounter`. 1024 sits
+        // between one instruction (7 cycles at most) and the shallowest
+        // meaningful rewind (one video frame, 17030 cycles).
         //
         // The card's own `loadSnapshotState` covers the restore path when
         // the card is in the blob; this covers the rest (a bare
@@ -1474,9 +1242,7 @@ uint8_t MockingboardCard::slotRomRead(uint8_t low8)
     //                      SSI263 is write-only on the bus — a driver
     //                      polling VIA1 IFR through a $4x partial-decode
     //                      mirror (LDA $Cs4D) must reach the VIA, not the
-    //                      speech chip. An earlier revision routed $40-$4F
-    //                      reads to the SSI263, breaking exactly that
-    //                      idiom. Writes shadow into BOTH chips — see
+    //                      speech chip. Writes go to BOTH chips — see
     //                      slotRomWrite.
     std::lock_guard<std::mutex> lk(mtx);
     syncToCpuCycle();     // make T1/T2/IFR cycle-accurate at "now"
@@ -1497,11 +1263,8 @@ void MockingboardCard::slotRomWrite(uint8_t low8, uint8_t v)
         // SSI263 register write. The chip select is ONE ADDRESS BIT, A6 —
         // AppleWin `Mockingboard.cpp`: `bool CS_SSI263_A = (nAddr & 0x40);
         // // SSI263 at $Cn4x-Cn7x, $CnCx-CnFx`, with the register taken from
-        // `nAddr & 0x7`. POM2 decoded `$Cn40-$Cn4F` alone until 2026-09-12,
-        // so the $CnCx window — the natural address for this chip, since it
-        // acks into the VIA at $Cn80 — wrote a phoneme byte straight into
-        // VIA2's ORB instead: PB2 low there is AY2's /RESET, wiping the
-        // right-channel PSG once per phoneme.
+        // `nAddr & 0x7`. Do not narrow it to $Cn40-$Cn4F: $CnCx is
+        // the natural window for a chip that acks into the VIA at $Cn80.
         //
         // The write ALSO lands in the VIA (fall through below), on hardware
         // and in both references: [D] AppleWin Mockingboard.cpp:813 @ 6c579da5
@@ -1511,34 +1274,19 @@ void MockingboardCard::slotRomWrite(uint8_t low8, uint8_t v)
         // $00..$02 — the host CPU clears the VIA's IFR.CA1 separately
         // (typical Mockingboard Sound II driver writes the CA1 bit to
         // IFR after each phoneme).
-        // Seed the AUDIO-side shadow from the pre-write state before the
-        // CPU-side write moves it, the way PhasorCard already does. Without
-        // this, whenever `aPrimed_` is false — after a power cycle, after a
-        // cycle rollback with no card blob, after a snapshot load, after a
-        // ctlEvents_ overflow — `fillAudioTimed` primed itself from the LIVE
-        // registers, i.e. from the value the guest had just written, and
-        // voiced it ~40 ms before the cycle the driver wrote it on.
+        // Seed the AUDIO-side shadow from the pre-write state first: when
+        // `aPrimed_` is false (power cycle, rollback with no card blob,
+        // snapshot load, ctlEvents_ overflow) `fillAudioTimed` would prime
+        // itself from the value just written and voice it ~40 ms early.
         ssi_->prepareTimedPlayback();
         ssi_->write(low8 & 0x07, v);
-        // …and queue the same write on the AUDIO timeline (bug hunt #19).
-        // `write()` above is the CPU-NOW half: it drives the phoneme
-        // countdown and A/!R, both guest-visible. The rendering half travels
-        // with the PSG events through the same jitter buffer instead of
-        // arriving ~40 ms early.
-        //
-        // Stamped `busNow_`, NOT `lastSyncCycle_`: the consumer's cursor is
-        // anchored to `busNow_` and paced at `replayClockHz()`, as the comment
-        // over `cyclesPerSample` says ("the stamps are slot-bus ticks"). The
-        // PSG queue two functions down has always stamped `busNow_`; the
-        // speech queue was the one consumer left on the CPU clock. Under any
-        // accelerator — a TransWarp, a Zip Chip, a FASTChip, the //c+'s
-        // built-in 4x — `SlotBusClock::ratio()` moves away from 1 and the CPU
-        // stamp drifts from the bus cursor within tens of milliseconds; with a
-        // faster CPU every queued event sits for ever in the cursor's future
-        // (a slower one would land each one late instead), and the chip
-        // renders its pre-write shadow for ever: speech goes MUTE while the
-        // music (correctly stamped) plays on and the guest-visible A/!R, the
-        // phoneme countdown and the IRQ all keep answering.
+        // `write()` is the CPU-NOW half: the phoneme countdown and A/!R, both
+        // guest-visible. The rendering half travels through the same jitter
+        // buffer as the PSG events. Stamped `busNow_`, NOT `lastSyncCycle_`:
+        // the consumer's cursor runs on bus ticks. Under an accelerator CPU
+        // stamps drift from it, and with a faster CPU every event stays in the
+        // cursor's future: speech MUTE while A/!R and the IRQ still answer
+        // (with a slower one, every event lands late).
         ssi_->queuePlaybackEvent(low8 & 0x07, v, busNow_);
     }
     const int chip = (low8 & 0x80) ? 1 : 0;
@@ -1632,11 +1380,8 @@ uint32_t MockingboardCard::getAyCommandCount(int chip, int cmd) const
 
 void MockingboardCard::onViaPortBChange(int chip)
 {
-    // Marshal the VIA's current Port A / Port B output to the AY.
-    // Note this fires for *both* PA and PB changes (events bit 0/1) —
-    // PA-only changes also matter because LATCH/WRITE strobes bring PA
-    // (the AY data bus) to the chip just before / just after PB sets
-    // BDIR/BC1. We reapply on either edge so the order doesn't matter.
+    // Fires for *both* PA and PB changes (events bit 0/1): PA, the AY data
+    // bus, may move just before or just after PB sets BDIR/BC1.
     // The AY data bus is the VIA's PA *pins*, not its output latch: a bit
     // whose DDRA says "input" is undriven and the pull-ups take it to 1.
     // [D] MAME `6522via.cpp:584-588 @ mame0289 output_pa()` hands its PA handler
@@ -1645,17 +1390,14 @@ void MockingboardCard::onViaPortBChange(int chip)
     // gives the chip. `Via6522::readPortA()` composes the same thing, with
     // `portAIn` (0xFF at rest, the AY's own bus value after a READ strobe)
     // standing in for MAME's re-latched `m_porta`. Masking with ddrA alone
-    // fed the AY zeros for every undriven bit — so a driver that latches a
-    // register address and then flips DDRA to 0 to read it back (Ultima IV's
-    // Echo+ probe idiom) re-strobed register $00 instead of the one it
-    // latched.
+    // would feed zeros for undriven bits: a driver that latches an address
+    // then flips DDRA to 0 to read back (Ultima IV's Echo+ probe idiom) would
+    // re-strobe register $00.
     const uint8_t pa = via_[chip]->readPortA();
-    // Port B is the same story, and for a worse reason: PB2 is /RESET.
-    // MAME's `output_pb()` (:613-621) hands its PB handler `(m_out_b & m_ddr_b)
-    // | ~m_ddr_b` — the pull-ups again. Masking with ddrB alone read every
-    // undriven pin as 0, so a driver that drives only BC1+BDIR (DDRB = $03)
-    // and leaves /RESET to the board's pull-up had the AY wiped on every
-    // single strobe: no register store ever landed and the card was silent.
+    // Port B likewise, and PB2 is /RESET. MAME's `output_pb()` (:613-621)
+    // hands its PB handler `(m_out_b & m_ddr_b) | ~m_ddr_b`. Masking with ddrB
+    // alone would wipe the AY on every strobe of a driver that drives only
+    // BC1+BDIR (DDRB = $03) and leaves /RESET to the board's pull-up.
     const uint8_t pb = via_[chip]->readPortB();
     applyAyLines(chip, pa, pb);
 }
@@ -1671,12 +1413,9 @@ void MockingboardCard::applyAyLines(int chip, uint8_t pa, uint8_t pb)
     if (res != Ay3_8910::ApplyResult::ResetOnly) ayResetHeld_[chip] = false;
     if (res == Ay3_8910::ApplyResult::Wrote) {
         ++ayWriteCount_[chip];
-        // emuCycles stamp for the audio thread: replay this store at its
-        // exact sample offset instead of letting the once-per-buffer
-        // register snapshot collapse every write in the window to the
-        // last one. The stamp is `busNow_`, the slot-bus (phase 0) time
-        // the VIAs have been synced to (queueAyEvent) — not the CPU clock:
-        // under an accelerator the two differ.
+        // Stamped for the audio thread with `busNow_`, the slot-bus (phase 0)
+        // time the VIAs have been synced to (queueAyEvent), not the CPU
+        // clock: under an accelerator the two differ.
         const uint8_t reg = static_cast<uint8_t>(ay_[chip]->latchedAddr & 0x0F);
         queueAyEvent(chip, reg, ay_[chip]->regs[reg]);
         // R13 (envelope shape) restarts the envelope generator on EVERY
@@ -1713,7 +1452,6 @@ void MockingboardCard::applyAyLines(int chip, uint8_t pa, uint8_t pb)
     }
 }
 
-// Queue one cycle-stamped AY event for the audio thread. Caller holds mtx.
 pom2::AyInspector MockingboardCard::inspectAy(int socket) const
 {
     if (socket < 0 || socket >= 2) return {};
@@ -1723,14 +1461,13 @@ pom2::AyInspector MockingboardCard::inspectAy(int socket) const
     return snapshot;
 }
 
+// Queue one cycle-stamped AY event for the audio thread. Caller holds mtx.
 void MockingboardCard::queueAyEvent(int chip, uint8_t reg, uint8_t val)
 {
-    // Overflow (audio device stalled or absent): break the timeline
-    // instead of evicting the oldest event. Eviction silently diverged
-    // the CPU-side and audio-side banks for the rest of the session —
-    // nothing else ever re-seeds `liveRegs`, so one lost write persisted
-    // forever — and dropping the CPU queue alone left the audio thread's
-    // own backlog to replay stale values on top of the resync.
+    // Overflow (audio device stalled or absent): break the timeline instead
+    // of evicting the oldest event. Nothing else re-seeds `liveRegs`, so one
+    // lost write would persist for ever; and the audio thread's own backlog
+    // has to go too.
     if (ayEvents_.size() >= kMaxAyEvents) invalidateAyTimeline();
     inspector_[chip].push(busNow_, reg, val);
     ayEvents_.push_back(AyRegEvent{ busNow_,
@@ -1778,9 +1515,8 @@ void MockingboardCard::ayCaptureResync(bool timeJump)
 {
     inspectorTrace_.reset();
     if (!ayCapture_ || pom2::HostReplayMute::active()) return;   // a replay's restore
-    // A load from ANOTHER moment may be far ahead too (a session from a
-    // longer run): left to ayCaptureStamp, that became hours of silence in
-    // the VGM (bug hunt round 2). Re-anchor so the capture goes on from its
+    // A load may also land far ahead (a session from a longer run): left to
+    // ayCaptureStamp, that is hours of silence in the VGM. Re-anchor at the
     // last stamp; the arithmetic is modular, busNow_ + offset == last.
     if (timeJump) ayCaptureOffset_ = ayCaptureLast_ - busNow_;
     const uint64_t stamp = ayCaptureStamp();
@@ -1866,11 +1602,9 @@ void MockingboardCard::invalidateAyTimeline(bool resetChips, bool resetCursor)
     ayBreakResetsGens_ = resetChips;
     ayBreakResetsCursor_ = resetCursor;
     ayEvents_.clear();
-    // `latestAyEventCycle_` is half of the cursor's `producerNow`. Leaving
-    // a pre-rewind value in it would hold `producerNow` at the OLD
-    // timeline's high-water mark, so the re-anchor would refuse to bring
-    // the cursor back with the machine. Zero lets `lastSyncCycle_` — which
-    // the rollback already dragged down — speak for itself.
+    // Half of the cursor's `producerNow`: a pre-rewind value would hold it at
+    // the OLD timeline's high-water mark and keep the cursor from coming back
+    // with the machine. Zero leaves `busNow_`, already rolled back, to decide.
     latestAyEventCycle_.store(0, std::memory_order_relaxed);
     ++ayQueueGen_;
 }
@@ -1880,22 +1614,17 @@ void MockingboardCard::advanceCycles(int cycles)
     if (cycles <= 0) return;
     std::lock_guard<std::mutex> lk(mtx);
     if (cpu_) {
-        // Lazy-sync path: any cycles already accounted for via MMIO accesses
-        // during this slice were advanced by syncToCpuCycle() already; catch
-        // up the remainder so end-of-slice IRQ state is published.
-        //
-        // Memory::advanceCycles ran `cycleCounter += cycles` BEFORE dispatching
-        // to us, yet M6502::step() hasn't cleared cpu->cycles (still == this
-        // `cycles`). So getCycleCountNow() == cycleCounter + cpu->cycles
-        // overshoots the true "now" by exactly `cycles`. Subtract them, or the
-        // VIAs jump one instruction ahead and the next mid-instruction MMIO
-        // read hits the `now <= lastSyncCycle_` early-out — losing cycle
-        // accuracy precisely where the lazy-sync was meant to provide it.
+        // Catch up what the MMIO syncs of this slice left, so the end-of-slice
+        // IRQ state is published. Memory::advanceCycles ran `cycleCounter +=
+        // cycles` BEFORE dispatching to us and M6502::step() hasn't cleared
+        // cpu->cycles yet, so getCycleCountNow() overshoots by exactly
+        // `cycles`. Not subtracted, the VIAs would jump one instruction ahead
+        // and the next MMIO read would hit the `now <= lastSyncCycle_`
+        // early-out (mockingboard_sync_smoke::testNoEndOfStepOvershoot).
         syncToCpuCycleAt(cpu_->getCycleCountNow() - static_cast<uint64_t>(cycles));
     } else {
-        // No CPU back-pointer (unit-test harness — see
-        // mockingboard_smoke_test.cpp). Fall back to the legacy
-        // batched advance so existing tests keep their semantics.
+        // No CPU back-pointer (unit-test harness,
+        // mockingboard_smoke_test.cpp): batched advance.
         advanceVias(static_cast<uint64_t>(cycles));
     }
     updateIrq();
@@ -1906,12 +1635,7 @@ void MockingboardCard::updateIrq()
     // A 4c's one 6522 is the only IRQ source; its inert via_[1] (which a
     // snapshot from a two-VIA card may have loaded armed) must not fire.
     const bool combined = via_[0]->irqOut() || (!mb4c_ && via_[1]->irqOut());
-    // `assertIrq()` debounces against the base-class cache and fans out
-    // through the SlotBus IRQ router (installed by Memory::setCpu).
-    // Wire-OR semantics on the CPU side mean another card on a different
-    // slot stays asserted even when this one releases — see
-    // M6502::setIrqLine().
-    assertIrq(combined);
+    assertIrq(combined);   // debounced; wire-OR across slots (M6502::setIrqLine)
 }
 
 MockingboardCard::Diagnostics MockingboardCard::captureDiagnostics() const
@@ -1987,11 +1711,8 @@ bool MockingboardCard::peekSlotRom(uint8_t low8, uint8_t& out) const
 
 // ── Note on the parent mutex ─────────────────────────────────────────────
 //
-// The MockingboardCard's `mtx` is referenced from the AudioSrc inner class
-// (declared in the header as `std::mutex` member of the card). It guards:
-//   * the VIA register file (read/write/advance)
-//   * the AY register banks (writes from the CPU side, snapshot reads from
-//     the audio thread)
+// `mtx` guards the VIA register file (read/write/advance) and the AY register
+// banks (written from the CPU side, snapshotted by the audio thread).
 // The AudioSrc holds the lock twice per callback: to take the registers and
 // splice the stamped writes, and for the whole speech render (SSI263 or
 // SC-01A). The AY synthesis loop runs outside it. The CPU side

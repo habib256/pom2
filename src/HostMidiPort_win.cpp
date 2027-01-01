@@ -119,8 +119,7 @@ void HostMidiPort::send(const uint8_t* bytes, std::size_t len)
     if (midiOutLongMsg(impl_->out, &hdr, sizeof hdr) == MMSYSERR_NOERROR) {
         // The buffer must outlive the transfer: 31 250 baud, 320 µs a byte,
         // so even a 64 KB SysEx is done in ~21 s. Bounded by the clock, not
-        // by a count of 1 ms sleeps: Windows' default timer tick is ~15.6 ms,
-        // so 25 000 of them were minutes, not the 25 s they read as.
+        // by a count of 1 ms sleeps: Windows' default timer tick is ~15.6 ms.
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
         while (!(hdr.dwFlags & MHDR_DONE) && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));

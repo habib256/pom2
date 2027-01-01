@@ -23,10 +23,10 @@
 
 namespace pom2::aypanel {
 
-// The AY voicing (AUDIO-014): which counters every AY in the machine runs —
-// the Mockingboard's two, the Phasor's four, the Echo+'s two. Process-wide
-// and taken live, like the speech voice: drawn in the Mixer and in the
-// Mockingboard panel, one setting behind both.
+// The AY voicing (AUDIO-014): which counters every AY in the machine runs
+// (Mockingboard 2 chips, Phasor 4, Echo+ 2). Process-wide and taken live, like
+// the speech voice. Drawn in the Mixer and in the Mockingboard panel, one
+// setting behind both.
 void drawAyVoicingCombo(pom2::Settings& settings)
 {
     int v = pom2::ay::voicing() == pom2::ay::Voicing::Ay8913 ? 1 : 0;

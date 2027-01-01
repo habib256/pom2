@@ -75,9 +75,8 @@ void Debugger::clearBreakpoints()
     bankBreakpoints_.clear();
     bankConditions_.clear();
     bpGates_.clear();
-    // Freed rather than zeroed: an un-armed debugger should hold no memory,
-    // and `armed()` keying off the count means the CPU goes back to its fast
-    // loop the moment the last breakpoint goes.
+    // Freed rather than zeroed: an un-armed debugger should hold no memory.
+    // `armed()` keys off the count: at 0 the CPU is back on its fast loop.
     bpBits_.clear();
     bpBits_.shrink_to_fit();
     bpCount_ = 0;
@@ -187,12 +186,11 @@ void Debugger::resetPassCounts()
 // `mayRepeat`: one instruction can put the SAME kind of access on the SAME
 // address twice — the dummy cycle of a read-modify-write. An NMOS part
 // writes the original value back before the result; a 65C02 reads the
-// operand a second time. Both reach here, and the program made ONE read and
-// ONE write: the earlier of two same-kind accesses has its pass taken back
-// before the later is judged — else `INC $10` counted two write passes on a
-// 6502 and two read passes on a 65C02, and a "written == $05" gate stopped
-// on a byte that ends up $06. A read and a write are two accesses: on a
-// read-and-write breakpoint each keeps its pass.
+// operand a second time. The program made ONE read and ONE write: the earlier
+// of two same-kind accesses has its pass taken back before the later is
+// judged — else `INC $10` counts two passes, and a "written == $05" gate
+// stops on a byte that ends up $06. A read and a write are two accesses: on
+// a read-and-write breakpoint each keeps its pass.
 void Debugger::uncountPass(GateMap& gates, const DebugAddress& key)
 {
     const auto found = gates.find(key);
@@ -247,11 +245,8 @@ std::vector<uint16_t> Debugger::breakpoints() const
     std::vector<uint16_t> out;
     if (bpBits_.empty()) return out;
     out.reserve(bpCount_);
-    // A plain bit loop, not a count-trailing-zeros intrinsic: `__builtin_ctz`
-    // is GCC/Clang only and MSVC rejects it outright (caught by the Windows CI
-    // job, on a push rather than at tag time — which is what that job is for).
-    // There is no portability cost to pay here anyway: this runs once per UI
-    // frame over 8 KiB, never on the CPU's path.
+    // A plain bit loop, not `__builtin_ctz`: MSVC rejects it, and this runs
+    // once per UI frame over 8 KiB, never on the CPU's path.
     for (std::size_t i = 0; i < kBpBytes; ++i) {
         const uint8_t byte = bpBits_[i];
         if (!byte) continue;
@@ -355,9 +350,8 @@ void Debugger::setStepOut(M6502& cpu, const Memory& memory)
 {
     setStepOver(cpu, memory);
     // Not SP+2: a routine stopped after PHA (a register save) returns from
-    // higher up, and its RTS was never matched — the machine ran on to some
-    // unrelated RTS (bug hunt 2026-10-23). The return is the first outer RTS
-    // that pops ABOVE where the step started; see onInstruction.
+    // higher up, and its RTS would never match. The return is the first outer
+    // RTS that pops ABOVE where the step started; see onInstruction.
     stepSkipFirst_ = false;
     stepOutMode_   = true;
     stepStartSp_   = cpu.getStackPointer();
@@ -372,11 +366,11 @@ void Debugger::setStepOut(M6502& cpu, const Memory& memory)
 // the start level, and with the same SP trace: begun at the entry, an
 // inline-parameter routine does PLA PLA … PHA PHA RTS (start s, up to s+2,
 // down to s, RTS to s+2); begun after two register pushes, a dispatch does
-// exactly that too. The stack level cannot separate them (bug hunt
-// 2026-11-18). What the stack HELD when the step began can:
+// exactly that too. The stack level cannot separate them. What the stack
+// HELD when the step began can:
 //   - the address lies partly BELOW the start level: it did not exist when
 //     the step began, so it is not this routine's return. Always a jump.
-//     (Stopped after one PHA, then PLA … PHA PHA RTS — the audit's case.)
+//     (Stopped after one PHA, then PLA … PHA PHA RTS.)
 //   - the two slots are unchanged: a plain return.
 //   - they were rewritten, and what they held followed a JSR: the routine
 //     moved its own return address (inline parameters, the ProDOS MLI).
@@ -385,8 +379,8 @@ void Debugger::setStepOut(M6502& cpu, const Memory& memory)
 // The last test is a judgement, not a proof: a return address pushed by hand
 // (PHA PHA JMP) or whose caller is banked out does not look like one, and a
 // routine entered that way that ALSO rewrites it is taken for a dispatch —
-// Step Out then stops one return later. Two rare things at once, against a
-// stop inside the routine every time a pushed register met a dispatch.
+// Step Out then stops one return later. Two rare things at once, preferred
+// to a stop inside the routine every time a pushed register meets a dispatch.
 bool Debugger::stepOutPopIsAReturn(int after) const
 {
     if (!stepMemory_) return true;
@@ -506,8 +500,7 @@ void Debugger::onInterruptEntered(const M6502& cpu, uint16_t interruptedPc, int 
     // The instruction offered at this boundary did NOT run: the interrupt
     // was taken in its place, and it will be offered again after the RTI.
     // A breakpoint there that counted a pass without stopping (its "ignore
-    // N" not reached) would count the same pass twice — the shape of the
-    // stepSkipFirst_ and resume-amnesty fixes. Take it back.
+    // N" not reached) would count the same pass twice: take it back.
     uncountPass(bpGates_, {interruptedPc, {}});
     uncountPass(bpGates_, physicalCell({interruptedPc, curBank_}));
     if (steppedOffAmnesty_) { amnesties_.push_back(steppedOff_); steppedOffAmnesty_ = false; }
@@ -522,7 +515,7 @@ void Debugger::onInterruptEntered(const M6502& cpu, uint16_t interruptedPc, int 
     // (the handler's first instruction counts its own when it runs), and
     // nothing executed, so history records nothing.
     // Keyed by the HANDLER's bank, resolved at its PC: `curBank_` is still
-    // the interrupted instruction's (aux, LC RAM…), which filed the entry
+    // the interrupted instruction's (aux, LC RAM…), and would file the entry
     // under a phantom zero-visit row beside the real handler's.
     if (heat_ && cycles > 0)
         heat_->noteHeatInterrupt(cpu.getStackPointer(), cycles, frameOfRetired(cycles));
@@ -566,10 +559,9 @@ std::vector<Debugger::TraceEntry> Debugger::history() const
 
 void Debugger::clearTransient()
 {
-    // The flag only. `transientReason_` is read exclusively while the flag is
-    // true, and this is the one method callable WITHOUT `stateMutex` (the Stop
-    // verb; see the header) — a plain write to the reason here would be a race
-    // for no gain.
+    // The flag only: this is the one method callable WITHOUT `stateMutex` (the
+    // Stop verb; see the header), so writing the plain `transientReason_` here
+    // would be a race. It is read only while the flag is true.
     transientArmed_.store(false, std::memory_order_relaxed);
 }
 
@@ -652,8 +644,8 @@ void Debugger::beginStep(uint16_t pc, bool explicitStep)
          hit_.reason != Reason::WatchRead && hit_.reason != Reason::WatchWrite);
     const bool arriving = explicitStep && !replaying_ && !leavingStop;
     // ...and that stop is then over, whichever Step verb made the step: left
-    // latched, it made a LATER arrival at the same pc (a loop coming back
-    // round under the toolbar's Step) look like "leaving" again, pass missed.
+    // latched, a LATER arrival at the same pc (a loop coming back round under
+    // the toolbar's Step) would look like "leaving" again, its pass missed.
     // Only THAT stop: a memory breakpoint tripped by an earlier step of a
     // queue (`--step N`) is a hit still to be shown, and stays.
     if (explicitStep && !replaying_ && hit_.valid() && hit_.pc == pc &&
@@ -675,8 +667,8 @@ void Debugger::beginStep(uint16_t pc, bool explicitStep)
             steppedOffAmnesty_ = true;
         }
         // F7 / Step goes through here, not onInstruction: without the offer a
-        // stepped $BF00 was never decoded and a stepped-over return left its
-        // call open, later closed as "(no return)" (bug hunt 2026-11-07).
+        // stepped $BF00 is never decoded and a stepped-over return leaves its
+        // call open, later closed as "(no return)".
         if (osCalls_.any6502()) osCalls_.offer6502(pc);
     }
     curPc_ = pc;
@@ -693,8 +685,8 @@ void Debugger::beginStep(uint16_t pc, bool explicitStep)
     // The memory heatmap is offered the instruction only once it is going
     // to run: an explicit step always runs it (or takes an interrupt, which
     // the heatmap is told of); the run loop offers it in onInstruction,
-    // AFTER the stop decision — offered before, an instruction stopped at a
-    // PC breakpoint was counted executed again on the resume.
+    // AFTER the stop decision — else an instruction stopped at a PC
+    // breakpoint is counted executed again on the resume.
     if (heat_ && explicitStep) heat_->noteHeatExec(pc, curBank_);
 }
 
@@ -702,26 +694,22 @@ bool Debugger::onInstruction(uint16_t pc)
 {
     // A watchpoint fired inside the PREVIOUS instruction. The access is done
     // and cannot be un-done, so its stop lands here, at the first boundary
-    // after it — which is what makes noteAccess() a run-control stop rather
-    // than a note in a log. Checked before everything else: the hit is only
-    // ever clear when the controller has consumed it (debugResume), so this
-    // cannot swallow a resume.
+    // after it. Checked before everything else: the hit is only ever clear
+    // when the controller has consumed it (debugResume), so this cannot
+    // swallow a resume.
     if (hit_.valid()) return true;
     if (osCalls_.any6502()) osCalls_.offer6502(pc);
-    // Latched for noteAccess(), which fires mid-instruction and would
-    // otherwise have no way to name the instruction responsible.
-    beginStep(pc);
+    beginStep(pc);   // latches curPc_ for noteAccess(), which fires mid-instruction
 
     bool transientHit = false;
     if (transientArmed_.load(std::memory_order_acquire)) {
         if (stepCpu_) {
             const uint8_t sp = stepCpu_->getStackPointer();
-            // The OUTER return, not any RTS at the right stack depth. SP alone
-            // was the old test, and an inline-string routine (PLA PLA … JSR
-            // COUT … PHA PHA RTS) sits at the caller's level while it calls
-            // COUT, so COUT's RTS looked like the outer one and Step Over stopped
-            // inside the routine (bug hunt 2026-10-23). Nested JSRs open a
-            // frame; one closes when SP climbs back to its JSR's level.
+            // The OUTER return, not any RTS at the right stack depth: an
+            // inline-string routine (PLA PLA … JSR COUT … PHA PHA RTS) sits at
+            // the caller's level while it calls COUT, so by SP alone COUT's
+            // RTS looks like the outer one. Nested JSRs open a frame; one
+            // closes when SP climbs back to its JSR's level.
             // Keep the latch through an IRQ/NMI between RTS and its target.
             while (!stepFrames_.empty() && sp >= stepFrames_.back())
                 stepFrames_.pop_back();
@@ -732,10 +720,9 @@ bool Debugger::onInstruction(uint16_t pc)
                 // nested call. The skip is RETIRED in onStepCompleted, once
                 // that JSR has really executed — not here: an IRQ/NMI taken
                 // at this boundary runs the handler first and the JSR is
-                // offered to this hook again after the RTI, and consuming the
-                // skip on the first offer counted the stepped JSR as nested
-                // the second time, so its RTS never ended the step and Step Over ran
-                // away (bug hunt 2026-11-01). The handler's own instructions
+                // offered again after the RTI; with the skip already spent it
+                // would count as nested, its RTS would never end the step and
+                // Step Over would run away. The handler's own instructions
                 // sit below `stepStack_` and cannot match.
                 if (stepSkipFirst_ && pc == stepJsrPc_ && sp == stepStack_) {
                     // the stepped JSR — nothing to track yet
@@ -743,11 +730,9 @@ bool Debugger::onInstruction(uint16_t pc)
                     if (stepFrames_.size() < 256) stepFrames_.push_back(sp);
                 } else if ((op == 0x60 || op == 0x40) && stepFrames_.empty()) {
                     // RTI pops P as well: Step Out of an IRQ/NMI/BRK handler
-                    // returns to the interrupted pc (bug hunt 2026-11-07).
-                    // In Step Over too: ProDOS 8's MLI leaves a `JSR $BF00`
-                    // by PHA PHA PHA … RTI, so Step Over on any MLI call never
-                    // stopped (bug hunt 2026-11-18). An interrupt's own RTI
-                    // cannot match: its entry opened a frame.
+                    // returns to the interrupted pc. In Step Over too: ProDOS
+                    // 8's MLI leaves a `JSR $BF00` by PHA PHA PHA … RTI. An
+                    // interrupt's own RTI cannot match: its entry opened a frame.
                     const int after = static_cast<int>(sp) + (op == 0x40 ? 3 : 2);
                     // An RTS used as a jump (push target-1, RTS) pops back to
                     // where the callee was, not to the caller: not a return.
@@ -781,11 +766,10 @@ bool Debugger::onInstruction(uint16_t pc)
     // does nothing. One instruction of amnesty — RETIRED in onStepCompleted,
     // once that instruction has really executed, not here on the offer. An
     // IRQ/NMI taken at this boundary runs its handler first and the
-    // instruction is offered again after the RTI; consuming the amnesty on
-    // the first offer re-stopped Run at the same breakpoint having executed
-    // nothing, and with a level-triggered IRQ still asserted Run could never
-    // get past it (bug hunt 2026-11-01 round 2, DBG-1 — the mirror of the
-    // stepSkipFirst_ fix above). The handler's own instructions sit at other
+    // instruction is offered again after the RTI: an amnesty spent on the
+    // first offer would re-stop Run there having executed nothing, for ever
+    // under a level-triggered IRQ still asserted (DBG-1; stepSkipFirst_ above
+    // is the same trap). The handler's own instructions sit at other
     // addresses and leave it armed.
     for (const Amnesty& a : amnesties_)
         if (a.pc == pc && a.bank == curBank_) {
@@ -886,8 +870,7 @@ void Debugger::noteBankAccess(uint16_t addr, uint8_t value, bool write, DebugBan
     if (hit_.valid()) {
         // ...except the SAME instruction writing the SAME byte again: an NMOS
         // read-modify-write writes the original value back first (the dummy
-        // cycle, rmwSecondBusCycle), so `INC $10` reported "$0010 was written
-        // ($05)" while memory held $06. The last write is the one that stays.
+        // cycle, rmwSecondBusCycle). The last write is the one that stays.
         // And if the gate does not open on that last write, the stop the
         // dummy cycle latched is taken back.
         // SAME instruction: its serial, not just its pc — a queue of steps
@@ -905,11 +888,8 @@ void Debugger::noteBankAccess(uint16_t addr, uint8_t value, bool write, DebugBan
              curPc_, addr, value, curBank_, bank, busMaster_ };
     hit_.videoCycle = cycle;
     hitSerial_ = serial_;
-    // curPc_, not the CPU's programCounter: the access is mid-instruction and
-    // that register has already advanced past the opcode and its operands, so
-    // it names neither the writing instruction nor anything stable. curPc_ is
-    // what onInstruction was handed for the instruction now executing — the
-    // one that performed this write.
+    // curPc_, not the CPU's programCounter: mid-instruction, that register
+    // has already advanced past the opcode and its operands.
 }
 
 DebugBank Debugger::resolveBank(uint16_t addr, bool write) const
@@ -975,11 +955,11 @@ void Debugger::clearHit()
 
 void Debugger::patchMemory(Memory& memory, uint16_t addr, const uint8_t* bytes, std::size_t count)
 {
-    // noteTimeJump() was the assembler's old call: it wiped the stop, so the
-    // next Run had no amnesty and re-stopped on the same breakpoint having
-    // executed nothing (bug hunt 2026-11-07). A memory breakpoint on a
-    // patched byte must neither latch, nor count a pass, nor touch a pending
-    // hit (noteBankAccess returns at once while ownWrite_ is set).
+    // Never through noteTimeJump(): it wipes the stop, so the next Run has no
+    // amnesty and re-stops on the same breakpoint having executed nothing. A
+    // memory breakpoint on a patched byte must neither latch, nor count a
+    // pass, nor touch a pending hit (noteBankAccess returns at once while
+    // ownWrite_ is set).
     ownWrite_ = true;
     memory.setUnattributedAccess(true);         // a switch it throws names no instruction
     for (std::size_t i = 0; i < count; ++i)

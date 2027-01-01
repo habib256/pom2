@@ -109,9 +109,8 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
             }
             if (b >= 0x80) lost();                 // above the last token
             // Control characters go out as they are, as LIST types them: a
-            // string's Ctrl-D (PRINT "<Ctrl-D>BLOAD ...") is the program, and
-            // a '?' in its place listed another one. CR and LF alone would
-            // cut the line, so they keep the '?'.
+            // string's Ctrl-D (PRINT "<Ctrl-D>BLOAD ...") is the program.
+            // Only CR and LF, which would cut the line, become '?'.
             const char c = char(b & 0x7F);
             const bool literalDel = b == 0x7F && (quoted || rem || data);
             const bool keep = literalDel || (c >= 0x01 && c < 0x7F && c != '\n' && c != '\r');
@@ -124,7 +123,7 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
         }
         // Only the space this listing added after a last keyword goes: one
         // the program holds — the end of a REM, of a DATA item, of a string
-        // left open — is part of it, and stripping it listed another program.
+        // left open — is part of it.
         if (spaced && ours && !out.empty() && out.back() == ' ') out.pop_back();
         out += '\n';
         // Lines are contiguous, so the walk follows the bytes, not the link:

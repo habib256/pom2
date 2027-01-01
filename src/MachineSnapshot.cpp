@@ -14,9 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// MachineSnapshot — see MachineSnapshot.h. Extracted verbatim from the
-// AiControlServer `/snapshot/save|load` handlers so the rewind ring buffer
-// and the HTTP API serialize the exact same bytes.
+// MachineSnapshot — see MachineSnapshot.h (section roster, contract).
 
 #include "MachineSnapshot.h"
 #include "RomErrata.h"
@@ -46,12 +44,11 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
         mem.appendSnapshotEnvironment(environment);
         w.writeSection("ENV", environment.data(), environment.size());
     }
-    // CPU: PC(2) A X Y P SP cpuMode (6) + absolute cycle counter (8) +
-    // halt code (1: 0 running / 1 STP / 2 WAI, M6502::haltCode) = 17 B. The IRQ line is a level and is not
-    // persisted here: each source drives it again at restore (a card's
-    // loader, e.g. MockingboardCard's updateIrq(); the //c VBL source in
-    // MemorySnapshot.cpp's setIrqLine). The /NMI edge latch is persisted, in
-    // its own section below (see SnapshotIO.h); `halted` is NOT transient — only RESET clears it.
+    // CPU, 17 B (layout: MachineSnapshot.h). The IRQ line is a level and is not
+    // persisted: each source drives it again at restore (a card's loader, e.g.
+    // MockingboardCard's updateIrq(); the //c VBL source in
+    // MemorySnapshot.cpp's setIrqLine). The /NMI edge latch has its own section
+    // below; the halt code is NOT transient, only RESET clears it.
     {
         SnapshotWriter::SectionHandle h = w.beginSection("CPU");
         w.writeU16(cpu.getProgramCounter());
@@ -66,37 +63,27 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
         w.endSection(h);
     }
     w.writeSection("MEM", mem.data(), 0x10000);
-    // MEX (v2): aux RAM + Language-Card RAM + RamWorks banks + paging soft-
-    // switches + DisplayState — everything the MEM main-64K misses.
+    // MEX (v2): everything the MEM main-64K misses.
     {
-        // Scratch, not a fresh vector per call. `appendSnapshotState` grows
-        // this to the whole aux/LC/RamWorks payload — 10.5 MB with
-        // `ramworks_banks = 128` — and the rewind ring calls captureMachineState
-        // ONCE PER FRAME with `stateMutex` held. A local vector meant a 10.5 MB
-        // malloc, a first-touch page fault storm over 2560 fresh pages, and a
-        // free, 60 times a second, inside the lock the CPU worker and the UI
-        // painter both need. Reusing the buffer keeps the capacity hot; the
-        // bytes written are identical, so the wire format is untouched.
-        //
-        // thread_local because a file snapshot is written from the UI thread
-        // while the ring captures on the worker — one buffer each, no lock,
-        // and each thread pays the retention only if it ever captured.
+        // Scratch kept across calls: the payload reaches 10.5 MB with
+        // `ramworks_banks = 128`, and the rewind ring captures ONCE PER FRAME
+        // with `stateMutex` held. A fresh vector would malloc, page-fault and
+        // free all of it inside the lock the CPU worker and the painter need.
+        // thread_local: a file snapshot is written from the UI thread while
+        // the ring captures on the worker.
         static thread_local std::vector<uint8_t> mexScratch;
         mexScratch.clear();
         mem.appendSnapshotState(mexScratch);
         w.writeSection("MEX", mexScratch.data(), mexScratch.size());
     }
-    // SLOT0..SLOT7: per-card volatile runtime state (e.g. DiskIICard's head
-    // position + LSS). Slot 0 is the //e auxiliary slot: the Premium
-    // SoftCard //e sits there (PremiumSoftCard::kAuxSlot), and leaving it out
-    // rolled the aux RAM back under a Z80 that kept its live PC, its $C07E
-    // register and the DRAM under the text page (bug hunt 2026-10-31). Opt-in: only the rewind path wants these (the
-    // AI-control file snapshot keeps disk/slot state excluded — see header).
-    // Cards with nothing rewindable append nothing → no section.
+    // SLOT0..SLOT7: per-card volatile runtime state, rewind path only (see
+    // header). Slot 0 must be included: the //e auxiliary slot holds the
+    // Premium SoftCard //e (PremiumSoftCard::kAuxSlot), whose Z80 would keep its
+    // live PC, its $C07E register and the DRAM under the text page over a
+    // rolled-back aux RAM. A card with nothing rewindable writes no section.
     if (includeSlots) {
         SlotBus& bus = mem.slotBus();
-        // Reused for the reason mexScratch is: a writable Disk II's blob is
-        // hundreds of KB, allocated and freed 60 times a second in the lock.
+        // Reused as mexScratch is: a writable Disk II's blob is hundreds of KB.
         static thread_local std::vector<uint8_t> blob;
         for (int slot = 0; slot < SlotBus::kSlotCount; ++slot) {
             SlotPeripheral* card = bus.peripheral(slot);
@@ -109,13 +96,10 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
             w.writeSection(name, blob.data(), blob.size());
         }
         // PACE0..PACE7: what a card carries between two slices of the 6502's
-        // time and its blob leaves out — the fraction of a bus tick its
-        // SlotBusClock owes under an accelerator, and a processor's own
-        // pacing (SlotPeripheral::appendReplayPacing). A session keeps the
-        // first in its BUSCLOCK section and the second in the cards' records
-        // (the SSI263 anchors in SSIPACE); the ring keeps them here, so a frame
-        // replays as the run it was captured from. Written only when there
-        // is something to carry: a missing section means none.
+        // time and its blob leaves out (see header), so a frame replays as the
+        // run it was captured from. A session keeps the bus-tick fraction in
+        // its BUSCLOCK section and the processor's pacing in the cards' records
+        // (the SSI263 anchors in SSIPACE). A missing section means none.
         for (int slot = 0; slot < SlotBus::kSlotCount; ++slot) {
             SlotPeripheral* card = bus.peripheral(slot);
             if (!card) continue;
@@ -131,19 +115,17 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
             w.writeSection(name, blob.data(), blob.size());
         }
     }
-    // The optional CPU sections come LAST. The rewind ring stores a frame as
-    // its difference from the last one, byte by byte at the same offset: ahead
-    // of MEM (until 2026-12-14) one of them moved every byte after it, and two
-    // frames in a row were stored whole (10.5 MB each with 128 RamWorks banks).
+    // The optional CPU sections must come LAST. The rewind ring stores a frame
+    // as its byte-by-byte difference from the last one at the same offset:
+    // ahead of MEM, one of them would shift every byte after it and two frames
+    // in a row would be stored whole (10.5 MB each with 128 RamWorks banks).
     // The loader applies them after its loop, wherever they stand.
-    // NMI: the /NMI edge latch, 1 byte, written ONLY while an edge is pending
-    // (bug hunt 2026-11-17). /IRQ is a level and the cards re-assert it, but
-    // /NMI fires once on its falling edge: a capture taken between the edge
-    // and its service (the E-Z Color's VDP holds /INT low until the guest
-    // reads its status) restored without it lost the NMI for good, and a
-    // restore that left the LIVE latch set took one its timeline never
-    // raised. Absent = no edge pending, so the usual capture is byte-identical
-    // to before and older readers skip the section.
+    //
+    // NMI: the /NMI edge latch, written ONLY while an edge is pending; absent =
+    // none. /NMI fires once on its falling edge, so unlike /IRQ nothing
+    // re-asserts it: without the section, a capture between the edge and its
+    // service (the E-Z Color's VDP holds /INT low until the guest reads its
+    // status) would lose the NMI for good.
     // 2 = held for one more instruction (M6502::setNMI); older readers take it
     // as pending.
     if (cpu.nmiPending()) {
@@ -186,18 +168,13 @@ namespace {
 RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
                                 bool allowSlots)
 {
-    // Disarm any live DMA bus master (SoftCard Z80) BEFORE restoring.
-    // File snapshots are captured with includeSlots=false, so the incoming
-    // blob usually has no SLOTn section to overwrite a claimant's state —
-    // without this, loading a snapshot while CP/M runs left the Z80
-    // enabled and executing over the freshly restored RAM at a stale PC,
-    // and the restored 6502 never ran (2026-07-12 bug hunt). onReset is
-    // the bus-accurate verb (MAME reset_from_bus). Snapshots that DO
-    // carry a SLOTn blob (rewind ring) re-arm the card right below.
-    // LAZY: run this only once we are about to apply a section that
-    // actually mutates the machine. A file that turns out to be empty,
-    // foreign or truncated-at-the-first-header used to kick a live bus
-    // master off the bus before anything was even read.
+    // Disarm any live DMA bus master (SoftCard Z80) BEFORE restoring. A file
+    // snapshot has no SLOTn section to overwrite its state: the Z80 would run
+    // on over the restored RAM at a stale PC and the 6502 would never run.
+    // onReset is the bus-accurate verb (MAME reset_from_bus); a SLOTn blob
+    // (rewind ring) re-arms the card below.
+    // LAZY: only once a section is about to mutate the machine, so an empty,
+    // foreign or truncated file leaves a live bus master alone.
     bool dmaDisarmed = false;
     auto disarmDmaOnce = [&]() {
         if (dmaDisarmed) return;
@@ -218,10 +195,9 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     // "PACEn" sections, applied after every card's blob: absent = none.
     std::array<std::vector<uint8_t>, SlotBus::kSlotCount> pace;
     while (r.nextSection(name, len)) {
-        // Require the FULL 16-byte CPU section. The block below consumes 16
-        // bytes unconditionally; a gate of `>= 9` let a crafted/truncated
-        // section (9..15 B) read up to 7 bytes past it → garbage cycle
-        // counter / CPU mode. A normal save writes 17 (16 before the halt code).
+        // The block below consumes 16 bytes unconditionally, so a shorter
+        // (crafted/truncated) section must not enter it. A normal save writes
+        // 17 (16 before the halt code).
         if (name == "CPU" && len >= 16) {
             const uint16_t pc      = r.readU16();
             const uint8_t  a       = r.readU8();
@@ -231,22 +207,18 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             const uint8_t  sp      = r.readU8();
             const uint8_t  cpuMode = r.readU8();
             const uint64_t cycles  = r.readU64();
-            // v1.1 tail: STP halt latch. Legacy 16-byte blobs predate the
-            // halted capture and were (almost) always taken while running
-            // — clearing is the correct default AND fixes the common
-            // rewind-out-of-a-crash case, where the live `halted` used to
-            // survive the restore and keep the machine frozen.
+            // v1.1 tail: halt latch. Legacy 16-byte blobs predate it and were
+            // (almost) always taken while running, so default to 0: a live
+            // `halted` must not survive a rewind out of a crash.
             const uint8_t halted = (len >= 17) ? r.readU8() : 0;
-            // REFUSE a core mismatch instead of restoring onto it. cpuMode is
-            // machine CONFIGURATION (profile + cpu_mode_override, with
-            // resolveCpuMode's soldered-65C02 clamp on //c-class), so it is
-            // deliberately NOT applied — but a 65C02 snapshot restored onto an
-            // NMOS core resumes at a PC pointing into 65C02-only opcodes,
-            // several of which are KIL on NMOS: the machine freezes with no
-            // message. snapshotMachineId only hashes the profile key, so the
-            // caller-side identity guards let this through. Refuse BEFORE any
-            // register is touched (the transactional wrapper would roll it
-            // back, but this way there is nothing to roll back).
+            // cpuMode is machine CONFIGURATION (profile + cpu_mode_override, with
+            // resolveCpuMode's soldered-65C02 clamp on //c-class): compared,
+            // never APPLIED, like MEX's iieMode field (Memory.cpp). Applying it
+            // would bypass the clamp and persist across resets.
+            // REFUSE a mismatch, before any register is touched: 65C02-only
+            // opcodes are KIL on NMOS and freeze the machine with no message.
+            // Callers' identity guards miss it: snapshotMachineId only hashes
+            // the profile key.
             const bool snapCmos = cpuMode != 0;
             const bool liveCmos = cpu.getCpuMode() == M6502::CpuMode::CMOS;
             if (snapCmos != liveCmos) {
@@ -260,14 +232,6 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             disarmDmaOnce();
             appliedCore = true;
             cpu.setProgramCounter(pc);
-            // cpuMode is compared (above) but never APPLIED: CPU mode is
-            // machine CONFIGURATION (profile + cpu_mode_override, with
-            // resolveCpuMode's soldered-65C02 clamp on //c-class), not
-            // machine state. Applying a foreign snapshot's byte bypassed that
-            // clamp — an NMOS-mode blob loaded on a //c forced its 65C02 ROM
-            // onto an NMOS core (KIL freeze), and the override persisted
-            // across resets. Same precedent as MEX's iieMode field
-            // (Memory.cpp).
             cpu.setAccumulator(a);
             cpu.setXRegister(x);
             cpu.setYRegister(y);
@@ -302,26 +266,21 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             disarmDmaOnce();
             std::vector<uint8_t> buf(len);
             if (len) r.readBytes(buf.data(), len);
-            // Surface a malformed MEX honestly. The public wrapper restores
-            // its pre-load checkpoint if any section fails after mutation.
+            // The public wrapper restores its pre-load checkpoint if any
+            // section fails after mutation.
             if (!mem.loadSnapshotState(buf.data(), len)) {
                 return { false, "snapshot MEX section truncated or malformed" };
             }
         } else if (const int slot = parseSlotSection(name); slot >= 0) {
             if (!allowSlots)
                 return { false, "snapshot SLOT sections are rewind-only" };
-            // Per-card state. Bound the alloc (nextSection already rejects
-            // len > blob size; cap again so a crafted file can't OOM us).
-            // NOT 1 MiB: a Slinky with every page written serialises to
-            // 1 056 801 bytes, and that cap skipped its section and reported
-            // success — main RAM rolled back, the RAM disk did not (bug hunt
-            // 2026-11-01). The largest is the Apple SCSI card's: it carries its
-            // whole transfer buffer, up to 65 535 blocks (about 32 MiB) in a
-            // long READ/WRITE(10). At 4 MiB its section was skipped and a
-            // rewind into the transfer left the card in the present — a
-            // write then committed a duplicated range (bug hunt 2026-12-20).
-            // The ring is never fed from a file; past the cap is an error
-            // now, so the wrapper puts its checkpoint back.
+            // Bound the alloc (nextSection already rejects len > blob size).
+            // The cap must clear the largest real blob: a fully written Slinky
+            // is 1 056 801 bytes, and the Apple SCSI card carries its whole
+            // transfer buffer, up to 65 535 blocks (about 32 MiB) in a long
+            // READ/WRITE(10). Past the cap is an ERROR, never a skip: a card
+            // left in the present over rolled-back RAM corrupts data (a SCSI
+            // write would commit a duplicated range).
             constexpr uint32_t kMaxSlotBytes = 40u * 1024u * 1024u;
             if (len > kMaxSlotBytes) return { false, "snapshot SLOT section too large" };
             disarmDmaOnce();
@@ -344,21 +303,16 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             r.skipCurrentSection();
         }
     }
-    // The section loop exits on BOTH clean EOF and mid-file truncation
-    // (nextSection returns false either way). Distinguish them: a section
-    // whose declared length runs past EOF sets ok=false + errorMsg, and a
-    // stream failbit means a torn header — both left the machine
-    // HALF-restored while this function reported success. good() is
-    // `ok && !fail()`, so a normal EOF (eofbit only) still passes.
+    // nextSection returns false on BOTH clean EOF and mid-file truncation.
+    // good() is `ok && !fail()`: a declared length past EOF clears ok, a torn
+    // header sets failbit, and a normal EOF (eofbit only) still passes.
     if (!r.good()) {
         return { false,
                  r.error().empty() ? "snapshot truncated or corrupt"
                                    : r.error() };
     }
     if (!appliedCore) {
-        // Well-formed but carrying neither CPU nor MEM: nothing was
-        // restored, so reporting success would leave the caller (and the
-        // user) believing a load happened.
+        // Well-formed but nothing was restored: not a success.
         return { false, "snapshot contains no restorable CPU/MEM sections" };
     }
     // The /NMI latch is the saved one, whatever the live CPU had pending:
@@ -384,12 +338,9 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
         }
     }
     // The clock has just moved, possibly backwards, so the beam-race event
-    // log is stale by construction. MEX's own restore does this — but SECTION
-    // ORDER COMES FROM THE FILE and is not constrained, so a file that puts
-    // CPU last applied `setCycleCounter` after that cleanup and left the log
-    // holding future-stamped events. Doing it here, once, after everything
-    // has been applied, is order-independent. Idempotent, so the MEX path
-    // doing it too costs nothing.
+    // log is stale. MEX's own restore also clears it, but SECTION ORDER COMES
+    // FROM THE FILE: with CPU last, `setCycleCounter` runs after that and the
+    // log would hold future-stamped events. Idempotent.
     mem.resetVideoEventLogForClockJump();
     return {};
 }
@@ -506,16 +457,11 @@ RestoreResult restoreMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
         pom2::log().warn("Snapshot",
             "legacy snapshot has no ENV section: firmware and PAL/NTSC compatibility cannot be verified");
     }
-    // MEX is the ONLY carrier of the IIe paging mode, the language-card
-    // latches, all 64 KB of aux RAM, the RamWorks banks and the display state.
-    // Without it, restore replaces main RAM, the CPU and the clock while every
-    // soft switch keeps whatever the LIVE session had — and it used to report
-    // success. On the default //e profile with ALTZP set, zero page and the
-    // stack then resolve to the wrong 64 KB and the machine dies at once, with
-    // nothing anywhere to explain why.
-    //
-    // v1 files predate the section, so they still load — but say so, because
-    // the same half-restore applies to them.
+    // MEX is the ONLY carrier of the paging mode, the language-card latches,
+    // the aux RAM, the RamWorks banks and the display state. Without it every
+    // soft switch keeps the LIVE session's value: on a //e with ALTZP set, zero
+    // page and the stack resolve to the wrong 64 KB and the machine dies.
+    // v1 files predate the section: they load, with a warning.
     if (!haveMex) {
         if (r.version() >= 2)
             return { false, "snapshot has no MEX section: paging, aux RAM and "
@@ -529,9 +475,9 @@ RestoreResult restoreMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     if (!stagedWriter.finish())
         return { false, "cannot stage snapshot for validation" };
 
-    // Semantically validate MEX without applying it. A live apply/rollback
-    // discarded pending video edges, drive caches and SmartPort transactions
-    // even when the caller was told that loading the file failed.
+    // Validate MEX without applying it: a live apply/rollback would discard
+    // pending video edges, drive caches and SmartPort transactions even though
+    // the load failed.
     if (haveMex) {
         std::vector<uint8_t> candidateMex;
         SnapshotReader mexReader(staged.data(), staged.size());
@@ -547,15 +493,11 @@ RestoreResult restoreMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
                                                      &snapBanks);
         if (!valid)
             return { false, "snapshot MEX section truncated or malformed" };
-        // RamWorks geometry is machine CONFIGURATION, not state, and nothing
-        // upstream checks it: snapshotMachineId hashes the profile key alone,
-        // so a 128-bank capture (8 MB of guest aux) restored into a stock
-        // 64 KB aux passed every identity guard and then had Memory's
-        // best-effort branch keep ONE bank and drop the rest — silently, and
-        // reporting success. A file load is the one path where the user can
-        // fix it (set `ramworks_banks` and relaunch), so say so and refuse.
-        // The rewind ring never reaches here (transactional=false): it
-        // restores the machine that captured it.
+        // RamWorks geometry is machine CONFIGURATION, and snapshotMachineId
+        // hashes the profile key alone. Refuse a mismatch: on a stock 64 KB
+        // aux, Memory's best-effort branch would keep ONE bank of a 128-bank
+        // capture and silently drop the rest. Only file loads reach here; the
+        // rewind ring restores the machine that captured it.
         const uint32_t liveBanks = mem.ramWorksBanks();
         if (snapBanks != liveBanks) {
             return { false,
@@ -584,13 +526,10 @@ RestoreResult restoreMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     RestoreResult result = applyMachineState(stagedReader, cpu, mem,
                                              /*allowSlots=*/false);
     if (result.ok) {
-        // Say it out loud (2026-09-06). `allowSlots=false` is the documented
-        // FILE contract — an archival snapshot can outlive a media swap, so a
-        // stale head position or a primed write block must not come back with
-        // it — but nothing ever told the user, and the visible symptom is a
-        // restored machine whose disk I/O, printer and sound cards are simply
-        // where the live session left them. Logged on the file path only; the
-        // rewind ring restores slots and never reaches here.
+        // Tell the user that the cards stay where the live session left them:
+        // `allowSlots=false` is the FILE contract (an archival snapshot can
+        // outlive a media swap, so a stale head position or a primed write
+        // block must not come back). The rewind ring never reaches here.
         if (logSuccess)
             pom2::log().info("Snapshot",
                 "restored CPU + RAM snapshot core. Standalone .pom2snap files "

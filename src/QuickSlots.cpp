@@ -199,8 +199,8 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
         // A refusal that left the machine alone drops the checkpoint. One
         // that tore the machine down first (a rebuild whose install failed:
         // it cold-boots and says so) leaves that checkpoint the ONLY copy of
-        // the machine the user had — deleting it lost it (bug hunt
-        // 2026-12-09). The cold boot and the time jump bump the epoch.
+        // the machine the user had: keep it. The cold boot and the time jump
+        // bump the epoch.
         const bool replaced =
             machineRestartEpoch().load(std::memory_order_relaxed) != restartsBefore;
         if (haveUndo && replaced && action == Action::Load) {
@@ -213,7 +213,7 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
             // An Undo whose install failed: its own file (the machine the
             // user asked to go back to) is fine and stays the undo, so a
             // second Ctrl+Alt+0 retries it; the machine it replaced is kept
-            // beside it, named (round 3 of the same hunt: it was deleted).
+            // beside it, named.
             result.message = "Undo not loaded: " + error + " - Ctrl+Alt+0 tries again; the machine "
                              "you had is saved as " + pom2::utf8(checkpoint);
         } else {

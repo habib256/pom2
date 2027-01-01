@@ -17,18 +17,12 @@
 // Host bindings for storage operations and SlotBus queries. MediaRouting
 // selects boot devices. StorageCoordinator owns write-back and persistence.
 
-// Two rules govern the whole file, both learned the hard way and both
-// documented in CLAUDE.md:
-//
-//   * Never hold `stateMutex` across file I/O. Every mount goes through the
-//     two-phase form in MediaMount.h — read and decode unlocked, take the
-//     lock only to swap the finished object in. A 32 MB image is 12.8 ms of
-//     read against a 20 ms PAL frame, and the lock is held by the CPU worker
-//     and the UI thread both.
+// Two rules govern the whole file:
+//   * Never hold `stateMutex` across file I/O: every mount is two-phase
+//     (MediaMount.h has the reason and the measurements).
 //   * The `primaryX()` / `xCards()` queries walk SlotBus TOPOLOGY only, which
-//     is UI-thread-confined, so they do not take the lock. They must stay
-//     that way: adding a read of emulated state to one of them would make
-//     every caller wrong at once.
+//     is UI-thread-confined, so they take no lock. Reading emulated state in
+//     one of them would make every caller wrong at once.
 
 #include "MainWindow.h"
 #include "DriveActivity.h"
@@ -173,14 +167,8 @@ void MainWindow::ejectAllDisks()
 {
     // One locked pass over the whole topology — Disk II (BOTH drives), every
     // block device, every SmartPort unit and the on-board 3.5" pair — with the
-    // settings writes applied after the lock is released.
-    //
-    // Two things the hand-rolled version got wrong. It called `ejectDisk()`
-    // with the default argument, so it only ever ejected drive 1 and left
-    // drive 2's medium mounted with its path still persisted. And it ignored
-    // every eject's return value, so a medium whose write-back failed was
-    // reported as ejected: the failure is exactly when the user needs to know,
-    // because the card keeps that disk mounted so the write can be retried.
+    // settings writes applied after the lock is released. A failed write-back
+    // must be reported: that disk stays mounted so the write can be retried.
     const auto result = storageCoordinator_->ejectAllMedia(*controller, *settings);
 
     if (!result.ok()) {
@@ -211,8 +199,7 @@ bool MainWindow::routeMount35(int driveIdx, const std::string& path,
     // card's units own it (auto-creating a SmartPort35Unit on the target bay,
     // flushing whatever was there first so a failed write-back aborts the
     // mount rather than losing the writes), and only without one does it fall
-    // through to the //c+ on-board hub. Callers keep this signature; the CLI
-    // insert+boot path and the Library share it.
+    // through to the //c+ on-board hub.
     const auto r = storageCoordinator_->mountDisk35(*controller, *settings,
                                                     driveIdx, path);
     if (!r.ok) errOut = r.error;
@@ -239,8 +226,8 @@ bool MainWindow::routeMountHdv(const std::string& path, int& bootSlotOut,
 
 pom2::ProDOSBlockCard* MainWindow::hdvDevice() const
 {
-    // The CFFA-outranks-HDV preference is the coordinator's rule now, so the
-    // menus, the AI server and the boot path cannot drift apart on it.
+    // CFFA outranks HDV: the coordinator's rule, shared by the menus, the AI
+    // server and the boot path.
     return storageCoordinator_->topology(controller->memory().slotBus())
         .preferredBlock();
 }
@@ -252,12 +239,8 @@ pom2::ProDOSBlockCard* MainWindow::hdvDevice() const
 // *state* is a different matter and does go through lockState().
 std::vector<pom2::ProDOSBlockCard*> MainWindow::blockCards() const
 {
-    // Walk the bus (slots 1..7) and cross-cast each plugged peripheral to
-    // the ProDOSBlockCard mix-in. Both implementers (ProDOSHardDiskCard,
-    // CffaCard) inherit SlotPeripheral *and* ProDOSBlockCard, so the
-    // dynamic_cast side-cast succeeds for exactly those and yields nullptr
-    // for everything else. Slot order is ascending, matching the "lowest
-    // slot is primary" convention used for primaryDiskII()/primaryHdvCard().
+    // Ascending slot order: "lowest slot is primary", as for
+    // primaryDiskII() / primaryHdvCard().
     return storageCoordinator_->topology(controller->memory().slotBus())
         .blockCards;
 }
@@ -305,30 +288,19 @@ pom2::SmartPortCard* MainWindow::primarySmartPortCard() const
 
 bool MainWindow::flushSlotMedia(std::string& err)
 {
-    // The coordinator walks the same three families (Disk II pending writes,
-    // block devices, SmartPort units) and aggregates the same failure text.
-    // It is the flush half of the rebuild transaction — only a successful one
-    // may prepare a teardown — so it has to be the same code as the one the
-    // rebuild path uses, not a second copy that can drift.
+    // The flush half of the rebuild transaction (only a successful one may
+    // prepare a teardown): the same coordinator code as the rebuild path.
     //
-    // Two-phase for the bays that offer it (a Liron's 800 KB 3.5" images):
-    // captured under the lock, written with it released. Everything else still
-    // writes inline, which makes this one of the documented exceptions to
-    // CLAUDE.md's "never hold stateMutex across file I/O" — so, precisely,
-    // why it is allowed here:
-    //
-    //   * The three desktop callers — quit (`MainWindow.cpp`), the profile
-    //     switch (`pom2::switchProfile`, ProfileSwitch.cpp) and the slot
-    //     rebuild (`pom2::restartSlots`, SlotRestart.cpp) — all stop the CPU
-    //     worker FIRST (`stopMachineForShutdown`, `stopForRebuild`). There is no CPU worker to stall
-    //     and no frame being painted behind it.
-    //   * The fourth is the WASM session heartbeat (`MainWindow_Session.cpp`),
-    //     which does run mid-session — but the browser build has no worker
-    //     thread at all (`EmulationController` guards its `std::thread` with
-    //     `#ifndef __EMSCRIPTEN__`; the CPU is driven from the RAF loop on
-    //     this very thread), so the lock is uncontended and the cost is main
-    //     loop time, not a stolen frame. Its writes land in IDBFS, i.e. in
-    //     memory.
+    // Two-phase for the bays that offer it (a Liron's 800 KB 3.5" images).
+    // Everything else writes inline under the lock, a documented exception to
+    // "never hold stateMutex across file I/O", allowed because:
+    //   * the three desktop callers — quit (`MainWindow.cpp`), the profile
+    //     switch (ProfileSwitch.cpp) and the slot rebuild (SlotRestart.cpp) —
+    //     stop the CPU worker FIRST (`stopMachineForShutdown`, `stopForRebuild`);
+    //   * the fourth, the WASM session heartbeat (`MainWindow_Session.cpp`),
+    //     runs mid-session, but the browser build has no worker thread: the
+    //     lock is uncontended (the cost is main-loop time), and its writes
+    //     land in IDBFS, i.e. in memory.
     //
     // The day a card without a capture path is flushed from a running desktop
     // machine, that card needs a `prepare*` half — not a comment.
@@ -349,13 +321,9 @@ int MainWindow::ensureHdvCardForBoot()
     // Preference order and the session-only marking both live in the
     // coordinator, so the CLI, drag-and-drop and Floppy Emu paths cannot
     // disagree about which target a boot should use.
-    //
-    // Behaviour change, deliberate: on a //c-class profile this now REFUSES
-    // when no SmartPort target exists, instead of falling through to plug an
-    // HDV card. Slot cards there are ROM-masked by the forced INTCXROM and
-    // cannot boot ($Cn00 reads internal ROM, not the card), so the old
-    // fallback conjured a card that could never be booted from and then
-    // reported success.
+    // On a //c-class profile this REFUSES when no SmartPort target exists
+    // rather than plug an HDV card: slot cards there are ROM-masked by the
+    // forced INTCXROM and cannot boot ($Cn00 reads internal ROM).
     const auto r = slotProvisioningCoordinator_->ensureHdvBootTarget(
         *controller, *settings, activeProfile);
     if (!r && !r.error.empty()) pom2::log().warn("Slots", r.error);
@@ -371,9 +339,9 @@ int MainWindow::ensureSmartPortCardForBoot()
 }
 
 /// Where New Blank writes: the tree's disks_5.4 when there is one, else the
-/// user's own. Relative to the working directory it wrote INSIDE the macOS
-/// bundle (GLFW's chdir to Contents/Resources) or failed in an install
-/// folder (bug hunt 2026-12-09). The Library scans both.
+/// user's own: with no tree, a path relative to the working directory would
+/// write INSIDE the macOS bundle (GLFW's chdir to Contents/Resources) or fail
+/// in an install folder. The Library scans both.
 static std::string blankDiskRoot()
 {
     std::error_code ec;
@@ -488,7 +456,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
     kiosk_.rememberBoot(path, mounted.slot);
     // No setMode(Running): bootMountedMedia ran the machine, or left the run
     // to the hold that parks it (a disk dropped while the F2 swap overlay is
-    // open started the machine under the overlay's hold).
+    // open must not start the machine under the overlay's hold).
     return true;
 }
 
@@ -498,9 +466,8 @@ bool MainWindow::mountProDOSFolder(const std::string& path, std::string& errOut,
     // An HDV card's drive if there is one; otherwise the boot target the
     // coordinator picked is a SmartPort card (the fresh-install //e's slot 5,
     // the //c's on-board one), and the folder takes its first EMPTY unit —
-    // after a boot HDV routed into unit 1, that is unit 2. Requiring an HDV
-    // card made `--prodos-folder` fail on the default slot map, which has
-    // no free slot for one.
+    // after a boot HDV routed into unit 1, that is unit 2. The default slot
+    // map has no free slot for an HDV card, so never require one.
     const int target = ensureHdvCardForBoot();
     int slot = primaryHdvCard() ? primaryHdvCard()->getSlot() : -1;
     if (slot < 0 && target >= 0) {

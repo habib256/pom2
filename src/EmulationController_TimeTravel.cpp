@@ -15,101 +15,39 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // EmulationController_TimeTravel — the debugger's two backward verbs, Step
-// Back and Run Back (2026-11-27), built on the rewind ring.
+// Back and Run Back, built on the rewind ring.
 //
-// A 6502 cannot run backwards, and POM2 does not log what every instruction
-// overwrote. What it has is the rewind ring: the whole machine once per video
-// frame. So "one instruction back" is: restore the newest frame before now,
-// then re-execute forward to the instruction before this one. The replay is
-// counted, not timed — run to the present counting instructions, restore
-// again, run one fewer — so it lands on an instruction boundary whatever the
-// instruction lengths are. "Reaching the present" is the cycle counter AND,
-// inside that cycle, the bus masters' phase (dmaPhaseNow): a card Z80 can
-// retire several instructions in one cycle (the ALS card at 6 MHz on its own
-// RAM), each a Step of its own since 2026-12-04. The landing's run-up (the
-// frames re-executed to rebuild the video log) ends on its frame's position
-// the same way, cycle and phase (landAfterReplay).
+// "One instruction back" is: restore the newest rewind frame before now, then
+// re-execute to the instruction before this one. The replay is counted, not
+// timed: run to the present counting instructions, restore again, run one
+// fewer. "The present" is the cycle counter AND, inside that cycle, the bus
+// masters' phase (dmaPhaseNow).
 //
-// THE REPLAY IS CHECKED. Before anything, the present is witnessed (the
-// processor, the cycle, the 64 KiB the CPU sees, the RAM behind that view,
-// and the cards' own processors: ReplayWitness); the replay,
-// run from the frame to the present, must stand on that exactly. If it does
-// not — a rewind frame does not hold everything that steers the machine —
-// the verb is given up and the machine put back, from the frame captured on
-// the way in. So what follows is why a replay is USUALLY exact; the check is
-// why a wrong one is never landed on.
+// THE REPLAY IS CHECKED against a witness of the present (ReplayWitness): a
+// rewind frame does not hold everything that steers the machine. On a
+// mismatch the verb is given up and the machine put back from the frame
+// captured on the way in.
 //
-// What that rests on, and where it stops being exact:
-//   * The replay is the machine's own code, so it reproduces a frame only
-//     as far as the frame was DETERMINISTIC from its snapshot. Host input
-//     is what breaks that — a key, a paddle, a mouse movement arriving
-//     while the machine ran — so it is a replay barrier too (HostIoEpoch.h,
-//     and hostIoSeen_ in the header for the rule): no replay is made across
-//     one. And a frame is restored with the input it was captured with,
-//     the keyboard included (keyboardAtFrame_), and the three mice's host
-//     side (the pointer, the button, motion banked and not yet polled:
-//     SlotPeripheral::appendReplayInput) — so a pointer moved over the
-//     screen while the machine stood still is not polled by the replay,
-//     and motion banked at a frame drains into the next one as it did.
-//     What is left unreproduced is input no device reports: the 4play,
-//     SNES MAX and joyport contacts. [F] Settled by: those devices counting
-//     their changes as the others do.
-//   * A card's own processor (a Z80 card, the Workstation Card's 65C02)
-//     runs on with what it owes the 6502's time between two slices; the
-//     frame records that beside the card's blob (PACEn, MachineSnapshot.h),
-//     so a replay runs it as the original run did and not up to an
-//     instruction ahead.
-//   * No frame, no way back: the ring must be recording (Rewind panel) and
-//     hold a frame older than now. A write a rewind cannot undo — block
-//     device, 3.5", WOZ, printed output — empties the ring (CLAUDE.md), so a
-//     step back never crosses one.
-//   * The frames after the one replayed from are dropped, as a rewind "resume
-//     here" drops them: the future is made again by running.
-//
-//   * A replay EXECUTES the guest's code again. Inside the machine that is
-//     harmless — the landing restores the frame and replays only up to the
-//     landing point. A byte the guest exchanged with the OUTSIDE is not: a
-//     serial peer, a network or a MIDI port cannot be rewound. The cards
-//     with a host side count their exchanges (HostIoEpoch.h) and no replay
-//     crosses one: it is a replay barrier like a reset, and an exchange
-//     made since the last captured frame closes the way back until the
-//     machine has run on. A replay that reaches the outside all the same
-//     (it left the original's path) is abandoned — and a medium it would
-//     have written is left as it was (pom2::replayWithholdsMediaWrite,
-//     Block512Backing.h): the abandon restores the machine, never a medium.
-//
-//   * An accelerator's speed (Zip Chip, TransWarp, FASTChip, the //c+) is
-//     read by the worker at every slice start and not at all by a replay,
-//     which keeps the ratio its frame was captured with. A replay ACROSS a
-//     change of speed would put the beam elsewhere than the original run
-//     did, so none is made (owner's ruling, 2026-11-27): the cycle of the
-//     change is a barrier (`replayBarriers_`), the history ends there for
-//     both verbs, and their buttons grey out saying so. At a
+// No replay crosses a barrier (`replayBarriers_`, EmulationController.h):
+//   * host input or a byte exchanged with a peer (HostIoEpoch.h), a reset, a
+//     change made by hand. Input no device reports is left unreproduced: the
+//     4play, SNES MAX and joyport contacts. [F] Settled by: those devices
+//     counting their changes as the others do.
+//   * a change of an accelerator's speed (owner's ruling, 2026-11-27): a
+//     replay keeps its frame's ratio, so the beam would be elsewhere. At a
 //     constant speed, accelerated or not, the replay is exact.
+// A write a rewind cannot undo (block device, 3.5", WOZ, printed output)
+// empties the ring. A replay that reaches the outside all the same is
+// abandoned, its media write withheld (pom2::replayWithholdsMediaWrite).
 //
-// The debugger is told it is reading the past (`Debugger::setReplaying`): no
-// pass is counted, and none of its hook's methods is called — the CPU is
-// stepped directly — so a trace file, the profile and the 6502 OS-call
-// traces see nothing of the replay; the cards' own trace lines (Disk II
-// head, a card Z80's BDOS calls) are muted for its length
-// (`OsCallTrace::setMuted`). The hook stays ATTACHED all the same, because
-// `M6502::step` reads its presence: with a hook an interrupt entry is a step
-// of its own, ending on the handler's first instruction; without one the
-// entry and that instruction are a single step, and a breakpoint on a
-// handler's first instruction — the usual place for one — would sit inside
-// a step where no replay could see it or land on it.
+// The debug hook stays ATTACHED, none of its methods called, because
+// `M6502::step` reads its presence: without one an interrupt entry and the
+// handler's first instruction are a single step, and no replay could land on
+// a breakpoint there. Traces, the profile, the memory heatmap
+// (HeatReplayMute) and the music capture (HostReplayMute) see no replay.
 //
-// The memory heatmap records nothing of a replay either (HeatReplayMute,
-// MemoryHeatmap.h), for the whole verb: the counting replays, the landing
-// run-up, the landing and the abandon path. Memory would have fed it every
-// replayed access as a live one — opcode fetches filed as data reads under a
-// stale PC (the hook that marks execution is not called), the older frame's
-// clock clearing the map, replayed $C066-$C069 marks reaching its
-// CycleMonitor. Landed, the clock is earlier than the map's newest stamp:
-// it restarts at the next access, as after any rewind. Abandoned, the
-// machine is back at the present and the map is as it was. A Mockingboard
-// music capture keeps the replay out too (HostReplayMute), and records the
-// registers where the verb left the machine once it is over (noteReplayEnded).
+// Detail: docs/dev/debugger-overview.md § Debugger: architecture, the CPU hook, where a stop happens, entries
+// "Step Back and Run Back" and "What a replay leaves alone"
 
 #include "EmulationController.h"
 
@@ -177,11 +115,8 @@ void EmulationController::applyPendingRewindCutLocked()
     // A scrub left by Play or Step (setMode) resumes like the panel's
     // rewindEndAndResume: on the frame's state but the LIVE keyboard and
     // pointer (rewindSeek restores neither), so no replay may start on that
-    // frame, and the abandoned future's barriers go with it. Without this a
-    // Step Back after a toolbar Play replayed from the frame with the input
-    // it recorded, and was given up blaming "host time or a timer's phase"
-    // (bug hunt 2026-12-22). Applied whether or not the ring still holds a
-    // future to cut: the frame left on is the same.
+    // frame, and the abandoned future's barriers go with it. Applied whether
+    // or not the ring still holds a future to cut.
     rebaseReplayBarriers(cycle);
     if (rewind_.empty() || rewind_.newestCycle() <= cycle) return;
     if (cycle < rewind_.oldestCycle()) rewind_.clear();
@@ -193,11 +128,11 @@ bool EmulationController::restoreFrameLocked(size_t index)
     if (index >= rewind_.size()) return false;
     // The accelerator's multiplier is the controller's, in no blob, and the
     // cards take their records against it (rates, the bus tick, an edge
-    // still to come). A frame from before a speed change used to be restored
-    // under the speed of now; the next slice then rescaled what had just
-    // been put back (bug hunt 2026-12-23). A session does the same
-    // (SessionSnapshot.h, SessionClock). No replay barrier and nothing in an
-    // input recording: this is no change of speed, it is the frame's own.
+    // still to come), so the frame's own is applied before the restore: under
+    // the speed of now, the next slice would rescale what had just been put
+    // back. A session does the
+    // same (SessionSnapshot.h, SessionClock). No replay barrier and nothing in
+    // an input recording: this is no change of speed, it is the frame's own.
     const double mul = rewind_.infoAt(index).clockMultiplier;
     if (mul > 0.0 && (mem.slotBus().cardClockMultiplier() != mul || mem.videoClockRatio() != 1.0 / mul)) {
         const double stock = stockClockHz();
@@ -218,8 +153,8 @@ void EmulationController::rebaseReplayBarriers(uint64_t cycle)
     // The machine was set back to a frame at `cycle` and its future dropped
     // (Rewind panel ▸ Play, or a scrub left by any other Play or a Step:
     // applyPendingRewindCutLocked): the barriers of that future are gone with it —
-    // left in, addReplayBarrier (which only appends) swallowed every new one
-    // until the cycle counter caught up. And this frame resumes with the
+    // left in, addReplayBarrier (which only appends) would swallow every new
+    // one until the cycle counter caught up. And this frame resumes with the
     // LIVE keyboard and pointer, not the ones it recorded: no replay starts
     // on it.
     while (!replayBarriers_.empty() && replayBarriers_.back() > cycle) replayBarriers_.pop_back();
@@ -233,8 +168,7 @@ void EmulationController::addReplayBarrier(uint64_t cycle)
     // With no frame to bind (Rec off — the default — or an empty ring) only
     // the newest barrier can ever matter: every frame captured later stands
     // after it, and re-enabling drops the old frames. Without this the list
-    // grew by one entry per reset, speed change or resume after input, for
-    // as long as the session ran with Rec off.
+    // grows for as long as the session runs with Rec off.
     if (rewind_.empty() || !rewind_.enabled()) replayBarriers_.clear();
     if (replayBarriers_.empty() || replayBarriers_.back() < cycle) replayBarriers_.push_back(cycle);
 }
@@ -326,7 +260,7 @@ bool EmulationController::debugCanStepBack(const char** why) const
     else if (rewindFrameBefore(mem.getCycleCounter()) == pom2::RewindBuffer::kNoFrame &&
              abandonedAt_ == mem.getCycleCounter())
         // The barrier is the one abandonReplay raised, here: say what really
-        // happened (it used to read as a reset or a key, which it was not).
+        // happened, not "a reset or a key".
         reason = abandonedReachedOutside_
             ? "The last attempt to go back was given up: re-executing the history\n"
               "reached the outside (a disk write, or bytes for the host). The\n"
@@ -397,30 +331,16 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions, doubl
     // audio and the debugger's per-timeline state follow the jump, the
     // cassette recording is cut to the frame, the abandoned future leaves
     // the ring and a scrub that was open is over. THEN the instructions up
-    // to the landing point, so that what they toggle and record is kept —
-    // done the other way round, the cut took the tape recorded between the
-    // frame and the landing point with it, and whatever the replays before
-    // this one had queued on the audio devices stayed queued.
-    // FIRST, for the eye: a restore empties the video soft-switch log and
-    // the published frame, so the Screen Inspector (and the screen itself,
-    // for a program that flips pages mid-frame) would show the landing
-    // point with no page flip above or below the beam. Re-executing the
-    // two frames that lead to `frame` rebuilds that log; it is kept across
-    // the restore below only if the run-up ends ON `frame`'s own position:
-    // its cycle and, in that cycle, the bus masters' phase it was captured
-    // at (`framePhase`). A card Z80 can retire several instructions in one
-    // cycle (the ALS card's 6 MHz on its own RAM), so the cycle alone names
-    // the first of them, and a frame standing on a later one would have been
-    // reached early. (No frame a run-up can reach is such a frame today: a
-    // tick's capture follows a slice, which ends on the first boundary at or
-    // past its target, and the captures made between two Steps — input that
-    // arrived while stopped, a Step that exchanged bytes with a peer — put a
-    // replay barrier on their own cycle, which no run-up crosses. And with
-    // the bus at its stock speed or faster, an instruction that touches the
-    // Apple advances the cycle, so those that share one touch only the
-    // card's RAM, never the log. The target makes the landing exact by
-    // itself instead of resting on both.)
-    // The machine's STATE still comes from `frame` itself.
+    // to the landing point, so that what they toggle and record is kept (the
+    // other order cuts the tape recorded between the frame and the landing
+    // point, and leaves the earlier replays' audio queued).
+    // FIRST, for the eye: a restore empties the video soft-switch log and the
+    // published frame, so the Screen Inspector and a program that flips pages
+    // mid-frame would show no page flip. Re-executing the two frames that
+    // lead to `frame` rebuilds that log; it is kept only if the run-up ends ON
+    // `frame`'s own position: its cycle AND the bus masters' phase it was
+    // captured at (`framePhase`) — a card Z80 can retire several instructions
+    // in one cycle. The machine's STATE still comes from `frame` itself.
     bool logRebuilt = false;
     {
         const uint64_t target = rewind_.infoAt(frame).cycle;
@@ -459,8 +379,7 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions, doubl
     // A frame that does not restore (a corrupt ring — the encoder cannot
     // produce one, so this is defensive) may have been applied in part. Do
     // not land on it and do not cut the ring: the caller abandons, which
-    // puts the present back. Until the bug hunt of 2026-12-03 the ring was
-    // truncated and the verb returned on whatever state the failure left.
+    // puts the present back.
     if (!ok) return false;
     noteTimeJump(/*keepDebuggerMeasurements=*/true);   // the caller trims the history
     rewindTapeTo(frame);
@@ -481,20 +400,17 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions, doubl
     // with it — reconcileOutsideBeforeExecuting.)
     // Input that arrived while stopped, BEFORE this verb, did not survive
     // it: the landing restored the frame's keyboard and game port. It is
-    // not in this timeline, so it fences nothing (left counted, the next
-    // Step put a barrier at the landing and a later Step Back was refused
-    // for a key that never reached the machine). The release just below is
-    // real, and counts.
+    // not in this timeline, so it fences nothing (left counted, it would
+    // refuse a later Step Back for a key that never reached the machine).
+    // The release just below is real, and counts.
     hostIoSeen_ = pom2::hostIoEpoch().load(std::memory_order_relaxed);
-    // The keys, and the four modifier wires the frame restored (a held
-    // Open-Apple released while stopped stayed down on Run: bug hunt
-    // 2026-12-09).
+    // The keys, and the four modifier wires the frame restored (else an
+    // Open-Apple released while stopped stays down on Run).
     releaseHostLevels(mem);
     // The mice: the frame's host pointer and button were put back for the
     // replay (appendReplayInput); the host's are elsewhere now, and the GUI
     // sends nothing until the pointer moves or clicks again — a button
-    // released while stopped stayed held, a drag went on. Same rule as the
-    // keys just above.
+    // released while stopped would stay held.
     reseatHostMice(mem.slotBus(), lastHostMouse_.x, lastHostMouse_.y, lastHostMouse_.button);
     // Nor is a paste pending now (the verb is refused while one is): one the
     // frame held, cancelled or finished since, must not start typing again.

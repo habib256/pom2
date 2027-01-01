@@ -56,8 +56,7 @@ Card* cardAt(SlotBus& bus, int slot)
 template <typename Card>
 Card* primaryCard(SlotBus& bus)
 {
-    // MainWindow used to overwrite its alias while slots were composed in
-    // ascending order. Descending discovery preserves that visible choice.
+    // Descending: the highest slot is the primary card, a visible choice.
     for (int slot = SlotBus::kSlotCount - 1; slot > 0; --slot) {
         if (auto* card = cardAt<Card>(bus, slot)) return card;
     }
@@ -145,8 +144,8 @@ void AudioCoordinator::registerSource(AudioSource* source)
 {
     // A host device that is not open RIGHT NOW still takes the source: it
     // may open later (AudioDeviceWatch re-opens a lost output), and a source
-    // dropped here was silent for the rest of the session even then. An
-    // offline device never opens, and keeps refusing as it always did.
+    // dropped here would stay silent for the session. An offline device
+    // never opens, and refuses.
     if (!source || contains(source)) return;
     if (!device_.isAvailable() && !device_.hostMode()) return;
     device_.addSource(source);
@@ -270,7 +269,7 @@ AudioCoordinator::captureMockingboard(int preferredSlot) const
     if (!card) card = cardAt<MockingboardCard>(bus, snapshot.slots.back());
 
     // ONE acquisition of the card mutex for the whole panel — see
-    // MockingboardCard::captureDiagnostics. This used to be 51.
+    // MockingboardCard::captureDiagnostics.
     const MockingboardCard::Diagnostics d = card->captureDiagnostics();
     snapshot.plugged = true;
     snapshot.slot = card->getSlot();
@@ -309,7 +308,7 @@ AudioCoordinator::PhasorSnapshot AudioCoordinator::capturePhasor() const
     auto* card = primaryCard<PhasorCard>(bus);
     if (!card) return snapshot;
 
-    // ONE acquisition for the whole panel — this used to be 82.
+    // ONE acquisition for the whole panel, as captureMockingboard.
     const PhasorCard::Diagnostics d = card->captureDiagnostics();
     snapshot.plugged = true;
     snapshot.slot = card->getSlot();
@@ -410,11 +409,8 @@ void AudioCoordinator::restore(Settings& settings,
 #endif
     // The browser attenuation belongs in the DEFAULT, not in the value that
     // goes back to disk: persist() writes getVolume() straight back to the
-    // same key, so folding the gain in here made restore->persist a 4x
-    // DIVIDER and the drive sounds faded out over a handful of browser
-    // sessions (0.6 -> 0.15 -> 0.0375 -> ...). A first-run browser session
-    // still gets the quieter level; a user's own choice now round-trips
-    // (bug hunt #10).
+    // same key, so a gain folded in here would divide the level by 4 at every
+    // browser session.
     const float volume525 =
         settings.getFloat("floppy_sound_volume", 0.6f * kDiskGain);
     const bool muted525 = settings.getBool("floppy_sound_muted", false);
@@ -430,15 +426,12 @@ void AudioCoordinator::restore(Settings& settings,
     device_.setMonoDownmix(settings.getBool("audio_mono_downmix", false));
 
     // The device buffer (AudioBufferPolicy.h): a pinned rung wins; otherwise
-    // the rung the ladder reached last time, so a Raspberry Pi that climbed
-    // to 2048 frames yesterday does not crackle through the climb again
-    // today. A learned value that is not a rung of this platform is
-    // dropped; one at or below the device's current buffer applies nothing.
+    // the rung the ladder reached last time. A learned value that is not a
+    // rung of this platform is dropped; one at or below the device's current
+    // buffer applies nothing.
     //
-    // And the start-up runs WIDE (AudioWarmup.h): unless the rung is pinned
-    // or the platform cannot re-open its device now (the browser), the
-    // device opens one rung up from where it belongs, at least 1024 frames,
-    // and comes down once the machine runs steady and the output is quiet.
+    // And the start-up runs WIDE (AudioWarmup.h), unless the rung is pinned
+    // or the platform cannot re-open its device now (the browser).
     {
         const AudioBufferLadder::Rung r = ladder_.restore(
             settings.getInt("audio_buffer_frames", 0),
@@ -466,10 +459,6 @@ void AudioCoordinator::restore(Settings& settings,
     speaker.setVolume(settings.getFloat("speaker_volume", 1.0f));
     speaker.setMuted(settings.getBool("speaker_muted", false));
     cassette.setVolume(settings.getFloat("cassette_volume", 0.6f));
-    // The mixer panel has had a cassette mute toggle since the stereo bus
-    // landed, but no key backed it: every other channel's mute survived a
-    // restart and this one silently came back on. Default false = audible,
-    // which is what an absent key meant before.
     cassette.setMuted(settings.getBool("cassette_muted", false));
     cassette.setAutoRewind(settings.getBool("cassette_auto_rewind", false));
 
@@ -483,7 +472,7 @@ void AudioCoordinator::restore(Settings& settings,
     printer.pan.store(settings.getFloat("printer_sound_pan", 0.0f));
     // The SSI 263's voice: its parameter ROM, then the setting — absent (or
     // "auto") = the native voice when the ROM is here, the recorded phonemes
-    // when it is not (DEV § SSI263, voices). The same call a later import
+    // when it is not (docs/dev/audio-ssi263-voices.md § SSI 263 voices: native, recorded, formant). The same call a later import
     // makes (refreshSsi263Voice), so a dump that arrives after start-up is
     // taken without a restart.
     refreshSsi263Voice(settings);
@@ -546,9 +535,8 @@ void AudioCoordinator::persist(Settings& settings,
         settings.setBool("printer_sound_recorded", printer.recorded());
     // Without the recordings on this machine the mixer cannot offer
     // Virtual ][, so running on MAME is not a choice the user made: keep
-    // whatever the file says. Writing "mame" here made a session without
-    // the folder (a USB copy, a fresh checkout) forget the setting for
-    // every later one that has it.
+    // whatever the file says, or a session without the folder (a USB copy, a
+    // fresh checkout) forgets the setting for every later one that has it.
     const bool viiNow = floppy525.bank() == FloppySoundDevice::Bank::VirtualII;
     if (!settings.getBool("mechanical_sound_import_pending", false) &&
         settings.getString("mechanical_sound_bank", "auto") != "auto" &&
@@ -682,10 +670,9 @@ void AudioCoordinator::beginWarmup()
 
 void AudioCoordinator::pinBuffer(std::uint32_t frames)
 {
-    // "Automatic" picked while it is already the choice changes nothing. It
-    // used to teach the ladder the device's current size, and during the
-    // start-up warm-up that is the wide 1024-frame one: the next launches
-    // then stayed there for good (bug hunt 2026-12-23).
+    // "Automatic" picked while it is already the choice changes nothing: it
+    // must not teach the ladder the device's current size, which during the
+    // start-up warm-up is the wide one and would stick for later launches.
     if (frames == 0 && ladder_.pinned() == 0) return;
     if (frames == 0) {
         // Back to automatic: keep the current rung as the ladder's start, and
@@ -738,7 +725,7 @@ void AudioCoordinator::tick()
     // The start-up warm-up (AudioWarmup.h): the lead comes down once the
     // machine runs steady, the device at the first quiet moment after. The
     // ladder waits meanwhile — a start-up hiccup is not what the host can
-    // sustain, and used to climb a rung that stayed learned for good.
+    // sustain, and a rung climbed on it would stay learned for good.
     if (warmup_.warm()) {
         const AudioWarmup::Action a = warmup_.poll(now, frameSec, device_.lateCallbacks(),
                                                    device_.getMasterPeak());

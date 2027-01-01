@@ -90,11 +90,11 @@ void BrowserSessionStore::initialize(EmulationController& ctrl)
 }
 bool BrowserSessionStore::setEnabled(EmulationController& ctrl, bool enabled)
 {
-    // A click that beats the startup restore (main.cpp waits out the boot
-    // countdown first) used to mark the store initialised WITHOUT reading the
-    // marker: the stored machine was never restored, and with active_ still
-    // -1 the next checkpoint overwrote the COMMITTED generation, breaking the
-    // write-the-inactive-file-first rule. Read it first.
+    // A click can beat the startup restore (main.cpp waits out the boot
+    // countdown first). Read the marker first: otherwise the stored machine is
+    // never restored, and with active_ still -1 the next checkpoint would
+    // overwrite the COMMITTED generation, breaking the
+    // write-the-inactive-file-first rule.
     if (!initialized_) initialize(ctrl);
     if (!enabled) {
         std::error_code ec;
@@ -129,9 +129,9 @@ void BrowserSessionStore::checkpoint(EmulationController& ctrl, bool running)
     const int next = active_ == 0 ? 1 : 0;
     // Collect a floppy/block autosave the executor has already finished. The
     // browser's executor completes inline, but the medium stays "write-back
-    // pending" until the next poll, and the capture refuses a pending medium:
-    // a heartbeat or pagehide landing in that one-frame window suspended
-    // automatic resume for good. Twice: a poll may start a capture as well.
+    // pending" until the next poll, and the capture refuses a pending medium
+    // (a heartbeat or pagehide can land in that one-frame window). Twice: a
+    // poll may start a capture as well.
     ctrl.pollMediaWriteBacks();
     ctrl.pollMediaWriteBacks();
     // The debugger's breakpoints and watches ride along (SessionDebugger.h);
@@ -144,8 +144,7 @@ void BrowserSessionStore::checkpoint(EmulationController& ctrl, bool running)
     // session holds): no file was touched, the committed generation stands,
     // and the next heartbeat tries again. Only a failed WRITE suspends — the
     // archive or the marker — because retrying it every ten seconds would
-    // only repeat the failure. Any failure used to suspend for the whole
-    // visit, Retry in a menu the only way out (bug hunt 2026-12-19).
+    // only repeat the failure; Retry in the menu is then the only way out.
     bool refused = false;
     if (!saveSessionFile(ctrl, sessionPaths_[next], error_, save, nullptr, &refused)) {
         if (!refused) suspended_ = true;

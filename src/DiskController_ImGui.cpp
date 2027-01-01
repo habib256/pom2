@@ -32,9 +32,7 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
     FrameResult r;
     if (!open) return r;
 
-    // Window pos/size are owned by the caller (MainWindow's curated startup
-    // layout) — we don't fight it from here. A standalone caller can still
-    // SetNextWindowSize before invoking us.
+    // Window pos/size are the caller's (MainWindow's startup layout).
     if (!ImGui::Begin(title, &open)) {
         ImGui::End();
         return r;
@@ -45,9 +43,7 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
     {
         const bool err = !snap.diskLoaded && !snap.lastError.empty();
         // Same read-only sense the guest sees: the medium's own WP flag OR
-        // the host write-back opt-in being off. Hard-coding `wp=false` here
-        // meant this was the one media panel whose LED could never go
-        // amber, while the body text right below already said "Read-only".
+        // host write-back being off — as the "Read-only" text below says.
         const bool wp = snap.fileWriteProtected || !snap.writeBackEnabled;
         pom2::statusLed(snap.diskLoaded, wp, err,
                         snap.diskLoaded ? snap.diskPath.c_str()
@@ -118,10 +114,6 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
         }
         if (snap.persistenceState == "session")
             ImGui::TextWrapped("Session disk: changes stay in RAM. Save a session to retain them.");
-        // Say WHY the guest sees a read-only disk. Without this the app
-        // just reports "disk is write-protected" and nothing connects that
-        // to a host checkbox — Print Shop refusing to save its own Setup
-        // looked like a bug in the emulator for exactly this reason.
         if (!snap.machineWarning.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.35f, 1.0f));
             ImGui::TextWrapped("%s", snap.machineWarning.c_str());
@@ -132,6 +124,9 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
                                   "nothing is refused, and the disk may work here anyway.\n"
                                   "If it does not, this is the first thing to try.");
         }
+        // Say WHY the guest sees a read-only disk: a program that only reports
+        // "disk is write-protected" (Print Shop saving its Setup) otherwise
+        // looks like an emulator bug, not a host checkbox.
         if (!snap.integrityWarning.empty()) {
             ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
                                "Read-only: this image is damaged");
@@ -165,9 +160,7 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
         }
     } else {
         ImGui::TextDisabled("No disk inserted.");
-        // If a previous insert attempt failed, surface the underlying
-        // reason here so the user can act on it (rename, convert, etc.)
-        // rather than guessing why nothing happened.
+        // Why the last insert failed, so the user can rename, convert, etc.
         if (!snap.lastError.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text,
                 IM_COL32(220, 70, 70, 255));
@@ -193,8 +186,7 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
 
     ImGui::Separator();
 
-    // Direct boot — bypasses any host-side weirdness in how PR#6 is
-    // dispatched. Sets PC = $C600 and lets the boot PROM take over.
+    // Direct boot: PC = $C600, without going through PR#6.
     ImGui::BeginDisabled(!snap.bootRomLoaded || !snap.diskLoaded);
     if (ImGui::Button("Boot disk (jump $C600)")) {
         r.requestBoot = true;
@@ -203,10 +195,9 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
     ImGui::SameLine();
     ImGui::TextDisabled("or type PR#6 in Applesoft");
 
-    // Auto-turbo: while the motor is spinning the host can crank the CPU
-    // way past 1 MHz so a 15 s real-time DOS 3.3 boot collapses into ~1 s.
-    // The LSS still serves one nibble per 32 emulated cycles, so the disk
-    // "rotates" proportionally faster — no nibbles missed.
+    // Auto-turbo: the host runs the CPU past 1 MHz while the motor spins (a
+    // 15 s DOS 3.3 boot takes ~1 s). Still one nibble per 32 emulated cycles:
+    // the disk "rotates" proportionally faster and no nibble is missed.
     bool turbo = snap.turboWhileMotor;
     if (ImGui::Checkbox("Turbo while motor spinning", &turbo)) {
         r.turboToggleChanged = true;
@@ -217,13 +208,11 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
         ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "(active)");
     }
 
-    // The notch (MediaNotch.h, 2026-09-08): write-protect is a property of
-    // the DISK, not of the drive — a sticker over the sleeve's notch — so the
-    // tick shows the mounted file's own protection and flipping it changes
-    // that file's read-only bit; the disk stays protected in any drive, in
-    // any emulator. A WOZ or 2IMG whose header says protected shows ticked
-    // and cannot be unticked here (that flag is in the image, not on the
-    // sleeve). The host applies it through StorageCoordinator::setMediaNotch.
+    // The notch (MediaNotch.h): write-protect belongs to the DISK, not the
+    // drive, so the tick is the mounted file's read-only bit, in any drive and
+    // any emulator. A WOZ or 2IMG whose header says protected shows ticked and
+    // cannot be unticked here: that flag is in the image, not on the sleeve.
+    // The host applies it through StorageCoordinator::setMediaNotch.
     bool protect = snap.fileWriteProtected;
     ImGui::BeginDisabled(!snap.diskLoaded || snap.persistenceState == "session");
     if (ImGui::Checkbox("Write-protected (the notch on this disk)", &protect)) {
@@ -263,10 +252,8 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
     if (snap.library.empty()) {
         ImGui::TextDisabled("  (drop .dsk / .do files into disks_5.4/ to populate)");
     } else {
-        // 540 px (3× the original 180) — extended downward by half its
-        // previous height (360 + 180). If the surrounding Disk II panel
-        // is shorter than this child, the panel grows an outer scrollbar
-        // — by design; nothing else in the panel layout is touched.
+        // 540 px: a Disk II panel shorter than this child grows an outer
+        // scrollbar, by design.
         ImGui::BeginChild("##disk_lib", ImVec2(0, 540), true,
                           ImGuiWindowFlags_HorizontalScrollbar);
         for (const auto& entry : snap.library) {
@@ -274,10 +261,9 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
             // Currently inserted disk gets a visual marker; clicking it
             // again re-boots from track 0.
             const std::string label = (current ? "* " : "  ") + entry.displayName;
-            // PushID on the full path, like the 3.5" panel: ImGui derives a
-            // Selectable's ID from its LABEL, so two library entries with the
-            // same basename in different folders shared one ID — hovering or
-            // clicking either one drove the other's row.
+            // PushID on the full path: ImGui derives a Selectable's ID from
+            // its LABEL, which two entries with the same basename in
+            // different folders would share (a click drives the other's row).
             ImGui::PushID(entry.fullPath.c_str());
             if (ImGui::Selectable(label.c_str(), current)) {
                 r.requestInsertAndBoot = entry.fullPath;

@@ -89,8 +89,8 @@ enum IoAddr : uint8_t {
 constexpr uint16_t kTxEventTxOk    = 0x0100;
 /// [B] DS271F5 §4.4.13 p.60: BufEvent bit A ($0400) RxMiss, bit 9 ($0200)
 /// TxUnderrun. The $1000/$2000 overflow flags are Linux cs89x0.h's;
-/// DS271F5's BufEvent leaves bits C-D blank. Raising $0200 for a missed
-/// frame told the driver the transmitter had starved.
+/// DS271F5's BufEvent leaves bits C-D blank. $0200 for a missed frame would
+/// tell the driver the transmitter had starved.
 constexpr uint16_t kBufEventRxMiss = 0x0400;
 /// [B] DS271F2 §4.4.12-13 pp. 59-60 (page images): SWint-X, bit 6 of BufCFG,
 /// and SWint, bit 6 of BufEvent.
@@ -330,23 +330,15 @@ void Cs8900aDevice::reset()
     // @ mame0289. Not read on a real Uthernet.
     ppWrite16(kPpSeSelfSt,   0x0896);
 
-    // The DECODED filter must follow the register, not just be remembered
-    // alongside it. `recvControl_` was reloaded here and the six booleans it
-    // decodes into were not, so every one of them survived a reset carrying
-    // the previous configuration — and the write path only re-decodes when
-    // CC_RXCTL CHANGES, so a driver that reset the chip and then wrote back
-    // the same RxCTL value it had before never re-decoded at all. A card left
-    // promiscuous by one driver stayed promiscuous for the next one.
+    // The DECODED filter must follow the register: the write path re-decodes
+    // only when CC_RXCTL CHANGES, so without this a card left promiscuous by
+    // one driver stays promiscuous for the next one.
     decodeReceiveControl(ppRead16(kPpCcRxCtl));
 
-    // ...and the multicast hash mask is the SAME defect one member over. The
-    // Logical Address Filter lives at PacketPage $0150-$0157, which the
-    // `std::fill` above has just zeroed, but `hashMask_` is the DECODED copy
-    // `shouldAccept` actually tests and it is only ever rebuilt from a LAF
-    // BYTE WRITE (see kPpLogAddrFilter in writeRegister). So a reset left the
-    // guest reading "no multicast groups" from $0150 while the chip went on
-    // accepting every group the previous driver had programmed — and a driver
-    // that wants none never writes the LAF at all, so nothing ever cleared it.
+    // Same for the multicast hash mask, the DECODED copy of the Logical
+    // Address Filter ($0150-$0157, zeroed above) that `shouldAccept` tests:
+    // only a LAF BYTE WRITE rebuilds it (kPpLogAddrFilter in
+    // sideEffectsWritePp), and a driver that wants no group never writes one.
     hashMask_.fill(0);
 
     // The Individual Address is put back as it was.
@@ -465,10 +457,8 @@ uint16_t Cs8900aDevice::receiveFrame()
         frameQueue_.pop_front();
         pom2::noteHostExchange();             // a received frame is taken (HostIoEpoch.h)
         queueBytes_ -= std::min(queueBytes_, frame.bytes.size());
-        // Keep the true length for the status word: MAME computes the
-        // Extradata bit (0x4000) from the pre-clamp length and discards
-        // the octets beyond MAX_RXLEN afterwards. Clamping first made the
-        // bit dead code.
+        // The true length, for the status word: MAME computes the Extradata
+        // bit (0x4000) before it discards the octets beyond MAX_RXLEN.
         const int rawLen = static_cast<int>(frame.bytes.size()) - (frame.withFcs ? 4 : 0);
         int len = rawLen;
         if (len > kMaxRxLength) len = kMaxRxLength;
@@ -571,11 +561,8 @@ void Cs8900aDevice::acceptArrival(const uint8_t* buf, int len, bool withFcs)
         return;
     }
 
-    // Out of buffer memory: the chip drops the frame ARRIVING and counts
-    // it. It cannot do anything else — the frames already queued are in
-    // the buffer it has no more of. Dropping the OLDEST (what the entry
-    // cap did) replays packets whose senders timed out minutes ago and
-    // reorders every stream on the link.
+    // Out of buffer memory: the chip drops the frame ARRIVING, not the
+    // oldest, and counts it. See Cs8900aDevice.h (kMaxFrameQueueBytes).
     if (queueBytes_ + static_cast<size_t>(len) > kMaxFrameQueueBytes ||
         frameQueue_.size() >= kMaxFrameQueue) {
         noteMissedFrame();
@@ -594,8 +581,7 @@ void Cs8900aDevice::acceptArrival(const uint8_t* buf, int len, bool withFcs)
 
 // [B] DS271F5 §4.4.14 p.61 "RxMISS": a 10-bit counter of frames the receiver
 // had no buffer for, in bits 6-15 with the register's own number in the low
-// 6, and §4.4.13 p.60 "BufEvent": the RxMiss bit says the counter moved. Without either, a guest losing traffic to a full ring saw a
-// perfectly healthy card and no explanation.
+// 6, and §4.4.13 p.60 "BufEvent": the RxMiss bit says the counter moved.
 void Cs8900aDevice::noteMissedFrame()
 {
     ++framesMissed_;
@@ -841,10 +827,8 @@ void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
         // Either byte, until BusST is read. The length the chip sends is the
         // register as it stands when the host goes on to BusST, not a snapshot
         // taken at the high byte: A2osX's uthernet.drv writes the HIGH byte
-        // first, then the low, and VICE's commit-on-odd (which this was
-        // ported from) paired the new high byte with the previous frame's
-        // low one — a 298-byte DHCP REQUEST left as 292, a 292-byte DISCOVER
-        // as 256, so slirp never answered (2026-10-23). [D] AppleWin
+        // first, then the low, and VICE's commit-on-odd would pair the new
+        // high byte with the previous frame's low one. [D] AppleWin
         // Uthernet1.cpp:391-410 @ 0aee064a re-validates on every
         // byte and reads TxLength live when the frame fills; so does this.
         // A rejected value keeps the transmit command pending, so the second
@@ -921,7 +905,7 @@ void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
 // "triggers an enabled interrupt" — TxEvent's bits by TxCFG (§4.4.9 p.57,
 // TxOKiE = bit 8), BufEvent's by BufCFG (Table 16 p.52, RxMissiE = bit A),
 // except AnycolliE, which covers every collision count (§4.4.10).
-// Ungated, the ISQ's read-to-clear robbed a driver that polls
+// Ungated, the ISQ's read-to-clear would rob a driver that polls
 // TxEvent or BufEvent directly. RxEvent stays ungated (an ISQ-only driver
 // that never sets RxOKiE still receives): [F] POM2's own choice, and the
 // 8-bit caveat above applies to all five reports.
@@ -934,9 +918,8 @@ void Cs8900aDevice::latchInterruptStatusQueue()
     // host reads part of the frame and then reads the RxEvent register (Register 5),
     // either directly or through the ISQ, and learns of another receive
     // frame"): the committed frame is freed and the next one reported.
-    // Holding the ISQ back instead hid every queued frame behind one a
-    // driver had dropped half-read, and an ISQ-only driver never received
-    // again.
+    // Holding the ISQ back instead would hide every queued frame behind one
+    // a driver dropped half-read: an ISQ-only driver never receives again.
     // SerRxON is not asked: it stops arrivals, not frames already buffered.
     if (!frameQueue_.empty()) {
         const uint64_t receivedBefore = framesReceived_;
@@ -952,10 +935,9 @@ void Cs8900aDevice::latchInterruptStatusQueue()
             // image): "Each time the host reads the ISQ, the bits in the
             // corresponding register are cleared". So a direct RxEvent read
             // after it learns of the NEXT frame, an implied skip, or reads
-            // $0004. Until 2026-12-25 POM2 answered again for this frame. [B]
-            // AN83REV3 p. 5: after such an ISQ read, read the frame or skip it. The
-            // drivers written for the chip (Linux, NetBSD, eCos) go straight
-            // to the frame. RxStatus still shows it.
+            // $0004. [B] AN83REV3 p. 5: after such an ISQ read, read the frame
+            // or skip it. The drivers written for the chip (Linux, NetBSD,
+            // eCos) go straight to the frame. RxStatus still shows it.
             ppWrite16(kPpSeRxEvent, 0x0004);
             isqStagedFrame_  = false;
             rxEventReadMask_ = 3;
@@ -1003,9 +985,8 @@ void Cs8900aDevice::latchInterruptStatusQueue()
 // [B] same, § 4.4.16 "Register 13: Line Control" p. 62: AUIonly (bit 8) set
 //     selects the AUI, clear the 10BASE-T port (alone or by auto-select).
 // The cable is the backend: one that moves frames is a link partner sending
-// link pulses, the "none" backend (or no backend) is a cable out. Until
-// 2026-11-29 the register read its reset value whatever the backend, so a
-// program that tests LinkOK before sending saw a dead link for ever.
+// link pulses, the "none" backend (or no backend) is a cable out. Programs
+// test LinkOK before sending.
 // [B] CS8900A data sheet DS271F2 (Cirrus Logic, Jan 2004) § 3.11.4 p. 38
 //     + § 7.4 "10BASE-T Link Integrity" p. 118 — LinkOK comes up on one
 //     packet or two link pulses 2-7 ms … 25-150 ms apart (tLN4/tLN5; a
@@ -1130,14 +1111,9 @@ void Cs8900aDevice::sideEffectsReadPp(uint16_t ppAddress, bool oddAddress)
 }
 
 // Read-to-clear, on the way OUT of the access — see the header for why it
-// cannot live in sideEffectsReadPp with the rest.
-//
-// BufEvent and RxMISS had no clear at all. That is not a cosmetic gap: both
-// are latches a driver reads to find out what happened and then expects to be
-// empty, so a single missed frame left RxMiss set in BufEvent for the rest of
-// the session. A driver polling the ISQ was told "buffer event" for ever (the
-// queue drains it, so that path terminated), and one reading BufEvent directly
-// re-diagnosed the same lost packet on every pass and never saw the next one.
+// cannot live in sideEffectsReadPp with the rest. BufEvent and RxMISS are
+// latches: uncleared, a driver reading them re-diagnoses the same lost packet
+// on every pass and never sees the next one.
 void Cs8900aDevice::sideEffectsAfterReadPp(uint16_t ppAddress, bool oddAddress)
 {
     if (!oddAddress) return;   // the low half is only half the word
@@ -1150,9 +1126,7 @@ void Cs8900aDevice::sideEffectsAfterReadPp(uint16_t ppAddress, bool oddAddress)
 
     case kPpSeTxEvent:
         // An event register is cleared by reading it, directly or through
-        // the ISQ. Only the ISQ path did: once TxOK was modelled, a driver
-        // polling TxEvent at $0128 saw every completion again on its next
-        // poll, and the ISQ reported it a second time.
+        // the ISQ: else each completion is seen twice.
         ppWrite16(kPpSeTxEvent, 0x0008);
         break;
 
@@ -1275,9 +1249,7 @@ uint8_t Cs8900aDevice::read(uint8_t ioAddress)
     // The RX window reads straight out of the staged frame.
     if (regBase == kIoRxTxData || regBase == kIoRxTxData2) {
         const uint8_t v = readRxBuffer((ioAddress & 1) != 0);
-        // Keep peek() honest: the data window bypasses the register-bank
-        // cache below, and an un-updated cache made the debug panel show
-        // a permanent $00 at $C0n0-$C0n3.
+        // For peek(): the data window bypasses the register-bank cache below.
         ioRegs_[ioAddress] = v;
         return v;
     }
@@ -1443,10 +1415,8 @@ void Cs8900aDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     putU64(out, framesMissed_);
     putU64(out, rxMissReported_);
     // Version 3: the staged-frame flag (RxStatus read, RxEvent not yet). The
-    // staged frame itself is in
-    // the PacketPage (RxStatus, RxEvent, the payload) with rxState_, so a
-    // restore without the flag made the driver's RxEvent read pop a frame
-    // instead of answering for this one, and the frame was lost.
+    // frame itself is in the PacketPage; without the flag the driver's RxEvent
+    // read after a restore pops the next frame, and this one is lost.
     out.push_back(static_cast<uint8_t>((isqStagedFrame_ ? 1 : 0) |
                                        (rxMissPending_ ? 2 : 0) | (txColPending_ ? 4 : 0)));
     // The inbound frame queue is deliberately NOT saved: it mirrors host
@@ -1565,15 +1535,10 @@ void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
     // accounting starts empty with it.
     queueBytes_ = 0;
 
-    // A snapshot is a FILE, and a corrupt or hand-edited one must not be able
-    // to wedge the NIC. The transmit handshake is the state machine that can:
-    // `writeTxBuffer` releases the frame when `txCount_ == txLength_` exactly,
-    // so a restored txCount_ ABOVE txLength_ never matches — every further
-    // byte the guest pushes increments past it, the frame is never sent, and
-    // the card looks alive while transmitting nothing, for the rest of the
-    // session. The same for a txState_ outside the four-step enum: it is
-    // compared for equality at each step, so a fifth value simply never
-    // advances. Restore both to a coherent point rather than trusting them.
+    // A snapshot is a FILE, and a corrupt or hand-edited one must not wedge
+    // the NIC. The transmit tests are equalities: a txCount_ ABOVE txLength_
+    // never releases a frame, and a txState_ outside the four-step enum never
+    // advances. Put both back to a coherent point.
     if (txState_ > kTxReadBusSt) { txState_ = kTxIdle; txCount_ = 0; }
     if (txLength_ > kMaxEthFrame) { txLength_ = 0; txState_ = kTxIdle; }
     if (txCount_ > txLength_)     { txState_ = kTxIdle; txCount_ = 0; }

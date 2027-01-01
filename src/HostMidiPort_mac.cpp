@@ -82,8 +82,8 @@ struct HostMidiPort::Impl {
         if (MIDIOutputPortCreate(client, CFSTR("POM2 MIDI out"), &port) != noErr) {
             error = "CoreMIDI output port could not be created";
             port = 0;
-            // Kept, the next open took the client for a working port and
-            // every byte went nowhere, with no error.
+            // If kept, the next open takes the client for a working port and
+            // every byte goes nowhere, with no error.
             MIDIClientDispose(client);
             client = 0;
             return false;
@@ -210,9 +210,9 @@ void HostMidiPort::send(const uint8_t* bytes, std::size_t len)
     }
     if (!impl_->source && !impl_->dest) return;
     // In pieces of at most 4 KB, one packet list each: MIDIPacket::length is
-    // a UInt16 (a 64 KB SysEx went out as an EMPTY packet) and CoreMIDI asks
-    // for large SysEx to be sent in smaller lists; a SysEx may continue
-    // across packets (bug hunt 2026-12-10).
+    // a UInt16 (a 64 KB SysEx would go out as an EMPTY packet) and CoreMIDI
+    // asks for large SysEx to be sent in smaller lists; a SysEx may continue
+    // across packets.
     constexpr std::size_t kPiece = 4096;
     std::vector<uint8_t> storage(kPiece + 256);
     for (std::size_t at = 0; at < len; at += kPiece) {

@@ -49,9 +49,7 @@ void MainWindow::renderWelcomePanelWindow()
     }
 
     // ── "Welcome", in the six colours of the Apple logo ──────────────
-    // One colour per letter, top stripe to bottom stripe: green, yellow,
-    // orange, red, purple, blue. Drawn with the draw list at three times
-    // the text size, then the cursor is moved under it.
+    // One colour per letter, top stripe to bottom stripe.
     {
         static const ImU32 kRainbow[6] = {
             IM_COL32( 97, 187,  70, 255),   // green
@@ -82,9 +80,8 @@ void MainWindow::renderWelcomePanelWindow()
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 580.0f);
 
     // ── No-ROM banner ────────────────────────────────────────────────
-    // The single biggest newcomer trip-up: ROMs are user-provided and the
-    // machine shows a bare "NO ROM" screen without them. Surface the fix
-    // first, in red, only while no ROM is loaded.
+    // The biggest newcomer trip-up: ROMs are user-provided, and the machine
+    // shows a bare "NO ROM" screen without them.
     if (!romLoaded_) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.55f, 0.45f, 1.0f));
         ImGui::TextWrapped("No Apple II ROM is loaded yet.");
@@ -109,8 +106,7 @@ void MainWindow::renderWelcomePanelWindow()
         ImGui::Spacing();
         ImGui::TextUnformatted("POM2 searches these folders (first hit wins):");
         for (const auto& dir : pom2::resourceSearchDirs()) {
-            // The empty entry IS the working directory (resourceSearchDirs):
-            // printed as is, it was a blank bullet.
+            // The empty entry IS the working directory (resourceSearchDirs).
             std::error_code ec;
             const auto cwd = dir.empty() ? std::filesystem::current_path(ec) : dir;
             ImGui::BulletText("%s%s", pom2::utf8(cwd).c_str(),
@@ -191,7 +187,7 @@ void MainWindow::renderWelcomePanelWindow()
     // newcomer looks first; the Open dialog says what it is and restarts.
     // Not in a settings-read-only session (a --kiosk launch, even toggled
     // to the GUI): Machine ▸ Open configuration profile and its palette
-    // command are disabled there, and this button was the way round them.
+    // command are disabled there, and this button must not get round them.
     if (!settingsReadOnly() && !pom2::usingBuiltinConfig()) {
         ImGui::SameLine();
         if (ImGui::Button("Simple setup for beginners"))
@@ -214,8 +210,6 @@ void MainWindow::renderAboutDialog()
     if (ImGui::Begin("About POM2", &showAbout, ImGuiWindowFlags_AlwaysAutoResize)) {
         // Photo on the left, all text flowed into a column on the right.
         if (aboutImageTex_ && aboutImageW_ > 0 && aboutImageH_ > 0) {
-            // Scale to a sensible width in the dialog while preserving the
-            // 800×792 aspect of the original photo (≈ 1:1).
             const float displayW = 220.0f;
             const float displayH = displayW *
                 static_cast<float>(aboutImageH_) /
@@ -237,8 +231,7 @@ void MainWindow::renderAboutDialog()
         ImGui::TextUnformatted("An Apple II 8-bit family emulator");
         ImGui::TextDisabled("Apple ][, ][+, //e, //c and //c Plus - NTSC and PAL");
         ImGui::Spacing();
-        // The author, as the packaging already names him (Info.plist,
-        // the Pi scripts): the About box is the one place a user looks.
+        // The author, as the packaging names him (Info.plist, the Pi scripts).
         ImGui::TextUnformatted("(c) 2026 Arnaud Verhille (habib256)");
         ImGui::TextDisabled("Free software, GPL-3.0 - github.com/habib256/pom2");
         ImGui::Spacing();

@@ -16,34 +16,19 @@
 
 // M68705P3 — see header.
 //
-// [D] This is a verbatim port of MAME's `src/devices/cpu/m6805/m6805.cpp` +
-// `m68705.cpp` HMOS variant. Every instruction implementation mirrors
-// `src/devices/cpu/m6805/6805ops.hxx`, every addressing-mode helper
-// mirrors `m6805defs.h`, and every interrupt / port / timer behaviour is
-// drawn from `m68705.cpp` lines 220-1053 @ mame0289. The cycle counts are MAME's
-// `s_hmos_cycles[]` (m6805.cpp:285 @ mame0289; mouse.cpp's M68705P3 instance uses the HMOS
-// "small" address-space variant — 11-bit PC, sp_mask=$7F, sp_floor=$60).
+// [D] Port of MAME's `src/devices/cpu/m6805/` HMOS variant @ mame0289:
+// instructions = `6805ops.hxx`, addressing modes = `m6805defs.h`, interrupts /
+// ports / timer = `m68705.cpp:220-1053`. mouse.cpp's M68705P3 instance is the
+// "small" address-space variant: 11-bit PC, sp_mask=$7F, sp_floor=$60.
 //
-// What is NOT modelled (deliberate, scope-bounded omissions):
-//
-//   * EPROM programming via PCR ($000B). The runtime emulator never
-//     programs the EPROM — the firmware is a fixed input.
-//   * EPROM *programming* through the MOR's SNM bit. The MOR itself IS
-//     honoured — see `configureTimerFromMor()`: [D] MAME m68705.cpp:465-476 @ mame0289
-//     (`device_start`) reads `get_mask_options()`, which for the P3 is
-//     `get_user_rom()[0x0784] & 0xf7` (`:765-768 @ mame0289`), and when `MOR_TOPT`
-//     (0x40) is set switches the timer to TIMER_MOR — divisor from
-//     `MOR_PS`, source from `(MOR_CLS|MOR_TIE) >> 4` — instead of
-//     TIMER_PGM. [C] The Apple Mouse MCU dump (`roms/mouse_341-0269.bin`)
-//     has MOR = $40: TOPT set, PS = 0, source CLOCK, i.e. the prescaler
-//     divides by ONE and the firmware's TCR writes cannot change it.
-//     The old comment here claimed the firmware programmed the divisor
-//     through TCR; it only ever touches TCR bits 6/7 (TIM/TIR).
-//   * MUL, STOP and WAIT: not HMOS instructions (HC05 / CMOS 146805
-//     only); they are illegal-opcode NOPs here, as in MAME's HMOS table.
+// Deliberately NOT modelled:
+//   * EPROM programming (PCR $000B, the MOR's SNM bit): the firmware is a
+//     fixed input. The MOR's timer options ARE honoured, see
+//     `configureTimerFromMor()`.
+//   * MUL, STOP and WAIT: HC05 / CMOS 146805 only; illegal-opcode NOPs here.
 //   * The bootstrap ROM, $0785-$07F7 ([B] Motorola 1984 MCU data book p. 3-831;
-//     [D] MAME m68705.cpp:661 @ mame0289). Loaded as part of the same 2 KB
-//     firmware image but never given special treatment.
+//     [D] MAME m68705.cpp:661 @ mame0289): loaded with the 2 KB firmware
+//     image, given no special treatment.
 
 #include "M68705P3.h"
 #include "Logger.h"
@@ -133,9 +118,10 @@ void M68705P3::configureTimerFromMor()
     // [B] MC68705P3 manual p. 9-1 (page image): with TOPT = 1 the MOR fixes prescaler and source.
     // [D] MAME m68705.cpp:465-476 @ mame0289 (`m68705_device::device_start`), with
     // `get_mask_options()` = `get_user_rom()[0x0784] & 0xf7` for the P3
-    // (`:765-768 @ mame0289`, "no SNM bit"). This is CONFIGURATION, not reset state:
-    // MAME does it once at device_start and `device_reset` never touches
-    // the divisor or the source, so neither does `reset()` below.
+    // (`:765-768 @ mame0289`, "no SNM bit"). CONFIGURATION, not reset state: under
+    // the MOR, `reset()` leaves the divisor and the source alone.
+    // [C] The Apple Mouse MCU dump (`roms/mouse_341-0269.bin`) has MOR = $40: TOPT
+    // set, PS = 0 (÷1), source CLOCK. Its firmware only touches TCR bits 6/7.
     const uint8_t options = static_cast<uint8_t>(eprom[kMorAddr - 0x80] & 0xF7);
     if (options & MOR_TOPT) {
         timerMor_     = true;
@@ -370,11 +356,9 @@ void M68705P3::timerWriteTcr(uint8_t v)
     //   if ((data & TCR_PSC) && !(m_options & TIMER_NPC)) m_prescale = 0;
     //   m_tcr = (m_tcr & (data & TCR_TIR)) | (data & ~(TCR_TIR | TCR_PSC));
     //
-    // On a MOR-configured part (the Apple Mouse MCU — MOR $40) the
-    // divisor and the source are FIXED by the mask option: a TCR write
-    // cannot reprogram them, it only carries TIM/TIR. Treating the mouse
-    // firmware's TCR writes as divisor writes left the prescaler at ÷128
-    // instead of the MOR's ÷1.
+    // On a MOR-configured part (the Apple Mouse MCU, MOR $40) the divisor and
+    // the source are FIXED: a TCR write only carries TIM/TIR. Taking it as a
+    // divisor write would leave the mouse's prescaler at ÷128, not ÷1.
     if (timerMor_) v |= TCR_TIE;
     else {
         timer.divisor = v & TCR_PS;
@@ -385,12 +369,10 @@ void M68705P3::timerWriteTcr(uint8_t v)
     if ((v & TCR_PSC) && !timerMor_) timer.prescale = 0;
     timer.tcr = static_cast<uint8_t>((timer.tcr & (v & TCR_TIR)) |
                                      (v & ~(TCR_TIR | TCR_PSC)));
-    // TIM bit gates the timer interrupt request. MAME models this as a
-    // LEVEL-sensitive line: tcr_w calls set_input_line(M6805_INT_TIMER,
-    // (m_tcr & TCR_TIR) && !(m_tcr & TCR_TIM)), which both asserts AND
-    // de-asserts. So a TCR write that masks (TIM=1) or acknowledges (TIR=0)
-    // the request must immediately drop the pending bit — otherwise a
-    // request latched while I was set re-enters the ISR spuriously.
+    // The request is a LEVEL: TIR && !TIM, as MAME's tcr_w drives
+    // M6805_INT_TIMER. A write that masks (TIM=1) or acknowledges (TIR=0) must
+    // drop the pending bit at once, or a request latched while I was set
+    // re-enters the ISR spuriously.
     if ((timer.tcr & 0x80) && !(timer.tcr & 0x40)) {
         pending_interrupts |= (1u << 1);     // bit 1 = TIMER
     } else {
@@ -403,11 +385,8 @@ void M68705P3::timerUpdate(unsigned count)
     // [D] MAME `m6805_timer::update` (m68705.cpp:1017-1044 @ mame0289): a DISABLED
     // source, or the external-pin-only TIMER source (never wired on the
     // Mouse Card, so it contributes no edges), stops the counter dead.
-    // The MOR-configured Apple Mouse MCU sits on CLOCK, so this gate is
-    // inert there — it only matters for a TIMER_PGM part whose firmware
-    // parks the source.
+    // Inert on the Apple Mouse MCU, whose MOR selects CLOCK.
     if (timerSource_ == kSrcDisabled || timerSource_ == kSrcExternal) return;
-    // Compute new prescaler value and counter decrements.
     const unsigned prescale = (timer.prescale & ((1u << timer.divisor) - 1u)) + count;
     const unsigned decrements = prescale >> timer.divisor;
     const bool zero_cross = (timer.tdr ? unsigned(timer.tdr) : 256u) <= decrements;
@@ -452,11 +431,9 @@ void M68705P3::serviceInterrupt()
     } else if (pending_interrupts & (1u << 1)) {
         vec = kTmrVector;
         // LEVEL-sensitive line (MAME set_input_line in tcr_w/timer
-        // expiry): taking the vector does NOT clear the request — the
-        // line stays asserted while TCR.TIR=1 && TCR.TIM=0, so an ISR
-        // that returns without acknowledging (clearing TIR) re-enters
-        // after RTI, exactly as on real silicon. Dropping the pending
-        // bit here turned the line edge-triggered.
+        // expiry): taking the vector does NOT clear the request. An ISR that
+        // returns without clearing TIR re-enters after RTI, exactly as on
+        // real silicon.
         if (!((timer.tcr & 0x80) && !(timer.tcr & 0x40)))
             pending_interrupts &= ~(1u << 1);
     }
@@ -470,21 +447,16 @@ void M68705P3::serviceInterrupt()
 
 // ─── Instruction execution ──────────────────────────────────────────────
 //
-// One big switch on opcode. Implementations follow MAME's 6805ops.hxx
-// verbatim (modulo the C++-template→runtime translation). Each opcode
-// handler reads its own operands via the addressing-mode helpers above
-// and updates the register state.
+// Implementations follow MAME's 6805ops.hxx.
 
 namespace {
 
-// Sign-extend an 8-bit value to a signed 16-bit offset.
 inline int16_t sext8(uint8_t b) { return int16_t(int8_t(b)); }
 
 }  // namespace
 
 int M68705P3::step()
 {
-    // Service pending interrupt if I-flag clear.
     if (pending_interrupts && !(reg.CC & IFLAG)) {
         serviceInterrupt();
     }
@@ -492,9 +464,6 @@ int M68705P3::step()
     const uint8_t op = rdmem(reg.PC);
     reg.PC = (reg.PC + 1) & kAddrMask;
 
-    // Helpers (lambdas) for read-modify-write on a memory location and
-    // for branch-on-condition. Captured by reference so they read/write
-    // `reg` directly.
     auto rmw_mem = [&](uint16_t ea, auto fn) {
         uint8_t t = rdmem(ea);
         t = fn(t);
@@ -509,19 +478,17 @@ int M68705P3::step()
         if (cond) reg.PC = static_cast<uint16_t>((reg.PC + sext8(t)) & kAddrMask);
     };
     auto bit_branch = [&](unsigned B, bool wantSet) {
-        // BRSET / BRCLR: read direct byte, read offset, branch if bit B
-        // matches `wantSet`. Sets/clears C accordingly per MAME semantics.
+        // BRSET / BRCLR: branch if bit B matches `wantSet`. C takes the tested
+        // bit in both (MAME).
         const uint16_t ea = direct_ea();
         const uint8_t r = rdmem(ea);
         const uint8_t t = rdmem(reg.PC);
         reg.PC = (reg.PC + 1) & kAddrMask;
         const bool bit_set = (r >> B) & 1;
         if (wantSet) {
-            // BRSET: SEC if bit set; branch if (bit set == wantSet)
             reg.CC = (bit_set) ? (reg.CC | CFLAG) : (reg.CC & ~CFLAG);
             if (bit_set) reg.PC = static_cast<uint16_t>((reg.PC + sext8(t)) & kAddrMask);
         } else {
-            // BRCLR: SEC if bit set, branch if bit CLEAR
             reg.CC = (bit_set) ? (reg.CC | CFLAG) : (reg.CC & ~CFLAG);
             if (!bit_set) reg.PC = static_cast<uint16_t>((reg.PC + sext8(t)) & kAddrMask);
         }
@@ -535,9 +502,6 @@ int M68705P3::step()
         wrmem(ea, static_cast<uint8_t>(rdmem(ea) & ~(1u << B)));
     };
 
-    // Opcode-handler closures. Use the addressing-mode helpers to
-    // derive the effective address / operand byte first, then dispatch
-    // the ALU op.
     auto neg_op = [&](uint8_t t) {
         const uint16_t r = static_cast<uint16_t>(0u - t);
         clr_nzc();
@@ -606,12 +570,10 @@ int M68705P3::step()
         reg.CC |= ZFLAG;
         return uint8_t(0);
     };
-    // 6805 CLR on a memory operand is WRITE-ONLY: it computes the EA and
-    // stores 0 WITHOUT reading the location (MAME `clr` uses ARGADDR, not
-    // ARGBYTE). Routing it through rmw_mem would do a spurious rdmem(ea),
-    // firing read side-effects on the port latches ($00 Port A / $01 Port B
-    // / $02 Port C) — e.g. an unintended quadrature-edge read in the mouse
-    // bridge. (Register CLRA/CLRX go through rmw_reg and never read memory.)
+    // 6805 CLR on a memory operand is WRITE-ONLY (MAME `clr` uses ARGADDR, not
+    // ARGBYTE). Never route it through rmw_mem: its rdmem(ea) would fire the
+    // read side-effects of ports $00-$02, e.g. an unintended quadrature-edge
+    // read in the mouse bridge.
     auto clr_mem = [&](uint16_t ea) { wrmem(ea, clr_op(0)); };
 
     auto suba_imm = [&](uint16_t t) {
@@ -679,7 +641,6 @@ int M68705P3::step()
         set_nz8(reg.X);
     };
 
-    // Opcode dispatch.
     switch (op) {
         // BRSET 0..7 / BRCLR 0..7 — $00..$0F (alternating).
         case 0x00: bit_branch(0, true);  break;
@@ -732,9 +693,8 @@ int M68705P3::step()
         case 0x2B: branch( (reg.CC & NFLAG)); break;               // BMI
         case 0x2C: branch(!(reg.CC & IFLAG)); break;               // BMC
         case 0x2D: branch( (reg.CC & IFLAG)); break;               // BMS
-        // BIL / BIH test the external interrupt line. The mouse card's
-        // firmware doesn't use these — we model the IRQ pin as the only
-        // input, so BIL = "is IRQ asserted".
+        // BIL / BIH test the external interrupt line, here the IRQ pin only.
+        // The mouse card's firmware does not use them.
         case 0x2E: branch(irq_line_state); break;                  // BIL
         case 0x2F: branch(!irq_line_state); break;                 // BIH
 
@@ -949,12 +909,10 @@ int M68705P3::step()
         case 0xFF: { uint16_t ea = indexed_ea(); clr_nz(); set_nz8(reg.X); wrmem(ea, reg.X); break; }
 
         default:
-            // Illegal opcode — every illegal slot is one of the entries
-            // marked XX in the cycle table above and behaves as a NOP at
-            // run-time. MAME logs and continues; we follow suit. That
-            // includes $42 MUL and $8E/$8F STOP/WAIT: the HC05 and CMOS
-            // 146805 have them, the HMOS 68705P3 does not (MAME's
-            // s_hmos_s_ops lists all three illegal). MUL used to run here.
+            // Illegal opcode: a NOP, as in MAME (which also logs it). Includes
+            // $42 MUL and $8E/$8F STOP/WAIT: the HC05 and CMOS 146805 have
+            // them, the HMOS 68705P3 does not (MAME's s_hmos_s_ops lists all
+            // three illegal).
             break;
     }
 
@@ -970,20 +928,16 @@ int M68705P3::run(int cycles)
     while (icount > 0) {
         if (step() == 0) break;     // safety (no table entry is 0)
     }
-    // MAME's scheduler advances the device by `cycles_running - m_icount`
-    // (`m6805_base_device::execute_run` leaves m_icount negative), which
-    // includes the 11 cycles `serviceInterrupt()` charges for taking a
-    // vector. Summing only the opcode costs under-reported those, so the
-    // MCU ran fast against the Apple II clock by 11 cycles per interrupt
-    // — 0.03 % at the old ÷128 timer, but 4.3 % at the MOR's real ÷1.
+    // Not the sum of step()'s returns: icount also holds the 11 cycles
+    // `serviceInterrupt()` charges, as MAME's scheduler advances the device by
+    // `cycles_running - m_icount` (`m6805_base_device::execute_run`). Without
+    // them the mouse MCU (÷1 timer) runs 4.3 % fast against the Apple clock.
     return cycles - icount;
 }
 
 // ── Snapshot ──────────────────────────────────────────────────────────────
-// Everything the running firmware can observe: registers, the 112-byte
-// RAM, the port latch/DDR/input triples, the timer and the interrupt
-// latches. The 2 KB EPROM is ROM (reloaded at construction) and the
-// callbacks are wiring, so neither travels.
+// Everything the running firmware can observe. The EPROM (reloaded at
+// construction) and the callbacks (wiring) do not travel.
 
 void M68705P3::appendSnapshotState(std::vector<uint8_t>& out) const
 {
@@ -1017,11 +971,9 @@ size_t M68705P3::loadSnapshotState(const uint8_t* data, size_t len)
     size_t p = 0;
     reg.PC = static_cast<uint16_t>(data[p] | (data[p + 1] << 8)); p += 2;
     reg.PC &= kAddrMask;
-    // The 68705's stack is a 32-byte window that WRAPS between kSpFloor and
-    // kSpMask; push/pull compare S against those two ends by equality, so a
-    // restored value outside [kSpFloor, kSpMask] never hits either and walks
-    // S straight out of the window, writing over RAM (or reading it) one
-    // push at a time. RESET's own value is kSpMask, so that is the fallback.
+    // Push/pull wrap the 32-byte stack window by testing S for EQUALITY with
+    // its two ends, so a restored S outside [kSpFloor, kSpMask] would walk out
+    // of it over RAM. Fall back to RESET's value, kSpMask.
     reg.S  = data[p++];
     if (reg.S < kSpFloor || reg.S > kSpMask) reg.S = kSpMask;
     reg.A  = data[p++];
@@ -1037,11 +989,9 @@ size_t M68705P3::loadSnapshotState(const uint8_t* data, size_t len)
     timer.tcr      = data[p++];
     timer.prescale = data[p++];
     timer.divisor  = data[p++];
-    // An EXPONENT (÷1 … ÷128, `prescale >> divisor`), not a divisor: 0 is
-    // ÷1, the mouse card's own mask option. The old `0 → 1` "no
-    // div-by-zero" guard halved the MCU timer on every restore of that card
-    // (bug hunt 2026-09-16, `card_snapshot_catalog`). The untrusted value to
-    // refuse is a shift past the prescaler's seven bits.
+    // An EXPONENT (÷1 … ÷128, `prescale >> divisor`), not a divisor: 0 is ÷1,
+    // the mouse card's own mask option, and must survive (test
+    // `card_snapshot_catalog`). Refuse only a shift past the prescaler's 7 bits.
     if (timer.divisor > 7) timer.divisor = 7;
     pending_interrupts =
         static_cast<uint16_t>(data[p] | (data[p + 1] << 8)); p += 2;

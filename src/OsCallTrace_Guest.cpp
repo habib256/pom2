@@ -153,10 +153,7 @@ void OsCallTrace::monStep(uint16_t pc)
     c.sp = uint8_t(s + 2);
     // GETLNZ falls into GETLN, which the editing keys jump back to: one call.
     if (!monPending_.empty() && monPending_.back().sp == c.sp) return;
-    // The two bytes JSR pushed live at $0100+((SP+1)&$FF) and
-    // $0100+((SP+2)&$FF) — the wrap belongs INSIDE the 8-bit add, which
-    // `0x0101 + uint8_t(s + 1)` gets wrong by a page at SP=$FE (and the
-    // low byte at SP=$FF). Same idiom as pascalStep's `param` lambda.
+    // The stack wrap goes inside the 8-bit add: see OsCallTrace::mliStep.
     const uint16_t jsrLast = uint16_t(peek(uint16_t(0x0100 + uint8_t(s + 1))) |
                                       peek(uint16_t(0x0100 + uint8_t(s + 2))) << 8);
     c.ret = uint16_t(jsrLast + 1);
@@ -242,7 +239,7 @@ void OsCallTrace::acornStep(uint16_t pc)
             case 0xFFF7: s = "OSCLI \"" + terminated(xy, 0x0D) + "\""; break;
             case 0xFFFE: {
                 // PCL at S+2, PCH at S+3, each wrapped in page 1: word()
-                // read $0200 for PCH when S+2 was $FF.
+                // would read $0200 for PCH when S+2 is $FF.
                 const uint8_t s2 = uint8_t(cpu_->getStackPointer() + 2);
                 const uint16_t at = uint16_t((peek(uint16_t(0x0100 + s2)) |
                                               peek(uint16_t(0x0100 + uint8_t(s2 + 1))) << 8) - 1);
@@ -379,10 +376,7 @@ void OsCallTrace::cpm65Step(uint16_t pc)
                 break;
             default: t += fmt(" XA=$%04X", xa); break;
         }
-        // The two bytes JSR pushed live at $0100+((SP+1)&$FF) and
-        // $0100+((SP+2)&$FF) — the wrap belongs INSIDE the 8-bit add, which
-        // `0x0101 + uint8_t(s + 1)` gets wrong by a page at SP=$FE (and the
-        // low byte at SP=$FF). Same idiom as pascalStep's `param` lambda.
+        // The stack wrap goes inside the 8-bit add: see OsCallTrace::mliStep.
         const uint16_t jsrLast = uint16_t(peek(uint16_t(0x0100 + uint8_t(s + 1))) |
                                           peek(uint16_t(0x0100 + uint8_t(s + 2))) << 8);
         Pending c;

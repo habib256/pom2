@@ -41,10 +41,9 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
 {
     // Ask the interpreter for exactly the sheet the tray holds, so the page
     // that comes back blits 1:1 with no scaling.
-    // Alongside the printouts, not in the system temp dir: the files are
-    // the user's own job, they are removed as soon as the render is done,
-    // and a scratch path inside POM2's own data dir is one the user can
-    // find if an interpreter ever leaves something behind.
+    // The scratch files (removed after the render) go beside the printouts,
+    // not in the system temp dir: the user can find what an interpreter
+    // leaves behind.
     postScriptSpooler_.setScratchDir(
         pom2::utf8(pom2::userDataDir() / "printouts" / "spool"));
     pom2::PrinterMechanism* mech = printerCoordinator_->mechanism();
@@ -67,7 +66,7 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
                !postScriptSpooler_.busy()) {
         // A driver that ends its job by simply stopping. A serial line has no
         // end-of-file to notice, so the idle IS the signal — the machine's
-        // idle: a pause or a breakpoint in mid-job cut it in two.
+        // idle: on host time a pause or a breakpoint would cut a job in two.
         if (machineNow - postScriptIdle_ >= kPostScriptIdleFlush) {
             postScriptIdle_ = machineNow;
             postScriptSpooler_.flushNow();
@@ -82,8 +81,7 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
             // into the print history, exactly like a form feed does for the
             // matrix heads. The lock is taken per sheet and the history
             // stores it after: a job of 65 sheets queued under one lock
-            // passed PrinterHistory::kMaxQueued and lost its first page
-            // (bug hunt 2026-12-09, round 2).
+            // would pass PrinterHistory::kMaxQueued and lose its first page.
             const auto archiveRenderedPage = [&](const auto& rendered) {
                 {
                     auto lk = mech->lock();
@@ -95,13 +93,10 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
                 commitPrinterArchive();
             };
             archiveRenderedPage(page);
-            // …and a job may have said `showpage` more than once. Every
-            // further sheet the interpreter drew gets the same treatment,
-            // in order, so a multi-page document arrives whole instead of
-            // as its first page plus a note. Each one is archived as it is
+            // A job may say `showpage` more than once: every further sheet
+            // gets the same treatment, in order. Each one is archived as it is
             // ejected: a job of up to 65 sheets would otherwise push all but
-            // the last 32 off the page stack before the next frame's archive
-            // pass saw them (bug hunt 2026-10-23).
+            // the last 32 off the page stack before the next frame's archive.
             for (const auto& extra : page.more) archiveRenderedPage(extra);
             if (page.extraPages > 0) {
                 tapeStatusMessage =
@@ -121,19 +116,13 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
 
 void MainWindow::pumpImageWriter()
 {
-    // The printer is downstream of the interface card, and since 2026-11-30
-    // it runs on the MACHINE's time (PrinterMechanism.h): the CPU thread
-    // hands it every byte the cards spool and advances its carriage and
-    // platen by the beam's cycles, so it prints k times faster at xk, slows
-    // in slow motion, stops while the machine is paused and ignores an
-    // accelerator — and the BUSY / ACK a back-pressured guest polls drops at
-    // the same emulated instant at any pacing. Until then this function fed
-    // it and ticked it by ImGui's DeltaTime ("the guest can be paused,
-    // turbo'd or rewound — the paper still moves at 250 cps"), which is the
-    // host's time. What is left here is the host side: the sheets go to the
-    // history, the trace to its file, the LaserWriter's PostScript to its
-    // interpreter. Cheap enough to run unconditionally (the panel need not be
-    // open — a printout should be waiting when the user opens the tray).
+    // Host side only. The printer itself runs on the MACHINE's time, fed and
+    // advanced by the CPU thread (PrinterMechanism.h), never by ImGui's
+    // DeltaTime: it follows the host pacing, ignores an accelerator, and the
+    // BUSY / ACK a guest polls drops at the same emulated instant at any
+    // pacing. Here the sheets go to the history, the trace to its file, the
+    // LaserWriter's PostScript to its interpreter. Runs with the panel closed
+    // too: a printout should be waiting when the user opens the tray.
     if (!imageWriter) return;
     pom2::PrinterMechanism* mech = printerCoordinator_->mechanism();
     if (!mech) return;
@@ -177,16 +166,12 @@ void MainWindow::renderImageWriterWindow()
     std::string deferredErase;    // the history's file work, the lock released
     bool deferredClear = false;
 
-    // There is one ImageWriter and several things that can feed it, so
-    // PrinterCoordinator arbitrates: parallel cards outrank the SSC tap,
-    // and PrinterCard outranks Grappler+. Slot Config lets a PrinterCard
-    // and a Grappler+ coexist (different catalog keys, so its duplicate
-    // check does not object), and the loser then feeds nothing at all —
-    // silently, with paper that just stays blank. Name the losers.
-    // The coordinator arbitrates and reports BOTH which source won and which
-    // plugged sources are therefore feeding nothing — including the FujiNet
-    // printer unit, which the hand-rolled list here never named, so a
-    // FujiNet-only setup showed an unconnected printer instead of its source.
+    // One ImageWriter, several possible sources: PrinterCoordinator arbitrates
+    // (parallel cards outrank the SSC tap, PrinterCard outranks Grappler+) and
+    // reports the winner and the plugged sources that feed nothing, the
+    // FujiNet printer unit included. Slot Config lets a PrinterCard and a
+    // Grappler+ coexist (different catalog keys, so no duplicate), and the
+    // loser's paper just stays blank: name it.
     const auto printerHost = printerCoordinator_->captureHost(*controller);
     const std::vector<std::string>& ignored = printerHost.ignoredSources;
 
@@ -280,9 +265,9 @@ void MainWindow::renderImageWriterWindow()
         }
         // The history's file work — a PNG decode, an erase, a clear — runs
         // AFTER the printer's lock is released (below): the CPU thread waits
-        // on that lock at its next strobe with the machine's lock held (bug
-        // hunt 2026-12-09). The preview is decoded once and handed over on
-        // the next frame; the panel waits for it (w = -1).
+        // on that lock at its next strobe with the machine's lock held. The
+        // preview is decoded once and handed over on the next frame; the
+        // panel waits for it (w = -1).
         host.loadHistoryPage = [](const std::string& file, std::vector<uint8_t>& rgba,
                                   int& w, int& h) {
             if (historyPreview.file == file && historyPreview.state != HistoryPreview::Wanted) {
@@ -354,19 +339,18 @@ void MainWindow::renderImageWriterWindow()
 // are ejected by the mechanism on the CPU thread.
 void MainWindow::archiveNewPrinterPages()
 {
-    // Under the printer's lock: copy what was ejected, nothing more. The
-    // history's file work is commitPrinterArchive's, with the lock released
-    // (bug hunt 2026-12-09: it held the lock the CPU thread waits on).
+    // Under the printer's lock, which the CPU thread waits on: copy what was
+    // ejected, nothing more. The history's file work is
+    // commitPrinterArchive's, with the lock released.
     if (!imageWriter || !printerHistory || !printerHistory->isOpen()) return;
 
     const uint64_t ejected = static_cast<uint64_t>(imageWriter->sheetsEjected());
     if (ejected <= printerArchivedSheets_) return;
 
     // Which of those sheets are still on the stack: the ones whose ejection
-    // serial is past the last one archived. The stack is capped and drops
-    // blank sheets first, so it is no longer the last N ejected — taking
-    // the last `missed` positions stored sheets already archived a second
-    // time (bug hunt 2026-12-09). What is not found fell off the stack.
+    // serial is past the last one archived. Not the last `missed` positions:
+    // the stack is capped and drops blank sheets first, so those may hold
+    // sheets already archived. What is not found fell off the stack.
     const uint64_t missed = ejected - printerArchivedSheets_;
     uint64_t found = 0;
     for (size_t i = 0; i < imageWriter->completedPageCount(); ++i) {
@@ -375,8 +359,8 @@ void MainWindow::archiveNewPrinterPages()
         ++found;
         // A sheet with nothing on it is not a printout. Archived, 200 form
         // feeds from the guest (`ESC H 0144`, `ESC R 999 FF`: 12 bytes, under
-        // a second at Instant) evicted every real page of the durable
-        // history (bug hunt 2026-11-18).
+        // a second at Instant) would evict every real page of the durable
+        // history.
         if (page.blank) continue;
         if (!printerHistory->queuePage(page,
                                        static_cast<int>(imageWriter->model()),
@@ -400,10 +384,9 @@ void MainWindow::archiveNewPrinterPages()
 void MainWindow::commitPrinterArchive()
 {
     if (!printerHistory || !printerHistory->isOpen() || printerHistory->queuedPages() == 0) return;
-    // A store that refuses (directory unwritable, disk full) was retried on
-    // every frame: an index read, a directory scan and a log line 60 times a
-    // second, on the UI thread, until restart (bug hunt 2026-11-18). Once a
-    // second, and one warning per run of failures.
+    // A store that refuses (directory unwritable, disk full) is retried once a
+    // second, with one warning per run of failures, never on every frame: each
+    // try is an index read and a directory scan on the UI thread.
     using Clock = std::chrono::steady_clock;
     if (printerArchiveRetry_ && Clock::now() < *printerArchiveRetry_) return;
     std::string err;

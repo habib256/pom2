@@ -38,9 +38,8 @@
 #include <sys/socket.h>
 #endif
 
-// No host sockets under Emscripten: the browser build has no TCP to offer, so
-// the whole fetch path compiles out and the device politely refuses. The
-// guest sees an open that fails, which is the truth there.
+// No host sockets under Emscripten: the fetch path compiles out and the
+// guest sees an open that fails.
 #if !POM2_HAS_SOCKETS
 
 namespace pom2 {
@@ -137,17 +136,14 @@ bool parseSpec(const std::string& spec, std::string& host, uint16_t& port,
         hostport = hostport.substr(0, colon);
     }
     // The devicespec is RAW GUEST BYTES and both halves are spliced straight
-    // into a request line and a Host: header. A CR or LF anywhere in them
-    // ended the line early: the guest got to write headers of its own and to
-    // pipeline a whole second request, Host: included — which is how a fence
-    // keyed on the parsed host gets walked past. Nothing that could be a
-    // legal URL carries a control byte or a space, so refusing them costs
-    // the guest nothing.
+    // into a request line and a Host: header. A CR or LF in them would let the
+    // guest write its own headers and pipeline a second request, Host:
+    // included, past a fence keyed on the parsed host. No legal URL carries a
+    // control byte or a space.
     for (const std::string* part : { &hostport, &path })
         for (const unsigned char c : *part)
             if (c <= 0x20 || c == 0x7F) return false;
-    // Host names are case-insensitive; lower-casing keeps the Host: header
-    // conventional rather than SHOUTING at the server.
+    // Host names are case-insensitive: lower-case for a conventional Host: header.
     for (char& c : hostport) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     host = hostport;
     return !host.empty();
@@ -156,30 +152,22 @@ bool parseSpec(const std::string& spec, std::string& host, uint16_t& port,
 
 // ── Bounded host I/O ──────────────────────────────────────────────────────
 //
-// This used to run on the CPU thread INSIDE a SmartPort call, with the
-// emulation worker holding the state mutex for the whole slice
-// (EmulationController.cpp, `runCpuSlice` under `stateMtx`) — so a fetch was
-// up to 12 s of frozen machine, frozen window and an unreachable FujiNet
-// panel. It runs on its own worker now (see `open`), and the deadline stayed:
-// a fetch that cannot end is a socket and a thread that never go away, and a
-// guest polling STATUS deserves an answer either way.
-//
-// Every wait is ALSO sliced, so `cancel` — set when the device is destroyed
-// under the machine lock — is noticed within a slice rather than at the end
-// of the budget.
+// The fetch runs on its own worker (see `open`), never on the CPU thread:
+// a SmartPort call holds the state mutex. It still needs a deadline, or its
+// socket and thread never go away, and every wait is sliced so `cancel` (set
+// when the device is destroyed under the machine lock) is noticed within one.
 //
 // SO_SNDTIMEO/SO_RCVTIMEO are not enough for the deadline, twice over:
 //   * They do not bound connect(). Measured 2026-08-21 on macOS against
 //     192.0.2.1 (TEST-NET-1, swallows SYNs): connect() returned after 75 s
-//     with the option asking for 8. That is 75 s of frozen emulator.
-//   * A per-recv timeout bounds each call, never the transfer. A server
-//     drip-feeding one byte just inside the timeout keeps the loop alive
-//     forever — an unbounded freeze, not a slow page.
+//     with the option asking for 8.
+//   * A per-recv timeout bounds each call, never the transfer: a server
+//     drip-feeding one byte just inside it keeps the loop alive forever.
 constexpr int kConnectTimeoutMs = 5000;
 
-/// How long a single wait may last before the cancel flag is re-read. Short
-/// enough that a card unplugged mid-fetch stops touching the network almost
-/// at once, long enough to cost nothing (one extra poll() per slice).
+/// How long a single wait may last before the cancel flag is re-read: short, so
+/// a card unplugged mid-fetch leaves the network almost at once; the cost is
+/// one extra poll() per slice.
 constexpr int kWaitSliceMs = 100;
 
 /// A guard, not a policy: the guest has 128 KB of RAM and STATUS can only
@@ -446,9 +434,8 @@ HttpReply fetchOnce(const std::string& host, uint16_t port, const std::string& p
     }
     closeHostSocketValue(fd);
 
-    // A short read is NOT a short page. Handing the guest half a document it
-    // cannot tell from a whole one is the one failure nobody can diagnose from
-    // the Apple II side, so say so instead.
+    // A short read is NOT a short page: the guest cannot tell half a document
+    // from a whole one, so fail instead.
     if (truncated) {
         log().warn("FujiNet", "built-in N: incomplete response from " + host + path +
                               " — " + std::to_string(raw.size()) +
@@ -612,18 +599,15 @@ bool FujiNetNetDevice::open(const std::string& devicespec, uint8_t mode,
     }
 
     // Off the CPU thread — see the header. The worker is DETACHED and holds
-    // its own reference to the shared block, so nothing here ever waits for
-    // it: the device can be destroyed (which it is, under the machine lock,
-    // whenever the card is unplugged) while the fetch is still running.
+    // its own reference to the shared block: the device can be destroyed,
+    // under the machine lock, while the fetch is still running.
     //
-    // Bounded, process-wide. close() only CANCELS a worker, and the guest
-    // is inside the perimeter: an OPEN/CLOSE retry loop against a host that
-    // drops SYNs used to leave one thread and one socket alive per pass for
-    // the whole connect timeout — 1 200 threads and 1 500 fds measured, and
-    // under macOS's 256-fd launchd limit every other file POM2 opens (media
-    // autosave, snapshots) then failed with EMFILE. Past the cap an OPEN is
-    // answered "busy" until a cancelled worker drains, which the sliced
-    // connect makes a matter of ~100 ms (bug hunt 2026-09-29).
+    // Bounded, process-wide: close() only CANCELS a worker, so an OPEN/CLOSE
+    // retry loop against a host that drops SYNs would pile up threads and
+    // sockets (1 200 threads and 1 500 fds measured) and, under macOS's
+    // 256-fd launchd limit, fail media autosave and snapshots with EMFILE.
+    // Past the cap an OPEN fails until a cancelled worker drains (~100 ms,
+    // the sliced connect).
     if (inFlightFetches().load() >= kMaxInFlightFetches) {
         error_       = kErrGeneral;
         return false;
@@ -685,9 +669,8 @@ void FujiNetNetDevice::status(uint8_t out[4]) const
 {
     pump();
     if (fetch_) {
-        // The fetch is still running. "Connected, nothing waiting" is what a
-        // slow server looks like anyway, and it is what keeps a guest's poll
-        // loop polling instead of concluding the device is dead.
+        // Still fetching. "Connected, nothing waiting" is what a slow server
+        // looks like, and it keeps a guest's poll loop polling.
         out[0] = out[1] = 0;
         out[2] = 1;
         out[3] = kErrSuccess;
@@ -700,7 +683,7 @@ void FujiNetNetDevice::status(uint8_t out[4]) const
     // loops read until this clears, and dropping it early truncates the page.
     out[2] = (open_ && available() > 0) ? 1 : 0;
     // All read and nothing wrong is END OF FILE (kNetErrEndOfFile): with
-    // "success" there, fujinet-lib's read loop never ended.
+    // "success" there, fujinet-lib's read loop never ends.
     out[3] = open_ && available() == 0 && error_ == kErrSuccess ? kNetErrEndOfFile : error_;
 }
 

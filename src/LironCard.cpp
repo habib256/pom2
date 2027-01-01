@@ -64,10 +64,9 @@ LironCard::LironCard(int slot)
     iwm_.setPhasesCallback([this](uint8_t p) { onPhases(p); });
     // The crystal's cycles in a CPU span, in both directions: fewer under an
     // accelerator above the stock clock, MORE under one below it (a Zip at
-    // $C05D = $84, a FASTChip under 1 MHz). Until 2026-12-22 only the first
-    // was converted, and below stock the IWM's 1 s drive-disable delay lasted
-    // as long as the CPU was slow. Equal clocks (or one unknown) pass the
-    // span through untouched, so the plain machine stays exactly 1:1.
+    // $C05D = $84, a FASTChip under 1 MHz), so the IWM's 1 s drive-disable
+    // delay stays real time. Equal clocks (or one unknown) pass the span
+    // through untouched: the plain machine stays exactly 1:1.
     iwm_.setStockSpan([this](uint64_t from, uint64_t to) -> uint64_t {
         const uint64_t span = to > from ? to - from : 0;
         if (!(cpuHz_ > 0.0) || !(stockHz_ > 0.0) || cpuHz_ == stockHz_) return span;
@@ -88,11 +87,9 @@ LironCard::LironCard(int slot)
         pom2::log().warn("Liron", lastError_);
         return;
     }
-    // One byte over, so an OVERSIZED file is refused too — the head of a
-    // larger file is not the Liron's EPROM. Same gate as
-    // SmartPortCard::loadLironRom, which reads this very dump: the two used
-    // to disagree, and a padded liron.rom ran here while the SmartPort card
-    // ignored it (bug hunt 2026-11-18 round 2).
+    // One byte over, so an OVERSIZED file is refused too: the head of a
+    // larger file is not the Liron's EPROM. Keep the same gate as
+    // SmartPortCard::loadLironRom, which reads this very dump.
     rom_.resize(kRomBytes + 1);
     f.read(reinterpret_cast<char*>(rom_.data()),
            static_cast<std::streamsize>(rom_.size()));
@@ -118,14 +115,12 @@ void LironCard::rescueUnsavedMedia()
     // profile switch as well as at quit. `saveDirty` is a successful no-op
     // when write-back is off or nothing is dirty.
     //
-    // LAST RESORT, and normally a no-op: every host path that destroys a card
-    // flushes first (`StorageCoordinator::flushAll`, which since bug hunt #2
-    // captures here and writes with the machine lock RELEASED), so reaching
-    // this with something dirty means either a host that never flushed
-    // (headless, tests, a crash-time teardown) or a guest write that landed
-    // after the flush. Both are worth an inline 800 KB write — there is no
-    // later — but neither is the common case, which is why the profile-switch
-    // path no longer pays for it under `stateMutex`.
+    // LAST RESORT, normally a no-op: every host path that destroys a card
+    // flushes first (`StorageCoordinator::flushAll` captures here and writes
+    // with the machine lock RELEASED). Something still dirty means a host
+    // that never flushed (headless, tests, a crash-time teardown) or a guest
+    // write after the flush — worth an inline 800 KB write: there is no later.
+    //
     // Every bay, not just the `unitCount_` the guest sees: a shrink leaves a
     // bay past the count holding its medium, and this is its last owner.
     for (int bay = 0; bay < kMaxUnits; ++bay) {
@@ -165,10 +160,9 @@ void LironCard::setFloppySound(FloppySoundSink* fs)
 
 bool LironCard::busAddressed() const
 {
-    // PH1 (CA1) and PH3 (LSTRB) both high, with the port enabled. That is
-    // what $C800's scan asserts before polling SENSE, and holding LSTRB high
-    // through a status read is something no disk transaction ever does — so
-    // it is an unambiguous marker for "talking to the bus, not the disk".
+    // PH1 (CA1) and PH3 (LSTRB) both high, with the port enabled: what
+    // $C800's scan asserts before polling SENSE. No disk transaction holds
+    // LSTRB high through a status read, so it marks "the bus, not the disk".
     // PH2 low as well: [D] BMOW's reading of the drives; [B] IIgs Firmware
     // Reference p. 157 has PH2 don't-care (see IIcExternalSmartPort.cpp).
     const uint8_t ph = iwm_.phases();
@@ -177,9 +171,6 @@ bool LironCard::busAddressed() const
 
 bool LironCard::busLive() const
 {
-    // A bay changing state is reported to the bus, which keeps the protocol
-    // going and refuses only a WRITE whose data would land on a different
-    // disk (SmartPortBusDevice::mediaChanged).
     unsigned mask = 0;
     for (int i = 0; i < unitCount_; ++i)
         if (bayLoaded(i)) mask |= 1u << i;
@@ -188,9 +179,9 @@ bool LironCard::busLive() const
         busMediaMask_ = mask;
         // Not a bus reset, and not an abort either: the host has not re-run
         // its INIT scan, and a drive whose disk leaves is still on the chain
-        // and still answers. Aborting broke the handshake and hung the
-        // firmware (bug hunt 2026-09-16). Only a WRITE whose data would land
-        // on a different disk is refused (SmartPortBusDevice::mediaChanged).
+        // and still answers; an abort breaks the handshake and hangs the
+        // firmware. Only a WRITE whose data would land on a different disk is
+        // refused (SmartPortBusDevice::mediaChanged).
         bus_.mediaChanged(changed);
     }
     // Still on the wire while a transaction is in flight, even with the
@@ -201,9 +192,8 @@ bool LironCard::busLive() const
 uint8_t LironCard::deviceSelectRead(uint8_t low4)
 {
     if (!romLoaded_) return 0xFF;
-    // At the access's bus cycle, not the instruction start (bug hunt
-    // 2026-11-07, as Memory's //c+ IWM path): `cycles_` advances per
-    // instruction, after it.
+    // At the access's bus cycle, not the instruction start (as Memory's //c+
+    // IWM path): `cycles_` advances per instruction, after it.
     iwm_.tick(cycles_ + busAccessOffset());
     // SEL is sampled on every access rather than only on a devsel edge. The
     // bit is the IWM's drive select ([B] IWM spec rev 19 p. 7, page image);
@@ -216,9 +206,8 @@ uint8_t LironCard::deviceSelectRead(uint8_t low4)
     }
     const uint8_t v = iwm_.read(low4);
     // …and AFTER it: an access to $C0nA/$C0nB flips SEL itself, and the
-    // drive follows the line at once. Syncing only on the next access left
-    // the mechanism on the old head in between — invisible to the guest,
-    // but a snapshot taken there restored a different head than it recorded
+    // drive follows the line at once. Otherwise a snapshot taken before the
+    // next access restores a different head than it recorded
     // (card_snapshot_contract P1c).
     syncHeadSelect();
     // An odd read drives nothing (IWMDevice::drivesBus): the state bit moved,
@@ -243,13 +232,11 @@ uint8_t LironCard::deviceSelectRead(uint8_t low4)
         return bus_.readDataRegister();
     }
     case 0x80:
-        // [C] Liron ROM $C92C: LDA $C08C,X / AND #$40 / BNE $C92C.
-        // This drain loop needs bit 6 clear before the next write.
         // Write handshake. Bit 7 = "latch free, send the next byte"; bit 6 is
         // the underrun flag the firmware waits to see CLEAR after its last
-        // byte ("has the shifter drained?"). POM2 takes bytes instantly and
-        // has nothing in flight, so both answers are "yes, go on" — leaving
-        // bit 6 set parks the firmware in the drain loop at $C92C for ever.
+        // byte ("has the shifter drained?"). POM2 takes bytes instantly, so
+        // both answers are "yes, go on"; bit 6 set parks the firmware for ever
+        // in [C] Liron ROM $C92C: LDA $C08C,X / AND #$40 / BNE $C92C.
         return 0x80;
     case 0x40:
         // Status: bit 7 is SENSE, which on this bus is the device's ACK line
@@ -269,20 +256,16 @@ void LironCard::deviceSelectWrite(uint8_t low4, uint8_t v)
         drives_[active_].setSel(iwm_.sel());
         drives_[active_].ssW(iwm_.sel());
     }
-    // The access itself moves Q6/Q7, so what makes a write a DATA write is
-    // the control register AFTER it — which is how the IWM decides too
-    // (controlAccess → dataW). Testing it before missed every byte whose own
-    // access completed the Q6+Q7 pair, and that includes the packet's first
-    // bytes: [C] Liron ROM $C824-$C826, the sender enters write mode with
-    // `LDA #$FF` / `STA $C08F,X`, the first byte on the wire.
-    // Decided BEFORE the access, on the state the byte arrives in: the
-    // firmware establishes write mode with `STA $C08F,X` carrying the first
-    // sync byte, so the state after the access is what tells a data write
-    // from a mode write (the IWM's own test), but whether the byte is the
-    // BUS's is known before it — PH1 + LSTRB up, or a transaction in flight.
-    // Capture keeps it out of the shifter: bus bytes are not flux, and left
-    // in they raised "write underrun" on every packet and, with write-back
-    // on, ran a track decode per block over garbage (bug hunt 3).
+    // Two tests, on either side of the access:
+    //  - BEFORE it, is the byte the BUS's? PH1 + LSTRB up, or a transaction in
+    //    flight. Capture keeps it out of the shifter: bus bytes are not flux;
+    //    left in they raise "write underrun" on every packet and, with
+    //    write-back on, run a track decode per block over garbage.
+    //  - AFTER it, is it a DATA write? The access itself moves Q6/Q7, and the
+    //    IWM decides so too (controlAccess → dataW). Tested before, a byte
+    //    whose own access completes the Q6+Q7 pair is lost: [C] Liron ROM
+    //    $C824-$C826, the sender enters write mode with `LDA #$FF` /
+    //    `STA $C08F,X`, which is also the first (sync) byte on the wire.
     const bool forBus = busLive() && (busAddressed() || bus_.active());
     iwm_.setBusCapture(forBus);
     iwm_.write(low4, v);
@@ -317,9 +300,9 @@ void LironCard::advanceCycles(int cycles)
 {
     if (!romLoaded_ || cycles <= 0) return;
     cycles_ += static_cast<uint64_t>(cycles);
-    // Same reason EmulationController ticks the //c+'s IWM once a frame: the
-    // drive-disable timer has to drain even while the firmware is off doing
-    // something else, or the motor never stops.
+    // The drive-disable timer has to drain even while the firmware is off
+    // doing something else, or the motor never stops (EmulationController
+    // ticks the //c+'s IWM once a frame for the same reason).
     iwm_.tick(cycles_);
 }
 
@@ -358,11 +341,10 @@ void LironCard::onReset()
     // The exchange in flight goes; the chain NUMBERS stay. RESET does not
     // renumber the drives: the firmware's bus reset is a phase pattern it
     // drives itself before its INIT scan ($C9E5), and the IWM's reset leaves
-    // every phase low, which is no such pattern. Clearing them here was
-    // harmless while every bay took a number (the "count from 1" fallback
-    // gave the same map), but not since an empty bay takes none (2026-12-02):
-    // a disk in bay 5 numbered 1, a disk put into bay 0 later, Ctrl-Reset —
-    // and ProDOS's next call for unit 1 read and WROTE bay 0's disk.
+    // every phase low, which is no such pattern. Clearing the numbers here
+    // makes the guest WRITE the wrong disk, since an empty bay takes none: a
+    // disk in bay 5 numbered 1, a disk put into bay 0 later, Ctrl-Reset — and
+    // ProDOS's next call for unit 1 would reach bay 0's disk.
     // [C] Liron ROM: measured, the firmware sends no INIT after a RESET (it
     //     keeps the count in its screen hole), only the command for the
     //     unit number it already holds (`smartport_liron_parity`).
@@ -371,10 +353,12 @@ void LironCard::onReset()
     //     and the IWM; Apple IIc Technical Reference 2nd ed. (1987) Table
     //     11-33 p. 379 (page image), the same port on a //c: no RESET line.
     // [C] Liron ROM $C9E5 (BMOW disasm.asm @ 31488767) — the bus reset is
-    //     PH0+PH2 on (LDA $C081,X / LDA $C085,X), held $50 × ~1 ms ("Hard reset for 80 ms", [B]
-    //     Apple's listing of the //c's version, IIc Technical Reference Manual, 1987, p. 487), then
-    //     off, sent only by the INIT scan $CDED: at boot, on an INIT call, when the screen-hole
-    //     signature is lost ($CC1B), after a send nobody acknowledged ($CA72, $CA7D).
+    //     PH0+PH2 on (LDA $C081,X / LDA $C085,X), held $50 × ~1 ms ("Hard
+    //     reset for 80 ms", [B] Apple's listing of the //c's version, IIc
+    //     Technical Reference Manual, 1987, p. 487), then off, sent only by
+    //     the INIT scan $CDED: at boot, on an INIT call, when the screen-hole
+    //     signature is lost ($CC1B), after a send nobody acknowledged ($CA72,
+    //     $CA7D).
     // [B] SmartPort TN #2 (September 1989 collection p. 515): INIT
     //     unit 0 resets the whole chain. IIc TRM pp. 123, 274 separates
     //     warm start from boot and shows the DB-19 pinout (Fig. 11-26).
@@ -400,7 +384,7 @@ void LironCard::resetDriveProcessors(bool powerCycle)
 {
     // [B] IIc Technical Reference 2nd ed. p. 230 (OCR), SmartPort Init:
     // "causing a hardware reset of all devices". Without it, a 65C02 that a
-    // downloaded routine had stopped (STP) answered $27 until the card was
+    // downloaded routine has stopped (STP) answers $27 until the card is
     // unplugged. A bus reset keeps the drive's RAM, a downloaded routine
     // included, and moves no head (UniDiskProcessor::busReset).
     for (auto& unit : busUnits_) {
@@ -413,16 +397,13 @@ void LironCard::resetDriveProcessors(bool powerCycle)
 // ── Snapshot / rewind ────────────────────────────────────────────────────
 // The IWM's registers and state machine, and the bus transaction in flight.
 //
-// The Sony MECHANISMS are carried too, as an optional tail (2026-09-06).
-// The old note here said they had nothing to resume because the bus
-// responder bypasses them — true for a SmartPort session, but with the
-// responder off POM2 runs bays 0-1 as Sony mechanisms (its own construct: the
-// real firmware has no Sony sector reader), and there the restored IWM walked cells at a
-// head position, side and motor state left over from the abandoned future
-// (I/O ERROR until the firmware recalibrated). Only the mechanism travels:
-// the MEDIA is never captured, the controller clears the rewind ring on a
-// 3.5" write instead. Tail is length-prefixed per bay, so a blob without it
-// (older build) still loads.
+// The Sony MECHANISMS are carried too: with the bus responder off POM2 runs
+// bays 0-1 as Sony mechanisms (its own construct: the real firmware has no
+// Sony sector reader), and the restored IWM would otherwise walk cells at the
+// head position, side and motor state of the abandoned future. Only the
+// mechanism travels, never the MEDIA: the controller clears the rewind ring
+// on a 3.5" write instead. The tail is length-prefixed per bay, and a LIR1
+// blob may lack it.
 
 namespace {
 constexpr uint8_t kLironBlobMagic[4] = { 'L', 'I', 'R', '2' };
@@ -432,8 +413,8 @@ void LironCard::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     uint16_t driveMask = 0;
     for (int i = 0; i < kMaxUnits; ++i)
-        // Only a drive running its own 65C02 needs the longer record: marked
-        // on the last block alone, every session became LIR3 after one read,
+        // Only a drive running its own 65C02 needs the longer record. Do not
+        // mark on lastBlock_: every session would become LIR3 after one read,
         // and 1.3.2 refuses that magic.
         if (busUnits_[i].processor_) driveMask |= uint16_t(1u << i);
     out.insert(out.end(), kLironBlobMagic, kLironBlobMagic + 4);
@@ -448,34 +429,30 @@ void LironCard::appendSnapshotState(std::vector<uint8_t>& out) const
     for (int d = 0; d < kDrives; ++d) {
         std::vector<uint8_t> mech;
         // The disk's angle (the record's optional tail) only while the bays
-        // ARE these mechanisms. With the bus responder on, the chain is
-        // intelligent drives and the mechanisms only see the firmware's bus
-        // patterns — its presence probe (PH1 + LSTRB) strobes MotorOn into
-        // them at every boot scan, and the IWM's walker then seeds an anchor
-        // on a disk mounted later — so the tail was written for the default
-        // configuration, and 1.3.0, which re-captures this record and
-        // compares it byte for byte (SessionCardsCpu.cpp, comparablePart),
-        // refused the session. Without it, a restore re-seeds the angle from
-        // the IWM's attach cycle, as every restore did before 2026-12-02.
+        // ARE these mechanisms. With the bus responder on, they only see the
+        // firmware's bus patterns: its presence probe (PH1 + LSTRB) strobes
+        // MotorOn into them at every boot scan, and the IWM's walker then
+        // seeds an anchor on a disk mounted later. The tail would thus be
+        // written in the default configuration, and 1.3.0, which re-captures
+        // this record and compares it byte for byte (SessionCardsCpu.cpp,
+        // comparablePart), refuses such a session. Without the tail a restore
+        // re-seeds the angle from the IWM's attach cycle.
         drives_[static_cast<std::size_t>(d)].appendSnapshotState(mech, /*withAngle=*/!busEnabled_);
         for (int k = 0; k < 4; ++k)
             out.push_back(static_cast<uint8_t>(mech.size() >> (8 * k)));
         out.insert(out.end(), mech.begin(), mech.end());
     }
-    // Last tail: the card's OWN emuCycles counter. It is the only clock the
-    // IWM ever sees (`iwm_.tick(cycles_)` on every access and every
-    // advanceCycles), and it used to survive a rewind untouched: the FSM's
-    // `now_` went back with the blob while the card clock stayed in the
-    // future, so the very next access handed `sync()` the whole rewind depth
-    // to close. The plausibility gate then snapped the timeline forward and
-    // threw away the head position this blob exists to preserve — measured at
-    // 9.1 ms of a 20 ms PAL frame, under `stateMutex`, for a 10 s scrub.
+    // Next tail: the card's OWN emuCycles counter, the only clock the IWM ever
+    // sees. It must go back with the FSM's `now_`: left in the future, the
+    // next access hands `sync()` the whole rewind depth to close (measured at
+    // 9.1 ms of a 20 ms PAL frame, under `stateMutex`, for a 10 s scrub), and
+    // the plausibility gate snaps the timeline forward, losing the head
+    // position this blob exists to preserve.
     for (int k = 0; k < 8; ++k)
         out.push_back(static_cast<uint8_t>(cycles_ >> (8 * k)));
-    // Last tail (2026-09-11): the whole media mask. The byte above holds
-    // bays 0-7 only, and a chain of fourteen restored from it would see
-    // bays 8-13 "change" at the first access and abort the transaction the
-    // blob exists to resume.
+    // Next tail: the whole media mask. The byte above holds bays 0-7 only, and
+    // a chain of fourteen restored from it would see bays 8-13 "change" at
+    // the first access and abort the transaction the blob exists to resume.
     for (int k = 0; k < 4; ++k)
         out.push_back(static_cast<uint8_t>(busMediaMask_ >> (8 * k)));
     if (driveMask) {
@@ -494,9 +471,9 @@ void LironCard::appendSnapshotState(std::vector<uint8_t>& out) const
 
 void LironCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
-    // LIR2 requires the mechanism/clock/media tails. LIR1 predates those
-    // tails and accepts their known historical boundaries. Versioning is
-    // necessary: a truncated new blob must not masquerade as an old one.
+    // LIR2 requires the mechanism/clock/media tails; LIR1 predates them and
+    // may stop at any of their boundaries. The version tells a truncated new
+    // blob from an old one.
     if (!data || len < 8 || std::memcmp(data, "LIR", 3) != 0) return;
     const bool legacy = data[3] == '1';
     const bool withProcessors = data[3] == '3';
@@ -597,19 +574,17 @@ void LironCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 
 void LironCard::onDevsel(uint8_t devsel)
 {
-    // SEL is HEAD SELECT for the Sony construct, so the enable lines must not pick a
-    // mechanism: both land on bay 0.
+    // SEL is HEAD SELECT for the Sony construct, so the enable lines must not
+    // pick a mechanism: both land on bay 0.
     //
     // [C] Liron ROM: every packet selects drive 2 ($C80B `LDA $C08B,X`) and
-    // names its unit in the header ($C837). The //c+'s hub maps devsel to
-    // the drive through its MIG; a Liron has no MIG, and mapping devsel the same way here
-    // was one of two bugs the real firmware exposed. Drive selection on this
-    // card is the DAISY CHAIN: the second mechanism is never addressed by an
-    // enable line at all. Each bay is bound to a bus unit in the constructor
-    // and answers by the SmartPort unit number the host's INIT gave it — the
-    // bays holding a disk, numbered 1, 2, 3… in bay order (`ImageUnit::
-    // joinsChainAtInit`); bay N is unit N+1 only when every bay before it
-    // holds a disk.
+    // names its unit in the header ($C837). Do not map devsel to the drive as
+    // the //c+'s hub does through its MIG: a Liron has none, and drive
+    // selection here is the DAISY CHAIN. Each bay is bound to a bus unit in
+    // the constructor and answers by the SmartPort unit number the host's INIT
+    // gave it — the bays holding a disk, numbered 1, 2, 3… in bay order
+    // (`ImageUnit::joinsChainAtInit`); bay N is unit N+1 only when every bay
+    // before it holds a disk.
     const int want = (devsel != 0) ? 0 : -1;
     if (want == active_) return;
     active_ = want;
@@ -660,10 +635,10 @@ void LironCard::onPhases(uint8_t phases)
     // drive left every sense read answering for register 0). But only the
     // ENABLED drive takes an LSTRB command: [B] Apple 699-0452-A 800K ERS
     // sheet 16 § 3.1 (page image), "For any communication with the drive,
-    // the /ENBL line must be low". A strobe meant for one bay used to step,
-    // start or eject the other too. (These mechanisms are a POM2 construct:
+    // the /ENBL line must be low"; otherwise a strobe meant for one bay steps,
+    // starts or ejects the other too. (These mechanisms are a POM2 construct:
     // a real Liron runs only the SmartPort bus; liron.sch leaves SEL and EN2
-    // unwired — DEV § SmartPort 3.5" stack.)
+    // unwired — docs/dev/storage-sony35-drive.md § Sony 3.5" mechanism (`Sony35Drive`, `SmartPortHub`).)
     for (int i = 0; i < kDrives; ++i) {
         auto& d = drives_[static_cast<std::size_t>(i)];
         d.setSel(iwm_.sel());
@@ -687,7 +662,7 @@ bool looksLike35(const std::string& path)
     // A .woz goes to the 3.5" loader WHATEVER it says it is: "not 3.5" here
     // means "a hard disk", and a 5.25" capture read as raw blocks would be
     // worse. Disk35Image refuses it by its INFO disk type, with the message
-    // that says where it belongs (it did not until 2026-12-03).
+    // that says where it belongs.
     if (ext == ".woz" || ext == ".moof") return true;
     if (ext == ".2mg" || ext == ".2img") return classifyDiskForSlot(path) == DiskSlotClass::Sony35;
     std::error_code ec;
@@ -729,7 +704,7 @@ bool LironCard::retireBlockFor35(std::size_t b, std::string& errOut)
         images_[b].eject();
         // The 3.5" just loaded told the drive and the bus a disk arrived;
         // tell them it left again, or the Sony's DSKCHG latch reads "disk
-        // in place" over an empty bay (bug hunt 2026-12-17).
+        // in place" over an empty bay.
         busUnits_[b].mediaChanged();
         if (b < static_cast<std::size_t>(kDrives)) drives_[b].notifyMediaChange();
         return false;
@@ -806,13 +781,12 @@ bool LironCard::dropBay(int bay)
     }
     Disk35Image& img = images_[b];
     if (img.isLoaded()) {
-        // Refuse the eject when the save fails, exactly as every sibling does
+        // Refuse the eject when the save fails, as every sibling does
         // (`DiskIICard::ejectDisk`, `SmartPort35Unit::eject`,
         // `EmulationController::eject35`): `Disk35Image::eject()` drops
-        // `blocks_`, which is the ONLY copy of everything the guest wrote since
-        // the mount. Keeping the medium mounted and dirty lets the user fix
-        // the cause and retry — or turn write-back off, which makes
-        // `saveDirty` a successful no-op.
+        // `blocks_`, the ONLY copy of what the guest wrote since the mount.
+        // The user can fix the cause and retry, or turn write-back off, which
+        // makes `saveDirty` a successful no-op.
         if (img.hasUnsavedChanges() && img.isWriteBackEnabled() &&
             !img.isMediumLocked() && !img.saveDirty())
             return false;

@@ -214,9 +214,7 @@ void MainWindow::updateKioskMenu()
 
 void MainWindow::renderKiosk()
 {
-    // Chrome-free full-viewport window: just the Apple II screen, centred
-    // and letterboxed on a black background. No title bar, no resize, no
-    // background decoration — the OS window is already full-screen.
+    // Chrome-free full-viewport window: the Apple II screen, letterboxed.
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize(vp->Size);
@@ -260,22 +258,14 @@ void MainWindow::setKioskModeRuntime(bool k)
     KioskHost host(*this);
 
     if (k) {
-        // Entering kiosk. Persist first: kiosk deliberately never writes
-        // state.cfg, so anything the user changed in the GUI session would
-        // otherwise be lost if they quit from kiosk. (A session LAUNCHED
-        // with --kiosk was read-only from the start and stays that way —
-        // see settingsReadOnly().)
         if (window) {
 #ifdef __EMSCRIPTEN__
-            // The browser build must not touch the window/monitor pair at
-            // all: Emscripten's GLFW port defines glfwSetWindowMonitor as
+            // Never touch the window/monitor pair in the browser: Emscripten's
+            // GLFW port defines glfwSetWindowMonitor as
             // `abort('glfwSetWindowMonitor not implemented.')` (upstream
-            // src/lib/libglfw.js), and an abort() tears the whole module
-            // down — the page reports it as a load/init failure and the
-            // machine is gone. So the canvas keeps its size and we take the
-            // same path as a host with no usable monitor: chrome-free, and
-            // nothing else. Real full-screen inside a page belongs to the
-            // browser (F11, or the page's own control), not to us.
+            // src/lib/libglfw.js), which tears the whole module down. So:
+            // chrome-free only, as on a host with no usable monitor. Real
+            // full-screen belongs to the browser (F11, or the page's control).
             pom2::log().info("Kiosk",
                 "browser build — chrome-free; canvas size unchanged");
 #else
@@ -304,9 +294,7 @@ void MainWindow::setKioskModeRuntime(bool k)
         // Persist AFTER measuring, and BEFORE the flag flips: kiosk never
         // writes state.cfg, so this is the last chance to record both the
         // geometry we just captured and anything the user changed in the
-        // GUI session. Without it there was nothing to restore from after a
-        // quit-from-kiosk, and a --kiosk launch toggling to the GUI got a
-        // hard-coded default size instead of the user's real window.
+        // GUI session (a later --kiosk launch toggling to the GUI reads it).
         // `settings` is optional (a MainWindow built without one, as the
         // headless/test paths do): settingsReadOnly() only reports the kiosk
         // flags, so it is no guard against a null here.
@@ -319,30 +307,19 @@ void MainWindow::setKioskModeRuntime(bool k)
         pom2::log().info("Kiosk", "entered (full-screen, chrome-free, "
                                   "settings read-only)");
     } else {
-        // Leaving kiosk. Release the host pointer first, before anything
-        // touches the window. Kiosk is the mode where a captured pointer is
-        // least of a problem (there is no UI to click), and the GUI is the
-        // mode where it is most of one: the user comes back to menus, panels
-        // and a docked layout, and every one of those needs a real cursor.
-        // Doing it here rather than leaving it to the user also avoids a
-        // GLFW_CURSOR_DISABLED pointer riding through the full-screen →
-        // windowed monitor change, where the OS re-warps it. Entering kiosk
-        // deliberately does NOT touch the grab — a captured mouse is what a
-        // game in full screen wants.
+        // Leaving kiosk. Release the host pointer before anything touches the
+        // window: the GUI needs a real cursor, and the OS re-warps a
+        // GLFW_CURSOR_DISABLED pointer across the full-screen → windowed
+        // change. Entering kiosk deliberately does NOT touch the grab — a
+        // captured mouse is what a full-screen game wants.
         setMouseGrab(false);
-        // Close the in-kiosk menu next so its captured
-        // key handling doesn't leak into the GUI frame — and un-pause: the
-        // menu pauses the machine while it is up, and leaving kiosk from an
-        // open menu would otherwise strand the user in the GUI with a
-        // silently stopped CPU.
+        // Then close the in-kiosk menu, so its captured key handling doesn't
+        // leak into the GUI frame and the machine it paused runs again.
         kiosk_.close(host);
         if (window) {
 #ifdef __EMSCRIPTEN__
-            // Nothing to restore: entering kiosk never moved the canvas (see
-            // the matching guard above), and glfwSetWindowMonitor would
-            // abort() the module here exactly as it does there. This is the
-            // path the user actually hits — F10 to leave full-screen — so it
-            // is the one that used to kill the emulator mid-session.
+            // Nothing to restore: entering kiosk never moved the canvas, and
+            // glfwSetWindowMonitor would abort() the module (guard above).
             pom2::log().info("Kiosk", "browser build — canvas size unchanged");
 #else
             // Every way back to a window goes through the rule main()'s first
@@ -350,10 +327,8 @@ void MainWindow::setKioskModeRuntime(bool k)
             // there, inside its work area, title bar included. Twice: while
             // the window is still full screen it has no frame to read, so
             // the first fit assumes one; once it is windowed, the real frame
-            // refines it. The default used to be centred on the primary's
-            // video mode from (0,0), with neither work area nor frame: on a
-            // 1366x768 screen its title bar sat 41 pixels above the screen,
-            // and Windows gives no way to drag it back from there.
+            // refines it. A title bar left above the screen cannot be dragged
+            // back on Windows.
             const char* from = "measured before kiosk";
             pom2::WindowRect fit;
             if (savedWinW_ > 0) {

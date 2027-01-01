@@ -29,12 +29,9 @@
 #include <sstream>
 #include <iomanip>
 
-// Branch hint for the one place in this file that measurably needs it (the
-// interrupt epilogue in `step()`). C++17 has no `[[unlikely]]` — that is
-// C++20 — so this is `__builtin_expect` where it exists and nothing where it
-// does not. Kept local: nothing else in POM2 has earned a hint yet, and a
-// project-wide macro invites sprinkling them where they cost more than they
-// save (docs/PERFORMANCE.md § 8).
+// Branch hint for the one place that measurably needs it (the interrupt
+// epilogue in `step()`); C++17 has no `[[unlikely]]`. Kept local: hints
+// sprinkled elsewhere can cost more than they save (docs/PERFORMANCE.md § 8).
 #if defined(__GNUC__) || defined(__clang__)
 #  define POM2_UNLIKELY(x) (__builtin_expect(!!(x), 0))
 #else
@@ -62,7 +59,6 @@ M6502::M6502()
    statusRegister = 0x24;
    irqSourceMask = 0;
    NMI = 0;
-   // Initialiser tous les registres
    accumulator = 0;
    xRegister = 0;
    yRegister = 0;
@@ -76,11 +72,10 @@ M6502::M6502()
 M6502::M6502(Memory * mem)
 {
    statusRegister = 0x24;
-   statusRegister |= M6502::Status::I; // Set interrupt disable flag
+   statusRegister |= M6502::Status::I;
    irqSourceMask = 0;
    NMI = 0;
    memory = mem;
-   // Initialiser tous les registres
    accumulator = 0;
    xRegister = 0;
    yRegister = 0;
@@ -89,8 +84,6 @@ M6502::M6502(Memory * mem)
    running = 0;
    setCpuMode(CpuMode::CMOS);
 
-   // Initialiser le program counter depuis le vecteur de reset
-   // Si la mémoire est disponible, lire le vecteur, sinon utiliser 0xF800 (Monitor Apple II)
    if (memory != nullptr) {
        programCounter = memReadAbsolute(0xFFFC);
    } else {
@@ -114,7 +107,7 @@ uint16_t M6502::vectorRead(uint16_t adr)
 }
 
 // One bus cycle per push and per pull, so accessCycle() readers (the bus
-// watch) see each land on its own cycle (bug hunt 2026-11-07).
+// watch) see each land on its own cycle.
 void M6502::pushProgramCounter(void)
 {
     memory->memWrite((unsigned short)(stackPointer + 0x100), (unsigned char)(programCounter >> 8));
@@ -127,7 +120,6 @@ void M6502::pushProgramCounter(void)
 
 void M6502::popProgramCounter(void)
 {
-    // The high byte was pushed first, so pull the low byte first.
     stackPointer++;
     uint8_t lowByte = memory->memRead((unsigned short)(stackPointer + 0x100));
     cycles++;
@@ -212,9 +204,7 @@ void M6502::Imp(void)
 
 void M6502::Imm(void)
 {
-    // Mode immédiat : op pointe vers l'adresse de la valeur immédiate
-    // Ainsi memRead(op) retournera la valeur immédiate correctement
-    op = programCounter++;
+    op = programCounter++;   // the ADDRESS of the operand: the operation reads it
 }
 
 void M6502::Zero(void)
@@ -254,11 +244,9 @@ void M6502::Abs(void)
 // first and performs a real bus READ at that un-fixed address before it
 // corrects the high byte (SingleStepTests/65x02 @ 2f6980a2 `6502/v1` bus traces:
 // 9d/99/91/fe do it on EVERY access, bd/b9/b1 only when the page is
-// crossed). Same class of hidden bus cycle as the RMW double-write that
-// `rmwSecondBusCycle` already models, and it matters for the same reason:
-// on an Apple II the un-fixed address can be a soft switch, so
+// crossed). On an Apple II the un-fixed address can be a soft switch:
 // `STA $C030,X` clicks the speaker TWICE on a ][ / ][+ / unenhanced //e and
-// a page-crossing `LDA $C0F0,X` touches $C030 on its way (bug hunt #8).
+// a page-crossing `LDA $C0F0,X` touches $C030 on its way.
 // [B] MCS6500 Hardware Manual (Jan. 1976, page images) has both readings: "ADH: BAH"
 // for STA (zp),Y (A.3.6), "BAH + C", the corrected page, for STA/INC abs,X
 // (A.3.4, A.4.4). [B] Sather IIe Table 4.1 p. 4-23 (page image): the un-fixed page,
@@ -270,8 +258,8 @@ void M6502::nmosIndexDummyRead(uint16_t base, uint16_t indexed, bool always)
     // The dummy read is the bus cycle JUST BEFORE the real access ([D] SingleStepTests @ 2f6980a2
     // 6502 traces bd/9d/91/fe; MAME om6502.lst:1294-1300 @ mame0289). Every caller has
     // already advanced `cycles` to the real access, so step back one for it:
-    // `STA $C08F,X` used to stamp its Q7H dummy and its latch-load write on
-    // the same cycle, and the Disk II LSS saw no cycle between them.
+    // the Disk II LSS must see a cycle between `STA $C08F,X`'s Q7H dummy and
+    // its latch-load write.
     --cycles;
     indexDummyRead(static_cast<uint16_t>((base & 0xFF00) | (indexed & 0x00FF)));
     ++cycles;
@@ -533,9 +521,6 @@ void M6502::ADC(void) { const uint8_t v = memory->memRead(op); cycles++; adcValu
 void M6502::adcValue(uint8_t Op2)
 {
  uint8_t Op1 = accumulator;
-    // Carry-in captured before any flag math overwrites C below — the CMOS
-    // decimal-mode V recomputation needs it after C has been clobbered with
-    // the BCD carry-out.
     const int carryIn = (statusRegister & M6502::Status::C) ? 1 : 0;
 
     if (statusRegister & M6502::Status::D)
@@ -546,14 +531,11 @@ void M6502::adcValue(uint8_t Op2)
     statusRegister &= ~M6502::Status::Z;
 
    tmp = (Op1 & 0x0F) + (Op2 & 0x0F) + (statusRegister & M6502::Status::C ? 1 : 0);
-        // Low-nibble BCD correction. The naive `tmp + 6` overflows into bit 5
-        // when the *unadjusted* low sum reaches $1A-$1F (only possible with an
-        // invalid BCD operand digit), so `accumulator & 0xF0` below would feed
-        // $20 into the high nibble instead of the single $10 carry — inflating
-        // the result by $10 (Tom Harte `6502/v1/69` invalid-BCD vectors). Real
-        // silicon re-packs the nibble: `((sum + 6) & 0x0F) + 0x10`. For valid
-        // BCD (low sum ≤ $13) this is identical to `tmp + 6`, so no behaviour
-        // change for real software — only invalid-digit edge cases are fixed.
+        // Low-nibble BCD correction. Do not simplify to `tmp + 6`: an invalid
+        // BCD digit can bring the unadjusted low sum to $1A-$1F, and $20 would
+        // go into the high nibble instead of the single $10 carry (Tom Harte
+        // `6502/v1/69` invalid-BCD vectors). Real silicon re-packs the nibble;
+        // for valid BCD (low sum ≤ $13) the two are identical.
         accumulator = tmp < 0x0A ? tmp : ((tmp + 6) & 0x0F) + 0x10;
  // BCD low→high carry lives in bit 4 of the adjusted accumulator after the +6.
  // Reading it from `tmp` instead drops the carry whenever the unadjusted sum is in $0A-$0F.
@@ -572,11 +554,9 @@ void M6502::adcValue(uint8_t Op2)
 
         tmp = (accumulator & 0x0F) | (tmp < 0xA0 ? tmp : tmp + 0x60);
 
-        // Decimal carry-out = "corrected sum ≥ $100". The high-nibble +$60
-        // BCD fix can push an invalid-BCD sum past $1FF (e.g. $F? + $E? lands
-        // the carry in bit 9, not bit 8), so the old `tmp & 0x100` bit-test
-        // dropped the carry there. `tmp >= 0x100` is the architectural rule and
-        // is identical for valid BCD (corrected sum ≤ $190 < $200). Tom Harte
+        // Decimal carry-out = "corrected sum ≥ $100", not `tmp & 0x100`: an
+        // invalid-BCD sum can pass $1FF ($F? + $E? lands the carry in bit 9).
+        // Identical for valid BCD (corrected sum ≤ $190). Tom Harte
         // `6502/v1/69` invalid-BCD carry vectors.
         if (tmp >= 0x100)
             statusRegister |= M6502::Status::C;
@@ -636,15 +616,12 @@ uint8_t Op1 = accumulator;
             // 65C02 decimal SBC. [A] The captures adcValue names: Rockwell's part
             // and the 65C12 both do it. [D] MAME `w65c02.cpp:28-46 @ mame0289`
             // (do_sbc_cd): "SBC allows interdigit carry from decimal
-            // adjustment on 65C02". The CMOS part packs
-            // BOTH nibble differences first and only then applies the `-6` /
-            // `-$60` decimal adjustments to the whole byte, so a low-nibble
-            // `-6` can borrow up into the high nibble. The NMOS part corrects
-            // each nibble in isolation and never propagates that borrow —
-            // hence the separate branches. Divergence is confined to invalid
-            // BCD digits (valid-BCD operands never underflow past -$0A), so
-            // no correct-software behaviour changes; it takes
-            // `wdc65c02/v1/{e1,e5,e9,ed,f1,f2,f5,f9,fd}` from ~96.5% to 100%.
+            // adjustment on 65C02". The CMOS part packs BOTH nibble
+            // differences first, then applies `-6` / `-$60` to the whole byte,
+            // so a low-nibble `-6` can borrow from the high nibble; the NMOS
+            // part corrects each nibble in isolation. They differ on invalid
+            // BCD digits only. Pinned by `decimal_sbc_cmos`.
+            // See docs/dev/cpu-6502-corpus.md § Tom Harte 65x02 corpus: what passes, what does not, and why
             const uint8_t al = static_cast<uint8_t>((Op1 & 0x0F) - (Op2 & 0x0F) - borrow);
             const uint8_t ah = static_cast<uint8_t>((Op1 >> 4) - (Op2 >> 4) -
                                                    (static_cast<int8_t>(al) < 0 ? 1 : 0));
@@ -654,15 +631,11 @@ uint8_t Op1 = accumulator;
             accumulator = res;
         } else {
             tmp = (Op1 & 0x0F) - (Op2 & 0x0F) - borrow;
-            // Low-nibble BCD borrow correction. The naive `tmp - 6` leaves the
-            // low-nibble result un-repacked, so its bit 4 (the borrow that the
-            // high-nibble subtraction below reads via `accumulator & 0x10`) lands
-            // wrong whenever the unadjusted low difference underflows past -$0A
-            // (only reachable with an invalid BCD digit) — dropping the borrow and
-            // inflating the result by $10 (Tom Harte `6502/v1/e9` invalid-BCD
-            // vectors). Silicon re-packs as `((diff - 6) & 0x0F) - 0x10`, which is
-            // bit-identical to `tmp - 6` for valid BCD (low diff ≥ -$0A) — so real
-            // software is unaffected; only invalid-digit edge cases are fixed.
+            // Low-nibble BCD borrow correction. Do not simplify to `tmp - 6`:
+            // past -$0A (an invalid BCD digit) its bit 4, the borrow read below
+            // via `accumulator & 0x10`, is wrong and the result $10 too high
+            // (Tom Harte `6502/v1/e9` invalid-BCD vectors). Silicon re-packs;
+            // for valid BCD (low diff ≥ -$0A) the two are identical.
             accumulator = !(tmp & 0x10) ? tmp : ((tmp - 6) & 0x0F) - 0x10;
             tmp = (Op1 & 0xF0) - (Op2 & 0xF0) - (accumulator & 0x10);
             accumulator = (accumulator & 0x0F) | (!(tmp & 0x100) ? tmp : tmp - 0x60);
@@ -675,11 +648,8 @@ uint8_t Op1 = accumulator;
         // sbc_c_aba mirrors adc_c_aba).
         if (cpuMode == CpuMode::CMOS) {
             setStatusRegisterNZ(accumulator);
-            // V on CMOS SBC is the binary-difference overflow (valid in decimal
-            // mode just as in binary) — same expression MAME's do_sbc_cd uses,
-            // and identical to the C it derives from `diff & 0xff00`. The
-            // decimal *result* follows the interdigit-carry rule (the CMOS
-            // branch above). See DEV.md § Tom Harte.
+            // V is the binary-difference overflow, as in binary mode (the
+            // expression MAME's do_sbc_cd uses).
             if (((Op1 ^ Op2) & (Op1 ^ (uint8_t)tmp)) & 0x80)
                 statusRegister |= M6502::Status::V;
             else
@@ -688,12 +658,10 @@ uint8_t Op1 = accumulator;
             cycles++;
         } else {
             setStatusRegisterNZ((uint8_t)tmp);
-            // NMOS decimal SBC: "undefined" V is in fact deterministic —
-            // real silicon derives it from the binary difference, exactly
-            // like binary mode ([D] MAME `m6502.cpp:263-283 @ mame0289` `do_sbc_d` sets F_V from
-            // `(A^val) & (A^diff) & 0x80` unconditionally). The NMOS
-            // decimal ADC branch above already does this; leaving V stale
-            // here was an oversight, not a modelling choice.
+            // NMOS decimal SBC: the "undefined" V is deterministic, derived
+            // from the binary difference as in binary mode ([D] MAME
+            // `m6502.cpp:263-283 @ mame0289` `do_sbc_d` sets F_V from
+            // `(A^val) & (A^diff) & 0x80` unconditionally).
             if (((Op1 ^ Op2) & (Op1 ^ (uint8_t)tmp)) & 0x80)
                 statusRegister |= M6502::Status::V;
             else
@@ -763,11 +731,8 @@ void M6502::EOR(void)
 void M6502::rmwSecondBusCycle(uint16_t addr, uint8_t origValue)
 {
     if (cpuMode == CpuMode::CMOS) {
-        // CMOS: dummy read of the same address. softSwitchAccess will
-        // toggle on the read just like on a write.
-        (void)memory->memRead(addr);
+        (void)memory->memRead(addr);        // softSwitchAccess toggles on a read too
     } else {
-        // NMOS: explicit write of the original value back to the bus.
         memory->memWrite(addr, origValue);
     }
 }
@@ -777,10 +742,8 @@ void M6502::ASL(void)
     const uint8_t orig = memory->memRead(op);
     // RMW bus pattern. [A] hoglet67/6502Decoder captures: a 6502 WRITES the
     // original back, an R65C02 and a 65C12 READ it again. [B] Sather IIe Tables
-    // 4.1 and 4.3 (page images); MCS6500 Hardware Manual A.4.4 T5. Both cases dispatch the
-    // intermediate cycle through `softSwitchAccess` when `op` is in
-    // $C000-$C07F, so `INC $C030` / `ROL $C030` toggle the speaker
-    // twice on writes, paddle resets fire twice on $C070, etc.
+    // 4.1 and 4.3 (page images); MCS6500 Hardware Manual A.4.4 T5. In $C000-$C07F
+    // that cycle works the switch too (M6502.h, rmwSecondBusCycle).
     cycles++;                       // the second bus cycle lands on k+1
     rmwSecondBusCycle(op, orig);
     cycles++;                       // ...and the write on k+2
@@ -895,12 +858,10 @@ void M6502::INC(void)
     uint8_t val = static_cast<uint8_t>(orig + 1);
     setStatusRegisterNZ(val);
     memory->memWrite(op, val);
-    cycles += 1;     // RMW: read + dummy (rmwSecondBusCycle) + write — was
-                     // 2, undercounting the dummy cycle that ASL/LSR/ROL/
-                     // ROR/TSB/TRB already charge. The 1-cycle shortfall
-                     // drifted disk timing on tight RWTS loops (Mr. Robot
-                     // 4am boot). [B] Sather IIe Table 4.1: INC mem = 5/6/6/7
-                     // (zp/abs/zp,X/abs,X); [A] 6502Decoder, all but zp,X.
+    cycles += 1;     // RMW: read + dummy (rmwSecondBusCycle) + write. One cycle
+                     // short here drifts disk timing on tight RWTS loops (Mr.
+                     // Robot 4am boot). [B] Sather IIe Table 4.1: INC mem =
+                     // 5/6/6/7 (zp/abs/zp,X/abs,X); [A] 6502Decoder, all but zp,X.
 }
 
 void M6502::DEC(void)
@@ -912,8 +873,7 @@ void M6502::DEC(void)
     uint8_t val = static_cast<uint8_t>(orig - 1);
     setStatusRegisterNZ(val);
     memory->memWrite(op, val);
-    cycles += 1;     // RMW: read + dummy + write (see INC) — fixes the
-                     // 1-cycle undercount that broke Mr. Robot's boot.
+    cycles += 1;     // RMW: read + dummy + write (see INC)
 }
 
 void M6502::INX(void)
@@ -971,11 +931,9 @@ memory->memWrite((uint16_t)(0x100 + stackPointer), accumulator);
 
 void M6502::PHP(void)
 {
-    // PHP pushes P with the B flag (bit 4) and the "always-1" unused bit
-    // (bit 5) both set. These two bits don't physically exist as flags in
-    // the CPU — they're synthesised only when the status byte is pushed to
-    // the stack by PHP or BRK. IRQ/NMI handlers push bit 5 set and bit 4
-    // cleared instead; see handleIRQ / handleNMI.
+    // B (bit 4) and the "always-1" bit 5 are not physical flags: they exist
+    // only in the pushed byte. PHP and BRK push both set; IRQ/NMI push bit 5
+    // set and bit 4 clear (handleIRQ / handleNMI).
     memory->memWrite((uint16_t)(0x100 + stackPointer),
                      statusRegister | M6502::Status::B | 0x20);
     stackPointer--;
@@ -1018,11 +976,8 @@ void M6502::pullProcessorStatus()
 
 void M6502::BRK(void)
 {
-    // Optional diagnostic — dumps CPU state + recent control-flow transfers
-    // when BRK fires. Off by default; enable via setDebugBrkTrace(true) from
-    // the UI/debug console when you need to trace an unexpected reset loop.
-    // programCounter here still points at the byte AFTER the $00 opcode, so
-    // the BRK opcode itself is at PC-1.
+    // Optional diagnostic for an unexpected reset loop: setDebugBrkTrace(true).
+    // PC is already past the $00, so the BRK opcode itself is at PC-1.
     if (debugBrkTrace) {
         std::ostringstream oss;
         oss << std::hex << std::uppercase << std::setfill('0');
@@ -1041,13 +996,9 @@ void M6502::BRK(void)
         dumpPcTrace("BRK trace");
         pom2::log().warn("CPU", "bus state:" + memory->busStateSummary());
     }
-    // BRK is a 2-byte instruction: the $00 opcode plus a "signature" byte
-    // (officially unused, sometimes used for software vectoring). The CPU
-    // already incremented PC once after fetching the opcode, so PC now
-    // points at the signature byte. The return address pushed to the stack
-    // must skip *past* the signature byte, hence the extra ++ here.
-    // Missing this offset makes RTI from a BRK handler return to the
-    // signature byte (which the CPU then tries to execute as an opcode).
+    // BRK is a 2-byte instruction: the $00 opcode plus a "signature" byte. PC
+    // is on that byte now, and the pushed return address must skip past it, or
+    // RTI would execute it as an opcode.
     programCounter++;
     pushProgramCounter();
     memory->memWrite((uint16_t)(0x100 + stackPointer), statusRegister | M6502::Status::B | 0x20);
@@ -1252,10 +1203,8 @@ void M6502::STZ(void)
     cycles++;
 }
 
-// 65C02 INC A / DEC A ($1A/$3A) are 2-cycle implied-accumulator ops:
-// the fetch (executeOpcode seeds cycles=1) plus the implied cycle added
-// by the Imp addressing handler. Like INX/DEX/INY/DEY, the operation
-// body adds NOTHING further. (Previously these added +2, charging 4.)
+// 65C02 INC A / DEC A ($1A/$3A): 2 cycles, the fetch plus Imp's; like
+// INX/DEX/INY/DEY, the body adds NOTHING further.
 void M6502::INA(void)
 {
     accumulator++;
@@ -1305,11 +1254,8 @@ void M6502::PLY(void)
 void M6502::BIT_imm(void)
 {
     // [B] Eyes & Lichty, Programming the 65816, instruction tables note 17.
-    // BIT #imm (65C02 only). Unlike BIT zp/abs, the immediate variant only
-    // affects Z — V and N stay put. (Imm() set op to the PC of the
-    // immediate byte, so memRead(op) reads the value.) MAME
-    // `ow65c02.lst:228-235` @ mame0289 (bit_imm) charges 2 cycles; we add 1 here to bring
-    // fetch(1)+Imm(0)+BIT_imm(1) to MAME's 2.
+    // BIT #imm (65C02 only) affects Z alone: V and N stay put. 2 cycles,
+    // fetch(1)+Imm(0)+1 here, as MAME `ow65c02.lst:228-235` @ mame0289 (bit_imm).
     const uint8_t val = memory->memRead(op);
     if (!(val & accumulator)) statusRegister |= M6502::Status::Z;
     else                      statusRegister &= ~M6502::Status::Z;
@@ -1343,15 +1289,15 @@ void M6502::TRB(void)
 }
 
 // ── Rockwell SMBn / RMBn / BBRn / BBSn ────────────────────────────────
-// Templated on the bit index N (0..7). Each generates a distinct
-// member-function instantiation that the dispatch table can target.
-
-// [A] hoglet67/6502Decoder, dormann_d65c11 capture of a Rockwell R65C02: RMB/SMB 5 cycles, one
-// write, in the last; BBR/BBS 5, 6 when taken. [B] 7 on a page cross: Sather, Understanding the
-// Apple IIe, Table 4.3 row 35 p. 4-27 (page image). Each bus access is issued while `cycles` equals its bus cycle
-// (the opcode fetch is cycle 0), in
-// MAME's order: zp operand, zp read, a second (dummy) zp read, then the
-// write — or, for BBR/BBS, the branch offset AFTER the two zp reads.
+// Templated on the bit index N (0..7), one instantiation per opcode.
+//
+// [A] hoglet67/6502Decoder, dormann_d65c11 capture of a Rockwell R65C02: RMB/SMB
+// 5 cycles, one write, in the last; BBR/BBS 5, 6 when taken. [B] 7 on a page
+// cross: Sather, Understanding the Apple IIe, Table 4.3 row 35 p. 4-27 (page
+// image). Each bus access is issued while `cycles` equals its bus cycle (the
+// opcode fetch is cycle 0), in MAME's order: zp operand, zp read, a second
+// (dummy) zp read, then the write — or, for BBR/BBS, the branch offset AFTER
+// the two zp reads.
 
 template <int N>
 void M6502::SMBn(void)
@@ -1460,14 +1406,9 @@ void M6502::STP(void)
     // #10 (2023-08-30), logic-analyser captures: it "just stops ... until the
     // next reset". [D] MAME `ow65c02.lst:784-787` @ mame0289 (stp_imp): only
     // the RESET line breaks out. NMI does **not** wake STP (unlike WAI).
-    //
-    // POM2 can't run a forever loop inside one instruction (we're
-    // cooperative-stepping), so we set a sticky `halted` flag.
-    // `step()` short-circuits to a cycle-consuming no-op while the
-    // flag is set, and `softReset()` / `hardReset()` clear it.
+    // `halted` is sticky: step() burns cycles until a reset clears it.
     halted = true;
-    // 3 cycles for STP itself: [B] W65C816S sheet (2024) p. 40 (text), the sibling; MAME has none;
-    // the halt then eats cycles via the `halted` short-circuit in step().
+    // 3 cycles for STP itself: [B] W65C816S sheet (2024) p. 40 (text), the sibling; MAME has none.
     cycles += 2;
 }
 
@@ -1520,11 +1461,9 @@ void M6502::applyDispatch(CpuMode mode)
     opcodeTable[0xFA] = u1; // PLX
 
     // 2-byte additions. On NMOS these decode as undocumented NOPs whose
-    // TIMING follows the mode ([D] MAME om6502.lst:2251-2267 @ mame0289) — the generic
-    // 3-cycle Unoff2 is only right for the zp forms. zp,X costs 4 (same
-    // class as $54/$D4/$F4 = UnoffZpX) and #imm costs 2 (same class as
-    // $82/$C2/$E2 = UnoffImm); the old flat mapping drifted 1 cycle per
-    // instruction in cycle-counted loops (the Mr. Robot RWTS drift class).
+    // TIMING follows the mode ([D] MAME om6502.lst:2251-2267 @ mame0289): the
+    // generic 3-cycle Unoff2 is right for the zp forms only. A wrong one
+    // drifts 1 cycle per instruction in cycle-counted loops.
     opcodeTable[0x04] = u2;                                     // NOP zp (3)
     opcodeTable[0x14] = OpcodeEntry{&M6502::UnoffZpX, nullptr}; // NOP zp,X (4)
     opcodeTable[0x34] = OpcodeEntry{&M6502::UnoffZpX, nullptr}; // NOP zp,X (4)
@@ -1543,14 +1482,11 @@ void M6502::applyDispatch(CpuMode mode)
     opcodeTable[0xD2] = kil; // CMP (zp)
     opcodeTable[0xF2] = kil; // SBC (zp)
 
-    // Reserved $x2 column on NMOS = also KIL (halt). The CMOS table
-    // remapped these to 2-byte NOP (the 65C02 reserved them as future expansion; [A]
-    // hoglet67/6502Decoder, dormann_d65c11 capture of a Rockwell R65C02: $02, $22 and $42 take 2
-    // cycles and read 2 bytes). For NMOS we restore the documented halt semantics.
-    // Klaus's 6502 functional test doesn't exercise these (skip_nop
-    // skips them when the CPU == 6502), but tightly-cracked NMOS-only
-    // software occasionally embeds $02/$22/$42/$62 to trip 65C02-port
-    // pirates — keep the halt path faithful.
+    // Reserved $x2 column: KIL on NMOS, 2-byte NOP on the 65C02 ([A]
+    // hoglet67/6502Decoder, dormann_d65c11 capture of a Rockwell R65C02: $02,
+    // $22 and $42 take 2 cycles and read 2 bytes). Keep the halt faithful:
+    // some cracked NMOS-only software embeds these to trip 65C02 ports, and
+    // Klaus's 6502 functional test does not exercise them (skip_nop).
     opcodeTable[0x02] = kil;
     opcodeTable[0x22] = kil;
     opcodeTable[0x42] = kil;
@@ -1581,23 +1517,16 @@ void M6502::applyDispatch(CpuMode mode)
         opcodeTable[0x0F + n * 0x10] = u3; // BBRn zp,offset
         opcodeTable[0x8F + n * 0x10] = u3; // BBSn zp,offset
     }
-    // NMOS undocumented multi-byte opcodes WITH their results (SLO/RLA/SRE/
-    // RRA/SAX/LAX/DCP/ISC, ANC/ALR/ARR/ANE/LXA/SBX/USBC, SHA/SHX/SHY/TAS/
-    // LAS): M6502_Undoc.cpp. They were length- and cycle-correct NOPs, and
-    // the French Touch corpus machine's cycle-counted code uses LAX/SAX/SLO.
+    // The NMOS undocumented opcodes WITH their results: M6502_Undoc.cpp.
     installNmosUndocumented();
 }
 
 void M6502::Hang(void)
 {
-    // NMOS KIL/JAM: the sequencer stops dead — the address bus freezes
-    // and NOTHING but RESET recovers, not even NMI. Re-pointing PC at
-    // the opcode (the old model) left the CPU executing a 2-cycle loop
-    // that step() still interrupted, so an IRQ-driven program could walk
-    // out of a jam that real silicon never releases. Route through the
-    // same `halted` latch STP uses: step() short-circuits BEFORE the
-    // IRQ/NMI poll, and soft/hardReset clear it (the latch is also
-    // snapshotted, so a rewind out of a jam works).
+    // NMOS KIL/JAM: the sequencer stops dead — the address bus freezes and
+    // NOTHING but RESET recovers, not even NMI. Hence STP's `halted` latch:
+    // re-pointing PC alone would let an IRQ walk the program out of the jam.
+    // step() tests it BEFORE the IRQ/NMI poll; it is snapshotted.
     programCounter--;
     cycles += 2;
     halted = true;
@@ -1883,21 +1812,18 @@ const M6502::OpcodeEntry M6502::kCmosTable[256] = {
     /* 0xFF */ {&M6502::BBSn<7>,   nullptr},
 };
 
-// Diagnostic — ring buffer of the last kPcTraceSize (256) non-sequential PC
-// transitions (JMP/JSR/RTS/branch/interrupt). Sequential steps are not
-// recorded; each slot holds {start of the instruction that left, where it
-// went}, so the dump shows the 256 most recent control-flow transfers.
+// Diagnostic — ring buffer of the last 256 non-sequential PC transitions
+// (JMP/JSR/RTS/branch/interrupt), each {start of the instruction that left,
+// where it went}.
 namespace {
 constexpr int kPcTraceSize = 256;
 using PcEdge = M6502::PcEdge;
-// The ring is per CPU (M6502::pcTrace_): a card's own 65C02 shared it.
+// The ring is per CPU (M6502::pcTrace_): a card's own 65C02 has its own.
 static_assert(kPcTraceSize == M6502::kPcTraceSize);
 
-// Opt-in diagnostics, resolved once at load. They used to be function-local
-// statics inside step()/executeOpcode(); a function-local static costs an
-// initialisation-guard check (an acquire load + branch) on EVERY call, and
-// these sit on the per-instruction path — measured at ~3 % of a banner
-// profile for the three of them together. Namespace scope = plain loads.
+// Opt-in diagnostics, resolved once at load. Keep them at namespace scope: a
+// function-local static costs an initialisation-guard check (an acquire load
+// + branch) per instruction — ~3 % of a banner profile for the three.
 const bool  g_crashTrap    = std::getenv("POM2_TRACE_HANG") != nullptr;
 const bool  g_traceIllegal = std::getenv("POM2_TRACE_ILLEGAL") != nullptr;
 FILE* const g_pcTrace_file = [] {
@@ -1934,12 +1860,10 @@ void M6502::executeOpcode(void)
     prevPc_ = programCounter;
     prevValid_ = true;
 
-    // Trap any landing on the IIe Enhanced ROM reset entry ($FA62).
-    // Triggered by hard/soft reset (PC fetched from $FFFC) *and* by any
-    // JMP/JSR that targets $FA62 directly (e.g. games that exit via the
-    // ROM cold-start path). Dumps the PC trace, the soft-reset magic
-    // bytes ($03F2-$03F4), and the top of the stack so we can tell who
-    // bounced us into the ROM.
+    // Trap any landing on the IIe Enhanced ROM reset entry ($FA62): a reset,
+    // or a JMP/JSR there (games that exit via the ROM cold start). Dumps the
+    // PC trace, the soft-reset magic bytes ($03F2-$03F4) and the stack top, to
+    // tell who bounced us into the ROM.
     if (programCounter == 0xFA62 && diagnostics_ && iieRebootTraceEnabled()) {
         std::ostringstream oss;
         oss << std::hex << std::uppercase << std::setfill('0');
@@ -1986,10 +1910,9 @@ void M6502::executeOpcode(void)
             }
         }
 
-        // DIAGNOSTIC (POM2_TRACE_ILLEGAL=1): log when execution hits an
-        // unimplemented/undocumented opcode (Unoff* = NOP placeholder) or a
-        // KIL (Hang). Used to find whether a crack's loader depends on an
-        // illegal opcode POM2 doesn't model. Cheap when off.
+        // DIAGNOSTIC (POM2_TRACE_ILLEGAL=1): log an opcode POM2 does not model
+        // (Unoff* = NOP placeholder) or a KIL (Hang), to find whether a crack's
+        // loader depends on one.
         if (g_traceIllegal &&
             (entry.addrMode == &M6502::Unoff     ||
              entry.addrMode == &M6502::Unoff1    ||
@@ -2049,20 +1972,18 @@ void M6502::hardReset(void)
     // that have a RESET pin. Every reset path runs their side first
     // (slotBus().reset() calls the onReset hooks, each of which releases its
     // contribution; resetSoftSwitches clears the VBL source), so the mask
-    // already says what the devices say. Clearing it here as well modelled
-    // nothing and DESYNCED the two (CPU-2, bug hunt 2026-11-01 round 2): a
-    // chip with no RESET pin — the CCS 7710's 6850 — kept its interrupt
-    // while the CPU forgot it, and since `assertIrq` is edge-tracked the card
-    // could never raise the line again.
+    // already says what the devices say. Do not clear it here (CPU-2): a chip
+    // with no RESET pin — the CCS 7710's 6850 — keeps its interrupt, and since
+    // `assertIrq` is edge-tracked the card could never raise the line again.
     // [B] MOS MCS6500 Hardware Manual (1976): /IRQ is a level input; RESET
     //     sets the I flag (done above), which is what masks it at start-up.
     NMI = 0;
 
-    // Don't wipe the stack page on F12. Real 6502 reset only decrements
-    // SP (the BRK-emulating reset sequence pushes PC/P without storing),
-    // matching [D] MAME `apple2.cpp:325-331` @ mame0289 (machine_reset), which leaves RAM untouched. (This verb still loads SP = $FF, POM2's power-on register state; softReset() is the one that decrements.)
-    // `EmulationController::coldBoot()` refills all RAM with the `00 FF` power-on pattern via
-    // `Memory::clearRam()` when the user explicitly asks for a power-cycle.
+    // Don't wipe the stack page on F12: a real reset only decrements SP, and
+    // [D] MAME `apple2.cpp:325-331` @ mame0289 (machine_reset) leaves RAM
+    // untouched. (This verb still loads SP = $FF, POM2's power-on register
+    // state; softReset() is the one that decrements.) A power cycle refills
+    // RAM with the `00 FF` pattern: coldBoot() → `Memory::clearRam()`.
 
     programCounter = memReadAbsolute(0xFFFC);
 }
@@ -2102,21 +2023,13 @@ void M6502::softReset(void)
 
 void M6502::setIrqLine(int sourceId, bool asserted)
 {
-    // Wire-OR semantics: every asserting source sets its own bit; the
-    // CPU IRQ flag follows `irqSourceMask != 0`. Without this, two
-    // cards plugged at once (e.g. Mockingboard + SSC) would race —
-    // whichever one released last won, even if the other still wanted
-    // the line asserted.
+    // Wire-OR: one bit per source, so one card's release cannot drop another
+    // card's IRQ.
     const uint32_t bit = 1u << (sourceId & 31);
-    // ONE atomic RMW and nothing else. A cross-thread caller (the SSC TCP
-    // worker, the FujiNet relay) and the CPU thread cannot lose each other's
-    // update this way. A derived `IRQ` flag stored right after the RMW used
-    // to sit here, and that second store was the whole bug: thread A's
-    // fetch_or could be followed by thread B's fetch_and + IRQ.store(0)
-    // before A's own IRQ.store(1) — or, worse, B's deassert could win the
-    // flag while its bit was still set in the mask, leaving mask != 0 with
-    // the line down until some other card happened to touch it. `step()`
-    // now reads the mask itself, so the level cannot disagree with it.
+    // ONE atomic RMW and nothing else: other threads call this (the SSC TCP
+    // worker, the FujiNet relay). Never store a derived IRQ flag after it — the
+    // two stores can interleave and leave mask != 0 with the line down.
+    // `step()` reads the mask itself. See M6502.h (irqSourceMask).
     if (asserted) irqSourceMask.fetch_or(bit,   std::memory_order_relaxed);
     else          irqSourceMask.fetch_and(~bit, std::memory_order_relaxed);
 }
@@ -2163,8 +2076,7 @@ void M6502::step(void)
     // CPU crash trap (POM2_TRACE_HANG=1): the PC landing in $C000-$C0FF (it
     // executes soft-switch bytes as opcodes), or staying on one address for
     // 200 steps (a JMP-to-self / BRK-to-self spin), is the signature of a
-    // corrupted jump/return. Catch the first such PC and dump the trail of the
-    // last 512 PCs so we see WHERE the bad jump came from.
+    // corrupted jump/return. Dumps the last 512 PCs on the first one.
     {
         const bool crashTrap = g_crashTrap && diagnostics_;
         if (crashTrap) {
@@ -2177,11 +2089,9 @@ void M6502::step(void)
             ring[rpos % RN] = programCounter;
             ++rpos;
             const uint16_t pc = programCounter;
-            // Trace every entry to the $0080 ZP bank-switch trampoline with the
-            // ALTZP state + caller. Normal calls run with ALTZP=0 (main ZP, the
-            // only bank the routine was copied to); the fatal call has ALTZP=1
-            // → executes empty aux ZP → crash. The caller of that one is the
-            // culprit jump.
+            // Entries to a $0080 ZP bank-switch trampoline, with ALTZP and the
+            // caller. The routine is in main ZP only: the call with ALTZP=1
+            // executes empty aux ZP, and its caller is the culprit jump.
             if ((pc == 0x0080 || pc == 0x0081) && memory) {
                 static int tn = 0;
                 if (tn++ < 90) {
@@ -2191,10 +2101,8 @@ void M6502::step(void)
                         pc, (memory->iieModeFlags() & 0x10) ? 1 : 0, caller);
                 }
             }
-            // Self-loop detection: PC literally not advancing = a JMP-self /
-            // BRK-to-self-vector spin (the real freeze: $0081, $3231, …). Dump
-            // EARLY (after 200 identical PCs) so the 512-ring still holds the
-            // ~300 PCs BEFORE the loop = the jump that landed in garbage.
+            // Self-loop: dump EARLY (200 identical PCs) so the 512-ring still
+            // holds the ~300 PCs BEFORE the loop, i.e. the bad jump.
             if (pc == prevPc) ++sameCount; else { sameCount = 0; prevPc = pc; }
             const bool selfLoop = (sameCount == 200);
             const bool ioCrash  = (pc >= 0xC000 && pc <= 0xC0FF);
@@ -2257,37 +2165,23 @@ void M6502::step(void)
     }
 
     // ── The entry's 7 bus cycles are published BEFORE the handler runs ───
-    // A 6502 spends those 7 cycles on the bus (push PCH/PCL/P + the two vector fetches; [A]
-    // hoglet67/6502Decoder, dormann_d65c11 capture of a Rockwell R65C02: all 9228 entries) before
-    // the handler's first opcode fetch, so by the time that instruction executes the peripherals
-    // have already seen them. POM2
-    // used to fold them into the single epilogue advance, which left every
-    // lazily-synced clock 7 cycles behind the bus for the whole of handler[0]:
-    // MockingboardCard/PhasorCard `syncToCpuCycle` (a free-running T1 read at
-    // the top of an IRQ handler is exactly the OLDSKOOL / DIX idiom),
-    // DiskIICard's SubInstructionScope and Memory's beam position all derive
-    // from `cycleCounter + cpu.cycles`. Measured on the t1_irq_phase fixture:
-    // the handler's `LDA $C404` saw a delta of 5 where the hardware gives 12
-    // (7 entry + 4 for the LDA + the 6522's own -1 read-back).
+    // A 6502 spends those 7 cycles on the bus (push PCH/PCL/P + the two vector
+    // fetches; [A] hoglet67/6502Decoder, dormann_d65c11 capture of a Rockwell
+    // R65C02: all 9228 entries) before the handler's first opcode fetch.
+    // Folded into the epilogue they leave every clock derived from
+    // `cycleCounter + cpu.cycles` 7 cycles late for the handler's first
+    // instruction: MockingboardCard/PhasorCard `syncToCpuCycle` (the OLDSKOOL /
+    // DIX T1 read), DiskIICard's SubInstructionScope, Memory's beam position.
+    // On the t1_irq_phase fixture `LDA $C404` must see a delta of 12 (7 entry +
+    // 4 for the LDA + the 6522's own -1 read-back), with or without a hook
+    // (with one, the step ends at the vector target).
     //
-    // So the entry is advanced here, on its own, and the epilogue then
-    // publishes only the instruction's own cycles. `debugHook_ != nullptr`
-    // already did exactly this — it ends the step at the vector target so the
-    // handler PC is offered to `onInstruction` — and that path was the
-    // hardware-correct one all along; the two now AGREE, which is what the
-    // t1_irq_phase IRQ case pins (with and without an idle hook).
-    //
-    // ONE epilogue and ONE exit, deliberately. Written as an early `return`
-    // this cost a measured +2.46 % on every workload (32 of 33 paired bench
-    // runs, p = 0.00003): a second exit in the hottest function in the
-    // emulator, plus a `debugHook_` load on every instruction. Everything
-    // added here lives INSIDE the `interruptCycles != 0` test — already in a
-    // register, and zero on all but a handful of instructions — so the common
-    // path is one predicted-not-taken branch, `executeOpcode()`, and the same
-    // single `advanceCycles`. `cycles += interruptCycles` moved after that
-    // call so the epilogue publishes the instruction alone while `run()` still
-    // gets the full 7 + n budget (pinned by cpu_cycle_count).
-    // See docs/PERFORMANCE.md §§ 8-9.
+    // ONE epilogue and ONE exit, deliberately: an early `return` here, with a
+    // `debugHook_` load on every instruction, cost a measured +2.46 % on every
+    // workload (32 of 33 paired bench runs, p = 0.00003). Keep everything
+    // INSIDE the `interruptCycles != 0` test, and `cycles += interruptCycles`
+    // after the epilogue's advance, which publishes the instruction alone while
+    // `run()` gets the full 7 + n budget (pinned by cpu_cycle_count). See docs/PERFORMANCE.md § 10.
     if (POM2_UNLIKELY(interruptCycles != 0)) {
         if (memory != nullptr) {
             memory->advanceCycles(interruptCycles);
@@ -2331,19 +2225,16 @@ int M6502::run(int maxCycles)
     int cyclesExecuted = 0;
     running = 1;
 
-    // Two loops, chosen ONCE per call. The debugged loop pays a virtual call
-    // per instruction, which is the right trade when somebody is watching;
-    // the fast loop below is byte-for-byte what it always was, so a session
-    // with no debugger attached pays a single predictable branch per
-    // 4096-cycle chunk. Measured as unchanged on all three pom2_bench
-    // workloads — see docs/PERFORMANCE.md § Debugger hooks.
+    // Two loops, chosen ONCE per call: the debugged one pays a virtual call
+    // per instruction; with no debugger the cost is one predictable branch per
+    // 4096-cycle chunk. Keep instrumentation off the fast loop (measured:
+    // docs/PERFORMANCE.md § Debugger hooks).
     if (debugHook_) {
         // A halted CPU idles 2 cycles a step: not instructions (noteHaltedIdle).
         bool toldIdle = false; int lastPc = -1;   // lastPc: the step before, in THIS call
         while (running && cyclesExecuted < maxCycles) {
             const bool idle = halted && !(waiting_ && (NMI || irqSourceMask.load(std::memory_order_relaxed) != 0u));
             if (idle != toldIdle) { debugHook_->noteHaltedIdle(idle, lastPc >= 0 && lastPc != programCounter); toldIdle = idle; }
-            // Stop before execution; instrumentation stays off the fast loop.
             if (debugHook_->onInstruction(programCounter)) break;
             const uint16_t pcBefore = programCounter; lastPc = pcBefore;
             if (stepDebugged()) debugHook_->onInterruptEntered(*this, pcBefore, cycles);

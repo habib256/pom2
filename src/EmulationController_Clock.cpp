@@ -17,8 +17,6 @@
 // EmulationController_Clock — the clock the machine runs at and the budget of
 // each worker tick: the accelerator fan-out, the scaled budget the browser's
 // RAF driver uses, and the tick cut to end on a video-frame boundary.
-// Moved out of EmulationController.cpp (2026-11-08) when the last of these
-// pushed it past the 2000-line cap; nothing in them changed but that one.
 
 #include "EmulationController.h"
 
@@ -67,32 +65,17 @@ void EmulationController::muteUnpacedSound(int frame)
     if (audioDev) audioDev->setMachineMuted(pom2::budgetIsUnpaced(baseCyclesPerFrame_.load(), frame));
 }
 
-// Same derivation as setVideoStandard, times what the ACCELERATOR CARD
-// adds. Without it a plugged TransWarp multiplied the frame's cycle budget
-// but every emuCycles consumer kept the stock clock: the speaker read a 3.5x
-// cycle stamp as 3.5x the time it is, so a 1 kHz tone came out at 298 Hz
-// (bug hunt #7's //c+ defect, arriving through a slot). The caller passes
-// the multiplier it sampled under the lock.
+// Same derivation as setVideoStandard, times what the ACCELERATOR CARD adds:
+// an emuCycles consumer left on the stock clock reads a 3.5x stamp as 3.5x
+// the time it is (a 1 kHz speaker tone comes out at 298 Hz). The caller
+// passes the multiplier it sampled under the lock.
 //
-// The frame's cycle BUDGET has been chunk-granular since 2026-09-09 (the
-// multiplier was re-read every 4096 cycles; at every slice start since
-// 2026-11-30), while this fan-out stayed
-// frame-granular — sampled once, before the frame's first chunk. The two
-// then disagree for the whole of any frame in which a slow window opens or
-// closes: measured on the `transwarp_chunk_sampling` fixture, a window
-// opening a third of the way in burns 22 901 CPU cycles while every
-// emuCycles consumer was told 3 579 544 Hz (the cycles are worth 1 374 096
-// Hz — 2.61x out), and the frame in which a window CLOSES burns 49 417
-// cycles while they were told 1 022 727 Hz (2.9x the other way). That is a
-// frame of stamps the SpeakerDevice queue and the Mockingboard/Phasor
-// replay cursor read as 2.6-2.9x the time they represent: the cursor
-// starves or runs up onto the producer, trips its re-anchor and drops the
-// backlog — a click per DOS disk read, which is exactly the shape of the
-// //c+ and bug-hunt-#10 defects this function was written to remove.
-//
-// Sampling it where the chunk loop already samples the multiplier costs one
-// double compare per slice and nothing at all on
-// a machine with no accelerator, since `mul` is then permanently 1.0.
+// Called at every slice start, where the budget samples its multiplier, not
+// once a frame: in a frame where a slow window opens or closes the consumers
+// would be told a clock 2.6-2.9x out (measured on `transwarp_chunk_sampling`;
+// figures and pin: tests/accelerator_clock_chunk_test.cpp), and the speaker and
+// Mockingboard/Phasor replay cursors would starve or re-anchor — a click per
+// DOS disk read. Cost: one double compare a slice.
 void EmulationController::applyAcceleratorClock(double mul)
 {
     const VideoTiming& vt = pom2VideoTiming(videoStandard_.load());
@@ -108,13 +91,13 @@ void EmulationController::applyAcceleratorClock(double mul)
     const double hz = stockHz * mul;
     const double machineHz = machineCpuHz(vt, requestedBase, hz, mul);
     // `base` is the speed menu's, never the disk turbo's override: the turbo
-    // is neither host pacing the cards hear nor an accelerator (DEV § Clock
-    // & threading). The base's pacing k reaches the cards only as the ratio
-    // of the two clocks below (HostPacing.h); the guest's time is the
-    // machine clock, which it leaves alone.
+    // is neither host pacing the cards hear nor an accelerator
+    // (docs/dev/clock-threading.md § Clock, worker thread and clock sources). The base's pacing k reaches the cards only
+    // as the ratio of the two clocks below (HostPacing.h); the guest's time is
+    // the machine clock, which it leaves alone.
     // Fast path only when the BEAM agrees too: setVideoStandard and a stock
-    // snapshot restore the clock, not the ratio (a //c+ → //e switch kept the
-    // beam at ~1/4 speed; bug hunt 2026-11-07).
+    // snapshot restore the clock, not the ratio (a //c+ → //e switch would
+    // keep the beam at ~1/4 speed).
     if (hz == cpuClockHz_.load() && mem.videoClockRatio() == 1.0 / mul) return;
     // A playback of recorded input applies the speed changes it recorded,
     // at their cycles, and only those: sampled here, a change would land on
@@ -197,8 +180,8 @@ double EmulationController::chunkMultiplierLocked()
     // slice where it happens (Memory::requestSliceEnd from the accelerator's
     // access, or a slice cut where a slow-down window runs out:
     // chunkCyclesLocked): a slice start that a tick boundary adds reads the
-    // value already in force (2026-11-30, `pacing_invisible`; the grid
-    // sampling tried first lagged an enable by up to a chunk, `zip_chip`).
+    // value already in force (pinned by `pacing_invisible`). Sampling on the
+    // 4096-cycle grid instead lags an enable by up to a chunk (`zip_chip`).
     return std::max(1e-3, mem.cpuSpeedMultiplier());
 }
 
@@ -245,10 +228,8 @@ void EmulationController::setMachineTimeDevice(pom2::MachineTimeDevice* device)
     });
 }
 
-// Read by the tests only today (device_clock_fanout): tickFrame and the
-// worker burn base cycles and apply the multiplier per slice
-// (chunkMultiplierLocked). Kept outside the __EMSCRIPTEN__ guard, where the
-// browser's tickFrame once called it.
+// Read by the tests only (device_clock_fanout): tickFrame and the worker burn
+// base cycles and apply the multiplier per slice (chunkMultiplierLocked).
 int64_t EmulationController::scaledFrameBudget() const
 {
     const int64_t base = cyclesPerFrame.load();
@@ -265,9 +246,8 @@ int64_t EmulationController::scaledFrameBudget() const
 }
 
 // The hang detector's sample (POM2_TRACE_HANG=1): the PC, and whether a DMA
-// claimant owns the bus — both under the lock. Read bare from the worker
-// loop, the virtual call ran on a bus the UI may be replugging (bug hunt
-// 2026-12-19, closed 12-20).
+// claimant owns the bus — both under the lock: the UI may be replugging the
+// bus the virtual call runs on.
 bool EmulationController::hangSample(uint16_t& pc)
 {
     std::lock_guard<pom2::StateMutex> lk(stateMtx);

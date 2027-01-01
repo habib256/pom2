@@ -42,12 +42,10 @@ uint8_t fold(uint8_t c)
     return c >= 0x61 ? static_cast<uint8_t>(c & 0x5F) : c;
 }
 
-// A blank of the TEXT: the ROM's space, and a host editor's tab. A tab is
-// indentation in a listing typed on the host, never a Ctrl-I meant for the
-// program: stored, it ended up as $09 between tokens and RUN gave ?SYNTAX
-// ERROR. So outside quotes, REM and DATA it goes where the ROM sends a space
-// (looksLikeBasicListing already accepted it as one). Inside them it is
-// stored as typed, like any other character there.
+// A blank of the TEXT: the ROM's space, and a host editor's tab (POM2's own
+// exception, see the header). Outside quotes, REM and DATA only: a $09 stored
+// between tokens makes RUN give ?SYNTAX ERROR. Inside them it is stored as
+// typed. looksLikeBasicListing accepts a tab as a blank too.
 bool blank(char c)
 {
     return c == ' ' || c == '\t';

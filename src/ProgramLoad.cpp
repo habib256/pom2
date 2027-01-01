@@ -47,8 +47,7 @@ bool readProgramImage(const std::string& path, int explicitAddress,
         return false;
     }
     // Capped while it is read, so an unbounded file (e.g. /dev/zero) or a
-    // multi-GB file can't exhaust memory. A 6502 image can be
-    // at most 64 KiB; the address+size check below still applies.
+    // multi-GB file can't exhaust memory.
     std::vector<std::uint8_t> bytes;
     switch (readWholeFile(pom2::fsPath(path), bytes, 0x10000)) {
         case FileRead::Ok:         break;
@@ -59,8 +58,8 @@ bool readProgramImage(const std::string& path, int explicitAddress,
     if (bytes.empty())          { error = "file is empty: " + path;      return false; }
 
     long address = explicitAddress;
-    // cc65's apple2 output: the program is inside, and so is its address. The
-    // wrapper used to be stored as it was and run as a BRK.
+    // cc65's apple2 output: the program is inside, and so is its address.
+    // Stored as it is, the wrapper would run as a BRK.
     if (applesingle::looksLikeAppleSingle(bytes.data(), bytes.size())) {
         applesingle::File as;
         if (!applesingle::decode(bytes, as, error)) { error = path + ": " + error; return false; }
@@ -70,10 +69,9 @@ bool readProgramImage(const std::string& path, int explicitAddress,
     }
     bool fromName = false;
     if (address < 0) {
-        // The address the file's own name carries — HostFileTag.h, the ONE
-        // convention POM2 spells a type and an aux with on the host side.
-        // Not invented here: pom2_dos33 / pom2_prodos `get` and the ProDOS
-        // host folder already name a B file this way.
+        // The address the file's own name carries: HostFileTag.h's convention,
+        // as pom2_dos33 / pom2_prodos `get` and the ProDOS host folder name a
+        // B file.
         std::string name = pom2::utf8(pom2::fsPath(path).filename());
         std::uint8_t  type = 0;
         std::uint16_t aux  = 0;
@@ -99,13 +97,10 @@ bool readProgramImage(const std::string& path, int explicitAddress,
     const std::size_t last  = first + bytes.size();          // exclusive
     if (last > 0x10000) { error = "the program overflows $FFFF"; return false; }
     // ── $C000-$CFFF is the I/O page, not memory ─────────────────────────
-    // `--load` used to store every byte through memWrite(), which is the CPU
-    // BUS. A span crossing the I/O page therefore EXECUTED soft switches on
-    // its way past: `--load 0:image` of a 64 KiB dump flipped RAMRD/RAMWRT/
-    // 80STORE/ALTZP, spun up the Disk II motor and stepped its head, and
-    // then wrote the rest of the file through whatever memory map it had
-    // just built. There is no honest way to "load" a byte into a soft
-    // switch, so refuse the span instead of half-doing it.
+    // A store there EXECUTES soft switches: a 64 KiB dump would flip RAMRD/
+    // RAMWRT/80STORE/ALTZP, spin up the Disk II motor and step its head, then
+    // land its tail through whatever map that built. Refuse the span instead
+    // of half-doing it.
     if (first < 0xD000 && last > 0xC000) {
         char why[160];
         std::snprintf(why, sizeof(why),
@@ -169,21 +164,19 @@ bool storeProgramImage(EmulationController& emu, const ProgramImage& image,
         }
         for (std::size_t i = 0; i < image.bytes.size(); ++i) {
             const uint16_t addr = static_cast<uint16_t>(image.address + i);
-            // Below $C000 the store must bypass the bus too — memWrite there
-            // routes to aux under 80STORE/RAMWRT, so a load landed in the
-            // wrong bank depending on what the guest happened to have set.
-            // Above $CFFF the bus write is the right one: it is the language
-            // card's own paging, which is what a load at $D000 means.
+            // Below $C000 the store must bypass the bus: memWrite there routes
+            // to aux under 80STORE/RAMWRT. Above $CFFF the bus write is the
+            // right one: it is the language card's own paging, which is what a
+            // load at $D000 means.
             if (addr < 0xC000) { st.memory().writeRamUnchecked(addr, image.bytes[i]); continue; }
             st.memory().memWrite(addr, image.bytes[i]);
             // …but the language card powers up reading ROM and WRITE
-            // PROTECTED, so every byte of a `--load D000:` evaporated while
-            // the log line said "wrote N bytes" — and a following `--run
-            // D000` then jumped into Applesoft, or into a BRK storm on a
-            // machine with no ROM. Read it back and refuse rather than lie.
+            // PROTECTED: the bytes would evaporate and a following `--run
+            // D000` jump into Applesoft, or a BRK storm with no ROM. Read back
+            // and refuse rather than lie.
             // (A guest that left the LC at $C081 — write RAM, read ROM —
             // trips this too; the answer there is $C083, and a false refusal
-            // beats a silent one.)
+            // beats a silent loss.)
             if (st.memory().memRead(addr) != image.bytes[i]) {
                 landed = false;
                 lostAt = addr;
@@ -209,15 +202,13 @@ bool storeProgramImage(EmulationController& emu, const ProgramImage& image,
 bool startProgramAt(EmulationController& emu, std::uint16_t address)
 {
     auto st = emu.lockState();
-    // Refused during a rebuild (a profile switch, a slot rebuild): its reset
-    // would put the PC back on the reset vector, and a run set here started
-    // the worker on a half-built machine. The decision and the mode store are
-    // ONE step under the gate's lock (trySetRunning): a bare check first left
-    // a window in which the switch began, the store was quietly deferred, and
-    // this returned true for a program the switch then reset away. The mode
-    // goes first and the PC after it, both under `stateMtx`: the worker runs
-    // nothing until the lock is released, so it starts at `address`, and a
-    // refusal has changed nothing.
+    // Refused during a rebuild (a profile switch, a slot rebuild), whose reset
+    // would undo the PC. The decision and the mode store are ONE step under
+    // the gate's lock (trySetRunning): with a separate check the switch could
+    // begin in between and this return true for a program then reset away. Mode
+    // first, PC after, both under `stateMtx`: the worker runs nothing until the
+    // lock is released, so it starts at `address`, and a refusal has changed
+    // nothing.
     if (!emu.trySetRunning()) return false;
     st.cpu().setProgramCounter(address);
     st.cpu().setHalted(false);

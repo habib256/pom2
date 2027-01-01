@@ -32,9 +32,8 @@
 
 // Declarations only — the single non-static stb_image_write implementation
 // lives in Pom2HgrPaintHost.cpp (see the note at the top of that file).
-// This vintage of the header does not forward-declare stbi_zlib_compress
-// (it only appears in the implementation section), so declare it here with
-// the same linkage STBIWDEF resolves to in C++ (`extern "C"`).
+// This header does not forward-declare stbi_zlib_compress: declared here with
+// the linkage STBIWDEF resolves to in C++ (`extern "C"`).
 #include "stb_image_write.h"
 extern "C" unsigned char* stbi_zlib_compress(unsigned char* data,
                                              int data_len, int* out_len,
@@ -190,12 +189,10 @@ bool writeImageWriterPdf(const std::vector<const ImageWriter::Page*>& pages,
     std::error_code ec;
     const fs::path out(pom2::fsPath(path));
     if (out.has_parent_path()) fs::create_directories(out.parent_path(), ec);
-    // The durable temp + rename commit every other write-back in POM2 uses,
-    // rather than a bare ofstream(trunc). A plain truncating open destroys the
-    // PREVIOUS export the moment it succeeds, so an ENOSPC part-way through
-    // left neither file — and it follows a symlink at the destination, and
-    // publishes bytes still in page cache. The whole PDF is already assembled
-    // in `pdf`, so there is nothing to stream and no reason not to.
+    // Durable temp + rename, never a bare ofstream(trunc): that destroys the
+    // PREVIOUS export at once (an ENOSPC part-way then leaves neither file),
+    // follows a symlink at the destination, and publishes bytes still in page
+    // cache.
     if (!pom2::writeFileAtomic(out, pdf.data(), pdf.size(), ec)) {
         err = "cannot write " + pom2::utf8(out) +
               (ec ? (": " + ec.message()) : std::string());

@@ -17,8 +17,8 @@
 // MouseCardAppleWin — see header. Port of AppleWin's
 // `source/MouseInterface.cpp` (CMouseInterface) @ d3c98bae [D]. The
 // constants, command dispatch and the Port B handshake follow it line for
-// line; the interrupt timing, the clamp window, HOMEMOUSE, CLEARMOUSE, $F0 and TIMEDATA
-// follow the card's own MCU ROM instead (each marked where it departs).
+// line; the interrupt timing, the clamp window, HOMEMOUSE, CLEARMOUSE, $F0 and
+// TIMEDATA follow the card's own MCU ROM (each marked where it departs).
 
 #include "MouseCardAppleWin.h"
 #include "ByteIO.h"
@@ -49,8 +49,9 @@ constexpr uint8_t BIT5 = 0x20;
 constexpr uint8_t BIT6 = 0x40;
 constexpr uint8_t BIT7 = 0x80;
 
-// Status bits returned to the firmware in MOUSE_READ / MOUSE_SERV. [B] Apple IIc Technical
-// Reference, 2nd ed., p. 262, Table 9-5 (page image): bits 7, 6, 5, 3, 2, 1; bits 4 and 0 reserved.
+// Status bits returned to the firmware in MOUSE_READ / MOUSE_SERV.
+// [B] Apple IIc Technical Reference, 2nd ed., p. 262, Table 9-5 (page image):
+//     bits 7, 6, 5, 3, 2, 1; bits 4 and 0 reserved.
 // [D] AppleWin: those two are the second button.
 constexpr uint8_t STAT_PREV_BUTTON1             = 1 << 0;
 constexpr uint8_t STAT_INT_MOVEMENT             = 1 << 1;
@@ -67,10 +68,9 @@ constexpr uint8_t STAT_INT_ALL =
 constexpr uint8_t MODE_MOUSE_ON     = 1 << 0;
 constexpr uint8_t MODE_INT_VBL      = 1 << 3;
 
-// VBL period now lives in the member `vblCycles_` (default 17030 =
-// 262 × 65 NTSC; PAL profiles plumb 20280 = 312 × 65 through setVblCycles
-// at plug time) — a hard-wired NTSC constant desynced MODE_INT_VBL from the
-// 50 Hz frame on the PAL profiles. Its PHASE is the beam's: see serviceVbl.
+// The VBL period is the member `vblCycles_` (default 17030 = 262 × 65 NTSC;
+// PAL profiles plumb 20280 = 312 × 65 through setVblCycles at plug time).
+// Its PHASE is the beam's: see serviceVbl.
 constexpr uint64_t kCyclesPerScanline = 65;
 constexpr uint64_t kVisibleScanlines  = 192;
 /// Between 17030 (NTSC, 262×65) and 20280 (PAL, 312×65).
@@ -203,19 +203,12 @@ void MouseCardAppleWin::advanceCycles(int cycles)
 {
     if (!isReady() || cycles <= 0) return;
 
-    // Drain any host motion / button accumulated since the last tick. This
-    // lets the firmware see input as soon as it polls, without waiting for
-    // the next VBL boundary.
-    //
-    // advanceCycles runs once per INSTRUCTION on the CPU thread and this card
-    // is the //e default in slot 4, so the drain has to be free when nothing
-    // moved: gate it on a generation counter the UI thread bumps inside
-    // setHostMouse. One relaxed load per instruction instead of three loads
-    // plus the wrap-corrected delta arithmetic, with identical semantics —
-    // a change is still visible to the very next instruction, and the
-    // `!hostPrimed` term keeps the first tick priming the delta trackers
-    // exactly where it did before (from the shadow as it stands, not from
-    // the first move).
+    // Drain host motion / button now, not at the next VBL, so the firmware
+    // sees input as soon as it polls. This runs once per INSTRUCTION on the
+    // CPU thread (the card is the //e default in slot 4), so it is gated on
+    // one relaxed load of a generation the UI thread bumps in setHostMouse.
+    // `!hostPrimed` primes the delta trackers on the first tick, from the
+    // shadow as it stands and not from the first move.
     const uint32_t gen = hostGen.load(std::memory_order_relaxed);
     if (gen != lastHostGen_ || !hostPrimed) {
         lastHostGen_ = gen;
@@ -470,10 +463,10 @@ void MouseCardAppleWin::onCommand()
         // [C] 341-0269 $51B-$52B: CLEARMOUSE zeroes the position ($40-$43),
         // the button history READ reports ($46) and the "moved since READ"
         // flag ($5A) only — not the interrupt bits ($5C), not the pending
-        // motion ($5B), not the IRQ line (port B bit 6). [B] AppleMouse II User's Manual p. 47 (page image): "The
-        // button and interrupt status byte remains unchanged." [D] AppleWin
-        // @ d3c98bae clears the state and drops the line; POM2 did until
-        // 2026-12-23, and a pending interrupt was lost to SERVEMOUSE.
+        // motion ($5B), not the IRQ line (port B bit 6). [B] AppleMouse II
+        // User's Manual p. 47 (page image): "The button and interrupt status
+        // byte remains unchanged." [D] AppleWin @ d3c98bae clears the state
+        // and drops the line, which loses a pending interrupt to SERVEMOUSE.
         nX = nY = 0;
         bBtn0 = bBtn1 = false;
         setPositionAbs(0, 0);
@@ -496,19 +489,15 @@ void MouseCardAppleWin::onCommand()
         break;
     case MOUSE_HOME:
         nDataLen = 1;
-        // A deviation from AppleWin (CLEARMOUSE above, the clamp window and
-        // the interrupt timing below are three more). AppleWin
-        // has `case MOUSE_HOME: m_nDataLen = 1; SetPositionAbs( 0, 0 );`,
-        // but Apple's own spec for the firmware entry this command backs
-        // (HOMEMOUSE, its entry offset at $Cn18 — [B] AppleMouse II User's
-        // Manual p. 48, page image; [C] the MCU ROM 341-0269 $590) is "sets the
-        // mouse position registers on the peripheral card to their lower
-        // boundaries (equivalent to the upper-left corner of a screen image
-        // of the clamping window)", i.e. (MinX, MinY). The two agree
-        // only while the clamp window is still the power-on 0..1023: a
-        // program that clamps to, say, X 100..500 and then homes expects the
-        // cursor at 100, and got 0 — outside its own window, where the next
-        // relative move would snap it back with a visible jump.
+        // A deviation from AppleWin (`SetPositionAbs( 0, 0 )`): the position
+        // goes to (MinX, MinY). The two agree only while the clamp window is
+        // the power-on 0..1023: clamped to X 100..500, home is 100, and 0 is
+        // outside the window, where the next relative move jumps visibly.
+        // [B] AppleMouse II User's Manual p. 48 (page image), HOMEMOUSE (entry
+        // offset at $Cn18): "sets the mouse position registers on the
+        // peripheral card to their lower boundaries (equivalent to the
+        // upper-left corner of a screen image of the clamping window)".
+        // [C] The MCU ROM 341-0269 $590.
         setPositionAbs(iMinX, iMinY);
         break;
     case MOUSE_TIME:
@@ -516,8 +505,8 @@ void MouseCardAppleWin::onCommand()
         case 0x00:
             nDataLen = 1;
             // TIMEDATA: the firmware sends $90 | A, and A bit 0 picks the
-            // interrupt rate — 1 = 50 Hz, 0 = 60 Hz ([B] TN Mouse #2; [C] mouse_341-0270-c $C453:
-            // AND #$0F, ORA #$90).
+            // interrupt rate — 1 = 50 Hz, 0 = 60 Hz ([B] TN Mouse #2;
+            // [C] mouse_341-0270-c $C453: AND #$0F, ORA #$90).
             timeDataPending_ = static_cast<int8_t>(byBuff[0] & 0x01);
             break;
         case 0x04: nDataLen = 3; break;
@@ -535,9 +524,9 @@ void MouseCardAppleWin::onCommand()
     case 0xF0:
         // Read the MCU's RAM: $F0, address lo, address hi, then one reply
         // byte (GETCLAMP, $Cn1A — TN Mouse #7). Seen on the wire, and the
-        // replies checked against the real 68705 on the LLE card. The
-        // default length of 1 made the next byte, the address, a command
-        // of its own: $4E is MOUSE_POS, and GETCLAMP moved the pointer.
+        // replies checked against the real 68705 on the LLE card. With the
+        // default length of 1 the address byte would be a command of its
+        // own ($4E is MOUSE_POS: GETCLAMP would move the pointer).
         // $F1 (A bit 0 set) is not documented and keeps the default.
         nDataLen = (byBuff[0] == 0xF0) ? 3 : 1;
         break;
@@ -607,9 +596,8 @@ void MouseCardAppleWin::onWrite()
 //     bit when the mouse moved since the previous tick.
 // [B] AppleMouse II User's Manual App. B p. 46: the interrupt comes "at the
 //     end of the current monitor screen writing cycle".
-// [D] AppleWin @ d3c98bae, OnMouseEvent raises it at the host event, mid-frame, and
-//     its button bit is a CHANGE since the last READ; POM2 followed both
-//     until 2026-12-20.
+// [D] AppleWin @ d3c98bae, OnMouseEvent raises it at the host event, mid-frame,
+//     and its button bit is a CHANGE since the last READ. Not followed.
 // [C] $6A4-$6BE samples $5B once, accumulates enabled causes in $5C
 // and clears $5B even when the movement interrupt is masked.
 // [B] Apple Mouse TN #4 (Nov 1988, Developer CD vol. 2, Sep 1989, p. 410)
@@ -657,8 +645,7 @@ void MouseCardAppleWin::clearState()
 //     $0000..max, a signed one such as -16..+256). The //c firmware does the
 //     same ([C] bank 1 $C155-$C188).
 // [D] AppleWin's SetClampX rewrites min > max to 0..(min+max) and clamps the
-//     position at once ("For Blazing Paddles"); POM2 followed it until
-//     2026-12-20. Not what the card does.
+//     position at once ("For Blazing Paddles"). Not what the card does.
 static int stepAxis(int pos, int d, int lo, int hi)
 {
     pos &= 0xFFFF;
@@ -761,10 +748,8 @@ void MouseCardAppleWin::pollHostInput()
 
 // ── Snapshot / rewind ─────────────────────────────────────────────────────
 //
-// The whole HLE'd MCU is plain C++ members, so this blob IS the MCU state:
-// mode/status bytes, the resolved position + clamp window, button shadows,
-// the command-byte cursor, the Port A/B latch shadows and the VBL pacer,
-// wrapping the real MC6821's own blob. The host-input shadows
+// The HLE'd MCU is plain C++ members, so this blob IS the MCU state, wrapping
+// the real MC6821's own blob. The host-input shadows
 // (hostX/hostY/hostButton and their lastHost* delta trackers) are NOT
 // serialized — same rule as MouseCard: that is where the user's physical
 // pointer is right now, not emulated state. `hostPrimed` is forced false on
@@ -800,9 +785,9 @@ void MouseCardAppleWin::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(bBtn0 ? 1 : 0);
     out.push_back(bBtn1 ? 1 : 0);
     put32(vblCycles_);
-    // Formerly the VBL pacer's accumulator, then reserved (always 0). Now
-    // the TIMEDATA state, biased so an old blob's 0 reads as "never
-    // called": byte 0 = vblRate_ + 1, byte 1 = timeDataPending_ + 1.
+    // The TIMEDATA state, biased so an old blob's 0 reads as "never called"
+    // (the word was reserved, and the VBL pacer's accumulator before that):
+    // byte 0 = vblRate_ + 1, byte 1 = timeDataPending_ + 1.
     // Bit 16 stores $5B. Older MAW1 records have zero there.
     put32((vblRate_ + 1) | ((timeDataPending_ + 1) << 8) | (motionPending_ << 16));
     // The IRQ wire has its own level, independent of the status bytes.
@@ -863,11 +848,10 @@ void MouseCardAppleWin::loadSnapshotState(const uint8_t* data, std::size_t len)
     iMinX = clampBound(iMinX); iMaxX = clampBound(iMaxX);
     iMinY = clampBound(iMinY); iMaxY = clampBound(iMaxY);
     // min > max is a wrapped window, kept (stepAxis).
-    // No clamp to the WINDOW here (only to 16 bits, above): the position is
-    // not clamped on the live card either — `setPositionAbs` (POSMOUSE) stores it as given, exactly
-    // like AppleWin's SetPositionAbs, and the next relative move clamps it.
-    // Clamping on restore moved a pointer the guest had parked outside its
-    // window (card_snapshot_contract P1c). iX/iY index nothing.
+    // No clamp to the WINDOW here (only to 16 bits, above): POSMOUSE stores
+    // the position as given on the live card too (`setPositionAbs`), so a
+    // clamp would move a pointer the guest parked outside its window
+    // (card_snapshot_contract P1c). iX/iY index nothing.
 
     // Re-seed the host delta trackers from the live pointer on the next poll.
     hostPrimed = false;

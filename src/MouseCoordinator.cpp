@@ -91,14 +91,11 @@ MouseCoordinator::Snapshot MouseCoordinator::capture() const
 
     if (snapshot.slot > 0 && snapshot.slot < SlotBus::kSlotCount) {
         // The six mouse screen holes live in text page 1 ($0478/$0578/$04F8/
-        // $05F8/$0778/$07F8 + slot, [C] 341-0270-C), and on a //e that page is what
-        // 80STORE + PAGE2 moves to AUX: the firmware writes them through the
-        // CPU view, so under a mouse-driven 80-column program `peekMainRam`
-        // was reading a stale main-bank copy and the Mouse Inspector showed
-        // a cursor frozen at whatever was there before the switch. Read the
-        // same view the CPU reads — `peekCpuView` resolves the paging with
-        // no side effects (Memory.h: no soft switch, no INTC8ROM latch, no
-        // $C800 claim).
+        // $05F8/$0778/$07F8 + slot, [C] 341-0270-C), which 80STORE + PAGE2
+        // moves to AUX on a //e, and the firmware writes them through the CPU
+        // view. So read that view: `peekMainRam` would give a stale main-bank
+        // copy under an 80-column program. `peekCpuView` has no side effects
+        // (Memory.h: no soft switch, no INTC8ROM latch, no $C800 claim).
         auto& memory = state.memory();
         snapshot.holes.xLo = memory.peekCpuView(
             static_cast<std::uint16_t>(0x0478 + snapshot.slot));
@@ -125,8 +122,8 @@ MouseCoordinator::Snapshot MouseCoordinator::capture() const
             // in the main screen holes — [B] Apple IIc Technical Reference
             // (2nd ed.), its interrupt handler forces main memory and PAGE2
             // off "so that main screen holes are accessible"; [C] the ROM
-            // writes $047D/$057D/$067D/$077D. Read through the CPU view,
-            // 80STORE + PAGE2 handed back AUX and the sync aimed at garbage
+            // writes $047D/$057D/$067D/$077D. Through the CPU view, 80STORE +
+            // PAGE2 would hand back AUX and the sync would aim at garbage
             // (Technical Note #7's "auxiliary" is wrong for the //c).
             auto hole = [&](std::uint16_t base) {
                 return int(memory.peekMainRam(
@@ -141,17 +138,14 @@ MouseCoordinator::Snapshot MouseCoordinator::capture() const
             //     $5FD MinYH   $7FD MaxYH
             // (the note's own table prints the two Max high bytes as $67D /
             // $6FD, which duplicates the low-byte column; $77D / $7FD is the
-            // only reading consistent with four 16-bit values.) These are the
-            // four pairs below, at index 5, exactly.
+            // only reading consistent with four 16-bit values.)
             //
             // Do NOT "correct" this against the Csa2 FAQ's clamp description
             // or Apple's $0478/$04F8 pair: those are the APPLEMOUSE CARD's
             // holes, which TN #7 documents in a SEPARATE section — the card
             // has no clamp-read call at all and uses the $Cn1A entry point
-            // with a $578 byte window. A 2026-11-01 sweep flagged this as
-            // POM2's single highest-value unknown on the strength of that
-            // comparison; the note settles it in POM2's favour and no
-            // hardware capture is needed.
+            // with a $578 byte window. The note settles it; no hardware
+            // capture is needed.
             snapshot.iic.clampKnown = true;
             snapshot.iic.minX = hole(0x0478) | (hole(0x0578) << 8);
             snapshot.iic.minY = hole(0x04F8) | (hole(0x05F8) << 8);

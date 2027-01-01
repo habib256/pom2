@@ -187,7 +187,7 @@ void MainWindow::renderShortcutHelp()
 }
 
 // Help > Report a bug: a GitHub issue that already says which build it is
-// about. Reports mixed the browser demo and the desktop packages.
+// about (browser demo or desktop package).
 void MainWindow::openBugReport()
 {
     const auto& profile = pom2::profileConfig(activeProfile);
@@ -211,8 +211,8 @@ void MainWindow::openBugReport()
 #elif defined(__linux__)
     // ImGui's opener waits for xdg-open, and xdg-open's generic mode runs the
     // browser in the foreground (Raspberry Pi OS): the window would stop
-    // painting until the browser closes. Detached instead, with the link on
-    // the clipboard in case nothing opens (bug hunt 2026-11-25).
+    // painting until the browser closes. Detached instead, with the report on
+    // the clipboard in case nothing opens.
     tapeStatusMessage = openUrlDetached(url)
         ? "Opening the issue page in your browser; the full report is on the clipboard."
         : "No browser could be opened: the report is on the clipboard, paste it in a new issue at github.com/habib256/pom2.";

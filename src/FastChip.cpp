@@ -62,7 +62,7 @@ double FastChip::cpuSpeedMultiplier(uint64_t now) const
 {
     // A slow-down window brings a FAST machine back to the Apple's own
     // clock; it never speeds up one set below it (0.20-0.90 MHz), which a
-    // bare 1.0 here did on every speaker click and slot access.
+    // bare 1.0 here would do on every speaker click and slot access.
     // [F] The User's Guide gives no window behaviour below 1 MHz. Settled
     //     by: timing a loop with sound on a real FASTChip at 0.4 MHz.
     return now < slowUntil_ ? std::min(1.0, multiplier()) : multiplier();
@@ -187,10 +187,9 @@ bool FastChip::loadSnapshotState(const uint8_t* data, std::size_t len)
     enabled_ = data[8] != 0;
     index_ = data[9];
     // data[10] is the power-on speed, a HOST setting (fast_chip_speed), not
-    // machine state: restoring it left the Machine menu disagreeing with
-    // state.cfg until the slider was touched (CPU-3, bug hunt 2026-11-01
-    // round 2). Kept in the payload for the format; ignored here, as
-    // ZipChip ignores its bootFast_.
+    // machine state: restored, it would leave the Machine menu disagreeing
+    // with state.cfg (CPU-3). Kept in the payload for the format; ignored
+    // here, as ZipChip ignores its bootFast_.
     std::copy_n(data + 11, config_.size(), config_.begin());
     byteio::Reader r(data + 19, len - 19);
     slowUntil_ = r.u64();

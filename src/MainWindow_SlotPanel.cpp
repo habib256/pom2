@@ -36,7 +36,6 @@ void MainWindow::renderSlotConfigPanel()
     if (!show(pom2::PanelId::SlotConfig)) return;
     slotConfigHiddenByProfile_ = false;   // shown by hand: the user's again, not the profile's
 
-    // 880 px was sized for two columns; one column needs about half that.
     ImGui::SetNextWindowSize(ImVec2(520, 460), ImGuiCond_FirstUseEver);
     // Brought back by a profile switch, the tab returns to its group WITHOUT
     // coming to the front: the user did not ask to look at it.
@@ -47,13 +46,9 @@ void MainWindow::renderSlotConfigPanel()
         return;
     }
 
-    // This window is ONE interaction model: staged. It used to carry the media
-    // column too, and the two models sat side by side with nothing but a
-    // banner to tell them apart — Apply / Revert at the bottom of the left
-    // child read as governing the whole window, so mounting a disk on the
-    // right and hitting Revert on the left looked like it should undo the
-    // mount. The media half now lives in its own window (Devices → Internal
-    // Disks & Media), which is what makes Apply / Revert unambiguous.
+    // This window is ONE interaction model: staged. Immediate actions (mounting
+    // media) stay in their own window, or Revert would seem to undo them.
+    // See docs/dev/ui-slot-config.md § Slot Configuration window and card shortcut menus
     ImGui::TextWrapped(
         "Assign a card to each expansion slot. Changes are staged until you "
         "Apply — that restarts the emulator. Mounting media is a separate "
@@ -66,24 +61,18 @@ void MainWindow::renderSlotConfigPanel()
                       ImGuiChildFlags_Borders);
     {
         // The window is built from THIS machine's connector inventory
-        // (SlotConnectors.h), not from a fixed list of seven slots. Rendering
-        // "Slot 1".."Slot 7" on a //c named seven controls that do not exist
-        // on the hardware: five were greyed built-ins, one offered a rear
-        // adapter under a slot number, and on a //c PAL the last one was dead
-        // in every direction. A row exists here only if the connector exists.
+        // (SlotConnectors.h), not from a fixed list of seven slots: a row
+        // exists here only if the connector exists.
         if (!connectorLayoutValid_ || connectorLayoutProfile_ != activeProfile) {
             connectorLayout_        = pom2::buildConnectorLayout(profileCfg);
             connectorLayoutProfile_ = activeProfile;
             connectorLayoutValid_   = true;
         }
 
-        // Label column, measured off the rows that actually HAVE a control.
-        // Measuring every label instead let a row carrying no control at all
-        // — "Game port (DB-9 + 16-pin)" — set the indent for "Slot 1", so on
-        // a docked panel half of every slot row was empty gutter and the
-        // combos were clipped to "Mockingboard C (So". Text-only rows are
-        // laid out below without this column, so they no longer pay for it
-        // or charge anyone else for it.
+        // Label column, measured off the rows that actually HAVE a control:
+        // a long text-only label ("Game port (DB-9 + 16-pin)") would eat half
+        // of every slot row on a docked panel. Text-only rows are laid out
+        // below without this column.
         float slotGutter = ImGui::CalcTextSize("AUX memory").x;
         for (const auto& section : connectorLayout_)
             for (const auto& row : section.rows) {
@@ -106,33 +95,22 @@ void MainWindow::renderSlotConfigPanel()
             ImGui::SetNextItemWidth(-FLT_MIN);
         };
 
-        // The staged editor value lives in the coordinator, not in a
-        // function-local `static`: it is one of the three slot maps, and the
-        // one that must NOT be confused with either the effective plan or the
-        // live bus. Re-seeded from the plan whenever a profile switch or a
-        // settings restart rebuilt it — slotDraftInited_ is reset by both for
-        // exactly that purpose, which a `static bool` here could never observe.
+        // The staged editor value, NOT to be confused with the effective plan
+        // or the live bus. Re-seeded from the plan whenever a profile switch
+        // or a settings restart rebuilt it: both reset slotDraftInited_.
         auto& draft = slotConfigCoordinator_->draft();
         if (!slotDraftInited_) {
             slotConfigCoordinator_->resetDraft();
-            // EMPTY means "no staged variant change", not "Féline". It used
-            // to be seeded with the setting's value once and then compared
-            // against the live setting every frame — but the Le Chat Mauve
-            // device panel writes `chatmauve_variant` LIVE, so any change made
-            // there turned into a phantom "1 staged change" here, and Apply
-            // wrote the stale draft back over it. The sentinel makes "the
-            // user picked a model in THIS panel" the only thing that stages.
+            // EMPTY means "no staged variant change", not "Féline". Never seed
+            // it with the setting: the Le Chat Mauve device panel writes
+            // `chatmauve_variant` LIVE, which would show here as a phantom
+            // staged change that Apply writes back stale.
             chatMauveVariantDraft_.clear();
-            // Same sentinel discipline for the aux-memory row, and the same
-            // reason it must be reset HERE: since the RamWorks size became a
-            // STAGED choice rather than an immediate one, a draft left over
-            // from the previous machine kept counting in `pendingChangeCount`
-            // — which has no iieMode gate — on profiles whose connector
-            // layout contains no AuxMemory row at all (a ][+, and every
-            // //c-class layout). The panel then badged "1 staged change"
-            // pointing at no row, with Apply armed: pressing it wrote
-            // `ramworks_banks` for a machine that cannot show it and
-            // cold-booted, wiping RAM.
+            // Same sentinel for the aux-memory row, reset HERE because
+            // `pendingChangeCount` has no iieMode gate: a draft left over from
+            // the previous machine would count on a profile with no AuxMemory
+            // row (a ][+, every //c-class layout) and arm an Apply that
+            // cold-boots for a change nobody can see.
             ramWorksDraft_ = -1;
             videotermRomDraft_ = {};
             slotDraftInited_ = true;
@@ -186,9 +164,8 @@ void MainWindow::renderSlotConfigPanel()
 
                 switch (row.kind) {
                 case pom2::ConnectorKind::AuxSlot:
-                    // One wrapped line: no control, so no column. Forcing it
-                    // into the label gutter clipped "Extended 80-Column Card
-                    // (built-in, $C300 firmware)" at the panel edge.
+                    // One wrapped line: no control, so no column (the note
+                    // would be clipped at the panel edge).
                     ImGui::BeginDisabled(true);
                     ImGui::TextWrapped("%s — %s", row.label.c_str(),
                                        row.note.c_str());
@@ -208,12 +185,8 @@ void MainWindow::renderSlotConfigPanel()
                         {  48, "3 MB RamWorks (1 MB + 2 Meg expander)" },
                         { 128, "8 MB RamWorks III" },
                     };
-                    // STAGED, like every other row in this window
-                    // (2026-09-12). It used to write the setting and cold-boot
-                    // the machine the instant you picked a size: the one
-                    // immediate control in a staged window, directly above an
-                    // Apply button that did not count it — so the window both
-                    // claimed nothing had happened and had already wiped RAM.
+                    // STAGED, like every other row in this window: a new size
+                    // cold-boots, so it waits for Apply.
                     const int liveBanks = settings->getInt("ramworks_banks", 1);
                     const int curBanks  =
                         (ramWorksDraft_ >= 0) ? ramWorksDraft_ : liveBanks;
@@ -268,11 +241,7 @@ void MainWindow::renderSlotConfigPanel()
                 // A port that carries no card at all (game port, cassette):
                 // say what it is and where its device lives.
                 if (s < 0) {
-                    // Same reason as the AUX slot above: label and note on one
-                    // wrapped line. "Game port (DB-9 + 16-pin)" plus
-                    // "Paddles / joystick — Devices -> Joystick" does not fit
-                    // a two-column row in a docked panel, and the note was the
-                    // half that fell off the right edge.
+                    // As the AUX slot above: label and note on one wrapped line.
                     ImGui::BeginDisabled(true);
                     ImGui::TextWrapped("%s — %s", row.label.c_str(),
                                        row.note.c_str());
@@ -398,11 +367,9 @@ void MainWindow::renderSlotConfigPanel()
         }
 
         // How many user-editable slots differ from what is actually plugged.
-        // Built-in slots are force-fed into the draft by the rows above, so
-        // they can never count as pending.
         // Built-ins never count, the two sentinels mean "nothing staged", and
-        // a //c never stages the Chat Mauve model — all of it in one testable
-        // place (`SlotConnectors.h`), pinned by `slot_connectors`.
+        // a //c never stages the Chat Mauve model: `SlotConnectors.h`, pinned
+        // by `slot_connectors`.
         const int pending = stagedSlotChangeCount();
 
         if (pending > 0) {

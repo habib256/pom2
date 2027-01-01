@@ -83,14 +83,12 @@ static_assert(routing::PadEqual == GLFW_KEY_KP_EQUAL);
 
 void MainWindow::injectAscii(uint8_t apple2Code)
 {
-    // Not under lockState(), on purpose: queueKey takes `Keyboard::mtx_`,
-    // the finer-grained lock that lets the UI and the AI server inject keys
-    // without contending with the worker on every keystroke. Same for
-    // pasteText / pendingPasteSize / cancelPaste and the kiosk key path;
-    // the Open/Solid-Apple, Shift and Control setters are plain atomics, and
-    // setKeyHeld / releaseHeldKeys take the keyboard's own lock. Those, plus
-    // the slot-bus topology reads (4play, SNES MAX), are the Memory entry
-    // points this file reaches unlocked.
+    // Not under lockState(), on purpose. queueKey, pasteText,
+    // pendingPasteSize, cancelPaste, setKeyHeld and releaseHeldKeys take the
+    // keyboard's own finer lock (`Keyboard::mtx_`), so the UI and the AI
+    // server never contend with the worker; the Open/Solid-Apple, Shift and
+    // Control setters are atomics. With the slot-bus topology reads (4play,
+    // SNES MAX) these are the Memory entry points this file reaches unlocked.
     controller->memory().queueKey(apple2Code);
 }
 
@@ -101,9 +99,6 @@ void MainWindow::onChar(unsigned int codepoint)
     if (suppressNextHostChar_) { suppressNextHostChar_ = false; return; }
     if (kiosk_.open() || diskSwapHold_) return;
     if (keyboardJoystick_.suppressCharacter()) return;
-    // Apple II accepts the full ASCII range (uppercase and lowercase). We
-    // forward the codepoint as-is — Applesoft and the Monitor pick whichever
-    // case the user typed.
     // An Alt driving an Apple key: onKey types that chord's key itself. A
     // character arriving here too is the host's composition of the same
     // press (macOS Option+[ is '{') and would type a second key.
@@ -172,8 +167,6 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
         return;
     }
 
-    // Host Alt and the on-screen Apple keys share PB0/PB1. Publish both
-    // edges through applyHostAlt so neither input releases the other's key.
     // Host Shift → the //e Shift-key mod's wire (PB2), which only reads it
     // when Machine ▸ "Shift key mod" is on (PaddleInputs.h). Either Shift;
     // not consumed — Shift still shifts. An atomic: no lock (CLAUDE.md).
@@ -190,6 +183,8 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
         controller->memory().setControlKey(leftCtrlDown_ || rightCtrlDown_);
     }
     if (key == GLFW_KEY_LEFT_ALT || key == GLFW_KEY_RIGHT_ALT) {
+        // Host Alt and the on-screen Apple keys share PB0/PB1. Publish both
+        // edges through applyHostAlt so neither input releases the other's key.
         // A Right Alt already proven to be Linux AltGr (below) stays off the
         // Apple keys until it is released — its auto-repeat must not re-press
         // Solid-Apple (HostAltKeys keeps the proof until the release).
@@ -275,11 +270,10 @@ void MainWindow::onWindowFocus(bool focused)
         // GLFW stores the focus callback and never calls it; main.cpp's blur
         // and focus callbacks do.
         applyHostAlt(hostAlt_.onFocusLost());
-        // The button too, as setMouseGrab(false) does — which returns early
-        // when the pointer was not captured, the case where a press over the
-        // Apple II Screen widget is routed (bug hunt 2026-11-01 round 4).
-        // GLFW synthesises a release after this callback on desktop builds;
-        // that is not a guarantee every port makes, and this is idempotent.
+        // The button too: setMouseGrab(false) returns early when the pointer
+        // was not captured, yet a press over the Apple II Screen widget is
+        // routed then. Desktop GLFW synthesises a release after this callback,
+        // which not every port guarantees; this is idempotent.
         if (mouseButtonHeld) {
             mouseButtonHeld = false;
             (void)mouseCoordinator_->routeHostDelta(0, 0, false, mouseAppleX, mouseAppleY);
@@ -302,7 +296,7 @@ void MainWindow::pollHostModifiers()
     // A playback's end or a Step Back landing put the modifier wires up
     // (EmulationController::releaseHostLevels): publish what the host holds
     // NOW, or a modifier still held read released until pressed again —
-    // the wires are published only on a change (bug hunt 2026-12-09).
+    // the wires are published only on a change.
     if (const uint64_t released = controller->hostLevelsReleased(); released != hostLevelsSeen_) {
         hostLevelsSeen_ = released;
         pushAppleKeys();
@@ -321,13 +315,9 @@ void MainWindow::applyHostAlt(const pom2::hostalt::HostAltKeys::Levels& levels)
 
 void MainWindow::pushAppleKeys()
 {
-    // $C061/$C062 bit 7 is one wire with two things pressing it: the host's
-    // Left/Right Alt and the on-screen keyboard's latches. Either alone is
-    // enough, so the sources are OR'd rather than assigned — an assignment
-    // from one source silently releases the other, which is how the panel
-    // used to disable Alt for the whole session (it runs every frame).
-    // `openAppleKey`/`solidAppleKey` are atomics, so no lock is needed
-    // (CLAUDE.md's unlocked-Memory carve-out).
+    // $C061/$C062 bit 7: host Alt and the on-screen latches, OR'd — assigning
+    // from one source would silently release the other (AppleKeyLatch.h).
+    // The two Memory fields are atomics, so no lock is needed.
     controller->memory().setOpenAppleKey (appleKeys_.openApple());
     controller->memory().setSolidAppleKey(appleKeys_.solidApple());
 }

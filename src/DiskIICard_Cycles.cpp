@@ -116,13 +116,12 @@ void DiskIICard::loadReplayPacing(const uint8_t* data, std::size_t len)
 }
 
 // Where the platter of `drive` stands, kept for when its spindle turns again
-// — a spindle resumes where it stopped, it does not snap back to index.
+// — a spindle resumes where it stopped, it does not snap back to index. A
+// drive whose anchor is already cleared keeps what it had.
 // [D] MAME floppy.cpp:871-876 @ b2a182f0b7: mon_w(true) saves
 // m_stopped_position on EVERY on→off, and wozfdc.cpp:269-290 calls it on the
-// old drive of a $C0nA/$C0nB swap. The swap used to skip it, so a two-drive
-// copy re-entered each drive at a stale angle (index, if it had never
-// coasted to a stop) — bug hunt 2026-11-07. A drive whose anchor is already
-// cleared keeps what it had.
+// old drive of a $C0nA/$C0nB swap. Without it at the swap a two-drive copy
+// re-enters each drive at a stale angle.
 void DiskIICard::rememberStoppedPosition(int drive)
 {
     if (revolutionStartLssCycle[drive] == kNeverRev) return;
@@ -155,93 +154,21 @@ bool DiskIICard::writeSessionOpen(int drive) const
 //     the controller shifts each bit straight to the head, so a diskette
 //     pulled in the middle of that write keeps the part of the sector laid
 //     down so far, and the rest of the old one after it.
-// A person needs seconds to change a floppy: on the machine, the write that
-// was running has long ended, on the disk that was in the drive, when the
-// next one goes in. A mount here lands between two bus cycles, and a session
-// restored mid-sector holds the machine still in the middle of a data field,
-// so POM2 makes that true itself, at every change of medium (insert, eject,
-// the swap of a session's copy, the card's teardown):
-//   - the write ends with the change, as if Q7 had dropped: the incoming
-//     disk never takes the rest of the sector. Doing otherwise tore the
-//     sector on both disks. [F] What a disk slid in with the write current
-//     on would take is not measured; a hand is not that fast.
-//   - the outgoing disk keeps what the head laid down. A WOZ or a .nib
-//     stores the part-written sector, as the diskette would. A sector image
-//     (.dsk/.do/.po) cannot hold a sector that does not decode: its save
-//     would be refused until the guest rewrote that sector, which DOS never
-//     does on its own. So, unless every sector of the track still decodes,
-//     it gets the sector being written back as it was when the write began
-//     (from `preWrite_`, the track as the write found it): that one
-//     sector's new contents are lost, as on the diskette, and every other
-//     write the guest made is kept.
-//     A head stepped while Q7 is high carries the write onto the next track
-//     and leaves the first one torn: each track the write reaches is kept as
-//     the head first found it (`notePreWriteStep`), and each torn one gets
-//     its unfinished sector back.
-//     A Step Back or a rewind that lands inside the write keeps the record
-//     (`keepPreWriteAcrossRestore`), and a rewind frame taken during a write
-//     carries it (appendReplayPacing). A session or an SDK state (the libretro
-//     core's save states, its run-ahead and rewind included) saved during a
-//     write carries the record of the drive being written in its PREWRITE
-//     section (appendPreWriteRecord): for each track
-//     the write reached, only the stretch of the copy that differs from the
-//     track as saved — the arc the write has laid down, a few hundred bytes
-//     for a sector — so a disk restored mid-write, then saved or ejected,
-//     keeps that sector as it was before the write. A copy taken on this
-//     timeline is not the restored one's: applySessionState replaces it by
-//     the state's, or by none for a state without the section (an older
-//     POM2's), whose sector image then refuses the part-written sector as
-//     before. The core's autosave still waits for the write to end
-//     (Core::diskBeingWritten).
-//   - the same holds when the head is taken away from a write that stays
-//     in the drive: the drive deselected with Q7 still high (selectDrive;
-//     the write goes on over the drive selected, which takes a record as at
-//     a Q7 rise, `notePreWriteSelect`), or the spindle stopping under an
-//     open write — when it really stops, the 556's coast run out, or at a
-//     RESET, which stops it at once ([B] Sather, Understanding the Apple
-//     II, p. 9-13: RESET "turns off the drive almost immediately";
-//     `cutPreWrite`). The write ends there;
-//     a sector image gets the sector it was in the middle of back as the
-//     write found it, at that moment, and keeps every sector it completed.
-//     Each drive keeps its own record, so a Step Back into the write on the
-//     first drive still finds its copy.
-//   - where the line is: what removes the head from the write (a change of
-//     disk, a session load, a deselect, the spindle stopping) cuts it, and
-//     the host cannot store what is left; what the program's own write
-//     logic does is the program's — Q7 dropped in the middle of a sector, a
-//     sector written whole but wrong — and a sector image still refuses
-//     such a track and saves the surface beside it as `.recovered.woz`
-//     (rule 2 of DiskImage_WriteBack.cpp). So does a track the cut write
-//     never reached, or whose copy does not decode either.
-//   - sector by sector, not track by track: [C] DOS 3.3 RWTS — each sector
-//     is an address field (D5 AA 96, D5 AA B5 on 13 sectors; eight 4-and-4
-//     nibbles; DE AA EB) that WRITE16 ($B82A) never rewrites, then the gap
-//     and data field it lays down once it has read it. The unfinished sector
-//     is the one whose data field holds the last slot the write laid (the
-//     legacy gate's own count, the LSS burst's framing; the last nibble it
-//     changed when neither is known), unless the write ran through that
-//     field's DE AA; from the end of its address field to that slot the
-//     copy's bytes come back (`restoreUnfinishedSector`). Read off the WRITE,
-//     never off what decodes: a torn 6-and-2 field passes its checksum when
-//     the value at the cut is the old one, about one time in 64. A write that
-//     laid address fields too (a format, a nibble copier: any address field
-//     of the track differs from the copy, or moved) need not line up with the
-//     old layout, and an old data field under a new label would decode as
-//     another sector: that track goes back whole, as the write found it
-//     (completed sectors on it with it, as before 2026-12-02), when that
-//     decodes; else it stays and is refused.
-//   - tracks the image does not have (35 and on: a 40-track DOS, a copier
-//     stepping beyond 34) are never recorded: no write reaches them, and a
-//     state must never carry what this build would refuse to load.
-// A save of a disk that stays in the drive while the write goes on takes the
-// same pre-write tracks and gives the live ones back (flushOutgoingForSwap).
-// So does the save a session load makes before it replaces the machine
-// (captureWriteForLoad, SessionMachine.cpp): the load then ends the write,
-// and goes through only while nothing has been written since that save.
-// The program in the middle of its write goes on storing to the latch, now
-// in read mode, and drops Q7 itself; it could only notice through the data
-// register its loop reads for timing ([C] RWTS's `ORA $C08C,X`), whose value
-// it throws away.
+// A mount or a session restore can land mid-sector, which no hand does:
+//   - the write ends with the change, as if Q7 had dropped; the incoming disk
+//     never takes the rest of the sector. [F] What a disk slid in with the
+//     write current on would take is not measured; a hand is not that fast.
+//   - a WOZ or a .nib keeps the part-written sector. A sector image cannot
+//     hold one: it gets that one sector back as the write found it
+//     (`preWrite_`), and keeps every sector the write completed. A write that
+//     laid address fields too (a format) gets its whole track back instead,
+//     when that decodes.
+//   - so too when the head leaves the write (`cutPreWrite`): a deselect with Q7
+//     high, the 556's coast run out, or a RESET ([B] Sather, Understanding the
+//     Apple II, p. 9-13: RESET "turns off the drive almost immediately").
+//   - what the program's own write logic tears is the program's: that track is
+//     refused at the save (rule 2 of DiskImage_WriteBack.cpp).
+// Detail: docs/dev/storage-disk2-write-cut.md § DiskIICard_Cycles: a disk changed in the middle of a sector write
 namespace {
 void copyTrack(const DiskImage& img, int track, DiskImage::TrackBuffer& out)
 {
@@ -313,8 +240,7 @@ bool restoreUnfinishedSector(DiskImage& img, int track, const DiskImage::TrackBu
     if (!sameAddressFields(img, track, copy)) {
         // A format: an old data field under a new address field could decode
         // as another sector. The whole track as the write found it, when that
-        // decodes (what this code did before 2026-12-02); else it stays, and
-        // its save is refused.
+        // decodes; else it stays, and its save is refused.
         put(copy, 0, n);
         if (img.trackHoldsEverySector(track)) return true;
         put(live, 0, n);
@@ -497,9 +423,9 @@ void DiskIICard::keepLiveTracks(int drive)
 // the write could have covered since its copy: anything else is another
 // timeline's (a run-up the replay never verified).
 // A frame taken during a write brings that write's record itself, right after
-// this (loadReplayPacing), and it replaces the one kept here: until 2026-12-24
-// a frame inside a write that was not the last one on its drive came back with
-// no record, and that write, cut by a deselect or a motor stop, left its
+// this (loadReplayPacing), and it replaces the one kept here: the write may not
+// be the last one on its drive, which is the only one the card still holds.
+// With no record, a deselect or a motor stop that cuts the write leaves its
 // sector torn and its track refused at the save.
 void DiskIICard::keepPreWriteAcrossRestore(uint64_t cardTimeBefore)
 {
@@ -520,11 +446,10 @@ void DiskIICard::keepPreWriteAcrossRestore(uint64_t cardTimeBefore)
             // trackPos on the track it writes, if it was writing. Otherwise
             // (the coast, a track the head left with Q7 high) the count holds
             // when it was last set at or before t on the timeline just run —
-            // a restore back in time: no write moved it in (endAt, t]. Lost
-            // there, the last nibble the write CHANGED stood in, and a
-            // completed sector whose last bytes equal the old ones (a save
-            // that changes a few bytes) read as unfinished and went back to
-            // its old contents at the next save or eject (bug hunt 2026-12-03).
+            // a restore back in time: no write moved it in (endAt, t]. Do not
+            // drop it there: the last nibble the write CHANGED would stand in,
+            // and a completed sector whose last bytes equal the old ones would
+            // read as unfinished and go back to its old contents at the save.
             const bool writing = !useBitLss && d == activeDrive && writeMode && motorOn && motorOffDelay <= 0;
             if (writing && k.track == DiskImage::wholeTrackOf(headQuarterTrack[d])) {
                 k.end = trackPos[d];
@@ -549,19 +474,11 @@ void DiskIICard::resumePreWriteRecording()
         preWriteOpen_[static_cast<std::size_t>(activeDrive)] = true;
 }
 
-// ── The PREWRITE entry (docs/session-format.md) ─────────────────────────────
-// Of a session or an SDK state; a rewind frame carries the same bytes in its
-// PACEn (appendReplayPacing), which is why it is in this file.
-// The drive the controller is writing to, then for each track the write has
-// reached (in the order it reached them): track u8, the card time of the copy
-// u64, and the stretch of the copy that differs from the track as the state
-// holds it — start u16, length u16 (0-6656, 0 with start 0 when equal), the
-// copy's nibbles from start on, across the index — and, from version 2, the
-// last slot the legacy gate laid there, u16 (0xFFFF unknown: the LSS reads it
-// off its burst's framing, which the state carries). The restored track with
-// that stretch laid over it is the copy, byte for byte. Never `exchanged` at
-// a capture: an exchange and its undo happen under one lock. Only tracks the
-// image has are ever recorded (takePreWriteRecord).
+// ── The PREWRITE entry ──────────────────────────────────────────────────────
+// Layout: docs/session-format.md, "The `PREWRITE` section". A session or an
+// SDK state carries it; a rewind frame has the same bytes in its PACEn
+// (appendReplayPacing). Never `exchanged` at a capture: an exchange and its
+// undo happen under one lock.
 void DiskIICard::appendPreWriteRecord(std::vector<uint8_t>& out, int version) const
 {
     using namespace pom2::byteio;
@@ -715,10 +632,9 @@ DiskIICard::DriveAutosave::pollAutosave(pom2::MediaCommitExecutor& executor, boo
     // been quiet, as it always did.
     auto inFlight = img.pollAutosaveHeld(executor);
     // A medium that owes no capture lets its own poll answer: it captures
-    // nothing. Asked of the image's own `pending`, not of the protection
-    // flags: the notch (isWriteProtected) set mid-write stops further folds
-    // but leaves the dirty, part-written tracks — and the image's poll still
-    // captures those, so the bypass took the torn sector after all.
+    // nothing. Ask the image's own `pending`, not the protection flags: the
+    // notch (isWriteProtected) set mid-write stops further folds but leaves
+    // the dirty, part-written tracks, which the image's poll still captures.
     if (!force || !img.autosaveCaptureOwed())
         return force ? img.pollAutosave(executor, force) : inFlight;
     return std::make_shared<DeferredCapture>(
@@ -734,9 +650,9 @@ pom2::MediumPersistence DiskIICard::DriveAutosave::persistence() const
 
 // ── The write head's window, spliced outside a Q7 fall ───────────────────
 // Splice the burst the controller is part-way through into the ACTIVE
-// drive's image: the paths that abandon a write outside the Q7 falling edge
-// (insert, eject, flush, a session load's capture, RESET, a head step) used
-// to just zero the cursor, losing the sector.
+// drive's image, on the paths that abandon a write outside the Q7 falling
+// edge (insert, eject, flush, a session load's capture, RESET, a head step):
+// zeroing the cursor alone would lose the sector.
 //
 // A window with NO transition is spliced too on a WOZ, since it erases:
 // [B] Sather, Understanding the Apple II (1983), p. 9-8 (archive.org OCR
@@ -745,12 +661,12 @@ pom2::MediumPersistence DiskIICard::DriveAutosave::persistence() const
 //     the erase head carries a direct current while writing — a window
 //     with no reversal leaves no flux behind.
 // [D] MAME wozfdc.cpp:306-314 @ f34f0250 splices on Q7 falling whatever
-//     write_position holds. POM2 needed a transition until 2026-12-04, so a
-//     pure erase left the old surface (bug hunt 2026-12-04).
+//     write_position holds.
 // A nibble image has no cell to erase (its framing skips zero cells), so it
 // takes an empty window only at a step (`evenEmpty`), where the window must
-// not run on: a window opened on one track and spliced after a step erased
-// the new track (WOZ) or framed the first nibble at the OLD start's angle.
+// not run on: one opened on one track and spliced after a step would erase
+// the new track (WOZ) or frame the first nibble at the OLD start's angle.
+// Pinned: diskii_write_window.
 void DiskIICard::commitInFlightWrite(bool evenEmpty)
 {
     if (active == MODE_IDLE || !writeCurrentOn() || !writeBackEnabled) return;
@@ -771,11 +687,11 @@ void DiskIICard::commitInFlightWrite(bool evenEmpty)
     if (writePosition > 0 || img.isWoz()) ++writeFlushCount;
     writePosition = 0;
     // `writeLineActive` is NOT reset: it is the level the head is writing,
-    // and the burst goes on after this commit. Dropping it inverted one bit
-    // of the sector in flight (bug hunt 2026-09-16); MAME resets it only in
-    // lss_start. The window IS re-based, as every flush site does: a burst
-    // that continued was otherwise re-spliced from the old start, taken for
-    // a new burst by writeFlux and shifted one nibble early (same hunt).
+    // and the burst goes on after this commit. Dropping it would invert one
+    // bit of the sector in flight; MAME resets it only in lss_start. The
+    // window IS re-based, as at every flush site: re-spliced from the old
+    // start, a continuing burst is taken for a new one by writeFlux and
+    // shifted one nibble early.
     writeStartTime = static_cast<int64_t>(lssCycle);
 }
 
@@ -787,9 +703,8 @@ void DiskIICard::commitInFlightWrite(bool evenEmpty)
 // The Disk II's sequencer lets go of it some eight cycles after it is whole.
 // [C] The //c+ ROM sets mode $02 for its 5.25" drives and takes 38 cycles
 // between the 86th and the 87th byte of a data field ($DC3C-$DC57), too long
-// for a Disk II when the one before was read late. Through the P6 that field
-// failed on every turn for as long as the CPU met the disk at the same point;
-// it had passed by luck until the track took its true length (2026-12-13).
+// for a Disk II when the one before was read late: through the P6 that field
+// fails on every turn for as long as the CPU meets the disk at the same point.
 //
 // The byte gate's three fields hold it, unused on this one and in every state
 // already: the byte, whether it is still to be read, and (cycleAccum) whether
@@ -818,10 +733,9 @@ uint8_t DiskIICard::iwmTakeNibble()
 // What $C0nC reads on the byte-level gate while no nibble is ready: the next
 // one arriving, one bit per four CPU cycles, so bit 7 stays clear until it is
 // whole. [B] Sather, Understanding the Apple II, ch. 9: the data register is
-// a shift register, and the CPU sees it shift. The gate gave the last nibble
-// with bit 7 cleared, the same byte for the whole wait: Wizardry V looks for
-// a second drive by reading nine times 22 cycles apart and wanting nine
-// changes ([C] $BEBE-$BECD; AppleWin GH#748), which no self-sync gap gave it.
+// a shift register, and the CPU sees it shift. A byte held for the whole wait
+// is not enough: Wizardry V looks for a second drive by reading nine times 22
+// cycles apart and wanting nine changes ([C] $BEBE-$BECD; AppleWin GH#748).
 uint8_t DiskIICard::legacyShiftRegister() const
 {
     const DiskImage& img = images[activeDrive];
@@ -836,15 +750,15 @@ uint8_t DiskIICard::legacyShiftRegister() const
 // revolution anchor as the read path (write_flux → find_position, floppy.cpp
 // :1209-1243, :1067-1089).
 //
-// Then the head is where the burst ended. A WOZ played at 32 needs nothing for
-// that: its cells do not move (another cell width: burstEndAngle). A nibble image does: its angles come from the width of
-// every nibble (DiskImage::computeCellWidths, 10 cells for a $FF of a run),
-// so a burst that changes the widths BEFORE the head moves the head. DOS 3.2's
-// INIT fills its 13 data fields with $FF written at 8 cells each, the track
-// grew by a quarter, and the head fell back three sectors: the first address
-// it read was never sector 0's, the only one it takes (`$BF92: LDA $2D / BEQ`),
-// and INIT ended in I/O ERROR after 65 tries (2026-12-13; the DOS of
-// AppleWin GH#537). So the anchor is put back under the last nibble written.
+// Then the anchor is put back under the last nibble written: the head is where
+// the burst ended. A WOZ played at 32 needs nothing for that: its cells do not
+// move (another cell width: burstEndAngle). A nibble image's angles come from
+// the width of every nibble (DiskImage::computeCellWidths, 10 cells for a $FF
+// of a run), so a burst that changes the widths BEFORE the head moves the head.
+// Without it DOS 3.2's INIT (AppleWin GH#537) ends in I/O ERROR after 65 tries:
+// its 13 data fields of $FF at 8 cells each grow the track by a quarter, the
+// head falls back three sectors, and it never first reads sector 0's address,
+// the only one it takes (`$BF92: LDA $2D / BEQ`).
 void DiskIICard::endWriteBurst()
 {
     DiskImage& img = images[activeDrive];   // a WOZ: an erase too
@@ -871,9 +785,8 @@ void DiskIICard::advanceCycles(int cycles)
     // The deadline in CPU cycles: motorOffDelay is stock time (setCpuClock).
     // The ratio is bus ticks per CPU cycle: below 1 under an accelerator,
     // ABOVE 1 under a FASTChip set below 1 MHz (0.2 MHz: 5). Only ratio 1
-    // means "the same count"; it used to be `ratio >= 1`, which put a slow
-    // CPU's deadline up to 5x late, and the batch ran the disk past the stop
-    // (bug hunt 2026-10-31).
+    // means "the same count": `ratio >= 1` would put a slow CPU's deadline up
+    // to 5x late and run the disk past the stop.
     const double ratio = motorClock_.ratio();
     if (motorOffDelay > 0) {
         const int toDeadline = ratio == 1.0 ? motorOffDelay
@@ -902,12 +815,10 @@ void DiskIICard::advanceCycles(int cycles)
     if (useBitLss && active == MODE_IDLE && motorOffDelay <= 0) return;
 
     // The legacy gate only runs with media present (the sequencer runs on an
-    // empty drive too, below). The spin-down delay must tick REGARDLESS of
-    // media: a motor-off on
-    // an empty selected drive still has to time out and stop, otherwise
-    // motorOn / active stay stuck on forever (drive LED never clears, the
-    // spin-down sound never fires). The early `return` here used to skip the
-    // countdown below whenever the active drive had no disk.
+    // empty drive too, below). No early `return` here: the spin-down delay
+    // must tick REGARDLESS of media, or a motor-off on an empty selected
+    // drive leaves motorOn / active on forever (the drive LED never clears,
+    // the spin-down sound never fires).
     if (!useBitLss) {
         // [B] Apple 050-0005-01, C3 pin 11 (W PROT) and pin 12
         // (gated Q3). A sense shifts twice per stock cycle, even with
@@ -929,10 +840,10 @@ void DiskIICard::advanceCycles(int cycles)
     } else {
         // MAME wozfdc: catch up the LSS to the new CPU time. lss_sync
         // skips when active == MODE_IDLE so a stopped drive is cheap. An
-        // EMPTY drive is caught up too (stepEmptyDrive): it was only on a
-        // read until 2026-12-04, and its clock then stood as far behind as
-        // the guest had been quiet — a select of the other drive ran that
-        // whole gap through the flux walker under the state lock.
+        // EMPTY drive is caught up too (stepEmptyDrive), not only on a read:
+        // its clock would stand as far behind as the guest had been quiet,
+        // and a select of the other drive would run that whole gap through
+        // the flux walker under the state lock.
         lssSync();
         if (iwmHoldsNibble()) iwmLatchNibble();
     }
@@ -969,9 +880,8 @@ void DiskIICard::stopSpindle()
         // be reduced with THIS spin's anchor (MAME mon_w(true)
         // keeps writes and m_revolution_start_time coherent).
         // Deferring to the eventual Q7L flush would pair the
-        // old-timeline buffer with kNeverRev — the exact
-        // mixed-anchor corruption the writeFlux anchor exists
-        // to eliminate.
+        // old-timeline buffer with kNeverRev: writeFlux would
+        // splice it at the wrong angle.
         DiskImage& img = images[activeDrive];
         // A WOZ takes an empty window too: an erase (commitInFlightWrite).
         if (writeCurrentOn() && writeBackEnabled && img.isLoaded()
@@ -1028,23 +938,18 @@ void DiskIICard::stopSpindle()
 //
 // POM2 is not MAME here. It gives each bit cell a fixed duration, so a
 // track's period is its cell count times that duration and the tracks of one
-// WOZ do NOT share a revolution time. The angle was kept as
-// `(now - anchor) mod period`, an offset in cycles, and the anchor was left
-// alone by a step — so the offset carried over, not the fraction. From 90 %
-// of a 50,000-cell track the head arrived at 86.5 % of its 52,000-cell
-// neighbour: 3.5 % of a turn, some 220 nibbles, in the wrong place. Software
-// that times one track against another read a different sector than on the
-// machine. Until 2026-11-05 the comment at `getNextTransition` claimed
-// parity with `find_position`; the arithmetic matched, the premise did not.
+// WOZ do NOT share a revolution time. An anchor left alone by a step would
+// carry the offset in cycles over, not the fraction: 3.5 % of a turn, some
+// 220 nibbles, between tracks of 50,000 and 52,000 cells, and software that
+// times one track against another would read a different sector.
 //
 // The anchor (or, with the spindle stopped, the remembered position) is
 // re-based so the fraction holds. Rounded to nearest, not truncated: a seek
 // is up to 160 steps and a floor would walk the platter backwards by half a
-// cycle each. No state is added, so snapshots are unchanged. Two tracks of
-// one length are left alone, which is every .dsk/.do/.po as loaded; once the
-// guest writes to such an image its tracks drift apart by a few cells (the
-// period is the PADDED cell count, and a write lays its own sync runs down),
-// and the carry then applies there too, by ratios within 0.1 % of 1.
+// cycle each. Two tracks of one length are left alone, which is every
+// .dsk/.do/.po as loaded; guest writes change the PADDED cell count, and the
+// carry then applies there too. No state is added to the snapshots.
+// See docs/dev/storage-disk2-surface.md § Flux events and the revolution anchor.
 void DiskIICard::carryAngleAcrossStep(int drive, int fromQt, int toQt)
 {
     if (!validDrive(drive)) return;
@@ -1078,11 +983,11 @@ void DiskIICard::carryAngleAcrossStep(int drive, int fromQt, int toQt)
     if (now >= pos) anchor = now - pos;
 }
 
-// D2S1 v6: the write framing of each captured drive. A rewind restores the
-// nibbles and the controller's burst (v4) but left `writeFraming` holding
-// the abandoned future: the next flush took the window for a new burst,
-// threw the half-framed nibble away and re-framed mid-nibble, so the rest
-// of the data field was garbage (bug hunt 2026-11-07).
+// D2S1 v6: the write framing of each captured drive, which a rewind must
+// restore with the nibbles and the controller's burst (v4). With the abandoned
+// future's framing the next flush takes the window for a new burst, throws the
+// half-framed nibble away and re-frames mid-nibble: the rest of the data field
+// is garbage.
 void DiskIICard::appendFramingTail(std::vector<uint8_t>& out) const
 {
     for (int d = 0; d < kDriveCount; ++d) {

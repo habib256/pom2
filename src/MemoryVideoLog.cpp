@@ -20,8 +20,8 @@
 //
 // The display paints a frame AFTER the machine ran it, from live RAM. On the
 // real machine the scanner fetches RAM during the scan, 40 bytes per line
-// from cycle 25 of each 65-cycle line ([B] Sather IIe p. 5-10; the floating bus in Memory.cpp
-// uses the same geometry). So while armed, every CPU write into the video
+// from cycle 25 of each 65-cycle line ([B] Sather IIe p. 5-10; the floating
+// bus in Memory.cpp uses the same geometry). So while armed, every CPU write into the video
 // pages is logged {cycle, old byte, new byte}, and the display walks RAM back
 // and forth through the log as it paints its bands top to bottom:
 //
@@ -194,9 +194,8 @@ void Memory::noteVideoWrite(uint16_t addr, uint8_t value)
     // Premium SoftCard //e) lands on the physical cell addr ^ $8000, not on
     // aux[addr]. For every address this log covers ($0400-$0BFF, $2000-
     // $5FFF) that cell is $8400-$8BFF or $A000-$DFFF: nothing the scanner
-    // fetches. Logged as aux[addr] it was a write that never happened, so
-    // videoRewindBegin found RAM disagreeing with the log and dropped the
-    // frame's whole log.
+    // fetches. Logged as aux[addr], it would disagree with RAM and make
+    // videoRewindBegin drop the frame's whole log.
     if (toAux && auxFlip_) return;
     auto push = [&](bool intoAux, uint8_t v) {
         // An aux write to a RamWorks bank other than 0 is not what the
@@ -473,25 +472,17 @@ bool Memory::graphicsLine() const
 // ─── //c VBLINT, read inside the instruction ────────────────────────────
 //
 // `vblIrqPending` is set by advanceCyclesVideo(), which runs AFTER the
-// instruction, together with the IRQ line. So a `LDA $C019` whose read
-// cycle landed on or after the VBL edge returned 0, the interrupt was taken
-// right after it, and a handler that acknowledges (`BIT $C070`) cleared the
-// flag before the next read: a poller with the interrupt enabled never saw
-// bit 7. French Touch's DIGIDREAM SID Voice Edition (DIX `DD2/main.a`,
-// "wait for start of VBL (IIc specific) and INT occurs", `LDA VERTBLANK /
-// BPL`) froze on every //c — the browser's default machine (2026-11-07).
-//
-// On the silicon the LDA that straddles the edge reads the flag SET: the
-// edge latches VBLINT at once, the 6502 sampled /IRQ on the instruction's
-// penultimate cycle and still completes the read, N survives the interrupt
-// and the BPL falls through. The loop's phase walks across the edge a cycle
-// a frame (20280 mod 7 = 1), so it exits within a few frames. [D] MAME's
-// cycle-stepped m65c02 has the same order for free (apple2e.cpp @ 5346a8ce
-// :1397-1400 raises VBLINT inside the instruction). POM2's core samples IRQ
-// at the instruction's end (M6502::step, "still approximate IRQ
-// sampling"), which is unchanged: only the READ looks ahead to
-// the access cycle. Pinned by `vbl_ioudis_annunciator` §5 and the corpus
-// title `dix-digidream-sid-iic`.
+// instruction, together with the IRQ line (M6502::step, "still approximate IRQ
+// sampling"). On the silicon the `LDA $C019` that straddles the edge reads the
+// flag SET and completes before the interrupt is taken. Without this look
+// ahead to the access cycle it would read 0, the handler's `BIT $C070` would
+// clear the flag, and a poller with the interrupt enabled would never see
+// bit 7: French Touch's DIGIDREAM SID Voice Edition (DIX `DD2/main.a`,
+// `LDA VERTBLANK / BPL`) freezes on a //c.
+// [D] MAME's cycle-stepped m65c02 has the same order (apple2e.cpp @ 5346a8ce
+// :1397-1400 raises VBLINT inside the instruction). Pinned by
+// `vbl_ioudis_annunciator` §5 and the corpus title `dix-digidream-sid-iic`.
+// See docs/dev/memory-soft-switches.md § Soft switches: $C0xx, IOUDIS, VBLINT, Apple keys ("VBLINT is read as of the access cycle").
 bool Memory::vblintEdgeInFlight() const
 {
     if (!vblIrqMask || !vblWasActive || vblFrameCycles_ == 0) return false;
@@ -507,14 +498,15 @@ bool Memory::vblintEdgeInFlight() const
 // 0, both standards) iff the mask is on at that instant.
 // [B] Apple IIc Technical Reference, Second Edition (© 1989), ch. 9 p. 255
 //     (page image): "an IRQ interrupt is sent to the processor each time
-//     the VBL signal is asserted". App. D p. 469 says "the trailing edge of the active-low VBL
-//     signal" — read literally the END of VBL; overruled by:
+//     the VBL signal is asserted". App. D p. 469 says "the trailing edge of
+//     the active-low VBL signal" — read literally the END of VBL; overruled by:
 // [A] French Touch DIX loader.a @ b7a6f233 (TIMERS_SYNC, PAL //c): "IIc =>
 //     END OF DISPLAY + 5 cycles".
 // [D] MAME apple2e.cpp:1369-1375 @ mame0289 — line 192, mask sampled there.
 // Cleared by any access to $C070-$C07F ([B] same manual p. 73 and Table 9-2;
-// [B] Apple's listing, 1987 manual p. 445: $C10B STA $C079 "Enable iou access & clear VBL
-// interrupt"), never by a $C019 read ([B] IIc Technical Note #9, correcting the 2nd edition).
+// [B] Apple's listing, 1987 manual p. 445: $C10B STA $C079 "Enable iou access
+// & clear VBL interrupt"), never by a $C019 read ([B] IIc Technical Note #9,
+// correcting the 2nd edition).
 void Memory::latchVblEdge()
 {
     if (!iieMode || !vblIrqMask) return;
@@ -527,12 +519,11 @@ void Memory::latchVblEdge()
 // (vblintEdgeInFlight), a $C07x ack, a $C05A/$C05B mask change — sees it
 // AFTER the edge: the IOU decodes them in PHASE 0, once the scanner's
 // counters have advanced ([A] arekkusu42's BEAMPOS on a //c: the read is one
-// cycle ahead, videoAccessCycle() + 1). Until 2026-12-20 only the read
-// looked inside the instruction: an ack whose bus access fell 0-3 cycles
-// after the edge cleared a flag not yet set, which the instruction's end
-// then set — VBLINT right after acknowledging it — and an EnVBL just after
-// the edge caught a frame whose edge had passed ([B] p. 254: "the next time
-// a vertical blanking (VBL) signal occurs").
+// cycle ahead, videoAccessCycle() + 1). Otherwise an ack 0-3 cycles after the
+// edge would clear a flag not yet set, which the instruction's end would then
+// set, and an EnVBL just after the edge would catch a frame whose edge had
+// passed ([B] p. 254: "the next time a vertical blanking (VBL) signal
+// occurs").
 // [F] Ack or enable and the edge in the very same bus cycle: no document, no
 //     capture. "Edge first" follows from the [A] read lead. Settled by: a
 //     //c sweep of STA $C070 / STA $C05B over edge-3..edge+3, then a $C019

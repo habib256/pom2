@@ -26,17 +26,9 @@ uint8_t Memory::gamePortReadBit7(uint8_t mirrored)
             return paddles_.discharging(idx, stockSincePaddleStrobe(idx)) ? 0x80 : 0x00;
         }
         case 0x60:
-            // $C068 mirrors $C060 (cassette comparator) per the
-            // same `.mirror(0x8)` cited above — only a literal
-            // $C060 access takes the dedicated branch earlier.
-            // Returning a hard 0 here clamped bit 7 low, so a
-            // tape-read loop polling $C068 never saw the
-            // comparator flip and entropy loops keyed on N were
-            // deterministic.
-            // Fenced off the //c the same way the literal $C060
-            // branch above is — the mirror must not be the back
-            // door into a deck the machine does not have.
-            // There $C068 reads the 80/40 switch, as $C060 does: only A0-A2
+            // $C068 mirrors $C060, the cassette comparator (a literal $C060
+            // takes its own branch in softSwitchAccess). On a //c, which has
+            // no deck, $C068 reads the 80/40 switch, as $C060 does: only A0-A2
             // reach the 74LS251 ([B] Apple //c schematic 050-0093-A sheet 3,
             // page image; so $C06B/$C06E/$C06F mirror too). The manual calls
             // $C068-$C06F "reserved".
@@ -53,7 +45,7 @@ void Memory::setVideoClockRatio(double r)
     if (!(r > 0.0) || r == vRatio_) return;
     // The part of a cycle the old speed leaves over goes on with the new
     // one: dropped at each change, a TransWarp loop that opens a slot
-    // window every few instructions ran the beam up to 3.5 % late.
+    // window every few instructions runs the beam up to 3.5 % late.
     const double at = static_cast<double>(cycleCounter - vAnchorCpu_) * vRatio_ + vAnchorFrac_;
     vAnchorVideo_ = videoNow();
     vAnchorFrac_  = at - std::floor(at);
@@ -66,21 +58,19 @@ uint64_t Memory::stockSincePaddleStrobe(int idx) const
 {
     // While a card holds the CPU the crystal is the beam's clock: its
     // speed changes inside the span (the 1 MHz window its $C070 trigger
-    // opens), and dividing the span by the speed of the moment made an
-    // axis that had timed out charge again.
+    // opens), and dividing the span by the speed of the moment makes an
+    // axis that has timed out charge again.
     const uint64_t strobed = paddles_.strobeVideo(idx);
     if (strobed != pom2::PaddleInputs::kNoStrobe && slots.acceleratorHoldsCpu() && strobed <= videoAccessCycle())
         return videoAccessCycle() - strobed;
     return stockSinceCycle(paddles_.latchCycle(idx));
 }
 
-// The cassette input ($C060, read beside the game port) and its output are
-// on the crystal's time too, like the paddles above.
+// The deck runs on the crystal, like the paddles and the beam: under an
+// accelerator the $C060 bit and the $C020 pulses are timed in BEAM cycles (in
+// CPU cycles a tape under a 4 MHz Zip would play 4x fast).
 void Memory::cassetteAdvanceCycles(int cycles)
 {
-    // The deck runs on the crystal, like the beam: under an accelerator the
-    // $C060 bit and the $C020 pulses are timed in BEAM cycles (until
-    // 2026-11-30, CPU cycles: a tape under a 4 MHz Zip played 4x fast).
     if (vRatio_ == 1.0) {
         cassetteBeamValid_ = false;
         cassette->advanceCycles(cycles);
@@ -108,9 +98,7 @@ void Memory::cassetteAdvanceCycles(int cycles)
 // already tests it per instruction, nothing added to the bus path), and a
 // window running out by itself is a slice boundary the controller cuts
 // (cyclesToAcceleratorChange). The new speed then takes effect on the first
-// instruction boundary after the change, at x1, x2 or 10 % alike — sooner
-// than the per-chunk sampling before 2026-11-30, which could lag a change
-// by up to a 4096-cycle chunk.
+// instruction boundary after the change, at x1, x2 or 10 % alike.
 void Memory::requestSliceEnd()
 {
     // The 6502's run loop tests `running` per instruction; a bus master's

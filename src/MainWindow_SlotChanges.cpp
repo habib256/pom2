@@ -57,10 +57,9 @@ bool MainWindow::setSlotCardFromCli(int slot, const std::string& key,
         error = reason;
         return false;
     }
-    // A single-instance card already in another slot: resolve() would keep
-    // the LOWEST slot and empty this one, while the call reported success and
-    // left a key in state.cfg doing nothing (`--slot 5=grappler` with the
-    // default Grappler+ in slot 1). Refuse it up front instead.
+    // A single-instance card already in another slot (`--slot 5=grappler` with
+    // the default Grappler+ in slot 1): resolve() would keep the LOWEST slot
+    // and empty this one, leaving a dead key in state.cfg. Refuse up front.
     if (slotConfigCoordinator_->wouldDuplicate(key, slot)) {
         error = "'" + key + "' is already plugged into another slot and only "
                 "one may be fitted";
@@ -70,8 +69,8 @@ bool MainWindow::setSlotCardFromCli(int slot, const std::string& key,
     const bool hadKey = settings->has(settingKey);
     const std::string previous = settings->getString(settingKey, "");
     settings->setString(settingKey, key);
-    // Saved only once the machine took it: saving first left a refused card
-    // in state.cfg, to come back at the next launch.
+    // Saved only once the machine took it, or a refused card comes back at
+    // the next launch.
     if (!restartEmulationFromSettings()) {
         if (hadKey) settings->setString(settingKey, previous);
         else        settings->erase(settingKey);
@@ -108,27 +107,23 @@ bool MainWindow::applySlotChanges(std::array<std::string, 8> draft,
         *path = pom2::utf8(absolute);
     }
 
-    // Persist ONLY user-editable slots. The panel force-feeds the
-    // draft with the profile's built-in cards and force-empties the
-    // non-existent connectors on a noPhysicalSlots machine (see the
-    // rows above), so persisting all seven here clobbered the
-    // user's saved //e-era slot_N_card keys whenever Apply was
-    // clicked on a //c-class profile. Same guard as the
-    // ~MainWindow shutdown persist path; the capture/undo rule
-    // (absent stays absent) lives in writeDraftKeys.
+    // Persist ONLY user-editable slots: the panel force-feeds the draft with
+    // the profile's built-in cards and empties the connectors a
+    // noPhysicalSlots machine lacks, so writing all seven on a //c would
+    // clobber the saved //e-era slot_N_card keys. Same guard as
+    // persistSession; the capture/undo rule (absent stays absent) lives in
+    // writeDraftKeys.
     //
     // In a LOADED SESSION the machine runs the session's layout, not the
     // one the keys describe: only the slots the user changed here are
     // written, and the rebuild reads the staged plan instead of the keys
-    // (setPlanOverride below). Writing the whole draft replaced six slots
-    // the user never touched (bug hunt 2026-11-29).
+    // (SessionSlotPlan below).
     const bool inSession = sessionMachineActive_;
     const auto sessionBaseline = slotCards;
     const auto slotWrites = slotConfigCoordinator_->writeDraftKeys(
         *settings, profileCfg, draft, inSession ? &sessionBaseline : nullptr);
-    // Captured, not read back as an int: a refused Apply on a fresh
-    // install wrote `ramworks_banks=1` where there had been no key —
-    // SettingRebuild.h's "absent stays absent" (bug hunt 2026-11-17).
+    // Captured, not read back as an int: on a refusal an absent key must
+    // stay absent (SettingRebuild.h).
     pom2::Settings::Saved prevRamWorks;
     bool ramWorksChanged = false;
     if (ramWorksBanks >= 0 &&
@@ -232,9 +227,8 @@ bool MainWindow::swapSlotCardVariant(const char* fromKey, const char* toKey)
     // `slotCards[]` is the RESOLVED plan, so on a profile-forced slot it holds
     // the PROFILE's card, not the user's saved choice — writing the swap back
     // there clobbers an unrelated //e-era card key (the //c on-board Mouse in
-    // slot 4 over a saved `mockingboard`), and the swap would not even take
-    // live effect because the rebuild re-forces the built-in. Same guard as
-    // the ~MainWindow persist loop and Slot Config's Apply.
+    // slot 4 over a saved `mockingboard`), and the rebuild would re-force the
+    // built-in anyway.
     if (!pom2::slotKeyIsUserChoice(pom2::profileConfig(activeProfile), slot,
                                    toKey, previous)) {
         tapeStatusMessage = std::string("Slot ") + std::to_string(slot) +
@@ -245,13 +239,11 @@ bool MainWindow::swapSlotCardVariant(const char* fromKey, const char* toKey)
         return false;
     }
 
-    // The two keys are one peripheral at two abstraction levels, but `toKey`
-    // is still a distinct catalog entry — and if another slot already holds
-    // it, the single-instance rule in resolve() will empty ONE of the two
-    // slots on the next rebuild, taking that slot's saved `slot_N_card` with
-    // it when the session exits. Refuse instead: silently deleting a card the
-    // user plugged elsewhere is not an abstraction-level change.
-    // (hunt #4 #7: slot 2 = cffa + slot 5 = hdv, then "use H1" on the HDV row.)
+    // `toKey` is still a distinct catalog entry: if another slot already holds
+    // it (slot 2 = cffa + slot 5 = hdv, then "use H1" on the HDV row), the
+    // single-instance rule in resolve() would empty ONE of the two slots on
+    // the next rebuild. Refuse instead of silently deleting a card the user
+    // plugged elsewhere.
     if (slotConfigCoordinator_->wouldDuplicate(toKey, slot)) {
         tapeStatusMessage = std::string(toKey) +
                             " is already plugged into another slot — remove it "
@@ -263,11 +255,8 @@ bool MainWindow::swapSlotCardVariant(const char* fromKey, const char* toKey)
     }
 
     // Through Slot Configuration's Apply: in a loaded session it writes the
-    // change against the session's layout (its baseline, its plan
-    // override), where this path used to write the user's own slot key
-    // from the session's plan and rebuild from the user's layout — the
-    // session's cards gone, the user's key overwritten (bug hunt
-    // 2026-12-09). The refusal handling (absent stays absent) is there too.
+    // change against the session's layout (its baseline, its plan override),
+    // not the user's. The refusal handling (absent stays absent) is there too.
     std::array<std::string, 8> draft = slotCards;
     draft[static_cast<std::size_t>(slot)] = toKey;
     if (!applySlotChanges(std::move(draft), std::string(), -1)) {

@@ -40,10 +40,8 @@
 void MainWindow::renderPrinterPanelWindow()
 {
     if (!show(pom2::PanelId::Printer)) return;
-    // One acquisition for the whole panel: plugged state, slot, byte count,
-    // truncation flag and the spool text. This used to read the spool through
-    // a bare alias while the CPU thread appended to it — the comment below
-    // claimed the lock was held everywhere it was touched, and it was not.
+    // One acquisition for the whole panel, the spool text included: the CPU
+    // thread appends to the spool, so never read it through a bare alias.
     const auto printerPanel =
         printerCoordinator_->capturePrinterPanel(*controller);
     if (!printerPanel.plugged) return;
@@ -93,11 +91,9 @@ void MainWindow::renderPrinterPanelWindow()
 #ifdef __EMSCRIPTEN__
     char buf[512];
     std::snprintf(buf, sizeof(buf), "%s", printerSavePath.c_str());
-    // No persistent host filesystem in the browser build: a "Save as .txt"
-    // would land in MEMFS and vanish on reload: this panel is not wired to the
-    // browser download (BrowserFiles.h). Grey
-    // the controls out — the live spool preview below still works (PR#n
-    // output is captured), and "Clear spool" still resets the buffer.
+    // Greyed out in the browser build: a "Save as .txt" would land in MEMFS
+    // and vanish on reload, and this panel is not wired to the browser
+    // download (BrowserFiles.h). The preview and "Clear spool" still work.
     ImGui::BeginDisabled();
     ImGui::SetNextItemWidth(-110);
     ImGui::InputText("##printerPath", buf, sizeof(buf));
@@ -115,11 +111,9 @@ void MainWindow::renderPrinterPanelWindow()
         std::error_code ec;
         const fs::path p = pom2::fsPath(printerSavePath);
         if (p.has_parent_path()) fs::create_directories(p.parent_path(), ec);
-        // Unique per process AND per call, then scrutinised: a fixed
-        // `<target>.pom2tmp` is the name every POM2 instance derives, and a
-        // symlink or hard link planted there redirects this trunc onto
-        // whatever it points at. Same discipline as every other write-back
-        // (AtomicFileReplace.h) — this was the last caller skipping it.
+        // Unique per process AND per call, then scrutinised: at a fixed name a
+        // planted symlink or hard link would redirect this trunc onto whatever
+        // it points at (AtomicFileReplace.h).
         const fs::path tmp = pom2::tempSiblingPath(p);
         std::error_code prepEc;
         const bool tmpUsable = pom2::prepareTempPath(tmp, prepEc);
@@ -177,7 +171,6 @@ void MainWindow::renderPrinterPanelWindow()
     ImGui::Separator();
     ImGui::TextDisabled("Preview (high bit stripped, CR → LF):");
 
-    // Taken with the rest of the panel state, under one lock.
     const std::string& preview = printerPanel.spoolText;
     ImGui::BeginChild("##printerPreview", ImVec2(0, 0), true,
                       ImGuiWindowFlags_HorizontalScrollbar);
@@ -215,14 +208,9 @@ void MainWindow::dumpScreenToPrinter()
     }
     if (px.empty()) return;
 
-    // The dump goes in as BYTES, through the printer's own ESC G parser —
-    // never painted onto the page. So it obeys the ribbon, the pacing and the
-    // paper, lands in the tray and the PDF export, and cannot drift from what
-    // a period driver would have produced. See PrinterScreenDump.h.
-    // Each head has its own graphics grammar, so the dump has to be built
-    // for the one actually fitted — the Epson wants ESC * with a binary count
-    // and bit 7 as the top dot, the C. Itoh family ESC G with four ASCII
-    // digits and bit 0.
+    // The dump goes in as BYTES, through the printer's own parser, never
+    // painted onto the page; each head has its own graphics grammar, so it is
+    // built for the one fitted. See PrinterScreenDump.h.
     pom2::PrinterMechanism* mech = printerCoordinator_->mechanism();
     if (!mech) return;
     std::vector<uint8_t> stream;
@@ -241,10 +229,9 @@ void MainWindow::dumpScreenToPrinter()
                                    printerDumpOptions_, stream, cmd);
     } else if (head.lineage != pom2::IwLineage::CItoh) {
         // The Diablo 630 and PostScript heads have no bit-image grammar to
-        // build a dump in. An ImageWriter stream fed to them printed its
-        // digits and column bytes as text, ejected a sheet per $0C byte into
-        // the history, and left a top margin ~4" down for the next job
-        // (Diablo `ESC T` per band; bug hunt 2026-11-07).
+        // build a dump in. Fed an ImageWriter stream they print its digits and
+        // column bytes as text, eject a sheet per $0C byte, and keep a top
+        // margin ~4" down for the next job (Diablo `ESC T` per band).
         tapeStatusMessage = "Print screen: this printer head has no graphics mode";
         tapeStatusUntil = lastFrameTime + 4.0;
         return;

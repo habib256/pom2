@@ -78,9 +78,8 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
 
     // A tag names the file's own type and aux, so the bytes under it are the
     // file: a guest file that IS an AppleSingle (a cc65 build kept on the
-    // disk) leaves as `NAME#TTAAAA` and must come back byte for byte. The
-    // unwrap used to run on every name, and such a file came back as the
-    // fork it wraps.
+    // disk) leaves as `NAME#TTAAAA` and must come back byte for byte, never
+    // unwrapped.
     if (options.unwrapAppleSingle && !tagged &&
         applesingle::looksLikeAppleSingle(bytes.data(), bytes.size())) {
         applesingle::File wrapped;
@@ -121,10 +120,8 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
     }
 
     // What the caller imposes (-t, -a) replaces what the name or the wrapper
-    // said, BEFORE the tokenize decision: `-t T` on a `.bas` listing used to
-    // store the tokenized program as a text file, and `-t A` on a `.txt`
-    // listing stored ASCII as an Applesoft program, because the decision
-    // below read the name's type.
+    // said, BEFORE the tokenize decision below reads the type: `-t T` on a
+    // `.bas` listing stores text, `-t A` on a `.txt` listing tokenizes it.
     if (options.type >= 0) file.type = static_cast<std::uint8_t>(options.type);
     if (options.aux >= 0) {
         file.aux       = static_cast<std::uint16_t>(options.aux);
@@ -132,9 +129,8 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
     }
     // An Applesoft file nothing gave an aux is at $0801: what the ProDOS
     // host folder assigns an untagged `.bas` (ProDOSVolume.cpp) and the aux
-    // `hostNameForType` writes as plain `.bas`. Left at $0000, a BAS file
-    // went out as `HELLO.bas` and came back with aux $0000. Not "stated":
-    // it is the default, as BASIC.SYSTEM's own.
+    // `hostNameForType` writes as plain `.bas`. Not "stated": it is the
+    // default, as BASIC.SYSTEM's own.
     if (file.type == kProdosTypeApplesoft && !file.auxStated) file.aux = kApplesoftLoadAddress;
 
     if (options.tokenizeListings && file.type == kProdosTypeApplesoft &&

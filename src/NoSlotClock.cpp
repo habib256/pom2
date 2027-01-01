@@ -79,12 +79,11 @@ std::tm NoSlotClock::addSeconds(std::tm tm, int64_t seconds) const
     if (!set_) return tm;
     // The chip's counters are in no zone ([B] DS1215 sheet): the offset gives their
     // fields as UTC. Through the host's zone, a time set across its daylight-saving
-    // change moved by an hour (bug hunt 2026-12-30).
-    // `tm` came from localtime (a zoneless source's goes through no zone at
-    // all): its tm_isdst already says which of a
-    // repeated autumn hour it is. Forcing -1 let mktime pick summer time for
-    // the second one, so a set clock read 01:00 twice an hour apart and then
-    // jumped ([B] DS1216E: the chip counts elapsed time; bug hunt 2026-11-17).
+    // change would move by an hour.
+    // Keep `tm`'s own tm_isdst: it came from localtime (a zoneless source's
+    // goes through no zone at all) and says which of a repeated autumn hour it
+    // is. Forcing -1 lets mktime pick summer time for the second one, and the
+    // clock repeats an hour ([B] DS1216E: the chip counts elapsed time).
     // While a recording of host input runs, its clock is not the host's local
     // time and is converted without the host's zone (HostClock.h).
     std::time_t t = toTime(tm, zoned_);
@@ -107,27 +106,19 @@ int fromBcd(uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); }
 // [B] Register map and bit meanings are Dallas's own, from the `DS1216E
 // SmartWatch ROM 64/256K` data sheet in the `1992 Dallas Semiconductor
 // Product Data Book`, pp. 5-22..5-25 (fetched 2026-11-01 from bitsavers,
-// components/dallasSemiconductor/_dataBooks). The same pages confirm, for
-// the record, what POM2 already did: the 64-bit comparison pattern is
-// C5 3A A3 5C C5 3A A3 5C sent "LSB to MSB" (Figure 1 — note the prose
-// NOTE under that figure drops a byte, the table is the authority); a
-// mismatch means "the pointer does not advance and all subsequent write
-// cycles are ignored" (the sticky disable); "if a read cycle occurs at any
-// time during pattern recognition, the present sequence is aborted and the
-// comparison register pointer is reset"; and the eight registers are
-// 0.01 s / seconds / minutes / hour / day / date / month / year, stepped
-// "starting with bit 0 of register 0 and ending with bit 7 of register 7".
+// components/dallasSemiconductor/_dataBooks): 0.01 s / seconds / minutes /
+// hour / day / date / month / year, stepped "starting with bit 0 of register
+// 0 and ending with bit 7 of register 7". The same pages give the matcher:
+// see NoSlotClock.h (the protocol, kMagicKey).
 //
 // NOT modelled, and stated rather than guessed ([B] p. 5-23): bits 4 and 5 of the DAY
 // register are the RESET-pin enable and the oscillator control ("when set
 // to logic 1, the oscillator is turned off"), and the data sheet says both
 // ship as 1. POM2 reads them back as 0 — which is the state of a running
 // clock whose RESET pin is live — and ignores them on a write, so a guest
-// cannot stop POM2's clock the way it could stop the chip's. Honouring the
-// oscillator bit would mean a driver that writes the day register with bit 5
-// set freezes the host clock, and no Apple II NSC driver POM2 has been able
-// to read does that deliberately; the risk of freezing a user's clock
-// outweighs the fidelity until one is found that needs it.
+// cannot stop POM2's clock the way it could stop the chip's. No Apple II NSC
+// driver POM2 has been able to read sets bit 5 deliberately; the risk of
+// freezing a user's clock outweighs the fidelity until one needs it.
 
 namespace {
 /// The hours register, [B] DS1216E data sheet p. 5-23, "AM-PM/12-24 MODE":
@@ -204,10 +195,9 @@ void NoSlotClock::loadClockSnapshot()
     auto packBcd = [](int lsb, int msb) -> uint8_t {
         lsb = std::clamp(lsb, 0, 9);
         msb = std::clamp(msb, 0, 9);
-        // The chip shifts out LSB-first per byte (D0 of byte 0 first),
-        // so we pack the low BCD nibble in bits 0-3 and the high BCD
-        // nibble in bits 4-7. Mirrors AppleWin's WriteNibble(low) then
-        // WriteNibble(high) sequence per field.
+        // The chip shifts out LSB-first per byte (D0 of byte 0 first): low
+        // BCD nibble in bits 0-3, high in 4-7, as AppleWin's
+        // WriteNibble(low) then WriteNibble(high).
         return static_cast<uint8_t>((msb << 4) | lsb);
     };
 
@@ -295,40 +285,21 @@ uint8_t NoSlotClock::interceptRead(uint16_t addr, uint8_t romByte)
     }
 
     // ── Write cycle (A2 = 0): pattern-match phase ────────────────────
-    // After a single bad bit the chip is "wedged" — writes are sticky-
-    // disabled until an A2=1 read clears them. Pass-through still
-    // returns the ROM byte verbatim; the chip is just no longer
-    // listening to A0.
+    // After a single bad bit writes stay disabled until an A2=1 read; the
+    // ROM byte still passes through.
     if (!writeEnabled_) return romByte;
 
     if (readingClock_) {
-        // AppleWin: during clock-readout, even A2=0 writes count
-        // against the 64-bit shift (the host is expected to read
-        // from A2=1 addresses, but any read in the range progresses
-        // the shift register). Simulate that progression so a
-        // misbehaving caller doesn't desync the chip.
-        //
-        //   void CNoSlotClock::ClockWrite(int address) {
-        //       ...
-        //       else if (m_ClockRegister.NextBit())
-        //           m_bClockRegisterEnabled = false;
-        //   }
-        //
-        // NextBit advances the SHARED ring position that ClockRead's
-        // ReadBit reads from, so the bit is consumed, not merely
-        // counted. Shifting the counter without shifting the register
-        // (what this did) desynced the two: the next A2=1 read handed
-        // back the bit this access had already burned, every following
-        // bit came out one position late, and the last one was lost when
-        // the counter hit 64 — a driver that interleaves a stray write
-        // into its read loop got a garbled date rather than a shifted
-        // one.
+        // During a transfer an A2=0 access consumes its bit too: AppleWin's
+        // CNoSlotClock::ClockWrite calls m_ClockRegister.NextBit(), the SHARED
+        // ring position ClockRead's ReadBit reads from. So shift the register
+        // along with the counter, or every later bit comes out one late.
         // ...and it WRITES: A0 is the data bit, into the register bit this
         // cycle transfers ([B] DS1216E data sheet p. 5-23: after the 64-bit
         // match it will "either receive data on Data In (A0) or transmit data
         // on Data Out (DQ0), depending on the level of READ/WRITE (A2)";
-        // [D] MAME ds1216e). AppleWin drops
-        // it — so a SET-TIME utility's clock reverted to host time.
+        // [D] MAME ds1216e). AppleWin drops the write, which would revert a
+        // SET-TIME utility's clock to host time.
         const uint64_t mask = uint64_t(1) << bitsRead_;
         writeShift_ = (addr & 1) ? (writeShift_ | mask) : (writeShift_ & ~mask);
         written_ = true;
@@ -343,8 +314,6 @@ uint8_t NoSlotClock::interceptRead(uint16_t addr, uint8_t romByte)
     if (got == expected) {
         ++bitsMatched_;
         if (bitsMatched_ >= 64) {
-            // 64 key bits matched — latch a fresh time snapshot and
-            // enter clock-readout phase.
             loadClockSnapshot();
             readingClock_ = true;
         }
@@ -413,17 +382,10 @@ bool NoSlotClock::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
     writeEnabled_ = r.u8() != 0;
     readingClock_ = r.u8() != 0;
     // Clamp, not mask: both cursors index a 64-bit shifter and are compared
-    // with `>= 64` only AFTER an increment, so a crafted 200 would run the
-    // matcher off the end of the key for good. `& 63` did bound them, but it
-    // also REWROTE the one legal value it could not represent: `bitsMatched_`
-    // rests at exactly 64 for the whole clock-readout phase (it is not zeroed
-    // when the key completes), and masking sent that state back to 0 — a
-    // rewind taken mid-readout came back with the matcher at the top of the
-    // key. `min` keeps 64 and still rejects everything above it.
-    // The two cursors have DIFFERENT resting ranges, which is why one mask
-    // could not serve both: `bitsMatched_` legitimately sits at 64 for the
-    // whole readout, `bitsRead_` is zeroed the instant it reaches 64 and so
-    // never rests above 63.
+    // with `>= 64` only AFTER an increment, so a crafted 200 would run off the
+    // end of the key for good. `& 63` would turn a legal 64 into 0:
+    // `bitsMatched_` rests at 64 for the whole readout, while `bitsRead_` is
+    // zeroed the instant it reaches 64 and never rests above 63.
     bitsMatched_  = static_cast<uint8_t>(std::min<int>(r.u8(), 64));
     bitsRead_     = static_cast<uint8_t>(std::min<int>(r.u8(), 63));
     // `kMagicKey >> bitsMatched_` is undefined at 64, and the matcher arm
@@ -437,7 +399,7 @@ bool NoSlotClock::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
         written_    = r.u8() != 0;
         offsetSec_  = static_cast<int64_t>(r.u64());
         // A set clock stays within its century of the host's; an offset
-        // near INT64_MAX overflowed addSeconds (signed, undefined).
+        // near INT64_MAX would overflow addSeconds (signed, undefined).
         constexpr int64_t kMaxOffset = 400LL * 366 * 24 * 60 * 60;
         if (offsetSec_ > kMaxOffset || offsetSec_ < -kMaxOffset) offsetSec_ = 0;
     } else {

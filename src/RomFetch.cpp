@@ -59,20 +59,12 @@ const char* kApple2eUnenhChips[] = {
     nullptr,
 };
 
-// Every entry is a LOOSE file under bios/Apple/Apple II, except those
-// that only exist inside a MAME romset, among them the mouse slot eprom (a2mouse.zip), the
-// Super Serial Card EPROM (a2ssc.zip), the original Grappler EPROM
-// (a2grappler.zip), the Apple Parallel Interface PROM (a2pic.zip) and the
-// unenhanced //e firmware (apple2e.zip, two chips concatenated).
-// RetroBIOS PR #75 (merged 2026-09-14)
-// added the //c / //c+ firmware, the card ROMs and the European character
-// generators POM2 was missing, and published loose copies of the dumps this
-// file used to extract from a2cffa02 / a2grapplerplus / a2superdrive — so
-// the common path no longer needs a zip at all (and no path needs `unzip`
-// or `tar` on the host: zips are read in-process, see unpackZipMember).
-// Those loose copies were dropped from RetroBIOS's `main` on 2026-10-20, so
-// every URL below goes through POM2_RETROBIOS_RAW, a pinned commit
-// (RomFetch.h lists the pins and says how to move one).
+// Every entry is a LOOSE file under bios/Apple/Apple II, except those that
+// only exist inside a MAME romset (RomFetch.h, RomFetchEntry::zipMember, lists
+// them), read in-process by unpackZipMember: no host `unzip` or `tar`.
+// RetroBIOS's `main` has dropped files before, so every URL goes through
+// POM2_RETROBIOS_RAW, a pinned commit (RomFetch.h lists the pins and says how
+// to move one).
 const std::vector<RomFetchEntry>& catalogStorage()
 {
     static const std::vector<RomFetchEntry> k = {
@@ -83,8 +75,7 @@ const std::vector<RomFetchEntry>& catalogStorage()
           "68d9db6bb4c305d40c3fa89fa0f2d7b7f71516a9431e3138859f23bc5bddb2d1", 0u },
         // apple2-asoft-auto.rom, not RetroBIOS's apple2.rom: same length,
         // different firmware (the Integer/autostart mix). The digest below
-        // is POM2's own generic fallback — Applesoft + autostart — so the
-        // old URL was rejected on every run.
+        // is POM2's own generic fallback, Applesoft + autostart.
         { "roms/apple2.rom", "Apple ][ generic fallback (Applesoft autostart)", 12288,
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/apple2-asoft-auto.rom",
           nullptr, nullptr, 0u, nullptr,
@@ -92,30 +83,23 @@ const std::vector<RomFetchEntry>& catalogStorage()
         { "roms/apple2p.rom", "Apple ][+", 20480,
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/apple2p.rom",
           nullptr, nullptr, 0u, nullptr,
-          // RetroBIOS now publishes the combined 20 KB dump next to the
-          // six-chip apple2p.zip, and it is byte for byte the one POM2
-          // ships — so this entry finally has a digest to gate on instead
-          // of downloading a DIFFERENT (12 KB) II+ image than the local
-          // file it was comparing against (bug hunt #10).
+          // The combined 20 KB dump, not the six-chip apple2p.zip.
           "a0598e897da1497d0da39e3296953ebc173de80490900734f12742195636d145",
           // ↑ the CORRECTED dump since 2026-11-19 (RELEASE-012): $FFFE/$FFFF
-          // = $40 $FA, F8 page CRC 079589c4, as served by pom2_firm_202611.
-          // RetroBIOS serves it too since its PR #90 (merged 2026-12-30). A
-          // tree that holds the old $FF59 file (92c4bef6…) keeps working
-          // through RomErrata.h.
-          // …and a tree that already holds the 12 KB six-chip image POM2
-          // used to assemble from that zip still counts as complete: it is
-          // a legitimate II+ firmware, so do not overwrite it.
+          // = $40 $FA, F8 page CRC 079589c4, as served by pom2_firm_202611
+          // and by RetroBIOS since its PR #90 (merged 2026-12-30). A tree that
+          // holds the old $FF59 file (92c4bef6…) works through RomErrata.h.
+          // The 12 KB six-chip image also counts as present
+          // (RomFetchEntry::altPresentSize): a legitimate II+ firmware.
           12288u },
         { "roms/apple2e.rom", "Apple //e Enhanced", 32768,
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/apple2e.rom",
           nullptr, nullptr, 0u, nullptr,
           "c17bc38c75ba96c33a30c688a1efd60144811073423533fe7f8453cdd9457aab", 0u },
         // NOT RetroBIOS's loose AppleIIe.rom: that is a DIFFERENT 16 KB //e
-        // dump, so the digest below — which is the firmware POM2 ships and
-        // boots — rejected every download this entry ever made. MAME keeps
-        // the unenhanced //e as two 8 KB chips; the image POM2 probes is
-        // 342-0135-B ($C000-$DFFF) then 342-0134-A ($E000-$FFFF).
+        // dump, which the digest below (the firmware POM2 boots) rejects.
+        // MAME keeps the unenhanced //e as two 8 KB chips; the image POM2
+        // probes is 342-0135-B ($C000-$DFFF) then 342-0134-A ($E000-$FFFF).
         { "roms/apple2e_unenh.rom", "Apple //e Unenhanced (two 8 KB chips)", 16384,
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/apple2e.zip",
           "342-0135-b.64", kApple2eUnenhChips, 0u, nullptr,
@@ -146,11 +130,10 @@ const std::vector<RomFetchEntry>& catalogStorage()
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/apple2e-character.rom",
           nullptr, nullptr, 0u, nullptr,
           "52c3b87900ac939f6525402cab1ccfd8f8259290fc6df54da48fb4c98ae3ed0f", 0u },
-        // Same bytes, second name: CharRomCatalog's "US Enhanced" picker
-        // entry probes apple2e_char_us.rom, so a tree that only got
-        // apple2e_char.rom lost that row from the dropdown. Likewise the
-        // //e UNENHANCED profile's first char probe is apple2e_char_2k.rom,
-        // not the apple2e_char_us_unenh.rom this catalogue already fetched.
+        // Same bytes, second name: CharRomCatalog's "US Enhanced" picker row
+        // probes apple2e_char_us.rom. Likewise the //e UNENHANCED profile's
+        // first char probe is apple2e_char_2k.rom, not
+        // apple2e_char_us_unenh.rom: both pairs are fetched.
         { "roms/apple2e_char_us.rom", "//e US Enhanced (342-0265-A)", 4096,
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/apple2e-character.rom",
           nullptr, nullptr, 0u, nullptr,
@@ -277,9 +260,7 @@ const std::vector<RomFetchEntry>& catalogStorage()
           POM2_RETROBIOS_RAW "bios/Arcade/Arcade/a2mouse.zip",
           "341-0270-c.4b", nullptr, 0x0BCD1E8Eu, "MAME a2mouse (341-0270-c.4b)",
           "7f8e50c0e8a409991264201f9300f109b872b68e09c43f3e6c26af35fd8b89af", 0u },
-        // Same story for the Super Serial Card EPROM: RetroBIOS only has it
-        // inside MAME's a2ssc romset (which bundles every a2bus serial card).
-        // The two A2 File Cmd needed to detect: the original Grappler and
+        // The two A2 File Cmd needs to detect: the original Grappler and
         // the Apple Parallel Interface, each from its MAME romset.
         { "roms/grappler_eps-1.bin", "Grappler (1981) EPROM", 2048,
           POM2_RETROBIOS_RAW "bios/Arcade/MAME/a2grappler.zip",
@@ -309,6 +290,8 @@ const std::vector<RomFetchEntry>& catalogStorage()
           POM2_RETROBIOS_RAW "bios/Arcade/MAME/a2vidtrm.zip",
           "4.ic4.bin", nullptr, 0x8A497A48u, "MAME a2videoterm (4.ic4.bin)",
           "4d03bd0934ab39cb18f22444e0361f91d1984131759c07010398ad5cf84397c0", 0u },
+        // RetroBIOS has the SSC EPROM only inside MAME's a2ssc romset (which
+        // bundles every a2bus serial card).
         { "roms/ssc_341-0065-a.bin", "Super Serial Card EPROM (341-0065-A)", 2048,
           POM2_RETROBIOS_RAW "bios/Arcade/Arcade/a2ssc.zip",
           "341-0065-a.bin", nullptr, 0xB7539D4Cu, "MAME a2ssc",
@@ -344,13 +327,10 @@ const std::vector<RomFetchEntry>& catalogStorage()
           "cbbfd3d07be729795d2b5a2bcdb1f1daf01af945f2f80430a5666bb7f0fedcd0", 0u },
 
         // ── The CCS 7710's PROMs and the DAN ][ EPROM ─────────────────
-        // Both cards run POM2's own page without them. Until 2026-11-06
-        // these three were ARCHIVE-ONLY (`url` = POM2's archive, no
-        // fallback: romArchiveOnly), because RetroBIOS had no copy. Since
-        // its PR #86 (merged 2026-11-05) it does: the 7710-03 pair inside
-        // MAME's ccs7710 romset, the DAN ][ EPROM loose (ThorstenBr's
-        // open-source Apple2Card, zlib). So they are ordinary entries now —
-        // the archive first, RetroBIOS when it cannot supply them.
+        // Both cards run POM2's own page without them. In RetroBIOS since its
+        // PR #86 (merged 2026-11-05): the 7710-03 pair inside MAME's ccs7710
+        // romset, the DAN ][ EPROM loose (ThorstenBr's open-source Apple2Card,
+        // zlib).
         { "roms/ccs7710_03h.u5", "CCS 7710 PROM 7710-03 (high, U5)", 256,
           POM2_RETROBIOS_RAW "bios/Arcade/MAME/ccs7710.zip",
           "7710-03h.u5", nullptr, 0xA2CDB6BDu, "MAME ccs7710 (7710-03h.u5)",
@@ -367,11 +347,11 @@ const std::vector<RomFetchEntry>& catalogStorage()
           POM2_RETROBIOS_RAW "bios/Arcade/Arcade/votrax.zip",
           "sc01a.bin", nullptr, 0xFC416227u, "MAME votrax",
           "854f7d07fa0cd09afb06dc86216456f47e1a07bbd03810b4161dba2e49055dc4", 0u },
-        // Import-only until 2026-12-17, archive-only until RetroBIOS's PR #90
-        // (merged 2026-12-30) gave this one and the UniDisk's a second source
-        // (its unidisk.zip holds three 4 KB dumps, another revision). Size, CRC and digest of the
-        // SSI-263A ROM: Ssi263NativeVoice::kImage* (not included here: a
-        // runtime header may not pull a card's).
+        // This one and unidisk.bin below are in RetroBIOS since its PR #90
+        // (merged 2026-12-30). Not RetroBIOS's unidisk.zip: that holds three
+        // 4 KB dumps, another revision.
+        // Size, CRC and digest of the SSI-263A ROM: Ssi263NativeVoice::kImage*
+        // (not included here: a runtime header may not pull a card's).
         { "roms/ssi263a.bin", "SSI-263A speech chip parameter ROM", 2048,
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/ssi263a.bin",
           nullptr, nullptr, 0xCC0A72EEu, "Appletini ONE ssi263a.bin",
@@ -457,8 +437,8 @@ bool runHostTool(const std::string& exe,
             err = exe + " timed out";
             return false;
         }
-        // The 30 ms poll is also where a quit gets answered: without this the
-        // panel's destructor waited out curl's full --max-time.
+        // The 30 ms poll is also where a quit gets answered: see RomFetch.h
+        // (RomFetchCancel).
         if (cancelled && cancelled()) {
             p.stop(500);
             err = exe + " cancelled";
@@ -491,7 +471,7 @@ bool downloadUrl(const std::string& url, const fs::path& dest, std::string& err,
     fs::remove(tmp, ec);
     // Our own cap as well as curl's: before curl 8.4 `--max-filesize` does
     // nothing when the server announces no size, and the 30 ms poll is where
-    // it can be enforced (bug hunt 2026-11-07, as MediaSource's download).
+    // it can be enforced (as MediaSource's download).
     bool tooBig = false;
     auto oversized = [&] {
         std::error_code sec;
@@ -507,9 +487,9 @@ bool downloadUrl(const std::string& url, const fs::path& dest, std::string& err,
     if (!ran || big) {
         fs::remove(tmp, ec);
         if (big) { err = "the file is larger than any ROM: " + url; return false; }
-        // "/usr/bin/curl exited 56" told the user nothing. With `-f` an HTTP
-        // status >= 400 is exit 22 — or 56 over HTTP/2: archive.org's dark
-        // item answers 403, which curl 8 reports as "(56) … returned error".
+        // Say what the exit code means. With `-f` an HTTP status >= 400 is
+        // exit 22 — or 56 over HTTP/2: archive.org's dark item answers 403,
+        // which curl 8 reports as "(56) … returned error".
         const auto at = err.rfind(" exited ");
         if (at != std::string::npos) {
             const int code = std::atoi(err.c_str() + at + 8);
@@ -538,16 +518,10 @@ bool downloadUrl(const std::string& url, const fs::path& dest, std::string& err,
 /// stored and deflate, CRC and size checked, capped at
 /// `kMaxUnpackedZipBytes` before a byte is inflated).
 ///
-/// There used to be a host `unzip` / `tar` fallback for a member that
-/// reader flags as unsupported — encrypted, or a method other than stored /
-/// deflate. It is gone (bug hunt 2026-11-18 round 2): every archive POM2
-/// fetches (its own on archive.org, the MAME romsets at the pinned
-/// RetroBIOS commit) is stored or deflate, so the only thing that could
-/// reach it was an archive that is not one of ours — and then a host tool
-/// wrote its output with no size cap while it ran, and the `tar` branch
-/// could not succeed anyway (it did not flatten the member's path, and GNU
-/// tar does not read zip). Such a member is now a plain error; the SHA-256
-/// gate would have refused its bytes in any case.
+/// No host `unzip` / `tar` fallback for an unsupported member (encrypted, or
+/// another method): every archive POM2 fetches is stored or deflate, so only
+/// one that is not ours could reach it, and a host tool writes its output with
+/// no size cap. Such a member is a plain error.
 bool unpackZipMember(const fs::path& zip, const std::string& member,
                      std::vector<std::uint8_t>& bytes, std::string& err)
 {
@@ -578,11 +552,9 @@ bool readAll(const fs::path& path, std::vector<std::uint8_t>& out, std::string& 
     }
     f.seekg(0, std::ios::end);
     // `tellg()` returns -1 on a stream that cannot seek (a fifo left behind
-    // where the download should be) and the old cast turned that into
-    // SIZE_MAX: `out.resize(SIZE_MAX)` throws length_error/bad_alloc, and the
-    // throw escaped through the fetch thread — leaving `fetchRunning_` stuck
-    // true, so the panel's Download button stayed disabled for the rest of
-    // the session with no message anywhere.
+    // where the download should be). Cast, that is SIZE_MAX: the resize would
+    // throw through the fetch thread and leave `fetchRunning_` stuck true (the
+    // panel's Download button disabled for the session).
     const std::streampos end = f.tellg();
     if (end < 0) {
         err = "could not measure " + pom2::utf8(path);
@@ -623,15 +595,6 @@ std::uint32_t crc32Bytes(const std::vector<std::uint8_t>& bytes)
     return c ^ 0xFFFFFFFFu;
 }
 
-/// Install `bytes` as `dest`, but only if they are the dump we asked for.
-///
-/// Size was the only gate. The catalogue carries a CRC32 for the entries POM2
-/// has a documented reference for, and it was displayed in the ROM Status
-/// panel and used for nothing else — so a download that was the right LENGTH
-/// and the wrong FILE (a mirror serving another revision, an error page
-/// padded out) landed in the user's roms/ and surfaced days later as "it
-/// doesn't boot". Verify before publishing, refuse on mismatch, and say what
-/// was expected. (Bug hunt 2026-09-06 #H9.)
 /// Where a replaced dump goes. OUTSIDE roms/ on purpose: the packaging
 /// manifest ships that directory's working tree as-is, and a user's old ROM
 /// has no business in a release package.
@@ -648,7 +611,7 @@ namespace {
 /// catalogue has no digest for (a 16 KB //e firmware, another //c revision,
 /// an older EPROM). POM2 cannot tell those apart, so it never destroys
 /// either: the old file is kept, and the replacement does not happen at all
-/// if it cannot be (bug hunt 2026-09-16).
+/// if it cannot be.
 bool backupBeforeReplace(const fs::path& dest, std::string& backupOut, std::string& err)
 {
     backupOut.clear();
@@ -687,6 +650,9 @@ bool backupBeforeReplace(const fs::path& dest, std::string& backupOut, std::stri
     return false;
 }
 
+/// Install `bytes` as `dest`, but only if they are the dump we asked for:
+/// right LENGTH and wrong FILE (another revision, an error page padded out)
+/// surfaces days later as "it doesn't boot".
 bool commitBytes(const fs::path& dest, const RomFetchEntry& entry,
                  const std::vector<std::uint8_t>& bytes, std::string& err,
                  std::string& backupOut)
@@ -710,11 +676,8 @@ bool commitBytes(const fs::path& dest, const RomFetchEntry& entry,
             return false;
         }
     }
-    // CRC32 detects damage; it does not identify a file. A 32-bit
-    // non-cryptographic checksum is trivially collidable ON PURPOSE, so
-    // "right size, right CRC" is not evidence that these are the bytes POM2
-    // vouches for — and this file is about to be installed as the machine's
-    // firmware. SHA-256 is, wherever the catalogue has one.
+    // CRC32 detects damage but can be collided ON PURPOSE; SHA-256 identifies
+    // the file. See RomFetch.h (expectedSha256).
     if (entry.expectedSha256 && *entry.expectedSha256) {
         const std::string got = sha256Hex(bytes.data(), bytes.size());
         if (got != entry.expectedSha256) {
@@ -763,13 +726,11 @@ const std::vector<RomFetchEntry>& romFetchCatalog()
 std::vector<std::string> curlDownloadArgs(const std::string& url,
                                           const std::string& outPath)
 {
-    // `-fsSL` alone was the whole policy, and it followed a redirect from
-    // https:// to http:// without a word — a downgrade any network position
-    // can force, after which the "verified" bytes are whatever the wire says.
-    // `--proto` pins the FIRST request to HTTPS, `--proto-redir` pins every
-    // hop after it, and `--max-filesize` stops a mirror answering a 256-byte
-    // PROM with a terabyte: the old 64 MB cap was applied when READING the
-    // file back, i.e. after it had already landed on the user's disk.
+    // `-fsSL` alone follows a redirect from https:// to http:// silently, a
+    // downgrade any network position can force. `--proto` pins the FIRST
+    // request to HTTPS, `--proto-redir` every hop after it, and
+    // `--max-filesize` stops a mirror answering a 256-byte PROM with a
+    // terabyte before it lands on the user's disk.
     return { "-fsSLg",          // -g: brackets are URL text, not a curl glob
              "--proto",       "=https",
              "--proto-redir", "=https",
@@ -818,7 +779,7 @@ bool zipUnpackedSizeWithinCap(const std::vector<std::uint8_t>& zip,
     std::size_t         cd    = le32(eocd + 16);
     for (std::uint32_t i = 0; i < count; ++i) {
         // By subtraction: on wasm32 `cd + 46` wraps for a hostile uint32
-        // offset and the read lands before the buffer (bug hunt 2026-11-17).
+        // offset and the read lands before the buffer.
         if (cd > zip.size() || zip.size() - cd < 46 ||
             !(zip[cd] == 0x50 && zip[cd+1] == 0x4B &&
               zip[cd+2] == 0x01 && zip[cd+3] == 0x02)) {
@@ -839,12 +800,9 @@ bool zipUnpackedSizeWithinCap(const std::vector<std::uint8_t>& zip,
 
 // Where an install of `destRel` must go: `destRoot`, unless a wrong dump of
 // the same name sits in a root searched BEFORE it — that file would keep
-// winning findResource, the dump would be saved where the machine never
-// looks, and the run reported "saved 0, failed 1" for ever (seen 2026-11-25:
-// a stale apple2p.rom in the user data directory, the download going to the
-// work tree's roms/). When that root takes downloads the dump is replaced THERE
-// (the previous file kept as a backup). One rule for the download and the
-// import: the import used to write to destRoot and then report "refused".
+// winning findResource, and the dump be saved where the machine never looks.
+// When that root takes downloads the dump is replaced THERE (the previous
+// file kept as a backup). One rule for the download and the import.
 std::filesystem::path romInstallTarget(const char* destRel, const std::filesystem::path& destRoot)
 {
     namespace fs = std::filesystem;
@@ -858,8 +816,7 @@ std::filesystem::path romInstallTarget(const char* destRel, const std::filesyste
     };
     const fs::path ours = canonical(destRoot), theirs = canonical(pom2::fsPath(shadow).parent_path());
     // BEFORE, in the search order: a file found after `destRoot` loses to the
-    // new dump by itself, and may be another program's. Until 2027-01-01 it
-    // was replaced there, and `destRoot` got nothing.
+    // new dump by itself, and may be another program's: never replace it.
     for (const auto& base : resourceSearchDirs()) {
         const fs::path roms = canonical(base.empty() ? fs::path("roms") : base / "roms");
         if (roms == ours) return dest;
@@ -897,15 +854,13 @@ std::filesystem::path writableRomsDir()
     // POM2's own roms/ first: the folder its firmware is loaded from — beside
     // the binary in a portable package, ./roms in a source checkout — so a
     // download lands next to the dumps it completes. The per-user data dir
-    // is never that folder: it is the override root, searched first. Created
-    // by nothing here: this also feeds a tooltip, and hovering it used to
-    // create the directory.
+    // is never that folder: it is the override root, searched first. Creates
+    // nothing: this also feeds a tooltip.
     const fs::path perUser = userDataDir();
     std::error_code ec;
     for (const auto& base : resourceSearchDirs()) {
         if (!base.empty() && fs::equivalent(base, perUser, ec)) continue;
-        // The empty root is the working directory, and it is a root like the
-        // others (it used to be skipped, so a writable ./roms was never used).
+        // The empty root is the working directory, a root like the others.
         const fs::path roms = base.empty() ? fs::path("roms") : base / "roms";
         if (!fs::is_directory(roms, ec)) continue;
         // The first roms/ found is the one the machine loads from. If it
@@ -975,14 +930,10 @@ std::vector<const RomFetchEntry*> romsToFetch()
         if (!romDownloadable(e)) continue;     // import-only: nothing to fetch
         const std::string resolved = defaultPresent(e.destRel);
         if (resolved.empty()) { out.push_back(&e); continue; }
-        // Present is not the same as CORRECT. The ROM Status panel already
-        // paints a wrong-size / wrong-digest dump red, but "Download missing"
-        // used a bare findResource() probe and reported "everything is
-        // already present" — so the one button that could replace the bad
-        // file refused to run. Re-verify with the same gate commitBytes
-        // applies to a fresh download; an entry with no reference digest and
-        // no expected size stays "present" on the strength of its existence,
-        // which is all POM2 knows about it.
+        // Present is not the same as CORRECT: re-verify with the same gate
+        // commitBytes applies to a fresh download, so this button can replace
+        // a bad file. An entry with no reference digest and no expected size
+        // is "present" on the strength of its existence.
         std::vector<std::uint8_t> have;
         std::string err;
         if (!readAll(pom2::fsPath(resolved), have, err) || !localDumpAcceptable(e, have))
@@ -1002,11 +953,9 @@ bool localDumpAcceptable(const RomFetchEntry& e, const std::vector<std::uint8_t>
 {
     // The alternate size is a DIFFERENT dump that is legitimate too — the
     // 12 KB six-chip II+ image beside the 20 KB one the catalogue fetches.
-    // The digests below describe the fetched dump, so they cannot apply to
-    // it: checking them anyway flagged every 12 KB II+ tree as broken and
-    // "Download missing" replaced a firmware that boots (bug hunt 2026-09-16,
-    // the same regression bug hunt #10 had fixed, re-opened when the II+
-    // entry gained a SHA-256).
+    // The digests below describe the fetched dump and cannot apply to it:
+    // checking them would make "Download missing" replace a firmware that
+    // boots.
     if (e.altPresentSize && have.size() == e.altPresentSize &&
         have.size() != e.expectedSize)
         return true;
@@ -1111,11 +1060,10 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
         return r;
     }
 
-    // One scratch directory PER RUN. The name used to be fixed, and every run
-    // removed it at start and at end — so a second POM2 on the same $HOME
-    // pressing Download deleted the first one's half-written files from under
-    // its curl (bug hunt 2026-09-16). Leftovers of a crashed run are swept by
-    // age instead: a live fetch is minutes old, a day-old one is debris.
+    // One scratch directory PER RUN: a second POM2 on the same $HOME must not
+    // delete the first one's half-written files from under its curl. Leftovers
+    // of a crashed run are swept by age: a live fetch is minutes old, a
+    // day-old one is debris.
     sweepStaleFetchDirs(destRoot);
     const fs::path scratch = uniqueFetchDir(destRoot);
     fs::create_directories(scratch, ec);
@@ -1128,7 +1076,7 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
 
     std::unordered_map<std::string, fs::path> zipCache;
     // A romset that failed is not asked for again in this run: each of its
-    // members used to re-download it, every attempt up to the full timeout.
+    // members would re-download it, every attempt up to the full timeout.
     std::unordered_map<std::string, std::string> zipFailed;
     const int total = static_cast<int>(missing.size());
     int done = 0;
@@ -1138,11 +1086,9 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
     };
 
     // One archive, downloaded once per run. Zip-bomb gate BEFORE anything is
-    // unpacked: a few hundred downloaded kilobytes can expand to gigabytes,
-    // and the 64 MB cap this module had was applied when reading the
-    // EXTRACTED member back — long after the disk was full. The central
-    // directory states every member's uncompressed size up front, so the
-    // check costs one read of the archive just fetched.
+    // unpacked: a few hundred downloaded kilobytes can expand to gigabytes.
+    // The central directory states every member's uncompressed size up front,
+    // so the check costs one read of the archive just fetched.
     auto fetchZip = [&](const std::string& url, std::string& err) -> fs::path {
         auto it = zipCache.find(url);
         if (it != zipCache.end()) return it->second;
@@ -1170,7 +1116,7 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
 
     // The primary source: POM2's own archive, every dump under the name POM2
     // probes. Fetched once; a failure here only means every entry goes to
-    // RetroBIOS, as it did before the archive existed.
+    // RetroBIOS.
     fs::path archiveZip;
     std::string archiveDown;   // why the primary source was not used, for the summary
     if (sources.archive) {
@@ -1210,7 +1156,7 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
         // its error is the archive's, and RetroBIOS is not asked for it.
         const bool archiveOnly = romArchiveOnly(*e);
         // The archive's own sentence closes the summary; the entry's error
-        // names the dump (it was the archive's sentence, said twice).
+        // names the dump.
         if (archiveZip.empty() && archiveOnly)
             err = std::string(e->destRel) + ": only POM2's ROM archive has it" +
                   (sources.archive ? "." : ", and it was not asked.");
@@ -1309,9 +1255,8 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
         return r;
     }
 
-    // Strings, not a fixed buffer: a 192-byte one cut the first error in
-    // its URL, dropping the dump's name — the part that says which file
-    // failed — and could cut a UTF-8 path mid-character (bug hunt 2026-12-08).
+    // Strings, not a fixed buffer, which would cut the first error before the
+    // dump's name, or a UTF-8 path mid-character.
     std::string head;
     if (r.failed == 0) {
         head = "Saved " + std::to_string(r.saved) + (r.saved == 1 ? " ROM" : " ROMs") +

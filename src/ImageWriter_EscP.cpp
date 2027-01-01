@@ -2,9 +2,7 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 //
 // ImageWriter_EscP — the Epson ESC/P head (FX-80, MX-80, RX-80): its byte
-// grammar over the shared ImageWriter mechanism. Split out of ImageWriter.cpp
-// (at its size budget) when the 2026-10-27 hunt brought the control codes,
-// tab stops and parameterised commands up to the FX manuals.
+// grammar over the shared ImageWriter mechanism.
 
 #include "ImageWriter.h"
 
@@ -18,27 +16,16 @@ namespace {
 constexpr uint8_t kSwitchACharsetMask = 0x07;   // A-1..A-3, ImageWriter::charsetIndex
 }
 
-// ═════════════════════════════════════════════════════════════════════════
-// Epson FX-80 — ESC/P (printer plan phase C3)
-// ═════════════════════════════════════════════════════════════════════════
-//
-// A second command grammar over the SAME mechanism: the page, the dot
-// plotter, the ribbon, the pacing and the paper below this layer are the ones
-// the C. Itoh heads use. Only the byte grammar differs — and it differs
-// enough that sharing a dispatch is impossible (`ESC G` is graphics on one
-// family and double-strike on the other).
+// Why a dispatch of its own: see ImageWriter.h (IwModel::EpsonFX80).
 //
 // Reference: Epson FX-80 User's Manual, Appendix A (command summary),
 // cross-checked against mikedaley/web-a2e's `src/js/printer/epson-fx80.js`.
 //
-// WHAT IS NOT IMPLEMENTED, deliberately and visibly: user-defined characters
-// (ESC &, ESC %, ESC :), the vertical forms unit's other channels (ESC b,
-// ESC /). CAN and DEL are dropped: they edit the
-// printer's line buffer (FX Series vol. 2 p. 290), which this head has not.
-// Each command is CONSUMED with its
-// parameters where the length is knowable, so a stray parameter never prints
-// as text — the failure mode that makes a partial ESC/P parser look like
-// gibberish rather than like a missing feature.
+// NOT IMPLEMENTED, deliberately: user-defined characters (ESC &, ESC %,
+// ESC :), the vertical forms unit's other channels (ESC b, ESC /). CAN and DEL
+// are dropped: they edit the printer's line buffer (FX Series vol. 2 p. 290),
+// which this head has not. Each command is CONSUMED with its parameters where
+// the length is knowable, so a stray parameter never prints as text.
 
 namespace {
 /// ESC * density modes → horizontal dots per inch. [B] Epson FX Series
@@ -178,11 +165,9 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
     // "The previous byte was a CR we line-fed for" — only an LF landing
     // immediately after one counts as the guest supplying its own feed.
     //
-    // processCommandChar() keeps the same latch, but it does so AFTER routing
-    // here (processCommandChar's lineage switch comes first), so this head has to maintain its own copy. While
-    // it did not, every CR+LF stream fed the platen twice per line — bands of
-    // a screen dump landed 2/9" apart instead of the 1/9" they were computed
-    // to abut at — and Auto mode could never latch off.
+    // processCommandChar() keeps the same latch, but AFTER its lineage switch
+    // routes here, so this head maintains its own: without it a CR+LF stream
+    // feeds twice per line and Auto mode never latches off.
     const bool wasCrFed = crJustFed_;
     crJustFed_ = false;
 
@@ -277,21 +262,10 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         case 0x53:   // ESC S n  super/subscript
         case 0x57:   // ESC W n  expanded
         case 0x6A:   // ESC j n  reverse feed n/216 in
-        // ESC l n (left margin) and ESC Q n (right margin) are the two the
-        // header, DEV.md and printer_plan.md all claimed were "CONSUMED with
-        // their parameters" and were not: they fell through to `default`,
-        // which drops the ESC and the letter but NOT the count byte, so the
-        // margin column number printed as a glyph — `ESC l 5` put a stray
-        // ENQ-turned-space and `ESC Q 70` an 'F' into the text. Consuming
-        // them is the whole point of listing an unimplemented command.
+        // A one-parameter command missing from this list falls to `default`,
+        // which drops the ESC and the letter but NOT the parameter: it prints.
         case 0x51:   // ESC Q n  right margin, column n
         case 0x6C:   // ESC l n  left margin, column n
-        // ESC p n — proportional spacing. It had NO case at all: the ESC and
-        // the 'p' were dropped by `default` and `n` fell through to the text
-        // path, so `ESC p CHR$(1)` printed a stray glyph and proportional
-        // never engaged. `kEscPProportional` — then the whole difference
-        // between the FX-80 profile and the RX-80's — was dead data with
-        // nothing reading it (bug hunt #10).
         case 0x70:   // ESC p n  proportional spacing
         case 0x49: case 0x55: case 0x69: case 0x73:   // consumed, no effect
             epsonNeed_ = 1;
@@ -304,7 +278,6 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
 
         // Lists ending on NUL or a non-ascending value (FX vol. 2 App. B):
         // ESC D horizontal tabs, ESC B vertical tabs, ESC b c VFU channel c.
-        // They used to drop ESC and the letter and print every stop as text.
         case 0x44: case 0x42: case 0x62:
             epsonListCmd_     = ch;
             epsonListChannel_ = (ch == 0x62);
@@ -339,10 +312,8 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
             break;
         }
         // Unknown ESC — or one this head has no hardware for, which the
-        // firmware cannot tell apart from unknown. Dropped with its ESC, as
-        // the manual says; any following bytes print as text, which is what
-        // real iron does and what a driver aimed at the wrong head deserves
-        // to look like.
+        // firmware cannot tell apart. Dropped with its ESC, as the manual says;
+        // any following bytes print as text, as on the real printer.
         return true;
     }
 
@@ -372,18 +343,11 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         lineFeed();
         return true;
     case 0x0C:                                                        // FF
-        // `newPage(true, …)`, NOT `formFeed()`. `formFeed()` is the host's
-        // tear-off and carries its rule — "keep no sheet nothing was printed
-        // on". A form feed in the DATA STREAM is paper
-        // motion the guest asked for, and the C. Itoh head's FF case ejects
-        // unconditionally for exactly that reason (pinned by
-        // imagewriter_smoke's `ESC R 999 <FF>` case, which asserts all 999
-        // sheets come out of a page that never had ink on it). Routing this
-        // head's FF through the panel entry point made the same byte mean
-        // two different things depending on which model was fitted: `"A" FF
-        // FF "B" FF` is three sheets on an ImageWriter II and two on an
-        // FX-80, so an ESC/P job's page count silently disagreed with the
-        // PDF export and the print history.
+        // `newPage(true, …)`, NOT `formFeed()`: that is the host's tear-off,
+        // whose rule is "keep no sheet nothing was printed on". A form feed in
+        // the DATA STREAM is paper motion and ejects unconditionally, on every
+        // head (pinned on the C. Itoh one by imagewriter_smoke's `ESC R 999
+        // <FF>` case: 999 sheets of a page that never had ink on it).
         endEpsonLineWide(); newPage(true, true);
         return true;
     case 0x08: curX_ = std::max(leftMargin_, curX_ - 1.0 / actcpi_);  // BS
@@ -399,7 +363,7 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
     default:
         // FX vol. 2 App. B: the other codes below $20 (NUL included — it ends
         // ESC D/B lists and is otherwise ignored) are NOT printed unless
-        // ESC I 1. They used to draw CP437 art and move the head.
+        // ESC I 1.
         return ch < 0x20;
     }
 }
@@ -496,12 +460,10 @@ void ImageWriter::execEpsonEscape()
     const uint8_t p0 = epsonParams_[0];
     const int leastLine = actcpi_ > 17.0 ? 4 : actcpi_ > 11.0 ? 3 : 2;   // ESC l, ESC Q
 
-    // A head that lacks the command still had to COLLECT its parameters —
-    // they were already consumed by the time we know — so the gate is here,
-    // after collection, rather than in the arming switch. The bytes vanish
-    // instead of printing, which is the one place this diverges from real
-    // iron and does so on purpose: an MX-80 fed `ESC ! 0x08` printed "!" and
-    // a backspace-ish control, and reproducing THAT is noise, not diagnosis.
+    // The gate for a command the head lacks is here, after its parameters were
+    // collected, not in the arming switch: the bytes vanish instead of printing.
+    // A deliberate divergence from the real printer (an MX-80 fed `ESC ! 0x08`
+    // printed "!" and a backspace-ish control).
     static constexpr struct { uint8_t cmd; uint32_t feature; } kEscPGates[] = {
         { 0x21, kEscPMasterSelect },   // ESC ! — the FX-80 alone
         { 0x53, kEscPScripts     },    // ESC S
@@ -572,11 +534,9 @@ void ImageWriter::execEpsonEscape()
         break;
     case 0x4A:                                     // ESC J n  immediate feed
         curY_ += static_cast<double>(p0) / 216.0;
-        // Same bottom-of-page rule as lineFeed()/VT: without it, a
-        // graphics job pacing itself with `ESC J 24` between bands (the
-        // standard ESC/P idiom — it leaves line spacing alone) walked
-        // curY_ past the bottom margin and fillDots then clipped every
-        // following band silently until the next CR/LF-driven eject.
+        // Same bottom-of-page rule as lineFeed()/VT: a graphics job pacing
+        // itself with `ESC J 24` between bands (the standard ESC/P idiom) would
+        // otherwise walk past the bottom margin, where fillDots clips silently.
         // Only with the skip on: else the paper moves n/216 inch and no more ([B] FX vol. 2 p. 276).
         if (bottomMargin_ < pageHeightIn_ - 1e-9 && curY_ > bottomMargin_ - lineSpacing_ + 1e-9)
             newPage(true, false);
@@ -603,11 +563,11 @@ void ImageWriter::execEpsonEscape()
         // [B] MX-80 Type II manual p. 61 (page image): "The VT setting is
         // cancelled by input of 'ESC C + n' code". The other heads: not checked.
         if (model_ == IwModel::EpsonMX80) epsonVTabs_.clear();
-        // Clamped to the PHYSICAL sheet, not to kMaxPaperLengthIn: a 14"
-        // fanfold driver on a Letter tray once lost ~3" of every page. The
-        // C. Itoh head no longer needs the clamp — its forms run across the
-        // perforations (ImageWriter_Paper.cpp) — but this head's page model
-        // was not reviewed against an FX-80 manual for it, so it keeps it.
+        // Clamped to the PHYSICAL sheet, not to kMaxPaperLengthIn: a 14" fanfold
+        // driver on a Letter tray would lose ~3" of every page. The C. Itoh
+        // head has no clamp, its forms run across the perforations
+        // (ImageWriter_Paper.cpp); this head's page model was not reviewed
+        // against an FX-80 manual for it.
         pageHeightIn_ = std::clamp(len, 1.0, defaultPageHeight_);
         bottomMargin_ = pageHeightIn_;
         topMargin_    = 0.0;
@@ -635,10 +595,8 @@ void ImageWriter::execEpsonEscape()
         switcha_ = static_cast<uint8_t>((switcha_ & ~kSwitchACharsetMask) | idx);
         // Only the CHARSET half of updateSwitch() belongs to this head. The
         // other half re-derives the page window from the C. Itoh perforation
-        // switch B-3, which an FX-80 has no equivalent of — it spells the
-        // same thing ESC N / ESC O. So selecting a character set silently
-        // cancelled a skip-over-perforation the driver had already set, and
-        // the form came back an inch longer for the rest of the job.
+        // switch B-3 and would cancel a skip set with ESC N, hence the
+        // margins kept across the call.
         const double keepTop = topMargin_, keepBottom = bottomMargin_;
         updateSwitch();
         topMargin_ = keepTop;
@@ -663,10 +621,8 @@ void ImageWriter::execEpsonEscape()
         updateMetrics();
         break;
     case 0x70:                                     // ESC p n  proportional
-        // The Epson bank is monospaced, so the ADVANCE is unchanged — what
-        // this buys is that the parameter byte stops printing as text and
-        // that the state the status line (and any future proportional bank)
-        // reads is the state the guest asked for.
+        // The Epson bank is monospaced, so the ADVANCE is unchanged; the style
+        // bit is what the status line reads.
         if (p0 & 0x01) style_ |=  kStyleProp;
         else           style_ &= ~kStyleProp;
         updateMetrics();

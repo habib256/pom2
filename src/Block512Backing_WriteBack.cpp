@@ -38,11 +38,10 @@ void Block512Backing::collectWriteBack()
     // of a diverted mount copies the volume under the machine lock.
     failedSaves_ = result.ok || actNow ? 0 : std::min(failedSaves_ + 1, 5u);
     // A success re-arms the gather: the next write starts a fresh one-second
-    // wait from the poll that first sees it (pollWriteBack). It used to set
-    // "now + 1 s" here, which had long passed when the guest next wrote, so
-    // every batch after a mount's first was captured at the first poll — the
-    // first block of a ProDOS SAVE committed alone, its bitmap a commit later
-    // (bug hunt 2026-12-22).
+    // wait from the poll that first sees it (pollWriteBack). Do not set
+    // "now + 1 s" here: it has long passed when the guest next writes, and the
+    // first block of a ProDOS SAVE would commit alone, its bitmap a commit
+    // later.
     if (result.ok) nextWriteBack_ = {};
     else nextWriteBack_ = std::chrono::steady_clock::now() +
         (actNow ? std::chrono::seconds(0) : std::chrono::seconds(5 << (failedSaves_ - 1)));

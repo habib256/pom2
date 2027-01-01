@@ -59,8 +59,8 @@ std::string trim(const std::string& s)
 }
 
 // True iff `p` is `root` or lives under it. Component-wise, not a string
-// prefix: "/sdcard" is longer than "/sd" and is NOT inside it. Same test
-// goUp() applies to navigation; favourites now share it.
+// prefix: "/sdcard" is longer than "/sd" and is NOT inside it. goUp() applies
+// the same test to navigation.
 bool pathIsUnder(const fs::path& root, const fs::path& p)
 {
     auto rIt = root.begin(), rEnd = root.end();
@@ -110,11 +110,9 @@ std::array<FloppyEmuMode, 4> FloppyEmuDevice::allModes()
 
 void FloppyEmuDevice::setSdRoot(const std::string& path)
 {
-    // lexically_normal() preserves a trailing separator, which leaves an empty
-    // trailing path component. goUp()'s component-by-component sandbox check
-    // would then mismatch that empty component against a real subdir name and
-    // snap any deeply-nested directory straight back to root. Strip it so a
-    // user-entered path with a trailing '/' navigates one level at a time.
+    // lexically_normal() preserves a trailing separator as an empty last
+    // component, which goUp()'s component-wise check would mismatch against a
+    // real subdir name, snapping any nested directory straight back to root.
     fs::path p = pom2::fsPath(path).lexically_normal();
     if (!p.has_filename()) p = p.parent_path();   // drop empty trailing component
     sdRoot_     = pom2::utf8(p);
@@ -156,12 +154,10 @@ std::vector<FloppyEmuDevice::Entry> FloppyEmuDevice::listing() const
     std::vector<Entry> dirs, files;
     std::error_code ec;
     if (fs::is_directory(pom2::fsPath(currentDir_), ec)) {
-        // Explicit increment(ec), not a range-for. The CONSTRUCTOR takes an
-        // error_code, but `operator++` on a range-for does not: it throws
-        // filesystem_error, and this runs on the UI thread with no handler
-        // anywhere above it (a directory removed or made unreadable while the
-        // browser is open is enough). Same shape everything else in this file
-        // already uses — every stat here is the (ec) overload.
+        // Explicit increment(ec), not a range-for, whose `operator++` throws
+        // filesystem_error: this runs on the UI thread with no handler above
+        // it, and a directory removed or made unreadable while the browser is
+        // open is enough. Every stat in this file is the (ec) overload.
         std::error_code iterEc;
         fs::directory_iterator it(pom2::fsPath(currentDir_), iterEc), last;
         for (; !iterEc && it != last; it.increment(iterEc)) {
@@ -230,9 +226,8 @@ void FloppyEmuDevice::goUp()
     if (atRoot()) return;
     const fs::path root   = pom2::fsPath(sdRoot_).lexically_normal();
     const fs::path parent = pom2::fsPath(currentDir_).parent_path().lexically_normal();
-    // Clamp to root unless `parent` is root or a descendant of root. Use a
-    // COMPONENT-wise prefix check, not a string-length test — a sibling like
-    // "/sdcard" is longer than root "/sd" but is NOT under it.
+    // Clamp to root unless `parent` is root or under it, component-wise (see
+    // pathIsUnder).
     bool under = true;
     auto rIt = root.begin(), rEnd = root.end();
     auto pIt = parent.begin(), pEnd = parent.end();
@@ -270,29 +265,19 @@ FloppyEmuDevice::parseFavorites(const std::string& content,
         if (p.is_relative() && !resolveBase.empty())
             p = pom2::fsPath(resolveBase) / p;
         p = p.lexically_normal();
-        // Then clamp to the sandbox, which the listing has always enforced
-        // and this path never did: `favdisks.txt` is a plain text file inside
-        // the emulated SD card, and an absolute line ("/etc/shadow") was used
-        // verbatim while `../..` was collapsed out by lexically_normal and
-        // then followed. Either one put a host file one click from being
-        // mounted into the guest — through a file the guest itself can write.
-        // Drop the entry rather than silently rewriting it: a favourite that
-        // does not name something on the card is not a favourite.
+        // Then clamp to the sandbox: `favdisks.txt` is a file the guest itself
+        // can write, and an absolute line ("/etc/shadow") or a `../..` would
+        // put a host file one click from being mounted into the guest. Drop
+        // the entry rather than silently rewriting it: a favourite that does
+        // not name something on the card is not a favourite.
         if (!resolveBase.empty()) {
             const fs::path root = pom2::fsPath(resolveBase).lexically_normal();
             if (!pathIsUnder(root, p)) continue;
-            // The lexical clamp above only proves the SPELLING stays inside
-            // the card. It says nothing about what the components resolve to,
-            // and the guest can arrange those: `favdisks.txt` is a file the
-            // guest itself writes, so a favourite naming `sdroot/LINK/x`
-            // where LINK is a symlink out of the tree passed the lexical
-            // check and then mounted a host file. `listing()` has always
-            // refused to FOLLOW symlinks; the favourites path never looked.
-            // Resolve both sides and re-apply the same containment test —
-            // the identical shape `ProDOSVolume`'s decode uses for its own
-            // root (`destStaysInsideRoot`). A path that will not resolve is
-            // dropped: a favourite that does not name something on the card
-            // is not a favourite.
+            // The lexical clamp only proves the SPELLING stays inside the
+            // card: a favourite naming `sdroot/LINK/x`, where LINK is a
+            // symlink out of the tree, passes it. So resolve both sides and
+            // re-apply the same containment test, as `ProDOSVolume` does
+            // (`destStaysInsideRoot`). A path that will not resolve is dropped.
             std::error_code linkEc;
             const fs::path realRoot = fs::weakly_canonical(root, linkEc);
             if (linkEc || realRoot.empty()) continue;

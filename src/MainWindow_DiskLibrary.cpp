@@ -73,10 +73,8 @@ std::unique_ptr<pom2::DiskLibrary_ImGui> MainWindow::createDiskLibrary()
 void MainWindow::renderDiskLibraryWindow()
 {
     if (!show(pom2::PanelId::DiskLibrary)) return;
-    // Default position: right column of the curated 1568×850 layout,
-    // flush against the screen window. 435 px wide × 745 px tall =
-    // enough for the 3-tab table + the search/sort header without
-    // scroll overflow on a typical 800+ disk library.
+    // Right column of the curated 1568×850 layout, flush against the screen
+    // window; 435 × 745 px holds the table and the search/sort header.
     ImGui::SetNextWindowPos (ImVec2(1125, 90),  ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(435,  745), ImGuiCond_FirstUseEver);
 
@@ -89,9 +87,7 @@ void MainWindow::renderDiskLibraryWindow()
     // before diskLibrary->render() below: that path re-locks.
     {
         std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
-        // Currently-inserted Disk II images (per plugged card). The library
-        // marks rows with a dot when their path matches any of these — gives
-        // the user a visual cue across all plugged cards at once.
+        // Disk II images of every plugged card: the library marks their rows.
         for (auto* c : diskIICards()) {
             if (!c) continue;
             pom2::DiskLibrary_ImGui::CurrentlyMounted::DiskIICardInfo info;
@@ -110,8 +106,7 @@ void MainWindow::renderDiskLibraryWindow()
         }
         // 3.5" mount sources: the //c+ on-board hub OR a slot-plugged
         // SmartPort card's unit 0/1 (one or the other, never both on the
-        // same profile). The library marks rows mounted on either, so the
-        // user sees the mounted mark regardless of which path is active.
+        // same profile).
         for (int drive = 0; drive < 3; ++drive)
             mounted.sony35[drive] = controller->disk35(drive).isLoaded();
         mounted.disk35Internal = controller->disk35Internal().isLoaded()
@@ -139,10 +134,10 @@ void MainWindow::renderDiskLibraryWindow()
                 mounted.disk35ExternalProtected = u1->isFileWriteProtected();
             }
         }
-        // Every hard-disk volume: the dedicated block card's, then each
-        // SmartPort card's bays of HDV kind (up to fourteen per card), so the
-        // header lists them all and the HDV tab marks them all.
-        // Every bay of it: a ProDOS HD card has a drive 2 (2026-09-11).
+        // Every hard-disk volume: the dedicated block card's (every bay: a
+        // ProDOS HD card has a drive 2), then each SmartPort card's bays of
+        // HDV kind (up to fourteen per card), so the header lists them all
+        // and the HDV tab marks them all.
         if (pom2::ProDOSBlockCard* dev = hdvDevice()) {
             for (int b = 0; b < dev->bayCount(); ++b) {
                 const pom2::MediaBayInfo info = dev->bayInfo(b);
@@ -159,7 +154,7 @@ void MainWindow::renderDiskLibraryWindow()
             for (int b = 0; b < sp->unitCount(); ++b) {
                 const pom2::SmartPortUnit* u = sp->unit(static_cast<std::size_t>(b));
                 // HDV units, and the 3.5" units past the two the header's
-                // 3.5" rows show (bug hunt 2026-12-09: they were invisible).
+                // 3.5" rows show.
                 const bool listed = u && u->isLoaded() &&
                     (u->kindKey() == pom2::SmartPortHdvUnit::kKindKey ||
                      (b >= 2 && u->kindKey() == pom2::SmartPort35Unit::kKindKey));
@@ -168,8 +163,8 @@ void MainWindow::renderDiskLibraryWindow()
             }
         }
         // Every other card with media bays: a Liron's (3.5" or HDV), a second
-        // block card beside the preferred one. The header listed none, Eject
-        // All stayed disabled and the rows had no mark (bug hunt 2026-12-09).
+        // block card beside the preferred one. The header, Eject All and the
+        // row marks all depend on this list.
         for (int s = 1; s < SlotBus::kSlotCount; ++s) {
             auto* p = controller->memory().slotBus().peripheral(s);
             if (!p || dynamic_cast<pom2::SmartPortCard*>(p)) continue;
@@ -205,14 +200,11 @@ void MainWindow::renderDiskLibraryWindow()
         else libraryFavourites_.push_back(r.toggleFavourite);
     }
 
-    // ── Eject-all (header-row button, moved here from the toolbar) ─────
     if (r.requestEjectAllDisks) ejectAllDisks();
 
     // ── New blank diskette (header-row button) ─────────────────────────
-    // The host picks the file, not the panel: the name has to be one that
-    // cannot land on a disk the user already owns, and only this side knows
-    // the library root. A rescan afterwards so the new disk appears in the
-    // list the user is looking at.
+    // The host picks the file, not the panel: the name must not land on a
+    // disk the user already owns, and only this side knows the library root.
     if (r.requestNewBlankDisk && r.requestNewBlankFormat != 0) {
         std::string made, err;
         if (insertFormattedDiskette(r.requestNewBlankDrive, r.requestNewBlankFormat, made, err)) {
@@ -265,8 +257,8 @@ void MainWindow::renderDiskLibraryWindow()
         DiskIICard* target = resolve525(r.request525Slot);
         const int   drive  = (r.request525Drive == 1) ? 1 : 0;
         const std::string path = r.request525InsertAndBoot;
-        // Coordinator, not the raw helper — see the Disk II panel's insert +
-        // boot: only it persists `disk_path_slot<N>[_drive2]`.
+        // Through the coordinator, never the raw helper, here and below: only
+        // it persists `disk_path_slot<N>[_drive2]` (bug hunt 4 #7).
         std::string err = "no DiskII card";
         bool ok = false;
         if (target) {
@@ -291,10 +283,6 @@ void MainWindow::renderDiskLibraryWindow()
     if (!r.request525InsertOnly.empty()) {
         DiskIICard* target = resolve525(r.request525Slot);
         const int   drive  = (r.request525Drive == 1) ? 1 : 0;
-        // Coordinator, not the raw helper: this is the one Library action
-        // that can address DRIVE 2, and only the coordinator persists
-        // `disk_path_slot<N>_drive2`. A drive-2 insert from here was silently
-        // session-only (bug hunt 4 #7).
         std::string err = "no DiskII card";
         bool inserted = false;
         if (target) {
@@ -391,8 +379,7 @@ void MainWindow::renderDiskLibraryWindow()
         tapeStatusUntil = lastFrameTime + (notice.empty() ? 4.0 : 10.0);
     }
     if (!r.requestHdvMountOnly.empty()) {
-        // ADDS the volume into the first free bay (2026-09-08); the old
-        // route replaced whatever unit 0 held.
+        // ADDS the volume into the first free bay; it replaces nothing.
         const auto m = storageCoordinator_->mountHdvIntoFreeBay(
             *controller, *settings, r.requestHdvMountOnly);
         if (m.ok) noteLibraryRecent(r.requestHdvMountOnly);
@@ -425,8 +412,7 @@ void MainWindow::renderDiskLibraryWindow()
         switch (classifyDiskForSlot(path)) {
             case DiskSlotClass::Floppy525:
                 if (primaryDiskII()) {
-                    // Coordinator so the path is persisted — see the note on
-                    // the Library insert above (bug hunt 4 #7).
+                    // Through the coordinator, which persists the path.
                     const auto m = storageCoordinator_->mountDiskII(
                         *controller, *settings, primaryDiskII()->getSlot(), 0,
                         path, /*seekTrackZero=*/false);
@@ -463,13 +449,10 @@ void MainWindow::renderDiskLibraryWindow()
     // mount of an image, so a match is one drive; the loop takes every
     // match all the same.
     if (!r.request525EjectPath.empty()) {
-        // Two phases, for the same reason the 3.5" branch below delegates:
-        // match under the lock, then eject through the coordinator with the
-        // lock RELEASED. The hand-rolled loop this replaces ejected the
-        // medium but cleared no settings key at all, so the image was
-        // remounted on the next launch unless a clean quit happened to
-        // rewrite the key from live state first. It also held `stateMutex`
-        // across an eject that can commit a write-back to disk.
+        // Two phases: match under the lock, then eject with the lock RELEASED,
+        // as an eject can commit a write-back to disk. Through the
+        // coordinator, which also clears the settings key: without that the
+        // next launch remounts the image, unless a clean quit rewrote the key.
         std::vector<std::pair<int, int>> targets;   // (slot, drive)
         {
             std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
@@ -502,10 +485,8 @@ void MainWindow::renderDiskLibraryWindow()
     }
     if (r.request35EjectDrive >= 0) {
         // Through the coordinator so the eject follows the SAME routing the
-        // mount did. This called controller->eject35() unconditionally, which
-        // only ever touches the on-board pair — so with a SmartPort card
-        // owning the media the button silently did nothing while the panel
-        // went on showing the disk.
+        // mount did: controller->eject35() only ever touches the on-board
+        // pair, and does nothing when a SmartPort card owns the medium.
         const auto e = storageCoordinator_->ejectDisk35(
             *controller, *settings, r.request35EjectDrive, mounted.sony35[r.request35EjectDrive]);
         tapeStatusMessage = e.ok
@@ -531,10 +512,7 @@ void MainWindow::renderDiskLibraryWindow()
     }
     if (r.requestHdvEject >= 0 &&
         static_cast<size_t>(r.requestHdvEject) < mounted.hdvs.size()) {
-        // Whichever card and bay holds it — the dedicated card, or any of a
-        // SmartPort card's HDV units; the old handler knew the dedicated card
-        // only, so an HDV on a SmartPort unit could not be ejected from here
-        // and stayed in the header. Through the coordinator, like every
+        // Whichever card and bay holds it. Through the coordinator, like every
         // other eject on this panel (unlocked write-back, settings key).
         const auto& h = mounted.hdvs[static_cast<size_t>(r.requestHdvEject)];
         const auto e = storageCoordinator_->ejectMediaBay(

@@ -37,11 +37,10 @@ M6502::CpuMode resolveCpuModeSetting(const Settings& settings,
     // A 65C02 is a strict superset of the NMOS 6502, so forcing CMOS is
     // always physically plausible (it was a real socket-upgrade on II/II+).
     if (override == "65c02") return M6502::CpuMode::CMOS;
-    // Forcing NMOS only makes sense on a machine that actually shipped an
-    // NMOS 6502. The //c, //c+, enhanced //e and the PAL variants have a
-    // 65C02 SOLDERED in, and their ROMs use 65C02-only opcodes (LDA (zp) =
-    // $B2) that DECODE AS KIL on an NMOS core: a sticky `nmos` override set
-    // once on a II+ froze the //c when the user switched to it.
+    // NMOS only where the machine shipped one. The //c, //c+, enhanced //e
+    // and the PAL variants have a 65C02 SOLDERED in, and their ROMs use
+    // 65C02-only opcodes (LDA (zp) = $B2) that DECODE AS KIL on an NMOS core:
+    // a sticky `nmos` override set on a II+ would freeze the //c.
     if (override == "nmos" && profileDefault == M6502::CpuMode::NMOS)
         return M6502::CpuMode::NMOS;
     return profileDefault;
@@ -57,10 +56,9 @@ bool applyCpuModeSetting(EmulationController& controller, const Settings& settin
     controller.endInputJournalLocked("the CPU was changed by hand");
     st.cpu().setCpuMode(mode);
     controller.rewind().clear();  // saved frames belong to the previous CPU
-    // The CFFA's firmware build was chosen by the CPU kind at plug time
-    // (step 6b of a profile switch exists for the same reason): a live
-    // 65C02 → 6502 change left its 65C02 build — INC A, BRA, STZ on its boot
-    // path — on an NMOS core (bug hunt 2026-12-22, round 3).
+    // The CFFA's firmware build is chosen by the CPU kind at plug time (why
+    // switchProfile has a step 6b): after a live 65C02 → 6502 change its 65C02
+    // build — INC A, BRA, STZ on its boot path — would run on an NMOS core.
     for (int s = 0; s < SlotBus::kSlotCount; ++s)
         if (const SlotPeripheral* card = st.memory().slotBus().peripheral(s))
             if (card->firmwareDependsOnCpu()) return true;
@@ -94,10 +92,8 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     // CPU, slot map and snapshot identity. Use the real loader's size/read
     // checks on an isolated memory so this cannot mutate the running machine.
     const bool pickLowerHalf = profileUsesLowerRomHalf(p);
-    // The probe order is a list of fallbacks: take the first candidate that
-    // LOADS, not the first that exists. A bad `apple2c-32Kv0.rom` used to
-    // refuse the //c while `apple2c-16K.rom` sat valid behind it (bug hunt
-    // 2026-11-18 round 2). No lock is held here — this is file I/O.
+    // The first candidate that LOADS, not the first that exists (see
+    // ResourcePaths.h, findFirstResourceThat). No lock held: file I/O.
     Memory::AppleIIRomImage romImage;
     std::string romError;      // why the LAST candidate tried was refused
     bool anyCandidate = false;
@@ -124,10 +120,9 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
 
     // From here to the reset of step 11 nothing else may restart the worker:
     // the steps below take the lock one scope at a time, and an AI
-    // `/program/load` or a CLI `--run` setting the mode Running between two
-    // of them ran the CPU on a half-built machine (EmulationController.h,
-    // beginMachineRebuild). Raised BEFORE stop(), so no resume slips in
-    // between; lowered on every exit, an exception included.
+    // `/program/load` or a CLI `--run` between two of them would run a
+    // half-built machine (EmulationController.h, beginMachineRebuild). Raised
+    // BEFORE stop(), so no resume slips in; lowered on every exit.
     MachineRebuildGate gate(controller);
 
     // Stop the CPU worker FIRST, so the flush below sees a quiescent machine
@@ -191,7 +186,7 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
             result.romStatus = std::string(cfg.iieMode ? "IIe/IIc: " : "loaded: ") + newRomPath;
             // The generic ][ dump, and the ENHANCED //e firmware standing in
             // for the Unenhanced one (the only //e dump a browser bundle has):
-            // SystemProfile.cpp promises that one is logged, and it was not.
+            // SystemProfile.cpp promises that one is logged.
             const bool genericII  = newRomPath.find("apple2.rom") != std::string::npos;
             const bool enhForUnenh = newRomPath.find("apple2e.rom") != std::string::npos &&
                 std::string(cfg.romProbeOrder.front()).find("apple2e.rom") == std::string::npos;
@@ -210,8 +205,8 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
         }
 
         // 6. Character ROM: the user's pick wins over the profile's order.
-        //    With neither, the built-in font: it kept the glyphs of the
-        //    machine before (bug hunt 2026-12-12, round three).
+        //    With neither, the built-in font, never the glyphs of the machine
+        //    before.
         Memory& mem = st.memory();
         const ProfileCharRom chosen = hooks.charRomOverride ? hooks.charRomOverride() : ProfileCharRom{};
         result.charRomPath = chosen.path;
@@ -262,12 +257,12 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     controller.setCyclesPerFrame(cfg.defaultCyclesPerFrame);
     {
         std::lock_guard<pom2::StateMutex> lk(controller.stateMutex());
-        // Under the lock: it writes Memory's VBL event cycle (read on the
-        // CPU's hot path), the slot bus's card clock multiplier, every
-        // card's clocks and the accelerators' stock clocks. The worker is
-        // parked and the gate keeps it so, but the AI server reads the same
-        // state under this lock meanwhile. setVideoStandard takes no lock
-        // itself (the session restore calls it with the lock held too).
+        // Under the lock: it writes Memory's VBL event cycle, the slot bus's
+        // card clock multiplier, every card's clocks and the accelerators'
+        // stock clocks. The worker is parked (the gate keeps it so), but the AI
+        // server reads the same state under this lock meanwhile. setVideoStandard
+        // takes no lock itself (the session restore calls it with the lock
+        // held too).
         controller.setVideoStandard(cfg.videoStandard);
         // The //c Plus's own accelerator, or the user's Zip Chip, or none —
         // decided by the ROM just loaded, before the reset that seats it.
@@ -277,13 +272,12 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
 
     // 11. The CPU fetches its reset vector from the new ROM. Only then may
     //     anything else restart the machine — a PC set before this reset
-    //     would be reset away. A switch always runs the new machine, so a
-    //     run deferred meanwhile changes nothing and a Stop asked meanwhile
-    //     is not kept; what does keep it parked is a MachineHold engaged
-    //     before or during the switch (an AI /program/load, a session-load
-    //     sequence): start() then leaves the worker parked and owes the run
-    //     to the hold (EmulationController::holdMachine), so its store and
-    //     jump land on a machine that executes nothing in between.
+    //     would be reset away. A switch always runs the new machine: a run
+    //     deferred meanwhile changes nothing, a Stop asked meanwhile is not
+    //     kept. Only a MachineHold engaged before or during the switch (an AI
+    //     /program/load, a session-load sequence) keeps it parked: start()
+    //     then owes the run to the hold (EmulationController::holdMachine),
+    //     whose store and jump land on a machine that executes nothing.
     controller.hardReset();
     (void)gate.lower();
     controller.start();

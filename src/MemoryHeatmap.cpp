@@ -371,8 +371,8 @@ void MemoryHeatmap::followClock()
     // moves it back (a landed Step Back is one, muted), and one instruction
     // back is at least 2 of its cycles at any speed. Under an accelerator
     // several CPU cycles share one beam cycle (four on the //c+'s Zip), so a
-    // stepped NOP undone could leave the beam where it was and its re-run
-    // was counted twice. Not by stamp either: 2-7 cycles back is inside one
+    // stepped NOP undone can leave the beam where it was and its re-run would
+    // count twice. Not by stamp either: 2-7 cycles back is inside one
     // 256-cycle stamp nearly every time.
     const uint64_t c = mem_.getCycleCounter();
     if (parked_) forgetHistory();   // the machine resumed outside the recorded interval

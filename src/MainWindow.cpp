@@ -20,10 +20,9 @@
 #include "ThanksPictures.h"
 #include "SessionLoadQueue.h"
 
-// Named because this file uses them DIRECTLY. All of them also arrive
-// transitively through MainWindow.h today, which is precisely why they are
-// listed: libstdc++ is stricter about transitive includes than libc++, so a
-// header cleanup elsewhere would break the GCC build and nothing else.
+// Used DIRECTLY here, so listed even though MainWindow.h also brings them in:
+// libstdc++ is stricter about transitive includes than libc++, so a header
+// cleanup elsewhere would break the GCC build and nothing else.
 #include "Apple2Display.h"
 #include "CharRomCatalog.h"
 #include "FujiNetCard.h"
@@ -34,9 +33,8 @@
 #include "imgui.h"
 
 
-// Heavy headers — pulled here so MainWindow.h can stay forward-declared.
-// Touch any of these only recompiles the MainWindow_*.cpp TUs, not every
-// file that includes MainWindow.h.
+// Heavy headers, here so MainWindow.h can stay forward-declared.
+// See docs/dev/ui-mainwindow-ownership.md § MainWindow: what it owns, what its header may include
 #include "AiControlServer.h"
 #include "cassettedeck/CassetteDeck_ImGui.h"
 #include "Rewind_ImGui.h"
@@ -112,11 +110,9 @@
 #include <cstdlib>
 
 MainWindow::MainWindow(bool forceIIPlus)
-    // Member init order matches declaration order in MainWindow.h: the
-    // controller is constructed first so memViewer can safely call
-    // controller->memory() in its initialiser. Settings + AiControlServer
-    // are heap-allocated for the same reason as the rest — keep their
-    // headers out of MainWindow.h.
+    // Members are constructed in DECLARATION order (MainWindow.h) whatever this
+    // list says: keep the two the same, or an initialiser reads a member not
+    // built yet. The controller comes first: others use it in theirs.
     : controller     (std::make_unique<EmulationController>()),
       display        (std::make_unique<Apple2Display>()),
       debugCoordinator_(std::make_unique<pom2::DebugCoordinator>(*controller)),
@@ -126,10 +122,6 @@ MainWindow::MainWindow(bool forceIIPlus)
       settings       (std::make_unique<pom2::Settings>()),
       cassetteDeck   (std::make_unique<pom2::CassetteDeck_ImGui>()),
       rewindPanel_   (std::make_unique<pom2::Rewind_ImGui>()),
-      // Declared above the coordinators in MainWindow.h, so initialised above
-      // them here. Members are constructed in DECLARATION order whatever this
-      // list says, and a list that disagrees is how an initialiser comes to
-      // read a member that has not been built yet.
       disk35Panel    (std::make_unique<pom2::Disk35Controller_ImGui>()),
       diskLibrary    (createDiskLibrary()),
       diskCommander_ (createDiskCommander()),
@@ -170,9 +162,9 @@ MainWindow::MainWindow(bool forceIIPlus)
       // non-owning views, and clear the bus.
       slotRebuildCoordinator_(std::make_unique<pom2::SlotRebuildCoordinator>(
           pom2::SlotRebuildCoordinator::Hooks{
-              // Only reached after a successful flush, which is the point:
-              // history that indexes a topology must not outlive it, and
-              // session-only provisioning must not be persisted from it.
+              // Only reached after a successful flush: history that indexes a
+              // topology must not outlive it, and session-only provisioning
+              // must not be persisted from it.
               [this] {
                   {
                       // Under the lock: an AI request or a host media swap
@@ -186,9 +178,9 @@ MainWindow::MainWindow(bool forceIIPlus)
                   storageCoordinator_->clearAutoProvisioned();
               },
               [this] { aiServer->detach(); },
-              // Drive teardown off the registration inventory, never the card
-              // aliases: two coexisting Mockingboard variants left the first
-              // card's AudioSource registered against freed memory.
+              // Off the registration inventory, never the card aliases: two
+              // Mockingboard variants can coexist. See MainWindow.h
+              // (registerAudioSource).
               [this] { unregisterAllAudioSources(); },
               [this] {
                   diskPanels.clear();
@@ -235,9 +227,7 @@ MainWindow::MainWindow(bool forceIIPlus)
     initializeSessionLoader();
     registerPanels();
 
-    // Load any persisted runtime config. Missing/malformed file → use
-    // defaults; the fields below honour the saved values when present.
-    settings->load();
+    settings->load();   // missing/malformed file → defaults
 
     // The detected firmware determines the first slot plan. Restore media
     // before cold boot, then resolve the saved profile before starting the CPU.
@@ -257,26 +247,22 @@ MainWindow::MainWindow(bool forceIIPlus)
     powerOnPending_ = true;
 #ifdef __EMSCRIPTEN__
     // The browser starts at once: its first main-loop turn restores the
-    // saved session and that session's run mode (main.cpp,
-    // restoreBrowserSession). A power-on a few frames later called start()
-    // over it and set a session saved PAUSED running again — the browser
-    // smoke test's "//c paused session restore".
+    // saved session and its run mode (main.cpp, restoreBrowserSession). A
+    // later start() would set a session saved PAUSED running again (browser
+    // smoke test, "//c paused session restore").
     powerOnNow();
 #endif
 }
 
 // The machine starts once the window can keep up with it.
 //
-// The speaker (and every cycle-stamped audio source) plays the guest's
-// toggles a lead behind the audio clock (SpeakerDevice::playbackLeadSeconds). The
-// window's first frames compile shaders and upload the screen, keyboard and
-// drive textures, some of it under the state lock: the CPU worker stalled
-// for longer than that lead, the audio cursor overtook the toggles, and the
-// start-up beep was purged or re-anchored in the middle — "the sound is
-// wrong at the very beginning". So power-on waits for two frames in a row
-// that took under 50 ms (the one-time work is done), or thirty frames at
-// most. A command-line action that drives the machine starts it at once
-// (powerOnNow, called by main.cpp before its deferred actions).
+// Cycle-stamped audio plays the guest's toggles a lead behind the audio clock
+// (SpeakerDevice::playbackLeadSeconds). The window's first frames compile
+// shaders and upload textures, some of it under the state lock, and can stall
+// the CPU worker for longer than that lead: the start-up beep would be purged
+// or cut. So power-on waits for two frames in a row under 50 ms, or thirty
+// frames at most. A command-line action that drives the machine starts it at
+// once (powerOnNow, called by main.cpp before its deferred actions).
 void MainWindow::powerOnWhenReady()
 {
     if (!powerOnPending_) return;
@@ -295,22 +281,16 @@ void MainWindow::powerOnNow()
     controller->start();      // sets the mode to Running and spawns the worker
 }
 
-// Out-of-line accessor bodies — these need EmulationController and
-// Apple2Display to be complete types, which is true here but not in
-// MainWindow.h (where both are forward-declared so consumers don't drag
-// in the whole subsystem cone). Public API behaviour unchanged.
+// Out of line: both types are only forward-declared in MainWindow.h.
 EmulationController& MainWindow::emul()       { return *controller; }
 Apple2Display&       MainWindow::displayRef() { return *display; }
 
 bool MainWindow::startAiControlFromCli(unsigned short port, std::string& errOut)
 {
-    // `setAuthToken("")` used to run UNCONDITIONALLY here, so `--ai-control`
-    // threw away whatever `ai_control_token` the user had configured in the
-    // panel and opened the control plane — /mem, /disk, /snapshot/load —
-    // to every local process, silently, on a flag that reads like "turn the
-    // feature on". The CLI now honours the configured secret. With none set it
-    // starts the way the panel does — token-less, loopback-only, behind the
-    // Origin/Host rebinding fence in checkAuth — and says so in the log.
+    // `--ai-control` must honour the configured secret: dropping it would open
+    // /mem, /disk and /snapshot/load to every local process. With none set it
+    // starts as the panel does: token-less, loopback-only, behind the
+    // Origin/Host rebinding fence in checkAuth, and says so in the log.
     //
     // Precedence: POM2_AI_CONTROL_TOKEN (a CI step that must not write the
     // settings file) beats `ai_control_token` from state.cfg — here as at
@@ -339,7 +319,7 @@ bool MainWindow::startAiControlFromCli(unsigned short port, std::string& errOut)
         return false;
     }
     {
-        // The guest may not LISTEN on the port the server took (bug hunt 2026-12-09).
+        // The guest may not LISTEN on the port the server took.
         auto st = controller->lockState();
         pom2::reserveOwnListenerPort(st.memory().slotBus(), pom2::AiControlServer::lastListenPort().load());
     }
@@ -375,13 +355,9 @@ MainWindow::~MainWindow()
 
 // ─── Audio-source inventory ──────────────────────────────────────────────
 //
-// See MainWindow.h: AudioDevice holds raw pointers that the miniaudio
-// callback thread dereferences, so every source registered here must be
-// unregistered before the SlotBus destroys the card that owns it. Going
-// through this pair (rather than the named `*Card` aliases) is what makes
-// that hold for multi-instance configurations — two Mockingboard variants,
-// a future second Phasor — without each new card type having to remember
-// to add a line to two teardown blocks.
+// AudioDevice holds raw pointers that the miniaudio callback thread
+// dereferences: every source goes through this pair, and is unregistered
+// before the SlotBus destroys its card. See MainWindow.h (registerAudioSource).
 
 void MainWindow::registerAudioSource(AudioSource* src)
 {
@@ -421,8 +397,8 @@ void MainWindow::render()
             }
         }
     }
-    // Track wallclock between frames so the deck counter / armed pulse /
-    // status overlay can age correctly.
+    // Wall clock between frames: ages the deck counter, the armed pulse and
+    // the status overlay.
     using clock = std::chrono::steady_clock;
     static const auto t0 = clock::now();
     const double now = std::chrono::duration<double>(clock::now() - t0).count();
@@ -433,13 +409,10 @@ void MainWindow::render()
     // device re-open.
     audioCoordinator_->tick();
 
-    // Screen-widget hover is re-established by renderScreenWindow() further
-    // down, if it draws at all. Clearing it here is what makes "the screen
-    // window is collapsed / hidden / not reached this frame" mean "the
-    // pointer is not the guest's" — a latched `true` would keep feeding the
-    // Mouse Card from a widget that is no longer on screen. The game-port
-    // poll below runs before renderScreenWindow, so it reads last frame's
-    // verdict through its own copy (MousePaddleButtons.h).
+    // renderScreenWindow() sets the hover again further down, if it draws at
+    // all: a latched `true` would keep feeding the Mouse Card from a widget no
+    // longer on screen. The game-port poll below runs before it, so it reads
+    // last frame's verdict through its own copy (MousePaddleButtons.h).
     screenHoveredLastFrame_ = screenHovered_;
     screenHovered_ = false;
 
@@ -462,13 +435,9 @@ void MainWindow::render()
     pollHostModifiers();
     pollJoystickAndPushToMemory(deltaSeconds);
 
-    // Windowed pointer capture needs a Mouse Card on the bus.
-    // Every path that can take one away — Slot Configuration, a profile
-    // switch, a snapshot restore — unplugs both mouse cards, so
-    // releasing here covers all of them at one point instead of chasing
-    // each call site. Kiosk deliberately keeps the grab (it is the mode
-    // most likely to want it), which is why this sits above the kiosk
-    // early-out below.
+    // Windowed pointer capture needs a Mouse Card on the bus. Released here,
+    // one point for every path that can unplug one (Slot Configuration, a
+    // profile switch, a snapshot restore). Kiosk deliberately keeps the grab.
     if (mouseGrabbed_ && !kioskMode() && !mouseCoordinator_->capture().plugged()) setMouseGrab(false);
 
     // Decide CPU turbo from disk activity every frame, independent of whether
@@ -480,11 +449,9 @@ void MainWindow::render()
     persistMediaDiversions();
     pollRebuiltDisks();
     renderDiskRefusal();   // any frame, kiosk included: a refusal must be seen
-    // A ROM download that ends while kiosk is on starts the machine too: it
-    // used to be taken only by renderRomDownloadOffer, below the kiosk
-    // early-out, so the kiosk screen kept "needs a system ROM" until the user
-    // left kiosk. The offer modal itself stays GUI-only; its own poll then
-    // finds nothing (the outcome is taken once). Nothing here writes settings
+    // Above the kiosk early-out: a ROM download that ends while kiosk is on
+    // must start the machine too. The offer modal stays GUI-only; its own poll
+    // then finds nothing (the outcome is taken once). Nothing here writes settings
     // a --kiosk launch forbids: the profile it restores is not persisted
     // (restoringSavedProfile_, and the store is read-only anyway). Locking is
     // the GUI's: the main ROM staged unlocked, the profile switch with its one
@@ -503,9 +470,8 @@ void MainWindow::render()
         renderKiosk();
         kiosk_.draw();         // overlay drawn on top of the screen
         renderDiskSwap();
-        // The printer still runs behind the chrome-free screen — without
-        // this a //c printing in kiosk mode parked every byte in the card
-        // spool forever (unbounded growth, nothing on paper).
+        // The printer still runs behind the chrome-free screen: unpumped, the
+        // card spool grows without bound and nothing reaches the paper.
         pumpImageWriter();
         pumpMidiOut();             // the Passport MIDI card's music, likewise
         pumpRecording();           // a WAV take keeps reaching its file
@@ -518,10 +484,7 @@ void MainWindow::render()
 
     renderMenuBar();
     renderOpenUrlPopup();
-    // Toolbar must render after the menu bar so we know its height
-    // (`ImGui::GetFrameHeight()` reflects the menu bar font size +
-    // padding). It's positioned just below — pinned, can't be moved
-    // or resized.
+    // After the menu bar: pinned just below it, from `ImGui::GetFrameHeight()`.
     renderToolbar();
     // After the menu bar + toolbar (both reserve viewport work area), before
     // any dockable window: the DockSpace has to exist when the panels below
@@ -529,20 +492,15 @@ void MainWindow::render()
     renderDockSpace();
     renderScreenWindow();
 
-    // Every panel, in catalog order, each drawn only while it is visible.
-    // This was 43 hand-ordered calls — some gated here, most gating
-    // themselves, in an order that was the order somebody happened to add
-    // them in. What is left around it is the code that is NOT a panel: the
-    // modal file dialogs, the printer pump (a side effect that must run
-    // whether or not its window is open), the About box, the status bar and
-    // the palette overlay, which must stay last so it draws above everything.
+    // Every panel, in catalog order, each drawn only while it is visible. What
+    // is left around it is NOT a panel: the modal dialogs, the pumps (side
+    // effects that run whether or not a window is open), the status bar and
+    // the overlays.
     renderPanels(deltaSeconds);
     diskCommander_->render();
     servicePendingFujiNetBoot();
 
-    // The printer keeps consuming its card's spool with every window shut —
-    // without this a //c printing with the panel closed parked every byte in
-    // the spool forever, nothing on paper.
+    // With every window shut too, as in kiosk above.
     pumpImageWriter();
     pumpMidiOut();   // the Passport MIDI card plays with the mixer shut too
     pumpRecording(); // and a WAV take keeps reaching its file
@@ -568,18 +526,12 @@ void MainWindow::render()
     renderCardShortcutConfirm();
     renderLayoutDialogs();   // View ▸ Layout: save as, rename, delete
 
-    // Hide the host OS cursor whenever the AppleWin HLE firmware is
-    // driving a visible emulated cursor AND the host pointer is over the
-    // Apple II Screen widget — the two cursors are otherwise stacked and
-    // distracting. The ImGui-Glfw backend honours
-    // ImGuiMouseCursor_None at EndFrame by calling
-    // glfwSetInputMode(GLFW_CURSOR_HIDDEN); on the next frame, leaving
-    // it Normal (default ImGuiMouseCursor_Arrow) brings the OS cursor
-    // back. Hover, NOT rect containment: the rect is still there when a
-    // menu, popup or floating panel covers the screen, and stale when the
-    // screen window is hidden, so a rect test hid the host cursor over the
-    // rest of the UI. `screenHovered_` is fresh because
-    // `renderScreenWindow()` ran earlier this frame.
+    // Hide the host cursor while the AppleWin HLE firmware drives a visible
+    // emulated one and the pointer is over the Apple II Screen widget; ImGui
+    // brings it back by itself on the next frame. Hover, NOT rect containment:
+    // the rect also lies under menus, popups and floating panels, and is stale
+    // when the screen window is hidden. `screenHovered_` is this frame's:
+    // `renderScreenWindow()` has already run.
     const auto mouseInventory = mouseCoordinator_->capture();
     if (mouseInventory.appleWinPlugged && screenHovered_ && !mouseGrabbed_ &&
         mouseInventory.appleWin.mouseOn()) {

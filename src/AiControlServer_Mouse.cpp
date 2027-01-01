@@ -15,8 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // AI control server — POST /mouse: host pointer movement and buttons for
-// the mouse card of a slot (moved out of AiControlServer.cpp on 2026-12-08,
-// which had reached its 2000-line ceiling; no behaviour change).
+// the mouse card of a slot.
 
 #include "AiControlJson.h"
 #include "AiControlServer.h"
@@ -63,10 +62,9 @@ void AiControlServer::handleMouse(socket_t fd, const Request& req)
     (void)jsonOptionalIntOk(req.body, "reset", rst);
     (void)rst;
 
-    // Clamp per-call delta to ±127 — the MCU's 8-bit signed wrap window,
-    // matching MainWindow::onMouseMove. Larger deltas must be split across
-    // requests (which is what we want anyway: one "pixel ramp" per tick so
-    // the live CPU drains quadrature between calls).
+    // ±127 per call: the MCU's 8-bit signed wrap window, as
+    // MainWindow::onMouseMove. Larger deltas must be split across requests,
+    // so the live CPU drains the quadrature between calls.
     auto clamp127 = [](long v) -> int {
         if (v >  127) return  127;
         if (v < -127) return -127;
@@ -93,10 +91,9 @@ void AiControlServer::handleMouse(socket_t fd, const Request& req)
             if (!mouseLle && p->name() == MouseCardAppleWin::kCardName)
                 mouseHle = static_cast<MouseCardAppleWin*>(p);
         }
-        // NOT sent from here: writing the reply is a socket write with a 4 s
-        // send timeout, and the emulated machine — CPU worker and the UI
-        // thread's next frame both — would wait behind it for as long as the
-        // client takes to read. Note it and answer once the lock is gone.
+        // Noted here, answered once the lock is gone: the reply is a socket
+        // write with a 4 s send timeout, and the CPU worker and the UI
+        // thread's next frame would both wait behind it.
         noCard = (!mouseLle && !mouseHle && !mouseIic);
         if (!noCard) {
             slot = mouseIic ? mouseIic->getSlot() : mouseLle ? mouseLle->getSlot() : mouseHle->getSlot();
@@ -110,9 +107,8 @@ void AiControlServer::handleMouse(socket_t fd, const Request& req)
             else if (haveDx) x = static_cast<uint8_t>(x + clamp127(dx));
             if (haveAy)      y = static_cast<uint8_t>(ay & 0xFF);
             else if (haveDy) y = static_cast<uint8_t>(y + clamp127(dy));
-            // The button from the LIVE state too, as the counters: a private
-            // copy released a button held in the GUI, or pressed a stale one
-            // (bug hunt 2026-12-10).
+            // The button from the LIVE state too: a private copy would release
+            // a button held in the GUI, or press a stale one.
             bool button = pointer.button;
             if (haveBtn)     button = (btn != 0);
 

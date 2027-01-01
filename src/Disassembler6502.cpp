@@ -27,9 +27,8 @@ namespace {
 // ADDRESS MODE carries the canonical NMOS byte length (the $x3/$x7/$xB/$xF
 // columns, the DOP/TOP NOPs, SHX/SHY/TAS/LAS…) so `instrLen` matches what
 // M6502 actually consumes in NMOS mode (`setCpuMode`'s length-correct NOP
-// placeholders). With every illegal as 1-byte AM_IMP, a debugger walk
-// through a cracked loader desynced from the PC by 1-2 bytes per illegal.
-// Only the true KIL/jam column ($x2 odd rows) stays AM_IMP.
+// placeholders): an illegal listed as 1 byte desyncs a debugger walk from the
+// PC by 1-2 bytes. Only the true KIL/jam column ($x2 odd rows) stays AM_IMP.
 // [C] II Plus monitor INSDS2 ($F88C) agrees on all 150 documented non-BRK lengths.
 constexpr OpcodeInfo opcodeInfo[256] = {
     {"BRK",AM_BRK}, {"ORA",AM_IZX}, {"???",AM_IMP}, {"???",AM_IZX},  // 00-03
@@ -152,12 +151,10 @@ OpcodeInfo cmosInfo(uint8_t op)
         // ONE-BYTE, one-cycle NOPs (M6502::Unoff — `kCmosTable` gives every
         // one of them `&M6502::Unoff` except $CB WAI and $DB STP, handled
         // above; [D] MAME `ow65c02.lst:485-486 @ mame0289` `nop_c_imp` is fetch-only). They
-        // used to fall through to `opcodeInfo[op]`, which is the NMOS table
-        // where the same slots are 2-byte (SLO/RLA/… (zp,X)) or 3-byte
-        // (ANC/LAX #imm, SLO abs,Y): the listing then consumed operand bytes
-        // the core never fetched and every following line was wrong. Same
-        // class of desync as the BBR/BBS-as-1-byte trap this file's test
-        // header names — one column over, and in the other direction.
+        // must not fall through to `opcodeInfo[op]`: in the NMOS table the
+        // same slots are 2-byte (SLO/RLA/… (zp,X)) or 3-byte (ANC/LAX #imm,
+        // SLO abs,Y), and every following line would be wrong — the reverse of
+        // the BBR/BBS-as-1-byte trap (tests/disasm_cmos_test.cpp).
         case 0x03: case 0x13: case 0x23: case 0x33:
         case 0x43: case 0x53: case 0x63: case 0x73:
         case 0x83: case 0x93: case 0xA3: case 0xB3:
@@ -275,10 +272,9 @@ std::string disassemble6502(const uint8_t* mem, uint16_t pc, int& instrLen, Cpu6
     case AM_BRK:
         // BRK eats TWO bytes on both cores: the opcode plus the "signature"
         // byte the CPU skips (M6502::BRK's extra `programCounter++`, and the
-        // pushed return address proves it). Listing it as one desynced every
-        // following line of a walk over a page of $00 — the same trap this
-        // file's header names for BBR/BBS, one opcode over. The operand is
-        // not rendered: it is data, and the byte column already shows it.
+        // pushed return address proves it). Listed as one, it would desync a
+        // walk over a page of $00. The operand is not rendered: it is data,
+        // and the byte column already shows it.
         instrLen = 2;
         std::snprintf(buf, sizeof(buf), "%s", info.mnemonic);
         break;

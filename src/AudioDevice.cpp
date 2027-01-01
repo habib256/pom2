@@ -23,7 +23,7 @@
 
 #include <algorithm>
 #include <cmath>     // std::fabs — libstdc++ leaks it via other headers,
-                     // MSVC does not (caught by the Windows release build)
+                     // MSVC does not
 #include <cstring>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>   // EM_ASM_INT: the user agent, for the platform
@@ -141,10 +141,8 @@ void AudioDevice::addSource(AudioSource* source)
 {
     if (!source) return;
     // Defensive auto-config: any source that exposes RateAware gets the
-    // currently negotiated rate before its first fillAudioBuffer. The
-    // existing call sites in EmulationController / MainWindow already
-    // call setSampleRate manually, so this is normally redundant — it
-    // exists to avoid silent drift if a future hot-plug path forgets.
+    // currently negotiated rate before its first fillAudioBuffer, so a
+    // hot-plug path that forgets setSampleRate does not drift silently.
     if (auto* ra = dynamic_cast<RateAware*>(source))
         ra->setSampleRate(actualSampleRate);
     std::lock_guard<std::mutex> lock(sourcesMutex);
@@ -330,7 +328,7 @@ bool AudioDevice::reconfigurePeriod(uint32_t periodFrames, bool pinned)
     const bool ok = initAudio(periodFrames);
     // The sources outlive the device. Tell the RateAware ones the rate again:
     // a re-opened device may negotiate another one, and a source that kept
-    // synthesising on the old grid would drift by the ratio (bug hunt #19).
+    // synthesising on the old grid would drift by the ratio.
     if (ok && actualSampleRate != rateBefore) {
         std::lock_guard<std::mutex> lock(sourcesMutex);
         for (AudioSource* s : sources)
@@ -360,38 +358,27 @@ bool AudioDevice::initAudio(uint32_t periodFrames, bool quiet)
 
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
     config.playback.format    = ma_format_f32;
-    // Stereo since 2026-08-01 — the Mockingboard/Phasor AY chips are
-    // panned per chip on real hardware (see the header). miniaudio
-    // handles the mono-device case itself when the OS only offers one
-    // channel, and the mixer's own "mono downmix" covers the user who
-    // wants a centred image on stereo hardware.
+    // Stereo (see the header); miniaudio itself handles an output with only
+    // one channel.
     config.playback.channels  = kChannels;
-    // ZERO = "give me the device's own rate", and that is the whole point of
-    // `getActualSampleRate()` (bug hunt #19). Asking for 44100 was not a
-    // request: miniaudio assigns `pDevice->sampleRate = pConfig->sampleRate`
-    // and only adopts the hardware's rate `if (pDevice->sampleRate == 0)`
-    // (`miniaudio.h:42543`), so the getter answered 44100 on every machine
-    // for ever — and on 48 kHz-only hardware (Apple Silicon) miniaudio
-    // silently inserted its OWN conversion, defaulting to
-    // `ma_resample_algorithm_linear`, documented as "Fastest, lowest
-    // quality" (`miniaudio.h:5403`). Every source synthesised on a 44.1 kHz
-    // grid was then linearly interpolated to 48 kHz behind POM2's back:
-    // imaging on the speaker's square edges and on the AY's top octave.
-    // Now the sources are told the real rate and synthesise straight to it
-    // (`AudioSource.h`'s RateAware contract, which `addSource` applies).
+    // ZERO = the device's own rate. Trap: any other value is kept as given
+    // (miniaudio adopts the hardware's only `if (pDevice->sampleRate == 0)`,
+    // `miniaudio.h:42543`), so getActualSampleRate() would echo it, and on
+    // 48 kHz-only hardware (Apple Silicon) miniaudio would insert its own
+    // conversion, by default `ma_resample_algorithm_linear`, "Fastest, lowest
+    // quality" (`miniaudio.h:5403`): imaging on the speaker's square edges
+    // and the AY's top octave. The sources synthesise straight to the real
+    // rate (`AudioSource.h`'s RateAware contract, which `addSource` applies).
     config.sampleRate         = 0;
-    // The period is a rung of AudioBufferPolicy's ladder: 256 frames
-    // (5.3 ms at 48 kHz) on a desktop, 1024 on a Linux ARM board, 2048 in
-    // the browser — which has no audio thread: without -sAUDIO_WORKLET
-    // miniaudio plays through a ScriptProcessorNode whose `onaudioprocess`
-    // runs on the MAIN thread, queued behind the rAF frame that runs the
-    // CPU and paints ImGui (`miniaudio.h`, ma_device_init__webaudio), so a
-    // 5.3 ms period missed its deadline almost every frame (2026-10-23) —
-    // and 4096 on a phone. The coordinator climbs a rung whenever the
-    // callbacks above come late. The sources' jitter buffers size
-    // themselves from the frameCount they are asked for (Mockingboard /
-    // Phasor `targetLag`), so a larger callback does not make them
-    // re-anchor.
+    // The period is a rung of AudioBufferPolicy's ladder. It is larger in the
+    // browser, which has no audio thread: without -sAUDIO_WORKLET miniaudio
+    // plays through a ScriptProcessorNode whose `onaudioprocess` runs on the
+    // MAIN thread, behind the rAF frame (`miniaudio.h`,
+    // ma_device_init__webaudio), and a 5.3 ms period missed its deadline
+    // almost every frame (measured 2026-10-23). The sources' jitter buffers
+    // size themselves from the frameCount they are asked for (Mockingboard /
+    // Phasor `targetLag`), so a larger callback does not make them re-anchor.
+    // See docs/dev/audio-device.md § Device buffer: a ladder, climbed on late callbacks.
     config.periodSizeInFrames = periodFrames;
     config.periods            = pom2::AudioBufferPolicy::kPeriods;
     config.performanceProfile = ma_performance_profile_low_latency;
@@ -409,16 +396,14 @@ bool AudioDevice::initAudio(uint32_t periodFrames, bool quiet)
         if (!quiet) pom2::log().warn("Audio", "ma_device_init failed — audio disabled");
         return false;
     }
-    // Publish the negotiated rate BEFORE starting the device. ma_device_start
-    // launches miniaudio's callback thread, and that thread reads
-    // actualSampleRate in mixSources() — so assigning it afterwards is a plain
-    // unsynchronised write racing a live reader. TSan caught it on four
-    // nightly tests (rewind_transport, ui_worker_contention,
-    // ai_control_server_smoke, audio_source_teardown), every one pointing at
-    // this one uint32_t. ma_device_init has already filled raw->sampleRate, so
-    // the value is final here and the write now happens-before the thread that
-    // reads it exists — no atomic needed. A re-open (reopen,
-    // reconfigurePeriod) writes it again the same way, between two device threads.
+    // Publish the negotiated rate BEFORE starting the device: ma_device_start
+    // launches the callback thread, which reads actualSampleRate in
+    // mixSources(), so a later write would race it. ma_device_init has already
+    // filled raw->sampleRate, and the write happens-before that thread exists
+    // — no atomic needed. A re-open (reopen, reconfigurePeriod) writes it the
+    // same way, between two device threads. Under TSan a later
+    // write fails rewind_transport, ui_worker_contention, ai_control_server_smoke and
+    // audio_source_teardown.
     actualSampleRate = raw->sampleRate;
 
     if (ma_device_start(raw) != MA_SUCCESS) {
@@ -445,9 +430,8 @@ bool AudioDevice::initAudio(uint32_t periodFrames, bool quiet)
             1000.0 + 0.5)) + " ms)");
 
     // Forward miniaudio's internal log (warnings, underruns, device drops…)
-    // into pom2::log so they show up next to our own audio diagnostics.
-    // Helps explain user-reported "pertes de son" when the cause is a
-    // device-side underrun rather than a source bug.
+    // into pom2::log: a dropout may be a device-side underrun, not a source
+    // bug.
     if (ma_log* pLog = ma_device_get_log(raw)) {
         ma_log_register_callback(pLog,
             ma_log_callback_init(&AudioDevice::miniaudioLogCallback, this));

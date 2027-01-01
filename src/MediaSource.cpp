@@ -72,17 +72,17 @@ bool endsWith(const std::string& s, const char* suffix)
 }
 
 // The cache key of a source: SHA-256 of its exact spelling, 128 bits of it
-// in hex. It was a 32-bit FNV-1a, and a hit opens no socket: a URL padded
-// until its hash matched a genuine one's, fetched first, was served in its
-// place for good (bug hunt 2026-11-07). TnfsMedia.cpp keys on the SHA-256 of host,
-// port and path.
+// in hex. Not a short hash: a hit opens no socket, so a URL padded until its
+// hash matched a genuine one's would be served in its place for good.
+// TnfsMedia.cpp keys on the SHA-256 of host, port and path.
 std::string key(const std::string& s)
 {
     return sha256Hex(reinterpret_cast<const std::uint8_t*>(s.data()), s.size()).substr(0, 32);
 }
 
-// The key before 2026-11-07. Read only to carry an existing cache copy — and
-// the guest's writes in it — over to its new name; nothing is created under it.
+// The key before 2026-11-07 (32-bit FNV-1a). Read only to carry an existing
+// cache copy — and the guest's writes in it — over to its new name; nothing
+// is created under it.
 std::string legacyKey(const std::string& s)
 {
     uint32_t h = 2166136261u;
@@ -96,9 +96,9 @@ std::string fileKey(const std::string& path);   // below
 
 // The disks `resolveExchange` converted out of a ShrinkIt, DiskCopy or A2R
 // file cached at `copy`, and the copies a commit set aside beside them. Their
-// key is that file's PATH (`fileKey`), not its archive's: renamed, the file
-// was converted afresh under a new key, and the guest's saves stayed in
-// disks nothing opened again. False when the cache cannot be listed.
+// key is that file's PATH (`fileKey`), not its archive's: renamed alone, the
+// file is converted afresh under a new key and the guest's saves stay in
+// disks nothing opens again. False when the cache cannot be listed.
 bool convertedCopies(const fs::path& copy, std::vector<fs::path>& out, std::error_code& ec)
 {
     out.clear();
@@ -156,12 +156,11 @@ bool moveCacheCopy(const fs::path& from, const fs::path& to, std::error_code& ec
 }
 
 // The copy to serve for `dest`. With `dest` absent, the copy an older POM2
-// made under `legacy` moves there — but never under a drive: renamed while a
-// live medium held it, the drive went on saving into a name nothing served
-// any more (a sector image's save even failed, its source gone), and every
-// later open served the copy without those saves. A copy a drive holds (or a
-// disk converted out of it), one this resolve was told to leave, or one whose
-// rename fails is served where it stands, and moves at a later open.
+// made under `legacy` moves there — but never under a drive, which would go
+// on saving into a name nothing serves any more (a sector image's save even
+// fails, its source gone). A copy a drive holds (or a disk converted out of
+// it), one this resolve was told to leave, or one whose rename fails is
+// served where it stands, and moves at a later open.
 fs::path adoptLegacyCopy(const fs::path& legacy, const fs::path& dest, OlderCacheCopies older)
 {
     std::error_code ec;
@@ -195,13 +194,12 @@ std::size_t utf8SequenceAt(const std::string& s, std::size_t i)
 // A file name safe on every host, from the last segment of a URL, a path or
 // a member. Only a URL has a query or a fragment to drop: in a local path,
 // a zip member or a gzip name, '#' and '?' are part of the name (cut there,
-// "a#b.dsk.gz" became "a" and the ".gz" erase below ran off its end).
+// "a#b.dsk.gz" would become "a").
 //
 // The name goes to the OS as UTF-8 (Utf8Path.h), and a zip written without
-// its UTF-8 flag spells "Énigme.dsk" in CP437, a gzip in ISO 8859-1: bytes
-// that are not UTF-8. Windows' conversion throws on them, which ended the
-// process from a drop, and APFS refuses them ("Illegal byte sequence"). Each
-// such byte becomes '_'; a name that is already UTF-8 is unchanged.
+// its UTF-8 flag spells "Énigme.dsk" in CP437, a gzip in ISO 8859-1. Windows'
+// conversion throws on such bytes and APFS refuses them ("Illegal byte
+// sequence"): each becomes '_'.
 std::string safeName(std::string s, bool url = false)
 {
     if (url)
@@ -258,12 +256,11 @@ constexpr AsciiFold kAsciiFold[] = {
 
 // What two cache names are told apart by. APFS and HFS+ store a name in any
 // case and in either Unicode normal form ("Été" composed, or "E" + U+0301)
-// as ONE file, NTFS a name in any case, accents included: folding ASCII
-// alone, two members spelt so shared one cache copy and the second disk was
-// never written. Coarser than any of those hosts on purpose — only the
-// ASCII a name comes down to counts, every other character is nothing — so
-// two names one of them would store as one file always fold alike. Two
-// that would not ("Été" and "Ète") cost a "~N" in a name, never a disk.
+// as ONE file, NTFS a name in any case, accents included. Coarser than any
+// of those hosts on purpose — only the ASCII a name comes down to counts,
+// every other character is nothing — so two names one of them would store
+// as one file always fold alike. Two that would not ("Été" and "Ète") cost
+// a "~N" in a name, never a disk.
 std::string nameFold(const std::string& name)
 {
     std::string out;
@@ -309,8 +306,8 @@ bool writeFile(const fs::path& p, const std::vector<uint8_t>& data, std::string&
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-        // Small images can remain buffered until close: publishing before
-        // checking it cached a truncated file after a quota/disk-full error.
+        // Small images can remain buffered until close: check it before
+        // publishing, or a quota/disk-full error caches a truncated file.
         f.close();
         if (!f) { fs::remove(tmp, ec); err = pom2::utf8(tmp) + ": write failed"; return false; }
     }
@@ -332,13 +329,14 @@ std::vector<uint8_t> head(const fs::path& p, std::size_t n = 512)
 }
 
 // ── Redirects ─────────────────────────────────────────────────────────────
-// curl's `-L --proto-redir =http,https` restricted a redirect's SCHEME, not
+// curl's `-L --proto-redir =http,https` restricts a redirect's SCHEME, not
 // its host: a server could send POM2's own curl to http://127.0.0.1:6503/…,
 // which the AI control server reads as a native local client (CLAUDE.md, "The
-// guest is inside the loopback perimeter"; bug hunt 2026-12-22). So POM2
-// follows each hop itself: one curl per hop without -L, the status and
-// Location read from `-D`, the next host checked and, for a name, pinned with
-// `--resolve` to the addresses checked (no second lookup to rebind).
+// guest is inside the loopback perimeter"). So POM2 follows each hop itself:
+// one curl per hop without -L, the status and Location read from `-D`, the
+// next host checked and, for a name, pinned with `--resolve` to the addresses
+// checked (no second lookup to rebind).
+// See docs/dev/storage-media-source.md § Disks from a URL or an archive (`MediaSource`).
 #if POM2_HAS_CHILD_PROCESS
 constexpr int kMaxRedirects = 5;
 
@@ -349,10 +347,10 @@ struct UrlParts {
 };
 
 /// The checks read the host as written, but curl decodes `%31` (and, built
-/// with libidn2, maps a full-width digit): `127.0.0.%31` passed as an unknown
-/// name, then reached 127.0.0.1, directly or through a proxy on this computer
-/// (2026-12-23). So a host holding `%`, a space, a control byte or a byte
-/// that is not ASCII is refused, on every hop; IPv6 zones go with it.
+/// with libidn2, maps a full-width digit): `127.0.0.%31` would pass as an
+/// unknown name, then reach 127.0.0.1, directly or through a proxy on this
+/// computer. So a host holding `%`, a space, a control byte or a byte that is
+/// not ASCII is refused, on every hop; IPv6 zones go with it.
 UrlParts splitUrl(const std::string& url)
 {
     UrlParts u;
@@ -425,8 +423,7 @@ bool remoteHostAllowed(const UrlParts& to, std::string& pin, std::string& why)
         return true;                                   // a literal, checked by the caller
     ensureSocketStack();
     addrinfo* res = nullptr;
-    // AF_UNSPEC: an IPv6-only host is a host. The IPv4-only lookup refused
-    // every redirect to one (2026-12-22).
+    // AF_UNSPEC: an IPv6-only host is a host.
     if (!resolveBounded(to.host, to.port, 5000, &res, SOCK_STREAM, IPPROTO_TCP, AF_UNSPEC) || !res) {
         why = kNoAddress;
         return false;
@@ -505,7 +502,7 @@ bool remoteRoute(const UrlParts& u, Route& route, std::string& why)
 /// named local (localhost, 127.0.0.1: a test server of theirs) yes, and never
 /// through a proxy, whose localhost may be another machine; any other name is
 /// resolved and pinned like a redirect's, so a rebinding DNS answer cannot aim
-/// even the first hop at this machine (2026-12-22).
+/// even the first hop at this machine.
 bool firstHopAllowed(const std::string& url, Route& route, std::string& why)
 {
     route = {};
@@ -570,8 +567,7 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     };
     // Our own cap as well as curl's: before curl 8.4 `--max-filesize` does
     // nothing when the size is not announced (chunked, no Content-Length), and
-    // Ubuntu 22.04 / Debian 12 ship 7.81 / 7.88 — two minutes of a full link
-    // went to disk and was then cached as a disk (bug hunt 2026-11-07).
+    // Ubuntu 22.04 / Debian 12 ship 7.81 / 7.88.
     auto oversized = [&] {
         std::error_code sec;
         const auto n = fs::file_size(tmp, sec);
@@ -580,9 +576,8 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
         return n > cap;
     };
     // Our own deadline as well, over every hop: curl resets --max-time on each
-    // retry, so a server that accepts and then sends nothing held the caller
-    // ~6 minutes — the UI thread, for a --mount URL or a dropped link (bug
-    // hunt 2026-12-09).
+    // retry, so a server that accepts and then sends nothing would hold the
+    // caller ~6 minutes — the UI thread, for a --mount URL or a dropped link.
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(130);
     std::string at = url;
     Route route;
@@ -596,11 +591,11 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
             log().info("Media", splitUrl(at).host + " cannot be reached directly; asking the proxy of the environment");
         cap = mediaDownloadCeiling(url);               // each hop's body is judged afresh
         // -g: `[` `]` `{` `}` are URL characters here, not curl's glob — a
-        // TOSEC-style `Game%20[cr].dsk` failed with "bad range" (exit 3), and
-        // `{a,b}` fetched two URLs, the second onto POM2's stdout (2026-11-17).
+        // TOSEC-style `Game%20[cr].dsk` fails with "bad range" (exit 3), and
+        // `{a,b}` fetches two URLs, the second onto POM2's stdout.
         // --no-location: a `location` line in the user's .curlrc, read before
-        // these, made curl follow the redirects itself, past every check here
-        // ([B] curl's manual: a later option wins, and "no-" undoes one).
+        // these, would make curl follow the redirects itself, past every check
+        // here ([B] curl's manual: a later option wins, and "no-" undoes one).
         std::vector<std::string> args{ "-fsg", "--no-location", "--proto", "=http,https",
                                        "--max-filesize", std::to_string(archiveCap),
                                        "--retry", "2", "--retry-max-time", "120", "--max-time", "120",
@@ -661,8 +656,8 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
         viaProxy = !route.direct;
     }
     // A 200 is not a disk. A soft 404, a login wall or a "moved" page comes
-    // back with curl's exit 0: cached under the disk's name it was mounted —
-    // and refused — on every later try, with nothing in the UI to clear it.
+    // back with curl's exit 0: cached, it would be refused on every later try,
+    // with nothing in the UI to clear it.
     const auto h = head(tmp);
     if (mediaBodyIsWebPage(h, fs::file_size(tmp, ec))) {
         fs::remove(tmp, ec);
@@ -765,14 +760,13 @@ LeafLayout leafLayout(const fs::path& marker)
 
 // What one archive may put in the cache. Every disk of a set is unpacked at
 // mount (mediaSetOf finds them there), so without a bound a few KB of zip
-// wrote tens of MB and scaled to the whole disk (bug hunt 2026-12-01). A real
-// set is a handful of floppies, a few dozen at most (a 5.25" side is 140 KB,
-// a 3.5" 800 KB), or one hard-disk volume of up to 32 MB: 100 images and
-// 128 MiB — four full volumes, or a hundred 800 KB disks — leave every set
-// seen room and stop the bomb. The bound is on the disks written BESIDE the
-// mounted one (`capSet`): a collection of 200 disks, or five 32 MB volumes,
-// mounts its first disk as it always did — and its cached copy, with the
-// guest's saves, stays reachable — and the set stops at the bound.
+// could fill the whole disk. A real set is a few dozen floppies at most (a
+// 5.25" side is 140 KB, a 3.5" 800 KB), or one hard-disk volume of up to
+// 32 MB: 100 images and 128 MiB (four full volumes, or a hundred 800 KB
+// disks) leave every set seen room and stop the bomb.
+// The bound is on the disks written BESIDE the mounted one (`capSet`): a
+// bigger collection still mounts its first disk, whose cached copy, with the
+// guest's saves, stays reachable.
 constexpr std::size_t kMaxSetImages = 100;
 constexpr std::uint64_t kMaxSetBytes = 128ull * 1024u * 1024u;
 // A playlist is a few lines naming the disks: more than this is not one.
@@ -789,8 +783,8 @@ std::string withTag(const std::string& name, std::size_t tag)
 
 // The longest leaf a member's cache copy takes. A host's name limit is 255
 // bytes, and the copy's name adds the key and '-' (33), a write's temporary
-// ".<pid>-<n>.pom2tmp" and a diverted save's ".guest-<date>-<time>": a
-// member named longer than about 200 bytes could not be unpacked at all.
+// ".<pid>-<n>.pom2tmp" and a diverted save's ".guest-<date>-<time>": uncut, a
+// name over about 200 bytes cannot be unpacked at all.
 constexpr std::size_t kMaxLeafBytes = 160;
 
 // `name` cut to kMaxLeafBytes, its extension kept (it picks the drive) and
@@ -859,8 +853,8 @@ struct ArchiveImages {
             }
         } else {
             // One walk of the central directory, and every member read from
-            // it: reading each by name walked it again per member, and an
-            // archive of 8,000 entries held the UI 3.9 s (bug hunt 2026-12-01).
+            // it: by name, each read walks it again (an archive of 8,000
+            // entries held the UI 3.9 s).
             if (!listZipEntries(packed, zipEntries, err)) return false;
             for (std::size_t i = 0; i < zipEntries.size(); ++i) {
                 const std::string& n = zipEntries[i].name;
@@ -895,20 +889,18 @@ struct ArchiveImages {
     ///
     /// A .7z has a third bound, on the work: reading a member decodes its
     /// whole solid block, so a hundred tiny disks each beside 256 MiB of
-    /// zeros in its own block — a few MB of archive — wrote almost nothing
-    /// and decoded 25 GiB on the UI thread. The reader counts every block it
-    /// decodes against kMaxSolidBlockBytes, each time (SevenZipArchive.h), and
-    /// the set stops where that count would: what the reader decoded already
-    /// (the playlist's block), then the mounted disk's block unless the reader
-    /// still holds it, then each other block the set reads, once — the order
-    /// the caller reads them in (`resolveArchiveOrUrl`: the mounted disk's
-    /// block first, then block by block). A disk whose copy `<k>-<leaf>` is in
-    /// `cacheDir` already is not read (the caller serves that copy) and
-    /// decodes nothing: a set an earlier open cached whole — one from before
-    /// the bound, past it — keeps every disk instead of losing from its
-    /// playlist the ones the guest may have saved to. A set the cap lets
-    /// through is then never cut by the reader half-way, and one solid block
+    /// zeros — a few MB of archive — would decode 25 GiB on the UI thread.
+    /// The reader counts every block it decodes against kMaxSolidBlockBytes,
+    /// each time (SevenZipArchive.h), and the set stops where that count
+    /// would, in the caller's read order (`resolveArchiveOrUrl`): what is
+    /// decoded already (the playlist's block), the mounted disk's block unless
+    /// the reader still holds it, then each other block once. So the reader
+    /// never cuts half-way a set the cap lets through, and one solid block
     /// holding a whole set, its playlist included, always fits.
+    ///
+    /// A disk whose copy `<k>-<leaf>` is in `cacheDir` already is not read and
+    /// decodes nothing: a set cached whole before the bound existed keeps
+    /// every disk, the ones the guest may have saved to included.
     std::size_t capSet(std::string& limit, const fs::path& cacheDir, const std::string& k)
     {
         limit.clear();
@@ -1044,10 +1036,9 @@ struct ArchiveImages {
     // those builds told two names apart by their ASCII case alone: "Été.dsk"
     // and "Ete.dsk" — or "ア.dsk" and "イ.dsk" — kept a bare name each, where
     // POM2 now tags the second, and the first of them did not cut a long
-    // name. With the marker present nothing moved, and the second disk was
-    // unpacked afresh beside the file that held its saves. Each member's file
-    // goes from that layout's leaf (the uncut one when a copy is there) to
-    // its own new one; none whose new name is taken.
+    // name. Each member's file, with its saves, goes from that layout's leaf
+    // (the uncut one when a copy is there) to its own new one; none whose new
+    // name is taken.
     //
     // A file that is, by its name, some member's copy in the new layout stays
     // where it is: the first build of this layout wrote the same marker, and
@@ -1094,10 +1085,9 @@ struct ArchiveImages {
 
     // The moves made. False, with `stuck` naming the file, when a move to a
     // free name failed (Windows refuses to rename a file another program
-    // holds open: an antivirus, a backup tool). The caller then writes
+    // holds open: an antivirus, a backup tool). The caller must then write
     // neither the marker nor any file, so the next mount tries again: marked
-    // as done, the move never happened and the member's saves stayed under
-    // another's name.
+    // as done, the member's saves would stay under another's name.
     static bool adoptSharedLeafCopies(std::vector<LeafMove> moves, std::string& stuck)
     {
         std::error_code ec;
@@ -1125,18 +1115,15 @@ struct ArchiveImages {
     }
 
 private:
-    // One cache file per member. The leaf was the member's last segment
-    // alone, so "side1/game.dsk" and "side2/game.dsk" — or "GAME.DSK" and
-    // "game.dsk" on a case-insensitive file system — shared one copy and the
-    // second disk was never served (bug hunt 2026-12-01). A name no other
-    // member of the set shares (whatever its case) keeps that leaf, so the
-    // cache copies made before keep the guest's writes; the others take
-    // their folder into the name ("side1_game.dsk"), and a name still taken
-    // a "~N" before its extension. Settled by the archive alone, so the next
-    // mount finds the same names. A name too long for the cache is cut
-    // (`boundedLeaf`) before it is compared, so two cut to one leaf are told
-    // apart like any other pair; and names are compared as the hosts that
-    // fold them compare them (`nameFold`: any case, either normal form).
+    // One cache file per member: two sharing one copy, the second disk would
+    // never be served. A name no other member of the set shares
+    // keeps its last segment as leaf, so the cache copies made before keep
+    // the guest's writes; the others ("side1/game.dsk" and "side2/game.dsk")
+    // take their folder into the name ("side1_game.dsk"), and a name still
+    // taken a "~N" before its extension. Settled by the archive alone, so the
+    // next mount finds the same names. A name too long for the cache is cut
+    // (`boundedLeaf`) before it is compared, and names are compared as the
+    // hosts that fold them do (`nameFold`).
     void assignLeaves() { leaves = layoutOf(names, nameFold, /*cut=*/true); }
 
     // The leaves of `names` with two names counted as one when `fold` makes
@@ -1193,9 +1180,8 @@ private:
         if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
         const auto slash = m3u.find_last_of("/\\");
         const std::string base = slash == std::string::npos ? std::string() : m3u.substr(0, slash + 1);
-        // Each member's key computed once: the lookup compared every line
-        // with every name, keys rebuilt each time (bug hunt 2026-12-01). The
-        // first member of a key wins, as the scan in archive order found it.
+        // Each member's key computed once. The first member of a key, in
+        // archive order, wins.
         std::unordered_map<std::string, std::size_t> exact, folded;
         for (std::size_t i = 0; i < names.size(); ++i) {
             exact.emplace(memberKey(names[i], false), i);
@@ -1424,11 +1410,9 @@ std::string mediaRedirectTarget(const std::string& base, const std::string& loca
 
 fs::path mediaUrlCachePath(const std::string& url, const fs::path& cacheDir)
 {
-    // A last segment of more than about 200 bytes could not be cached, and
-    // the download was refused: it is cut (`boundedLeaf`). A shorter one
-    // that fitted keeps its whole name when a copy is cached under it —
-    // with the archive extension a download may have added — as the guest's
-    // writes are in that copy.
+    // A last segment too long for the cache is cut (`boundedLeaf`), unless a
+    // copy is cached under the whole name — with the archive extension a
+    // download may have added: the guest's writes are in that copy.
     const std::string k = key(url);
     const std::string name = safeName(url, /*url=*/true);
     if (name.size() > kMaxLeafBytes)
@@ -1577,8 +1561,8 @@ std::string fileKey(const std::string& path)
     const auto size = fs::file_size(pom2::fsPath(path), ec);
     const long long when = static_cast<long long>(fs::last_write_time(pom2::fsPath(path), ec).time_since_epoch().count());
     // The FILE, not the spelling: through a symlinked folder (macOS's
-    // /tmp is /private/tmp) or another case, `absolute` named a second
-    // cache copy and the guest's writes seemed gone.
+    // /tmp is /private/tmp) or another case, `absolute` would name a second
+    // cache copy and the guest's writes would seem gone.
     fs::path canon = fs::weakly_canonical(pom2::fsPath(path), ec);
     if (ec || canon.empty()) { ec.clear(); canon = fs::absolute(pom2::fsPath(path), ec).lexically_normal(); }
     return pom2::utf8(canon) + "|" + std::to_string(size) + "|" + std::to_string(when);
@@ -1600,13 +1584,10 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
     }
     // One cache file per disk. Two disk records "ULTIMA.V.1" and "ULTIMA.V.2"
     // both name "ULTIMA.V.po" (the stem stops at the last period), and so do
-    // a GAME.shk's disk "GAME" and its files' volume: the second landed on
-    // the first's file and could never be mounted. The FIRST image of a name
-    // keeps it — the one a cache made before holds — and a later one takes a
-    // "~N" no other image has, whatever its case or normal form (`nameFold`).
-    // A name too long for a host is cut (`cacheLeaf`; a ShrinkIt record's
-    // path runs to 1024 bytes): uncut, the copy could not be written and the
-    // archive was refused.
+    // a GAME.shk's disk "GAME" and its files' volume. The FIRST image of a
+    // name keeps it — the one a cache made before holds — and a later one
+    // takes a "~N" no other image has (`nameFold`). A name too long for a
+    // host is cut (`cacheLeaf`; a ShrinkIt record's path runs to 1024 bytes).
     std::vector<std::string> leaves(images.size());
     {
         std::unordered_set<std::string> used;
@@ -1634,11 +1615,10 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
         }
     }
     // The zip and 7z paths' caps (kMaxSetImages, kMaxSetBytes) hold here too:
-    // an archive of thousands of empty disk records (75 bytes each) used to
+    // an archive of thousands of empty disk records (75 bytes each) would
     // become as many cache files, each with its own fsync, on the thread
-    // that took the drop (bug hunt 2026-12-08, reproduced with 3000). The
-    // names above are computed over ALL the images, so a name never depends
-    // on where the set stops.
+    // that took the drop. The names above are computed over ALL the images,
+    // so a name never depends on where the set stops.
     std::size_t keep = 1;
     {
         std::uint64_t total = images.front().bytes.size();
@@ -1653,10 +1633,9 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
         // A DiskCopy image an older POM2 converted to a .po, now converted to
         // a .2mg (ExchangeMedia.cpp, its $24 format byte): the .po copy holds
         // the guest's writes, and keeps serving them.
-        // The old leaf is the old NAME's (`Name.po`), cut the way it was cut
-        // then (cacheLeaf): a name past kMaxLeafBytes cut "Name.2mg" and
-        // "Name.po" at the same length, and swapping the extension of the
-        // cut leaf named a file that was never written.
+        // The old leaf is the old NAME's (`Name.po`), then cut (cacheLeaf):
+        // past kMaxLeafBytes the cut depends on the extension's length, so
+        // swapping the extension of the cut leaf names a file never written.
         const std::string& name = images[i].name;
         if (name.size() > 4 && name.compare(name.size() - 4, 4, ".2mg") == 0 && !fs::is_regular_file(dest, ec)) {
             const fs::path legacy =
@@ -1705,7 +1684,7 @@ MediaSourceResult resolveMediaSource(const std::string& source, const fs::path& 
         const std::string exchangeFile = r.localPath;
         resolveExchange(r, cacheDir);
         // A URL's download that does not convert is dropped, as an archive
-        // that does not open is (resolveArchiveOrUrl): cached, it refused
+        // that does not open is (resolveArchiveOrUrl): cached, it would refuse
         // the URL for good. Never a file the user gave (`source` itself).
         if (!r.ok && isHttpUrl(source) && exchangeFile != source) {
             std::error_code rmEc;
@@ -1734,12 +1713,11 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
     MediaSourceResult r;
     std::string path = source;
     // The download step 1 cached, if any. An archive in it that cannot be
-    // opened is dropped (`dropBadDownload`): a cache hit opens no socket, so
-    // a truncated zip or a server's error text that was not HTML, cached
-    // once, refused that URL for good — even after the server was fixed —
-    // and nothing in the UI empties the cache (bug hunt 2026-12-03). Only
-    // the downloaded archive goes: the guest writes into the disks unpacked
-    // out of it, never into it, and one that never opened has none.
+    // opened is dropped (`dropBadDownload`): a cache hit opens no socket and
+    // nothing in the UI empties the cache, so a truncated zip or a non-HTML
+    // error text would refuse that URL for good. Only the downloaded archive
+    // goes: the guest writes into the disks unpacked out of it, never into
+    // it, and one that never opened has none.
     fs::path downloaded;
     const auto dropBadDownload = [&] {
         if (downloaded.empty()) return;
@@ -1754,10 +1732,9 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
         std::error_code ec;
         // The copy keeps the archive extension the download sniffed. A copy
         // an older POM2 cached under the 32-bit FNV key is NOT adopted: that
-        // key is the collision the SHA-256 name closed (2026-11-07), and the
-        // query string it ignores is free padding — a crafted URL fetched
-        // once would have been served as the genuine one for good (bug hunt
-        // 2026-11-17). It costs one download again.
+        // key collides, and the query string it ignores is free padding — a
+        // crafted URL fetched once would be served as the genuine one for
+        // good. It costs one download again.
         for (const char* ext : { "", ".zip", ".gz", ".7z" }) {
             fs::path c = dest;
             c += ext;
@@ -1794,40 +1771,21 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             member = members.names.front();
             // Each disk has its own leaf (`assignLeaves`); the copies an older
             // POM2 made under a shared one move first — once per key. The
-            // marker `<k>.leaves` (no '-' after the key: no member's copy, and
-            // not a disk of the set) says this key's files are the new
-            // layout's: written before any of them, so a bare-name file met
-            // with the marker absent can only be an older POM2's. Without it
-            // a later mount, finding a member's copy missing (the set cap, a
-            // failed write, a file removed), moved another member's saves
-            // into it.
+            // marker `<k>.leaves` (no '-' after the key: not a disk of the
+            // set) is written BEFORE any file of the new layout, so a
+            // bare-name file met with the marker absent can only be an older
+            // POM2's; without it a later mount, finding a member's copy
+            // missing, would move another member's saves into it.
             //
-            // A file the move would rename may be in a drive: restored at
-            // launch from its cache path, or mounted by an older POM2's run of
-            // this archive. Renamed under it, the mount saved into a name the
-            // new layout no longer uses (or that another disk now owns), and
-            // every later open of the archive served the copy without those
-            // saves. So while a live medium holds one of them, nothing moves
-            // and no marker is written: this open is served the older layout
-            // as it stands — the guest's saves are in it — and the move is
-            // made at an open after that disk has left the drive. A resolve
-            // told to leave older copies (`OlderCacheCopies::Leave`: the
-            // command line's, made before the remembered drives are mounted,
-            // and pom2_headless's) waits in the same way.
-            //
-            // The drives of ANOTHER POM2 process count too (2026-12-02):
-            // `cacheCopyInUse` asks `mediaFileIsMounted`, which, when this
-            // process's registry says no, tests the operating-system lock
-            // every claim holds (MediaFileLock.h — a lock file per mounted
-            // path in the user's temporary folder, taken off `stateMutex`).
-            // So a second window on the same user data folder no longer
-            // moves a file under the first one's mount. Best effort, as that
-            // header says: an older POM2, which takes no lock, is not seen,
-            // and neither is a window whose lock could not be taken.
-            //
-            // A ShrinkIt, DiskCopy or A2R member's copy takes along the disks
-            // converted out of it (`moveCacheCopy`), and waits while a drive
-            // holds one of them (`cacheCopyInUse`).
+            // Never under a drive, which would go on saving into a name the
+            // cache no longer serves: while a live medium holds one of the
+            // files (or a disk converted out of it, `cacheCopyInUse`), nothing
+            // moves, no marker is written, and this open is served the older
+            // layout as it stands. `OlderCacheCopies::Leave` waits the same
+            // way. Another POM2 process's drives count too, best effort
+            // (MediaFileLock.h): an older POM2, which takes no lock, is not
+            // seen, nor a window whose lock could not be taken.
+            // See docs/dev/storage-media-source.md § Disks from a URL or an archive (`MediaSource`).
             bool movesWait = false;
             if (members.renamesLeaves()) {
                 const fs::path marker = cacheDir / pom2::fsPath(k + ".leaves");
@@ -1898,21 +1856,19 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             // The other disks of the set land beside the first, under the same
             // key, so mediaSetOf() finds them and the drive can change to them.
             // A .7z's are read block by block, the mounted disk's block first:
-            // the reader keeps one decoded block, and in the playlist's order a
-            // set that went back and forth between two blocks decoded each of
-            // them again for every disk. `capSet` counted the reads in this
-            // order. The leaves are settled already: no name depends on it.
+            // the reader keeps one decoded block, and a playlist going back and
+            // forth between two would decode each again for every disk.
+            // `capSet` counted the reads in this order.
             //
-            // Nor does which disk fills a file: while older cache names are
-            // kept (`keepBareLeaves`), two disks can share one leaf, and the
-            // older POM2 filled that file with the FIRST of them in `names`
-            // order — the one `sharedLeafMoves` later moves it to. Block by
-            // block, a later disk could fill a missing one first, and its
-            // bytes then went under the other disk's name for good. So a disk
-            // is written only once every earlier disk whose leaf folds like
-            // its own (`nameFold`: a host may store the two as one file) has
-            // its copy; otherwise it waits for an open that makes the move.
-            // With every leaf its own (`assignLeaves`), this never holds one back.
+            // While older cache names are kept (`keepBareLeaves`), two disks
+            // can share one leaf, and that file belongs to the FIRST of them
+            // in `names` order — the one `sharedLeafMoves` later moves it to:
+            // filled by a later disk, it would pass under the first one's name
+            // for good. So a disk is written only once every earlier disk whose leaf
+            // folds like its own (`nameFold`: a host may store the two as one
+            // file) has its copy; otherwise it waits for an open that makes
+            // the move. With every leaf its own (`assignLeaves`), this never
+            // holds one back.
             std::unordered_map<std::string, std::vector<std::size_t>> sameFold;
             for (std::size_t i = 0; i < members.names.size(); ++i)
                 sameFold[nameFold(members.leaves[i])].push_back(i);

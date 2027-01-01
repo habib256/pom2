@@ -164,9 +164,8 @@ bool MainWindow::restartEmulationFromSettings()
 void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
 {
     // The machine half lives in ProfileSwitch.cpp (TODO G5-6), where a test
-    // can drive it; what stays here is what only the window knows. Each hook
-    // runs at the point the inline code used to do the same thing — the
-    // step numbers in ProfileSwitch.h are the ones these comments used.
+    // can drive it; what stays here is what only the window knows. The step
+    // numbers are those of ProfileSwitch.h.
     const auto& cfg = pom2::profileConfig(p);
     pom2::ProfileSwitchHooks hooks;
     hooks.flushMedia = [this](std::string& err) { return flushSlotMedia(err); };
@@ -185,7 +184,7 @@ void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
         slotRebuildCoordinator_->beginLocked(st);
     };
     // The user's pick, on a machine it fits (the toolbar's rule): a ][+'s 2 KB
-    // set on a //e has no MouseText, and turned ALTCHAR text into flashing
+    // set on a //e has no MouseText, and turns ALTCHAR text into flashing
     // capitals. The choice is kept for the machines it is for.
     const bool charRomFits = charRomLocale != pom2::CharRomLocale::ProfileDefault &&
         pom2::charRomFitsProfile(pom2::charRomEntry(charRomLocale), p);
@@ -197,7 +196,7 @@ void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
         display->setAuxMemory(iieMode ? st.memory().auxData() : nullptr);
         plugSlotsFromSettings(st);
         // New cards start their host counter at 0 while the pointer's is
-        // wherever it is: seeded, or the first motion jumped the guest
+        // wherever it is: seeded, or the first motion jumps the guest
         // cursor by up to 128 units.
         (void)controller->seedHostMiceLocked(controller->lastHostMouseLocked());
         // The Slot Config draft and the media panels' input fields describe
@@ -220,8 +219,8 @@ void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
                 cfg.builtInSlots[s]->cardKey == "chatmauve")
                 builtinRgb = true;
         // ...and a profile that does NOT must give the user's pipeline back:
-        // the forced RGB used to stick, and the live mode is persisted at
-        // quit, so one visit to the //c PAL rewrote `hi_res_mode` for good.
+        // the live mode is persisted at quit, so a forced RGB that stuck
+        // would rewrite `hi_res_mode` for good.
         const bool rgbAdapterLive =
             devicePanelCoordinator_->captureInventory().chatMauvePlugged();
         const auto sw = Apple2Display::modeForProfileSwitch(

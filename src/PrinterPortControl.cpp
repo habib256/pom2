@@ -63,8 +63,8 @@ bool parseOnOff(const std::string& v, bool& out)
 
 bool parseByte(const std::string& v, uint8_t& out)
 {
-    // 0x.. / $.. hex or plain decimal, the whole token. Base 0 read a
-    // leading 0 as OCTAL (`dsw1=010` → 8) and let whitespace and '+' in.
+    // 0x.. / $.. hex or plain decimal, the whole token. Not strtol's base 0:
+    // that reads a leading 0 as OCTAL (`dsw1=010` → 8). No whitespace, no '+'.
     std::string digits = v;
     int base = 10;
     if (digits.size() > 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) {

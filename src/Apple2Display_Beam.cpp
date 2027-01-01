@@ -26,9 +26,7 @@
 //   renderBeamRacing      the RGBA consumer (the composite signal path
 //                         has its own replay in fillCompositeSignal)
 //
-// Split out of Apple2Display.cpp 2026-09-02 under the file-size ratchet —
-// same move as Apple2Display_ChatMauve.cpp; shared page/band helpers live
-// in Apple2Display_Internal.h.
+// Shared page/band helpers: Apple2Display_Internal.h.
 
 #include "Apple2Display.h"
 
@@ -45,10 +43,9 @@
 
 using namespace pom2::a2disp;
 
-// See the member comment in the header. Only the fields that moved since the
-// last render with the CPU running are copied — an event-driven change made
-// while the machine still ran is already in `liveStateAtRun_` and is left to
-// the published frame (and to the beam-race replay) to describe.
+// See Apple2Display.h (Stopped-machine soft switches). Only the fields that
+// moved since the last render with the CPU running are copied; a change made
+// while it still ran is the published frame's (and the replay's) to describe.
 bool Apple2Display::applyIdleSwitchOverride(Memory::DisplayState& s,
                                             Memory& mem) const
 {
@@ -114,25 +111,11 @@ void Apple2Display::updateIdleVideoRam(Memory& mem, bool cycleMoved)
 
 bool Apple2Display::usesLegacyPath(Memory& mem, const Memory::DisplayState& state) const
 {
-    // Mirror the early-return branches at the top of renderInternalBand: a
-    // mid-scanline column split is only meaningful on the legacy 280-wide
-    // text / hi-res / lo-res path. The 560-wide Chat Mauve and IIe 80-col /
-    // DHGR modes paint full width (v1 horizontal-split scope-out).
+    // Keep in step with the early-return branches of renderInternalBandImpl.
     const bool cm = chatMauveActive();
-    // Under the card the WHOLE frame is 560-domain: the legacy tail of
-    // renderInternalBandImpl pixel-doubles its 280 band into frame80 during
-    // a replay, so every segment — text, lo-res, single HGR — composes in
-    // the SAME buffer. Before this, a DIX-style TEXT⇄HGR beam-raced frame
-    // painted half its segments into `frame` and half into `frame80`, and
-    // the presented buffer was whichever the LAST segment happened to set —
-    // rasters that run clean on the composite pipelines fell apart on the
-    // Chat Mauve one (the only mode where graphics are 560 while the
-    // machine sits in 40 columns).
-    //
-    // This SUBSUMES the narrower rule that preceded it (de2860f), which sent
-    // only the card's colour-TEXT mode down the 560 path. That test survived
-    // BELOW this return as `cm && …`, i.e. as dead code reading like a rule
-    // that still applied — removed rather than left to mislead.
+    // Under the card the WHOLE frame is 560-domain (renderInternalBandImpl
+    // doubles its 280 bands into frame80 during a replay): all segments must
+    // compose in the SAME buffer, or the one the LAST segment set is shown.
     if (cm || force560_) return false;
     if (isMonochrome() && !state.textMode) return false;
 
@@ -151,21 +134,15 @@ void Apple2Display::renderInternalSegment(Memory& mem, const Memory::DisplayStat
 {
     if (scanY0 >= scanY1 || col0 >= col1) return;
 
-    // Full width → straight to the column-agnostic band painter.
     if (col0 == 0 && col1 == 40) {
         renderInternalBand(mem, state, scanY0, scanY1);
         return;
     }
 
     // ── 560-wide IIe / Le Chat Mauve mode, column-bounded by save/restore ──
-    // The 560-dot painters (renderText80 / renderDhgr / renderLoResDouble /
-    // the Chat Mauve renders / the mixed-HGR upscale) have cross-column
-    // context and several sub-paths. Rather than thread [col0,col1) through
-    // each, paint the band full width into frame80 but preserve the columns
-    // OUTSIDE the [px0,px1) window — snapshot them first, restore after. This
-    // composes correctly across several 560-wide segments on one line (each
-    // restores what it does not own; final value of a column is whatever its
-    // owning segment painted). One byte column = 14 frame80 dots.
+    // The 560-dot painters have cross-column context: the band is painted full
+    // width into frame80, and the columns OUTSIDE [px0,px1) are snapshotted
+    // first and restored after. One byte column = 14 frame80 dots.
     // A line that MIXES a 40-col (280) and an 80-col (560) segment is pinned
     // to frame80 by renderBeamRacing (force560_): usesLegacyPath() then
     // sends the 280 segments here too, renderInternalBand doubles them
@@ -202,8 +179,7 @@ void Apple2Display::renderInternalSegment(Memory& mem, const Memory::DisplayStat
     }
 
     // ── Legacy 280-wide path, clipped to byte columns [col0, col1) ──────
-    // Same decision tree (and bandRows / bandScanlines clipping) as the
-    // legacy tail of renderInternalBand, with the column window threaded in.
+    // The legacy tail of renderInternalBandImpl, with the column window.
     setUseFrame80(false);
     int gLo = 0, gHi = 0, tLo = 0, tHi = 0;
     if (state.textMode) {
@@ -220,49 +196,28 @@ void Apple2Display::renderInternalSegment(Memory& mem, const Memory::DisplayStat
         if (state.mixedMode && bandRows(scanY0, scanY1, 20, 24, &tLo, &tHi))
             renderText(mem, state, tLo, tHi, col0, col1, scanY0, scanY1);
     }
-    // The text tints (a VidHD's $C022), over the columns this segment owns —
-    // renderInternalBand runs them for a full-width band; this clipped path
-    // used to skip them, so a split line lost its colours (hunt 2026-11-01).
+    // The text tints (a VidHD's $C022), over the columns this segment owns;
+    // renderInternalBand runs them for a full-width band.
     textTintPass(mem, state, scanY0, scanY1, col0 * 7, col1 * 7);
 }
 
-// A mid-line soft switch's VISIBLE column depends on WHICH switch it is.
-// History — the reasoning of 2026-09-02, superseded by the measurements and
-// the re-anchoring below (HIRES now shares PAGE2's column; "-24" / "-25" in
-// this paragraph are the old convention):
-// frameCycleToPos maps a switch's emuCycle to `byteCol = hpos - 24`, a
-// constant calibrated (madef_phase_probe / vbl_edge_phase) on MAD EFFECT's
-// mid-line $C055 — a PAGE2 flip, which is *fetch-side*: it selects the
-// address the scanner reads on its NEXT fetch, so its effect shows at the
-// following byte. The DHIRES/hi-res switches ($C056/$C057, $C05E/$C05F) are
-// *display-side*: they re-interpret the byte being fetched NOW, one
-// character cell LEFT of a page flip on the same cycle. Applying the
-// page-calibrated -24 to those drew OLDSKOOL FORT ET VERT's HGR-mode raster
-// bands one cell RIGHT of the TV-set art they frame — user-confirmed
-// 2026-09-02 (persists on genuine NMOS, so it is this mapping and not the
-// 65C02 cycle drift; the fix aligns in BOTH the Chat Mauve RGB and the
-// OpenEmulator composite paths). So those kinds get one column pulled back.
-// Subtracting after the [0,40] clamp equals clamping hpos-25 for every
-// in-range value, so a switch thrown in HBL (byteCol already 0 — the DIX
-// menu's $C056/$C057) stays at column 0 and does not move.
-// RE-ANCHORED 2026-11-08 (evening), every switch kind one column right of the
-// values documented below, together with the $C019 / //c VBLINT one-cycle lead
-// (Memory.cpp). The two moves cancel for any program that syncs on $C019 —
-// all of French Touch's DIX, MAD EFFECT, OLDSKOOL — so the columns checked by
-// eye on those stay exactly where they were. What changes is the convention,
-// which now matches the silicon in absolute terms:
-// [A] arekkusu42's BEAMPOS (VidModes disk, 2026-04-21) fails on POM2 by
-//     exactly one cycle between $C019's edge and the floating bus, on //e
-//     and //c alike, and passes with the lead.
+// A mid-line soft switch's VISIBLE column depends on WHICH switch it is:
+//   PAGE2 / 80STORE / HIRES / 80COL  hpos - 24 (kVideoAccessColumnOffset)
+//   AN3 / DHGR    hpos - 24 with 80COL on, hpos - 25 with it off
+//   ALTCHAR       hpos - 25
+//   TEXT / MIXED  hpos - 23
 // [A] Logic analyser on a real PAL //e rev B (S. Champailler, Accurapple
 //     logic_ana @ 69f45f3): a LORES/HIRES flip in bus cycle N reaches the
 //     LS166 on the load of the byte fetched in N + 1, i.e. hpos - 24 with the
-//     access stamped on N — the same pipeline as a store to video RAM, which
-//     has always been hpos - 24 (kVideoAccessColumnOffset).
-// So: PAGE2 / 80STORE / HIRES / 80COL at hpos - 24, AN3 / DHGR at hpos - 24
-// with 80COL on and hpos - 25 with it off, ALTCHAR at hpos - 25 (since
-// 2026-12-16), TEXT / MIXED at hpos - 23. A -25 the comments below give for
-// PAGE2 or HIRES is the same placement in the old convention. Pinned by
+//     access stamped on N — the same pipeline as a store to video RAM.
+// [A] arekkusu42's BEAMPOS (VidModes disk, 2026-04-21), $C019's edge against
+//     the floating bus: passes on //e and //c only with the one-cycle lead of
+//     $C019 / the //c's VBLINT (Memory.cpp). That lead and these columns move
+//     TOGETHER, or every program that syncs on $C019 (French Touch's) shifts.
+// Never move one kind against one demo: calibrate all French Touch parts at
+// once with grouik_sync_probe. Older figures (-25 for PAGE2 / HIRES) are the
+// same placement before the re-anchoring of 2026-11-08: history and eye checks
+// in docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes. Pinned by
 // raster_switch_kind_offset, ft_loader_sync and vbl_edge_phase.
 //
 // This is a column, not a dot: the 7 dots the double-res picture starts early
@@ -272,15 +227,9 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
 {
     int col = Apple2Display::frameCycleToPos(e.emuCycle, vstd).byteCol;
     switch (e.kind) {
-        // The DHIRES/AN3 colour clock ($C05E/$C05F) with 80COL off lands one
-        // column left of PAGE2 (and ALTCHAR, below). OLDSKOOL FORT ET VERT's
-        // raster bands are AN3-driven (its colour comes from the DHIRES
-        // artifact clock), and that is what the old-convention -25 (hpos - 24
-        // here) fixed — user-confirmed in both RGB and composite. HiRes and
-        // PAGE2 joined it on 2026-11-08 (below).
         case Memory::VideoEventKind::Dhgr:    // derived DHIRES state
         case Memory::VideoEventKind::An3:     // $C05E/$C05F  (AN3/DHIRES)
-            // Two effects, two columns (2026-11-08, evening):
+            // Two effects, two columns:
             //  * 80COL ON — AN3 turns double hi-res on or off, i.e. the aux
             //    loads, on 80COL's own schedule: hpos - 24, with PAGE2. This
             //    is the placement DIX's OLDSKOOL raster bands were checked
@@ -297,58 +246,39 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
             //    bit-7 byte loaded while AN3 is off is not delayed.
             if (!eightyColNow) col = std::max(col - 1, 0);
             break;
-        // PAGE2 / 80STORE: hpos - 25 in the convention before the
-        // re-anchoring, hpos - 24 now, with HiRes (2026-11-08). Two parts of French
-        // Touch's DIX — the release built for real PAL machines ("IRL
-        // machines PAL", loader.a) — fix it, on the same loader sync chain:
-        // (French Touch's timings were tuned on real PAL machines, so they
-        // are graded A, CLAUDE.md § grades.)
+        // PAGE2 / 80STORE / HiRes / 80COL: hpos - 24.
+        // French Touch's DIX, the release built for real PAL machines ("IRL
+        // machines PAL", loader.a), timings tuned on them, hence [A]. Offsets
+        // here are as read BEFORE the $C019 lead, one more than today's:
         // [A] Crazy Cycles II part 1 flips pages 8 times a line, 5 cycles
-        //     apart (`LDA (CELLn),Y`), to draw 8 cells x 5 bytes = 40
-        //     columns; at -24 every boundary sat one column right (a black
-        //     sliver at column 0, a 4-byte last cell). At -25 the grid is
-        //     whole (grouik_sync_probe § 7, "cell-grid phase").
+        //     apart (`LDA (CELLn),Y`), for 8 cells x 5 bytes = 40 columns:
+        //     whole at -25 (grouik_sync_probe § 7, "cell-grid phase"), at -24
+        //     a black sliver at column 0 and a 4-byte last cell.
         // [A] Mad Effect's silhouette edge (the `LDA $C055` after an HBL
-        //     `LDA $C054`, routine.a) sweeps beam cycles 40..64; every edge
-        //     lands on screen only for an offset in [25, 40] — at -24 the
-        //     cycle-64 extreme fell past column 39.
-        // The 2026-07-31 -24 came from a standalone MADEF.dsk of unknown
-        // build: its source ships a "REAL PAL APPLE II" and an
-        // "APPLEWIN/A2PC" RET_VBL a few cycles apart, and that disk is no
-        // longer in the tree to tell which. TEXT / MIXED keep their measured
-        // one-cycle lag behind a PAGE2 flip ([A] photos, below): hpos - 24.
-        // HiRes ($C056/$C057) with them: like PAGE2 it changes the ADDRESS
-        // the scanner fetches, and two French Touch parts the user checked
-        // by eye on 2026-11-08 put it there — OLDSKOOL FORT ET VERT, whose
-        // only mid-line switches are HiRes at beam cycles 25/26 (its AN3
-        // writes all fall in HBL), sat 2 columns off at -24 for both and one
-        // with PAGE2 alone moved; Mad Effect 2's LoRes reads at cycles 22-32
-        // made its first column wrong from top to bottom. Checked by eye in
-        // POM2 by the user on 2026-11-08 (a visual check of the emulator,
-        // not a hardware measurement), with PAGE2 + HiRes at -25: OLDSKOOL
-        // "parfait"
-        // on the unenhanced //e PAL (NMOS — it is 6502-only), Mad Effect
-        // "parfait", Mad Effect 2 and Crazy Cycles II "parfaitement calé". (The 2026-09-02
-        // report that pulled HiRes back to -24 was made against the old
-        // PAGE2 -24 chain and the standalone MADEF.dsk.)
+        //     `LDA $C054`, routine.a) sweeps beam cycles 40..64: all on
+        //     screen only for an offset in [25, 40]. The sweep that gave -24 on
+        //     2026-07-31 used a standalone MADEF.dsk of unknown build: its
+        //     source ships a "REAL PAL APPLE II" and an "APPLEWIN/A2PC" RET_VBL
+        //     a few cycles apart, and that disk is no longer in the tree.
+        // HiRes, like PAGE2, changes the ADDRESS the scanner fetches. OLDSKOOL
+        // FORT ET VERT (only mid-line switches: HiRes at beam cycles 25/26;
+        // its AN3 writes all fall in HBL) and Mad Effect 2 (LoRes reads at
+        // cycles 22-32) were checked by eye in POM2 by the user on 2026-11-08,
+        // not measured on hardware: right with PAGE2 + HiRes at -25, while at
+        // -24 OLDSKOOL (6502-only: unenhanced //e) sat 2 columns off and Mad
+        // Effect 2's first column was wrong from top to bottom.
         // [A] Logic analyser on a real PAL //e rev B (S. Champailler,
         //     Accurapple logic_ana/ls166.csv @ 69f45f3, read off 2026-11-08):
         //     mid-line BIT $C056 and BIT $C057, twice each, change the LS166's
         //     load on the 3rd LDPS after the access cycle starts — HIRES's
         //     one-14M-late load (+2.296 us against +2.224) included — while a
-        //     TEXT flip on the same machine first shows on the 4th. HiRes one
-        //     byte left of TEXT is therefore measured, not only seen.
-        // 80COL ($C00C/$C00D) joined them on 2026-11-08 (then at hpos - 25,
-        // now hpos - 24 with the rest, see the re-anchoring note), on a
-        // measurement:
-        // [A] logic analyser on a real PAL //e rev B (S. Champailler,
-        //     Accurapple logic_ana/ls166.csv @ 69f45f3): after a mid-line
+        //     TEXT flip on the same machine first shows on the 4th: HiRes is
+        //     one byte left of TEXT.
+        // [A] 80COL ($C00C/$C00D), ls166.csv @ 69f45f3 again: after a mid-line
         //     STA $C00D the first aux load (PHASE 0's extra LDPS) comes
         //     +1.73 us after the write cycle starts, and its main partner is
         //     the 3rd LDPS — the byte a PAGE2 flip on that cycle reaches;
-        //     STA $C00C drops the aux load at the same place. It had fallen
-        //     to TEXT's rule, one column late. Pinned by
-        //     raster_switch_kind_offset.
+        //     STA $C00C drops the aux load at the same place.
         case Memory::VideoEventKind::HiRes:
         case Memory::VideoEventKind::Page2:
         case Memory::VideoEventKind::EightyStore:
@@ -356,13 +286,12 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
             const VideoTiming& t = pom2VideoTiming(vstd);
             const int hpos = static_cast<int>(
                 e.emuCycle % static_cast<uint64_t>(t.cyclesPerScanline));
-            col = std::clamp(hpos - kVideoAccessColumnOffset, 0, 40);         // re-anchored: was - 25
+            col = std::clamp(hpos - kVideoAccessColumnOffset, 0, 40);
             break;
         }
         // TEXT ($C050/$C051) and MIXED ($C052/$C053) reach the screen ONE
         // cycle after a PAGE2 flip made on the same cycle, so they land one
-        // column RIGHT of the PAGE2 mapping: hpos - 23 (hpos - 24 in the
-        // convention before the 2026-11-08 re-anchoring).
+        // column RIGHT of the PAGE2 mapping: hpos - 23.
         // [A] tomcw, AppleWin GH#656 (2019), real //e PAL photos: after
         //     Sather's VBL sync, `LDA $C055/$C054` on line 0 and
         //     `LDA $C050/$C051` on line 7 at the same phase — the GR box is
@@ -387,7 +316,7 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
         //     fetch's address.
         // Computed from hpos (not col+1) so a switch at hpos 25 lands at
         // column 1 and one in HBL (hpos <= 24) at column 0.
-        // Audit: docs/audits/parite-apple2video-2026-11-01.md, Rapport 2.
+        // Audit: docs/archive/parite-apple2video-2026-11-01.md, Rapport 2.
         case Memory::VideoEventKind::TextMode:
         case Memory::VideoEventKind::MixedMode: {
             const VideoTiming& t = pom2VideoTiming(vstd);
@@ -397,8 +326,7 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
             break;
         }
         // ALTCHAR ($C00E/$C00F): ONE column LEFT of PAGE2, hpos - 25 — with
-        // AN3 under 80COL off, two columns left of TEXT (2026-12-16; before
-        // it was placed with TEXT at hpos - 23, unmeasured).
+        // AN3 under 80COL off, two columns left of TEXT.
         // [A] arekkusu42's VIDSYNC (VidModes_260421, src/VIDSYNC.S: one
         //     65-cycle loop for every switch, `STY $C0xx` on, `STA $C0yy-128,X`
         //     off five cycles later, over a 5-column box drawn between
@@ -425,9 +353,8 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
         //     in that PR (seven 14M later) agrees. A byte-column split cannot
         //     show it: the aux cell changes here too, one 80-column character
         //     early. [F] unmeasured; settled by the photograph's TXT80 rows.
-        // From hpos, so that one thrown in HBL lands at column 0 (as
-        // `min(col + 1, 40)` on the clamped column it once landed at column
-        // 1, bug hunt 2026-12-03).
+        // From hpos, not from the clamped column, so that one thrown in HBL
+        // lands at column 0.
         case Memory::VideoEventKind::AltChar: {
             const VideoTiming& t = pom2VideoTiming(vstd);
             const int hpos = static_cast<int>(
@@ -460,24 +387,18 @@ void Apple2Display::forEachBeamSegment(
     const std::function<void(int)>* beforeBand)
 {
     // ── Double-buffer page flips (DROL-class) vs beam-raced page splits ──
-    // A frame whose PAGE2 events all go ONE direction is a buffer flip, not
-    // beam racing: the game flips, then spends the next frames redrawing the
-    // page it just hid. Replaying that flip at its raster position would
-    // paint the band ABOVE it from the now-hidden page — but we read RAM at
-    // render time, not at beam time, so that band shows the page MID-REDRAW
-    // (half-erased sprites → strong flicker; the real beam saw it pristine).
-    // Apply the final page frame-wide instead: the page displayed at frame
-    // end is the freshly completed buffer, which is exactly what RAM holds.
-    // Real beam-raced effects (DIX MODPAGE: page 1 left, page 2 right of the
-    // SAME line) flip BOTH directions within a frame and keep exact replay.
+    // A frame whose PAGE2 events all go ONE direction is a buffer flip: the
+    // game then redraws the page it just hid. Without beam-time RAM the band
+    // above the flip would show that page MID-REDRAW (strong flicker), so the
+    // final page applies frame-wide: it is the completed buffer. Beam-raced
+    // effects (DIX MODPAGE: page 1 left, page 2 right of the SAME line) flip
+    // BOTH directions and keep the exact replay.
     bool pageOn = false, pageOff = false;
     for (const auto& e : events)
         if (e.kind == Memory::VideoEventKind::Page2)
             (e.value ? pageOn : pageOff) = true;
-    // With beam-time RAM (`beforeBand`, the video write log) the band above
-    // the flip reads the page as the beam saw it, so the exact replay is
-    // right and the shortcut — which hides the tear a real machine shows —
-    // is not needed.
+    // With beam-time RAM (`beforeBand`, the video write log) the exact replay
+    // is right, and shows the tear a real machine shows.
     Memory::DisplayState start = frameStart;
     if (pageOn != pageOff && !beforeBand) {
         start.page2 = pageOn;
@@ -514,11 +435,8 @@ void Apple2Display::forEachBeamSegment(
         evCol.swap(sortedCol);
     }
 
-    // Per visible scanline, the ordered list of column segments [prevEnd,
-    // colEnd) and the display state active across each. Events on a scanline
-    // subdivide it at their byteCol; the end-of-line state carries into the
-    // next line. A scanline with no events is a single full-width [0, 40)
-    // segment — the common case.
+    // Per visible scanline, its column segments [prevEnd, colEnd) and the state
+    // across each; the end-of-line state carries into the next line.
     struct Seg { int colEnd; Memory::DisplayState st; uint8_t latch; };
     std::array<std::vector<Seg>, kHeight> perLine;
     // Lines a Cut event starts: a band must begin there even though the
@@ -546,19 +464,16 @@ void Apple2Display::forEachBeamSegment(
             ++ei;
         }
         // No EMPTY [40,40) segment when the line's last event sits at column
-        // 40: the composite path sets a band's demodulation phase from every
-        // segment before it looks at the columns, so a zero-width one
-        // re-phased a DHGR line (hue off by 90 degrees) or flagged a mixed
-        // band for nothing (bug hunt 2026-12-03). `cur` carries the state on.
+        // 40: the composite path sets the demodulation phase from every
+        // segment before it looks at the columns, so a zero-width one would
+        // turn a DHGR line's hue by 90 degrees, or flag a mixed band for
+        // nothing. `cur` carries the state on.
         if (prevCol < 40 || segs.empty()) segs.push_back({40, cur, latch});
         perLine[y] = std::move(segs);
     }
 
-    // Merge vertically-adjacent scanlines with identical segmentation into one
-    // band, then paint each band's column segments. A run of event-free lines
-    // collapses to a single full-width paint — byte-identical to the
-    // pre-horizontal-split behaviour (so existing demos do not regress), and
-    // text / lo-res whose character row spans the band still paint whole rows.
+    // Merge adjacent scanlines with identical segmentation into one band, so
+    // event-free lines and whole text / lo-res rows are painted in one go.
     auto sameState = [](const Memory::DisplayState& x, const Memory::DisplayState& z) {
         return x.textMode == z.textMode && x.mixedMode == z.mixedMode &&
                x.page2 == z.page2 && x.hiRes == z.hiRes &&
@@ -600,8 +515,8 @@ Apple2Display::BeamTimeRam::BeamTimeRam(Apple2Display& d, Memory& m,
     : display(d), mem(m), on(false)
 {
     // Built AFTER renderCardPicture, never before: a VidHD paints SHR from
-    // aux $2000-$9FFF in one pass, and a rewind armed first left lines 0-102
-    // (below $6000) at the frame start and the rest live — a shear at ~102.
+    // aux $2000-$9FFF in one pass, and the rewind covers only what is below
+    // $6000 (lines 0-102), so the picture would shear at ~102.
     // A pause alone keeps beam-time RAM. Host edits and single steps are
     // stamped after the published frame and must show immediately instead.
     if (d.cpuIdle_) {
@@ -609,9 +524,7 @@ Apple2Display::BeamTimeRam::BeamTimeRam(Apple2Display& d, Memory& m,
         if (d.idleVideoRamEdited_ || d.applyIdleSwitchOverride(stoppedState, m)) return;
     }
     // A frame with no soft-switch event cuts bands only for writes into the
-    // pages it shows: a write elsewhere (the hidden page) cannot change the
-    // picture, and an extra band would only move the paint off the
-    // full-frame path for nothing.
+    // pages it shows: a write to the hidden page cannot change the picture.
     const Memory::DisplayState st = m.getDisplayStateAtFrameStart();
     const bool page2 = st.page2 && !st.eightyStore;
     const std::function<bool(uint16_t, bool)> shown = [st, page2](uint16_t a, bool) {
@@ -647,11 +560,10 @@ Apple2Display::BeamTimeRam::~BeamTimeRam()
 
 // patchMixedTextBand's no-split path. Beam-time RAM cut inside the band (a
 // frame with no event keeps its cuts in beamCuts_, not in `events`): paint
-// it in those bands, in the 560 domain, as the split path does — painted
-// once from line 160 the composite pipelines showed a status-line write a
-// frame late below it, where the LUT ones showed the tear (bug hunt
-// 2026-10-23). Otherwise moves RAM to line 160 and leaves the band to the
-// caller. True when the band is painted.
+// it in those bands, in the 560 domain, as the split path does, so the
+// composite pipelines show a status-line write's tear as the LUT ones do.
+// Otherwise moves RAM to line 160 and leaves the band to the caller. True
+// when the band is painted.
 bool Apple2Display::patchMixedTextByCuts(Memory& mem, const Memory::DisplayState& state)
 {
     if (!std::any_of(beamCuts_.begin(), beamCuts_.end(), [](uint16_t c) {
@@ -884,7 +796,7 @@ void Apple2Display::signalInFlightColumn(const Memory& mem, const Memory::Displa
     using namespace pom2::a2v;
     // A switch at column 40 (HIRES/LORES at hpos 64, TEXT at 63) would leave
     // column 39 in flight, but forEachBeamSegment opens no segment there:
-    // not modelled (DEV.md § Beam-racing, "The column in flight").
+    // not modelled (docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes, "The column in flight").
     if (col <= 0 || col >= 40) return;
     // [F] The MIXED band's text is painted after the demod on the paths
     // that leave it black: its rows are left alone.
@@ -910,16 +822,11 @@ void Apple2Display::renderBeamRacing(Memory& mem,
     const uint8_t startLatch = (chatMauve && !events.empty())
         ? static_cast<uint8_t>(chatMauve->latchBefore(events.front().emuCycle))
         : 0b11;
-    // Frame-start state + any soft switch poked while the machine is stopped
-    // (see Apple2Display::applyIdleSwitchOverride).
     Memory::DisplayState beamStart = mem.getDisplayStateAtFrameStart();
     applyIdleSwitchOverride(beamStart, mem);
-    // Which buffer does this frame live in? A replay whose segments are not
-    // all 280-wide or all 560-wide painted half the picture into `frame` and
-    // half into `frame80`, and pixels() followed whichever the LAST segment
-    // set — the other half showed the PREVIOUS frame. Probe the segmentation
-    // first and, when it straddles, pin the frame to the 560 domain: exactly
-    // what the Chat Mauve already does, for the same reason.
+    // Probe the segmentation first: a replay mixing 280-wide and 560-wide
+    // segments is pinned to the 560 domain, or half the picture would go to
+    // the buffer pixels() does not publish (see usesLegacyPath).
     bool anyLegacy = false, any560 = false;
     forEachBeamSegment(beamStart, events, mem.videoStandard(), startLatch,
         [&](const Memory::DisplayState& st, int, int, int, int, uint8_t) {

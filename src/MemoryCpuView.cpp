@@ -16,26 +16,20 @@
 
 // ── What the CPU would see, without touching anything ────────────────────
 //
-// One concern, one translation unit (CLAUDE.md). The peek functions here answer
-// "which byte does the 6502 fetch at this address, right now?" for INSPECTORS
-// — the Debugger panel's disassembly, the Memory Viewer's grid and its undo
-// record, the Mouse Inspector's screen holes. They resolve //e aux routing
-// (including the live RamWorks bank), the language card's bank/read/ALTZP
-// state, INTCXROM / SLOTC3ROM / INTC8ROM and the //c's bank-1 alt firmware —
-// and they do it with NO side effect, which is the whole point: reading a
-// soft switch through the emulated bus clocks the Disk II, clears the
-// keyboard strobe and moves the video beam, so an inspector must not.
+// The peek functions here answer "which byte does the 6502 fetch at this
+// address, right now?" for INSPECTORS — the Debugger panel's disassembly, the
+// Memory Viewer's grid and its undo record, the Mouse Inspector's screen
+// holes. They resolve //e aux routing (including the live RamWorks bank), the
+// language card's bank/read/ALTZP state, INTCXROM / SLOTC3ROM / INTC8ROM and
+// the //c's bank-1 alt firmware, with NO side effect: reading a soft switch
+// through the emulated bus clocks the Disk II, clears the keyboard strobe and
+// moves the video beam, so an inspector must not.
 //
 // $C000-$C0FF therefore stays the flat mirror on purpose. A SLOT window at
 // $C100-$CFFF asks the card's own side-effect-free peek, and keeps the
 // mirror when the card cannot answer without an action (the CFFA's task
 // file; the Mockingboard's 6522 can: SlotPeripheral::peekSlotRom); the //c+
 // MIG windows have read side effects of their own.
-//
-// They live here rather than in Memory.cpp because that file is one of the
-// god-objects TODO.md's size ratchet exists to hold still, and because this
-// is a self-contained question about the paging model rather than part of the
-// bus itself.
 
 #include "Memory.h"
 
@@ -91,14 +85,10 @@ uint8_t Memory::peekCpuView(uint16_t addr) const
 
 uint8_t Memory::peekUnpatched(uint16_t addr) const
 {
-    // WHY this exists: the Debugger panel and the Memory Viewer both read
-    // `data()` — the flat MAIN-bank mirror — so on a //e they disassembled
-    // and displayed main RAM while the CPU was fetching from aux or from the
-    // language card, and the viewer's Undo recorded a main byte for a write
-    // that had gone to aux. This resolves the same paging state memRead()
-    // resolves, but every branch below is a pure load: nothing here toggles a
-    // soft switch, latches INTC8ROM, claims the $C800 window or steps a
-    // stateful intercept (NoSlotClock, //c+ MIG).
+    // Resolves the same paging state as memRead() (`data()` is only the flat
+    // MAIN-bank mirror), but every branch below must stay a pure load: nothing
+    // here toggles a soft switch, latches INTC8ROM, claims the $C800 window or
+    // steps a stateful intercept (NoSlotClock, //c+ MIG).
     if (flatMap()) return mem[addr];       // Klaus harness / a card CPU's bus
 
     if (addr < 0xC000) {
@@ -106,9 +96,8 @@ uint8_t Memory::peekUnpatched(uint16_t addr) const
         // The aux-slot card's turn, in iieMemRead's order (Memory.cpp): the
         // Premium SoftCard //e answers a RAMRD read of aux $2000 with the
         // Z80's status, and while it inverts A15 every aux access lands on
-        // the physical cell addr ^ $8000 (the Z80's map). Without this the
-        // listing, the viewers and the Watch showed aux[addr], a byte the
-        // CPU was not reading. answersStatus is const: no side effect.
+        // the physical cell addr ^ $8000 (the Z80's map). answersStatus is
+        // const: no side effect.
         if (auxPort_) {
             uint8_t status = 0;
             if (addr == 0x2000 && (iieMemMode & MF_RAMRD) && auxPort_->answersStatus(status))
@@ -139,11 +128,8 @@ uint8_t Memory::peekUnpatched(uint16_t addr) const
             // bank-0 punch for a card that exposesIicOnboardRom (the
             // AppleWin-HLE mouse at $C400, the ClockCard, the ARMED $C500
             // stub), then that stub's $C800 bank while its window is open.
-            // The view used to stop at the internal ROM, so the debugger
-            // disassembled the //c's own mouse / SmartPort firmware while
-            // the CPU ran the card's (bug hunt 2026-10-16). Each card is
-            // asked through peekSlotRom / peekExpansionRom, which latch
-            // nothing; a card that cannot answer shows the flat mirror.
+            // Each card is asked through peekSlotRom / peekExpansionRom, which
+            // latch nothing; a card that cannot answer shows the flat mirror.
             const auto cardPeek = [&](const SlotPeripheral* p, bool expansion) {
                 uint8_t out = 0;
                 const bool ok = expansion
@@ -183,11 +169,10 @@ uint8_t Memory::peekUnpatched(uint16_t addr) const
     }
     // Slot-ROM window: the card's own side-effect-free peek, when it has
     // one. The flat mirror is never filled here on a //e (its internal ROM
-    // lives in internalIORom), so a card's firmware read as $00: the
-    // debugger disassembled BRKs, and Step Over / Step Out never saw the
-    // card's RTS — F8 on a `JSR $C5xx` SmartPort call became an unbounded
-    // Run (bug hunt 2026-10-23). A card that cannot peek (several decode
-    // MMIO inside their $Cn00 page; see Memory.h) still shows the mirror.
+    // lives in internalIORom) and reads $00: Step Over / Step Out would never
+    // see the card's RTS, and F8 on a `JSR $C5xx` would run unbounded. A card
+    // that cannot peek (several decode MMIO inside their $Cn00 page; see
+    // Memory.h) still shows the mirror.
     uint8_t out = 0;
     if (addr <= 0xC7FF) {
         if (const SlotPeripheral* p = slots.peripheral((addr >> 8) & 0x07);
@@ -215,10 +200,10 @@ uint8_t Memory::peekCpuWriteTarget(uint16_t addr) const
     // still mapped for reads ([B] Sather UTAIIe pp. 5-23/5-24, page images;
     // quoted in tests/language_card_smoke_test.cpp) — is exactly the case
     // where they disagree: the read view is Monitor/Applesoft ROM while the
-    // write lands in LC RAM. Handing the ROM byte back as "the byte this write replaces" made the Memory
-    // Viewer's UNDO push a ROM opcode into Language-Card RAM. Resolve the RAM
-    // cell whenever writes are enabled; when they are not, the write is
-    // dropped and so is its undo, so the read view is the right answer.
+    // write lands in LC RAM, and the Memory Viewer's UNDO would push a ROM
+    // opcode into that RAM. Resolve the RAM cell whenever writes are enabled;
+    // when they are not, the write is dropped and so is its undo, so the read
+    // view is the right answer.
     // A card holding INH for writes owns the cell (its inhRead is a plain
     // RAM index, whatever its read mode).
     if (addr >= 0xD000 && lcInhibitor_ && lcInhibitor_->inhibitsWrite())
@@ -286,9 +271,8 @@ pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
             if (auxFlip_) return B{B::AuxA15, ramWorksBank_};
         }
         // A RamWorks bank number with no RAM behind it reaches the scratch
-        // (Memory.cpp, `ramWorksAbsent_`), not the last bank installed: a
-        // watchpoint on that bank fired and the heatmap marked it on writes
-        // that went nowhere (bug hunt 2026-12-17).
+        // (Memory.cpp, `ramWorksAbsent_`), not the last bank installed: that
+        // bank's watchpoints and heatmap must not see it.
         if (ramWorksBanks_ > 1 && ramWorksAbsent_) return {B::Ignored};
         return B{B::Aux, ramWorksBank_};
     }

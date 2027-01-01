@@ -38,9 +38,8 @@ IIcClassProfile::IIcClassProfile(const uint8_t* payload, std::size_t payloadSize
     if (payloadSize > 0x3bbf && payload[0x3bbf] == 0x05) {
         isPlus_ = true;
     }
-    // Stash bank 1 (upper 16 KB) for the $C028 ROMBANK toggle. Only
-    // 32 KB dumps provide it; 16 KB rev-255 //c passes nullptr and the
-    // alt-firmware read paths stay inert (hasAltBank_ == false).
+    // Bank 1, for the $C028 toggle: 32 KB dumps only; the 16 KB rev-255 //c
+    // passes nullptr.
     if (altBank16k) {
         std::copy(altBank16k, altBank16k + 0x4000, altFirmware_.begin());
         hasAltBank_ = true;
@@ -70,13 +69,8 @@ bool IIcClassProfile::romBankToggle()
     // an alt bank but no MIG, so it must not poke MIG/hub state.
     if (isPlus_ && !romBank_) {
         migPage_ = 0;
-        // MAME clears the STATE, not just the wire: `m_intdrive = false;
-        // m_35sel = false;` are the same variables recalc_active_device()
-        // reads. POM2 keeps a private copy of intdrive (it is what
-        // appendSnapshotState serialises) next to the hub's, and only the
-        // hub's was being cleared here — so after any $C028 →bank-0 edge
-        // the profile still claimed "internal 3.5-inch drive selected" while the hub
-        // routed to nothing, and the snapshot recorded that stale claim.
+        // Clear the private copies AND the hub's: the private ones are what
+        // appendSnapshotState serialises, so a stale one would be saved.
         migIntDrive_ = false;
         mig35Sel_    = false;
         if (hub_) {
@@ -96,8 +90,9 @@ void IIcClassProfile::onResetSoftSwitches(bool warm)
     // apple2cp.rom) that is only reachable if bank 1 is still mapped. That
     // stub's bank-0 toggle then clears the selects (romBankToggle).
     // [B] IIc TechRef 2nd ed. Table 11-15 p. 328 (page image): the MIG's
-    // RESET* pin is "System reset or ROM address 14" (Fig. 11-58 sheet 5: UC6 ANDs them) — the chip is held reset
-    // by RESET and whenever bank 0 is mapped, so the selects drop either way;
+    // RESET* pin is "System reset or ROM address 14" (Fig. 11-58 sheet 5: UC6
+    // ANDs them) — the chip is held reset by RESET and whenever bank 0 is
+    // mapped, so the selects drop either way;
     // POM2 drops them at the bank-0 edge, which the bank-1 RESET stub reaches
     // at once. [F] Whether HDSEL (pin 19, a latched output) clears under
     // reset: POM2 keeps it. Settled by: a scope on pin 19 across Ctrl-Reset
@@ -107,11 +102,9 @@ void IIcClassProfile::onResetSoftSwitches(bool warm)
         return;
     }
     romBank_ = false;
-    // The hub's copies of the MIG drive selects are cleared by
-    // SmartPortHub::reset(); these private ones must follow, as they do on a
-    // bank-0 edge (romBankToggle). They are what the snapshot serialises, so
-    // a reset taken with $CE40 / $CC80 set left them stale, and a restore
-    // wrote the stale selection back into the hub (bug hunt 2026-09-29).
+    // SmartPortHub::reset() clears the hub's copies of the MIG drive selects;
+    // these private ones must follow, or a snapshot saves the stale selection
+    // and a restore writes it back into the hub.
     migIntDrive_ = false;
     mig35Sel_    = false;
     migHdSel_    = false;
@@ -122,15 +115,12 @@ void IIcClassProfile::onResetSoftSwitches(bool warm)
 
 bool IIcClassProfile::servesExternalSmartPort()
 {
-    // The plain 32 KB //c, with a device on its port ([C] 3420033a.256). Its bank-0 $C500 page
-    // is the real controller firmware (the Liron's entry code, relocated) and its
-    // bank 1 the SmartPort bus code ($C897, 50 polls); with something answering on the bus,
-    // that firmware enumerates and boots the drive itself, and the
-    // host-served substitute must stay out of its way.
-    // …and the //c+ as well: its own firmware probes the rear connector for
-    // an intelligent device at boot ([C] apple2cp.rom $F223 in bank 1, the same 50-poll
-    // scan), and boots or lists what answers. With a device answering, the
-    // real $C500 must run, not the substitute.
+    // With a device answering on the bus, the real $C500 firmware enumerates
+    // and boots it; the host-served substitute must stay out of its way.
+    // [C] 3420033a.256, the plain 32 KB //c: bank-0 $C500 is the controller
+    // firmware (the Liron's entry code, relocated), bank 1 the SmartPort bus
+    // code ($C897, 50 polls). [C] apple2cp.rom $F223 in bank 1: the //c+ does
+    // the same 50-poll scan of the rear connector at boot.
     return hasAltBank_ && extPort_ && extPort_->live();
 }
 
@@ -168,32 +158,22 @@ bool IIcClassProfile::ioReadIWM(uint16_t addr, uint64_t cyc, uint8_t& out)
     // turbo / head tracking; the **value** returned to the CPU is the
     // IWM's when authoritative.
     //
-    // **//c+ ONLY.** MAME wires its IWM as *the* slot-6 controller,
-    // replacing the Disk II. POM2 does not: the DiskIICard stays
-    // authoritative for 5.25" (see iwmAuthoritative_), so mirroring here
-    // adds a *second* controller on the same soft switches without
-    // supplying the data path — and the IWM's phase/motor handling then
-    // fights the DiskIICard's over one drive. On a plain //c that
-    // corrupts the head position and DOS 3.3 RWTS falls into endless
-    // seek/retry storms ($B948-$B956, head oscillating track N<->0):
-    // Print Shop could not save its setup or load its print overlay, so
-    // printing silently produced nothing. The IWM is only needed where
-    // it actually owns a drive — the //c+ MIG / Sony 3.5" path — hence
-    // the isPlus_ gate. Pinned by `iic_diskii_no_iwm_conflict`.
+    // **//c+ ONLY** (isPlus_): that is where the IWM owns a drive, the MIG /
+    // Sony 3.5" path. Elsewhere it would be a second controller beside the
+    // DiskIICard on the same switches: two of them stepping one drive drift
+    // the head, and DOS 3.3 RWTS loops in seek/retry ($B948-$B956).
+    // Pinned by `iic_diskii_no_iwm_conflict`.
+    // See docs/dev/storage-iwm-disk2.md § //c IWM and the slot-6 Disk II: who owns the drive.
     if (!hasAltBank_ || !iwm_ || !isPlus_) return false;
     iwm_->tick(cyc);
     const uint8_t v = iwm_->read(static_cast<uint8_t>(addr & 0xF));
     // The IWM's value is returned ONLY while the hub routes to a 3.5"
-    // Sony drive — the one device this IWM actually owns. For everything
-    // else (5.25" selected, or nothing selected during the firmware's
-    // boot drive-scan) the DiskIICard LSS answers: the 2026-07 bug hunt
-    // showed the IWM's bit-cell walker mis-frames DOS 3.3 RWTS reads
-    // enough that a SAVE on the //c+ ended in I/O ERROR (write-verify
-    // re-reads through the walker), while the full boot + write
-    // round-trip is clean through the LSS. This is POM2's split of
-    // MAME's single-controller model (apple2e.cpp recalc_active_device
-    // hands m_cur_floppy to ONE iwm): each drive class keeps the
-    // controller that owns it.
+    // Sony drive. For everything else (5.25" selected, or nothing selected
+    // during the firmware's boot drive-scan) the DiskIICard LSS answers: the
+    // IWM's bit-cell walker mis-frames DOS 3.3 RWTS reads enough that a SAVE
+    // on the //c+ ends in I/O ERROR (write-verify re-reads through it). MAME
+    // has a single controller instead (apple2e.cpp recalc_active_device
+    // hands m_cur_floppy to ONE iwm).
     // The rear connector's SmartPort device, on the //c+'s own IWM: while
     // the firmware addresses the bus (or a transaction is in flight) the
     // port answers with the Sony-select path off; Sony sense probes must
@@ -204,10 +184,9 @@ bool IIcClassProfile::ioReadIWM(uint16_t addr, uint64_t cyc, uint8_t& out)
         out = v;
         return true;
     }
-    // Shadow: IWM state advanced (the firmware's status probes and the
-    // MIG handshake still see a live chip), but the byte returned to the
-    // CPU comes from the slot-6 DiskIICard LSS path (caller falls
-    // through).
+    // Shadow: the IWM's state advanced (the firmware's status probes and the
+    // MIG handshake see a live chip), but the caller falls through to the
+    // slot-6 DiskIICard for the byte.
     return false;
 }
 
@@ -237,7 +216,7 @@ bool IIcClassProfile::internalRomRead(uint16_t addr, uint8_t floatBus, uint8_t& 
     // the dump gives only with $CCxx in it; its 5.25" WriteBlock runs code at
     // $CC00-$CC7E and reads its table at $CC80-$CCFF. [D] MAME
     // `apple2e.cpp:3198-3203 c800_b2_int_r` @ mame0289 answers the floating
-    // bus there, as POM2 did until 2026-12-30: the self-test failed.
+    // bus there, which fails the self-test: not followed.
     if (isPlus_ && romBank_ && (addr & 0xFE00) == 0xCE00) {
         out = migRead(static_cast<uint16_t>(0x200 | (addr & 0xFF)), floatBus);
         return true;
@@ -327,12 +306,12 @@ void IIcClassProfile::migWrite(uint16_t migOffset, uint8_t value)
     // sheet 5 p. 416, page image, draws the same pins, so $CDxx = $CCxx and
     // $CFxx = $CExx to the chip; [C] bank 1 is blank in both $CE00 and $CF00). [D] KEGS moremem.c mig_read/mig_write @
     // d8f405ca decode `loc & 0xfe0`; MAME apple2e.cpp:666/719 @ mame0289 tests
-    // single bytes, as POM2 did until 2026-12-22. In those two blocks the shipped ROM uses only the
-    // first byte.
+    // single bytes (not followed). In those two blocks the shipped ROM uses
+    // only the first byte.
     if (migOffset >= 0x40 && migOffset < 0x60) {
-        // IWM reset ([D] MAME `apple2e.cpp:666-669 @ mame0289`). The //c+ alt firmware
-        // writes here on every boot; without it stale mode/control/whd
-        // state leaks into the fresh IWM probe sequence (E-5-4).
+        // IWM reset ([D] MAME `apple2e.cpp:666-669 @ mame0289`). The //c+ alt
+        // firmware writes here on every boot, or stale mode/control/whd state
+        // leaks into its IWM probe sequence (E-5-4).
         if (iwm_) iwm_->reset();
         return;
     }
@@ -361,8 +340,8 @@ void IIcClassProfile::migWrite(uint16_t migOffset, uint8_t value)
     // pin 18 3.5 DRIVE* is active low.
     // [D] KEGS-universal moremem.c mig_write @ d8f405ca agrees ($CE40 "Set 3.5
     // signal on db19"); MAME apple2e.cpp:704-716 @ mame0289 has the levels
-    // reversed, and copying it kept the real firmware from finding any Sony
-    // on the rear port. ROMBANK's reset still deselects 3.5" for DOS RWTS.
+    // reversed, which keeps the real firmware from finding any Sony on the
+    // rear port. ROMBANK's reset still deselects 3.5" for DOS RWTS.
     if (migOffset >= 0x240 && migOffset < 0x260) {         // select Apple 3.5"
         mig35Sel_ = true;
         if (hub_) hub_->setMig35Sel(true);
@@ -390,8 +369,8 @@ constexpr size_t  kMigBlobBytes    = 4 + 2 + 0x800;   // magic + page + RAM
 // Optional v1.1 tail: romBank_ + migIntDrive_ + migHdSel_. Old blobs end
 // at kMigBlobBytes and keep the live values for these three.
 constexpr size_t  kMigBlobTail     = 3;
-// v1.3 tail, after the external port's section: the external-3.5" select
-// (2026-09-17). Self-identifying, so an older blob just keeps the live value.
+// v1.3 tail, after the external port's section: the external-3.5" select.
+// Self-identifying, so an older blob just keeps the live value.
 constexpr uint8_t kSel35Magic[3]   = { 'S', '3', '5' };
 }  // namespace
 
@@ -401,10 +380,8 @@ void IIcClassProfile::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(static_cast<uint8_t>(migPage_));
     out.push_back(static_cast<uint8_t>(migPage_ >> 8));
     out.insert(out.end(), migRam_.begin(), migRam_.end());
-    // romBank_ is the highest-impact field here: the //c+ alt firmware
-    // runs from bank 1 during MIG/3.5" work, and a rewind across a $C028
-    // toggle restored a PC captured under one bank while the ROM reader
-    // served the other — wrong 16 KB of firmware at $C100-$FFFF.
+    // romBank_ must travel with the PC: after a rewind across a $C028 toggle
+    // the ROM reader would otherwise serve the other 16 KB at $C100-$FFFF.
     out.push_back(romBank_     ? 1 : 0);
     out.push_back(migIntDrive_ ? 1 : 0);
     out.push_back(migHdSel_    ? 1 : 0);
@@ -413,8 +390,8 @@ void IIcClassProfile::appendSnapshotState(std::vector<uint8_t>& out) const
     // without it (or a machine without a port) is the v1.1 layout.
     if (extPort_) extPort_->appendSnapshotState(out);
     // v1.3: the external-3.5" select. Without it a rewind across a bank-0
-    // return (which clears it) routed hub devsel 1 to the 5.25" drive in
-    // the middle of an external 3.5" read.
+    // return (which clears it) routes hub devsel 1 to the 5.25" drive in the
+    // middle of an external 3.5" read.
     out.insert(out.end(), kSel35Magic, kSel35Magic + 3);
     out.push_back(mig35Sel_ ? 1 : 0);
 }
@@ -444,24 +421,16 @@ size_t IIcClassProfile::validateSnapshotState(const uint8_t* data, size_t n) con
 
 size_t IIcClassProfile::loadSnapshotState(const uint8_t* data, size_t n)
 {
-    // Identify the blob BEFORE resetting anything: the external port used
-    // to be cleared first, so a foreign / absent MIG section tore down a
-    // live //c SmartPort transaction as a side effect of a blob that was
-    // then rejected two lines later.
+    // Identify and validate the blob BEFORE resetting anything: a rejected
+    // one (foreign, absent, or with a corrupt nested SmartPort section) must
+    // not tear down a live transaction or change MIG/ROMBANK.
     if (data == nullptr || n < kMigBlobBytes) return 0;
     if (std::memcmp(data, kMigBlobMagic, 4) != 0) return 0;
-    // A recognized but corrupt nested SmartPort section must not reset the
-    // live port or change MIG/ROMBANK before reporting failure.
     if (validateSnapshotState(data, n) == 0) return 0;
     if (extPort_) extPort_->reset();   // re-filled below when the blob has it
-    // migRead/migWrite index `migRam_[migPage_ + (offset & 0x1F)]`, so a
-    // corrupt page pointer would read past the array. `& 0x7FF` alone is
-    // not enough: the index only stays inside a 0x800 array because the
-    // live cursor is *32-byte aligned* (starts at 0, only ever advances by
-    // 0x20), so the highest legal page is 0x7E0. Re-impose the alignment
-    // on the way in rather than trust the blob — a restored 0x7FF would
-    // otherwise index up to 0x81E, past migRam_ and over migPage_ /
-    // migIntDrive_ / migHdSel_ / iwm_ / hub_.
+    // The live cursor is 32-byte aligned (starts at 0, advances by 0x20), so
+    // the highest legal page is 0x7E0. Re-impose that rather than trust the
+    // blob: `& 0x7FF` alone would let page + 0x1F run past the 0x800 array.
     migPage_ = static_cast<uint16_t>(
         (static_cast<uint16_t>(data[4]) |
          static_cast<uint16_t>(data[5]) << 8) & 0x7E0);
@@ -470,15 +439,11 @@ size_t IIcClassProfile::loadSnapshotState(const uint8_t* data, size_t n)
         romBank_     = data[kMigBlobBytes]     != 0;
         migIntDrive_ = data[kMigBlobBytes + 1] != 0;
         migHdSel_    = data[kMigBlobBytes + 2] != 0;
-        // …and PUSH them into the hub. SmartPortHub has no snapshot section
-        // of its own: it is pure derived state ([D] MAME @ mame0289 saves
-        // m_intdrive/m_35sel/m_hdsel, apple2e.cpp:1185-1187). Restoring the
-        // profile's copy alone left the two halves disagreeing — the hub
-        // kept whatever the live machine had, and because
-        // SmartPortHub::setMigIntDrive early-returns on an unchanged value,
-        // the guest's next MIG write could never resync it. A //c+ snapshot
-        // or rewind taken with the internal 3.5" selected came back with
-        // hub.active35() == nullptr and the drive unreachable.
+        // …and PUSH them into the hub, which has no snapshot section of its
+        // own: it is pure derived state ([D] MAME @ mame0289 saves
+        // m_intdrive/m_35sel/m_hdsel, apple2e.cpp:1185-1187). The guest's
+        // next MIG write would not resync it: SmartPortHub::setMigIntDrive
+        // early-returns on an unchanged value.
         // Order matters: intdrive first (it re-runs recalcActiveDevice and
         // republishes the active drive), head-select second (MAME does the
         // ss_w at the END of recalc_active_device, apple2e.cpp:780-783 @ mame0289).
@@ -488,8 +453,7 @@ size_t IIcClassProfile::loadSnapshotState(const uint8_t* data, size_t n)
             // A section that NAMES itself the port ('XSP1'/'XSP2',
             // IIcExternalSmartPort.cpp) but does not parse is a corrupt blob,
             // not an absent one: refuse it, so the file's up-front check
-            // rejects the snapshot instead of loading it with a reset port
-            // (bug hunt 2026-10-16).
+            // rejects the snapshot instead of loading it with a reset port.
             if (port == 0 && n - used >= 3 && data[used] == 'X' &&
                 data[used + 1] == 'S' && data[used + 2] == 'P')
                 return 0;
