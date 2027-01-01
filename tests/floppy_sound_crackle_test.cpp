@@ -1,17 +1,16 @@
-// The floppy sounds must not crackle — 2026-09-08 (A2 File Cmd report:
-// "crackling, and only the disk sounds are playing").
+// The floppy sounds must not crackle.
 //
 // A crackle is a discontinuity in the rendered stream: a jump between two
 // consecutive output frames far larger than anything inside the samples
-// themselves. Three places produced one:
+// themselves. Three places can produce one:
 //   1. the LOOP WRAP of the motor and seek samples — MAME's recordings are
 //      not loop-clean (525_spin_loaded: the wrap jumps 409 where the sample's
-//      largest internal step is 105), so a spinning motor clicked at the
-//      sample's period, 5 Hz for the loaded spin;
+//      largest internal step is 105), a click at the sample's period, 5 Hz
+//      for the loaded spin;
 //   2. a RETRIGGERED click — an isolated step arriving while the previous
-//      step_1_1 (75 ms) was still playing restarted it at frame 0, and a
-//      file manager reading scattered blocks does exactly that;
-//   3. a SEEK sample switch or the seek→landing transition, which reset the
+//      step_1_1 (75 ms) still plays, as when a file manager (A2 File Cmd)
+//      reads scattered blocks, if it restarts at frame 0;
+//   3. a SEEK sample switch or the seek→landing transition, if it resets the
 //      cursor of a loop mid-wave.
 // The metric: count the frames whose |Δ| exceeds kJump, a bar set at twice
 // the largest intra-sample step of any 5.25" sample (582/32768).
@@ -115,7 +114,7 @@ int main()
         report("motor loop, 2 s", render(d, 2000.0, {}), 0);
     }
     // 2. Isolated clicks every 60 ms — past the 50 ms seek window, inside the
-    //    75 ms click sample: each one used to restart the previous mid-wave.
+    //    75 ms click sample: none may restart the previous one mid-wave.
     {
         FloppySoundDevice d;
         d.loadSamples(dir); d.setSampleRate(kRate); d.setVolume(1.0f);

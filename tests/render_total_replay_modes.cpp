@@ -223,11 +223,9 @@ int main(int argc, char** argv)
     cpu.setCpuMode(M6502::CpuMode::CMOS);
     cpu.hardReset();
 
-    // Walk enough instructions to load ProDOS + Total Replay's splash
-    // logo, but stop BEFORE the launcher starts auto-cycling through
-    // game previews. The intro splash sits at the moment ProDOS hands
-    // control to TR.SYSTEM and the title screen has finished painting.
-    // Override via POM2_RENDER_INSTRS=N for experimentation.
+    // Enough instructions to load ProDOS + Total Replay and finish painting
+    // the splash, but stop BEFORE the launcher starts auto-cycling through
+    // game previews. Override via POM2_RENDER_INSTRS=N.
     long long kInstrs = 60'000'000;
     if (const char* env = std::getenv("POM2_RENDER_INSTRS")) {
         kInstrs = std::atoll(env);
@@ -235,10 +233,9 @@ int main(int argc, char** argv)
     }
     for (long long i = 0; i < kInstrs; ++i) cpu.step();
 
-    // Plug a Le Chat Mauve card into slot 7 so the ChatMauveRGB mode
-    // takes its native path instead of silently falling back to NTSC.
-    // The card itself just decodes whatever's in HGR memory — no
-    // firmware ROM needed for rendering.
+    // A Le Chat Mauve card in slot 7, so the ChatMauveRGB mode takes its
+    // native path instead of silently falling back to NTSC. Rendering needs
+    // no firmware ROM.
     auto chat = std::make_unique<LeChatMauveCard>(7);
     LeChatMauveCard* chatRaw = chat.get();
     mem.slotBus().plug(7, std::move(chat));
@@ -272,8 +269,7 @@ int main(int argc, char** argv)
     for (size_t idx = 0; idx < sizeof(kModes) / sizeof(kModes[0]); ++idx) {
         const auto& e = kModes[idx];
         display.setHiResMode(e.m);
-        // For the three AppleWin entries, the enum is the same but the
-        // sub-mode varies. Pick it from the tag suffix.
+        // The three AppleWin entries share one enum; the tag picks the sub-mode.
         if (e.m == Apple2Display::HiResMode::ColorAppleWin) {
             const std::string tag = e.tag;
             if      (tag.find("_Tv")        != std::string::npos)

@@ -498,7 +498,7 @@ void testFence()
     CHECK(routeDestination(kDnsIp, kDnsPort, false, closed, h) == Route::Dns);
     // Restricted drops DNS too, as libslirp's restricted mode does: [C]
     // libslirp v4.9.6 src/udp.c:166-168 (`if (slirp->restricted) goto bad;`,
-    // after the BOOTP and TFTP tests; same at v4.3.0 :157). Was Route::Dns.
+    // after the BOOTP and TFTP tests; same at v4.3.0 :157).
     CHECK(routeDestination(kDnsIp, kDnsPort, false, restricted, h) == Route::Refused);
     CHECK(routeDestination6(kDns6, 53, false, closed, h) == Route::Dns);
     CHECK(routeDestination6(kDns6, 53, false, restricted, h) == Route::Refused);
@@ -649,7 +649,7 @@ void testLocalServices()
     // INIT-REBOOT (no server ID, option 50 = the cached address): [B] RFC
     // 2131 § 4.3.2, "Server SHOULD send a DHCPNAK message to the client if
     // the 'requested IP address' is incorrect" — broadcast, giaddr being 0;
-    // Table 3: yiaddr 0, options 53 and 54, no lease time. It used to ACK.
+    // Table 3: yiaddr 0, options 53 and 54, no lease time.
     // The right address is acknowledged, and so is RENEWING (ciaddr set, no
     // option 50).
     for (const uint32_t asked : { uint32_t{ 0x0A000220 }, kGuestIp, uint32_t{ 0 } }) {
@@ -1062,7 +1062,7 @@ void testTcp()
 
         // Never acknowledged again: eight resends with a timeout that
         // doubles (RFC 6298 § 5.5) up to 60 s, then a reset and the host
-        // socket closed — never before RFC 1122's 100 s (it used to be ~9 s).
+        // socket closed — never before RFC 1122's 100 s.
         int resends = 0;
         bool reset = false;
         uint64_t elapsed = 0, resetAt = 0;
@@ -1102,7 +1102,7 @@ void testTcp()
         // A guest that rebooted reuses the 4-tuple with a NEW ISN (uIP
         // restarts its ports at 1024): a challenge ACK (RFC 5961 § 4.2), the
         // guest's RST closes the stale entry, and its next SYN opens a fresh
-        // host connect. The SYN used to be swallowed (bug hunt 2026-11-07).
+        // host connect: the SYN may not be swallowed.
         Rig rig;
         rig.sendTcp(kPublicIp, 4006, 80, kTcpSyn, kGuestIsn, 0, {}, 2048, 536);
         FakeSocket* s = rig.world.last();
@@ -1470,10 +1470,7 @@ void testIpv6()
     CHECK(routeDestination6(peer, 80, true, {false,true}, host) == Route::Refused);
 }
 
-// ── 13. The audit of 2026-11-11 ──────────────────────────────────────────
-//
-// Six findings against this code as it stood at b07f3a0a. Each case
-// below failed before its fix.
+// ── 13. The findings of the audit of 2026-11-11 (testAudit20261111) ──────
 
 /// An IPv6 guest on fd00:2::/64, talking through `rig`.
 struct Guest6 {
@@ -1528,7 +1525,7 @@ void testRestricted()
     closedRig.sendUdp(kDnsIp, 3000, kDnsPort, dnsQuery(0x1112, "example.com"));
     closedRig.pump();
     CHECK(closedRig.datagrams().empty() && closedRig.names.resolves == before);
-    {   // …and over IPv6, where the DNS shortcut used to skip the policy.
+    {   // …and over IPv6: the DNS shortcut may not skip the policy.
         Guest6 g{closedRig};
         g.udp(kDns6, 5300, 53, dnsQuery(0x7778, "example.com"));
         closedRig.pump();
@@ -1623,8 +1620,7 @@ void testAudit20261111()
         if (!s || !ours) { CHECK(false); return; }
         rig.pump(TcpConnection::kIdleMs / 2);
         rig.sendTcp(kPublicIp, 4100, 80, kTcpAck, kGuestIsn, ours);          // keepalive
-        // [B] RFC 9293 § 3.8.4 / § 3.10.7.4: answered, though it holds no
-        // data (this line used to drop the answer without looking: none came).
+        // [B] RFC 9293 § 3.8.4 / § 3.10.7.4: answered, though it holds no data.
         const auto alive = rig.segments();
         CHECK(alive.size() == 1 && alive[0].flags == kTcpAck && alive[0].payload.empty() &&
               alive[0].acknowledgment == kGuestIsn + 1);

@@ -607,15 +607,13 @@ void writableWozSessions()
     }
 }
 
-// The Disk II record keeps a writable surface ONCE (2026-11-30): the media
-// record carries the tracks, the runtime blob only flag 2 and the identity.
-// A save taken MID-READ and MID-WRITE, on a .dsk (both drives), a .nib and
-// a WOZ, is loaded into a fresh machine; the original and the restored card
-// then do the same accesses and must read the same bytes, write the same
-// tracks and recapture the same record. A record in the released form (both
-// copies) still loads to the same prepared state; one whose copies disagree
-// is refused, as it always was; a flag 2 on a drive with no writable surface
-// is refused.
+// The Disk II record keeps a writable surface ONCE: the media record carries
+// the tracks, the runtime blob only flag 2 and the identity. A save taken
+// MID-READ and MID-WRITE, on a .dsk (both drives), a .nib and a WOZ, is loaded
+// into a fresh machine; original and restored card must then read the same
+// bytes, write the same tracks and recapture the same record. A record in the
+// released form (both copies) loads to the same prepared state; copies that
+// disagree, or flag 2 on a drive with no writable surface, are refused.
 void diskIIMidTransfer()
 {
     for (int kind = 0; kind < 3; ++kind) {
@@ -711,7 +709,7 @@ void diskIIMidTransfer()
                     // Copies that disagree, in the released form: the
                     // runtime's copy is applied over the media record's, the
                     // track it changes becomes owed, and the canonical
-                    // round trip then refuses the record — as it always did.
+                    // round trip then refuses the record.
                     Blob odd = f2;
                     const size_t at = 4 + DiskIICard::kSnapFixedBytes + 1 + 8;   // drive 0, track 0, nibble 0
                     assert(odd[4 + DiskIICard::kSnapFixedBytes] == 1);
@@ -771,9 +769,8 @@ void diskFormats()
 }
 }
 // Slot 0 is the //e auxiliary slot, which no Slot Config row shows. The
-// Premium SoftCard //e saves there since 2026-11-29 (kind 37,
-// session_cards_cpu); any other card there is refused, and the refusal
-// names the card, not "slot 0".
+// Premium SoftCard //e saves there (kind 37, session_cards_cpu); any other
+// card there is refused, and the refusal names the card, not "slot 0".
 void premiumSoftCardRefusal()
 {
     auto fixture = std::make_unique<Fixture>(MockingboardCard::Variant::AC, false);

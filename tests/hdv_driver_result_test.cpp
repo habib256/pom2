@@ -22,12 +22,10 @@
 // and the accumulator containing the error code."
 //
 // `hdv_status_driver` pins the STATUS arm's A = $00 and the error codes for a
-// missing medium; it checks READ's carry only. READ was the one arm that fell
-// out of its 512-byte loop straight into `CLC / RTS`, so A held THE LAST BYTE
-// OF THE BLOCK — a byte of the user's data sitting where an error code
-// belongs. The probe that found it read $2B off a healthy block, which is
-// also the ROM's own "write protected" code. WRITE and STATUS in the same
-// page already load #$00, and so does SmartPortCard's read arm.
+// missing medium; it checks READ's carry only. The trap here: a READ arm that
+// falls out of its 512-byte loop straight into `CLC / RTS` leaves THE LAST
+// BYTE OF THE BLOCK in A, where an error code belongs ($2B off a healthy block
+// reads as "write protected").
 //
 // This test drives the REAL slot ROM on a 6502 (same harness shape as
 // hdv_status_driver) and asserts (C, A) for every arm at once, so the three

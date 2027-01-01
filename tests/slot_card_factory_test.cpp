@@ -71,8 +71,8 @@ int main()
     pom2::SlotCardFactory missing(
         [](std::string_view) { return std::string(); });
 
-    // Apple's PROM is not embedded any more: without roms/disk2.rom the card
-    // boots with POM2's own (DiskIIBootRom.h), and says so.
+    // Apple's PROM is not embedded: without roms/disk2.rom the card boots
+    // with POM2's own (DiskIIBootRom.h), and says so.
     const auto noPromDisk = missing.create(request("diskii", 6));
     const auto* noPromCard = dynamic_cast<DiskIICard*>(noPromDisk.card.get());
     assert(noPromCard && noPromCard->hasBootRom() && noPromCard->usingPom2BootRom());
@@ -94,10 +94,9 @@ int main()
 
     const auto missingCffa = missing.create(request("cffa"));
     // The CFFA ships two firmware builds and the factory picks by the CPU it
-    // is told about. applyProfile used to ask AFTER re-plugging, i.e. the
-    // outgoing machine's core — a //e → ][+ switch built the 65C02 firmware
-    // (INC A / LDA (zp) / BRA = KIL on NMOS) onto a 6502. The pin here is
-    // the choice itself; the ordering lives in applyProfile step 6b.
+    // is told about, which must be the INCOMING machine's (applyProfile step
+    // 6b): the 65C02 build (INC A / LDA (zp) / BRA = KIL on NMOS) must never
+    // land on a 6502. The pin here is the choice itself.
     {
         auto nmos = request("cffa", 7); nmos.cpuIsCmos = false;
         auto cmos = request("cffa", 7); cmos.cpuIsCmos = true;
@@ -203,7 +202,7 @@ int main()
     assert(cffa.resourcePath == cffaRom.string());
     // Only the 65C02 build installed and a 6502 asking: refused with a reason,
     // never plugged — that build's boot path is full of 65C02-only opcodes
-    // (SlotCardFactory.cpp), and it used to be the 6502's fallback.
+    // (SlotCardFactory.cpp).
     {
         auto nmosOnlyC02 = request("cffa");
         nmosOnlyC02.cpuIsCmos = false;
@@ -309,12 +308,11 @@ int main()
     assert(!fallbackMouse.warning.empty());
 
     // A fallback dump is for a preferred one that does not LOAD, not only for
-    // one that is absent: a truncated cffa20eec02.bin used to leave the slot
-    // empty beside a valid cffa20ee02.bin (bug hunt 2026-11-18 round 2). Only
-    // a 65C02 falls back, to the 6502 build: the 65C02 build is not a 6502's
-    // fallback (its boot path uses 65C02-only opcodes — [C] both dumps traced
-    // from $C700, 2026-12-22; SlotCardFactory.cpp). Until then this case
-    // pinned the opposite direction, an NMOS request taking cffa20eec02.bin.
+    // one that is absent: a truncated cffa20eec02.bin must not leave the slot
+    // empty beside a valid cffa20ee02.bin. Only a 65C02 falls back, to the
+    // 6502 build: the 65C02 build is not a 6502's fallback (its boot path uses
+    // 65C02-only opcodes — [C] both dumps traced from $C700, 2026-12-22;
+    // SlotCardFactory.cpp).
     {
         const auto truncated = temp / "cffa20eec02-truncated.bin";
         writeSizedFile(truncated, 1000);
@@ -342,10 +340,8 @@ int main()
     }
 
     // A card ROM that is LONGER than the part is refused like a short one —
-    // its head is not the firmware — and is read bounded, not to its end:
-    // the CCS 7710 / DAN ][ / Applicard / UltraTerm loaders used to slurp
-    // the whole file before looking at the size, and the Workstation Card
-    // took the first 64 KiB of anything (bug hunt 2026-11-18 round 2).
+    // its head is not the firmware — and is read bounded, not to its end
+    // (CCS 7710, DAN ][, Applicard, UltraTerm and Workstation loaders).
     {
         const auto applicardOk  = temp / "applicard-2048.bin";
         const auto applicardBig = temp / "applicard-2049.bin";

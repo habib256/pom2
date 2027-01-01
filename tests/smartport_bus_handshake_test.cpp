@@ -18,13 +18,14 @@
 //
 // `liron_boot35` pins the card with its bus responder OFF: the firmware finds
 // nothing on the port and reports ProDOS $28, which is what a Liron with no
-// intelligent device does. This file pins the other configuration — responder
-// ON — and every step below was read out of the firmware and is easy to break
-// silently.
+// intelligent device does. This file pins the other configuration, responder
+// ON: the probe is answered, the INIT scan and the boot's READs are served
+// over the bus, and ProDOS reaches the text page.
 //
 // The protocol, extracted from `roms/liron.rom` with POM2's own
 // `disassemble6502` (the //c's bank-1 firmware is the same code byte for
-// byte, so these addresses serve both):
+// byte, so these addresses serve both). Frame, handshake and the //c's own
+// addresses: docs/dev/storage-smartport-bus.md § The SmartPort bus (`SmartPortBusDevice`).
 //
 //   $C800  probe    PH1 + LSTRB high, SEL high, motor on, then poll the
 //                   status register 50× for SENSE (bit 7). Timeout → $28.
@@ -48,15 +49,8 @@
 //                   the decoded odd bytes, sent 4-and-4: the receiver recovers
 //                   it as ((chk2 << 1) | 1) & chk1.
 //
-// POM2 implements all of that (`LironCard::busBuildReply`), and this test
-// pins the water mark it reaches: the enumeration's command $05 decodes, the
-// status reply is accepted, and the scan counts the device and stops looping
-// (`$4D` non-zero exits it — `BEQ $CE19` is the loop).
-//
-// Where it stops: the firmware does not go on to the boot's block read. The
-// likely gap is the CONTENT of the status reply — a device descriptor the
-// enumeration stores and the boot then consults — not the wire, which is now
-// verified numerically: the running checksum POM2 computes for a header-only
+// The enumeration (command $05) loops on `BEQ $CE19` until `$4D` is non-zero.
+// The checksum is verified numerically: POM2's running sum for a header-only
 // reply ($81) is the byte the firmware's own $40 holds at its terminator
 // check. `POM2_TRACE_SMARTPORT_BUS=1` prints every byte in both directions.
 
@@ -78,8 +72,8 @@
 // tail. 1.3.0 re-captures a Liron's record and compares it byte for byte
 // (SessionCardsCpu.cpp `comparablePart`), and the firmware's presence probe
 // (PH1 + LSTRB) strobes MotorOn into both mechanisms at every boot scan —
-// so the tail of 2026-12-02 was written for the default card, and 1.3.0
-// refused the session ("invalid session card state"). Then a disk is
+// so a tail written there would make 1.3.0 refuse the default card's session
+// ("invalid session card state"). Then a disk is
 // mounted and served over the bus: the IWM's walker reads the mechanism
 // under it and seeds its angle, which must stay out of the record too.
 int emptyLironRecordIsV130s(const std::string& rom, const std::string& disk)

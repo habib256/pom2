@@ -394,8 +394,8 @@ void testSession()
     expect(!pom2::reconstructSession(*target, bad, e) && !e.empty(), "card 2 carries no state");
 }
 
-// A host pacing of 16 must not silence the card: the replay's lead outgrew its ring
-// (bug hunt 2026-12-30). Stamps near 0 hide it, the first anchor being clamped there.
+// A host pacing of 16 must not silence the card: the replay's lead must fit its
+// ring. Stamps near 0 would hide it, the first anchor being clamped there.
 void testHighPacing()
 {
     for (const double pacing : { 1.0, 16.0 }) {

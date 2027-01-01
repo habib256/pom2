@@ -486,8 +486,7 @@ void testRefusals()
     }
     {   // A move that grows a full directory allocates from the start of the
         // bit map, whatever an earlier failed write on the same disk left in
-        // the allocation cursor (bug hunt 2026-12-22: "disk full" with free
-        // blocks below the cursor).
+        // the allocation cursor (else "disk full" with free blocks below it).
         ProDOSDisk d;
         if (!openOk(d, fresh(280))) return;
         CHECK_MSG(d.makeDirectory("SUB", err), err);
@@ -592,9 +591,9 @@ void testRefusals()
 }
 
 // TN #25's storage types: a $5 extended file (an IIgs System disk is full
-// of them) and a $4 Pascal area. `verify` refused both, so one such entry
-// blocked every put / rm / mkdir on the volume (bug hunt 2026-11-07). Their
-// blocks are now claimed: writes go round them, never over them.
+// of them) and a $4 Pascal area. `verify` accepts both (refusing one would
+// block every put / rm / mkdir on the volume) and claims their blocks: writes
+// go round them, never over them.
 void setBit(std::vector<uint8_t>& img, uint32_t b, bool free)
 {
     uint8_t& byte = img[6 * 512u + (b >> 3)];

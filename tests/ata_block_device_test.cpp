@@ -99,9 +99,9 @@ std::string writeWp2img(uint32_t blocks) {
 // Every opcode the device does not implement ends with ABRT, ERR, no DRQ
 // and the other registers unchanged; every SET FEATURES subcommand outside
 // ATA-2 Table 14 ∩ SanDisk Table 5-27 too. [B] ATA-2 X3T10/948D rev 4c
-// § 7.20, § 6.2.8, § 7.29. Until 2026-12-22 the unknown ones completed as
-// clean no-ops (FLUSH CACHE $E7, WRITE DMA $CA, STANDBY $E0 … "succeeded").
-// The CFFA 2.0 firmware's own three ($EC, $20, $30) must still work.
+// § 7.20, § 6.2.8, § 7.29. None may complete as a clean no-op (FLUSH CACHE
+// $E7, WRITE DMA $CA, STANDBY $E0 …). The CFFA 2.0 firmware's own three
+// ($EC, $20, $30) must still work.
 void checkOpcodeTable()
 {
     constexpr uint8_t kErrBits = AtaBlockDevice::kStERR | AtaBlockDevice::kStDRQ |
@@ -347,8 +347,9 @@ int main() {
     // ── IDENTIFY reports the LBA28 capacity ───────────────────────────────
     {
         AtaBlockDevice a;
-        // A full 32 MiB image announces one block less there: the firmware's
-        // STATUS keeps 16 bits of the last partition's size, and said 0.
+        // A full 32 MiB image announces one block less in words 57-58: the
+        // firmware's STATUS keeps 16 bits of the last partition's size, and
+        // 65536 would read as 0.
         {
             AtaBlockDevice full;
             assert(full.backing().loadFromBytes(std::vector<uint8_t>(65536u * 512u), "full", ""));
@@ -376,9 +377,8 @@ int main() {
         assert(cur == blocks);
         assert(id[53] & 0x0001);                       // words 54-58 valid
         // ...and word 53 bit 0 is a CLAIM about words 54-56 (current logical
-        // geometry, ATA-1 §6.2.1.6). They were left at ZERO while the flag
-        // said they were valid, so a host that trusts the flag computed a
-        // zero-cylinder, zero-head drive (bug hunt 4 #25).
+        // geometry, ATA-1 §6.2.1.6): left at zero, a host that trusts the
+        // flag computes a zero-cylinder, zero-head drive.
         assert(id[55] != 0 && id[56] != 0);           // heads, sectors/track
         assert(id[54] == blocks / (static_cast<uint32_t>(id[55]) * id[56]));
         assert(id[55] == id[3] && id[56] == id[6]);   // agrees with words 1/3/6
@@ -455,10 +455,8 @@ int main() {
 
     // ── Out-of-range READ is ID NOT FOUND, not a clean zero-filled sector ──
     // [B] ATA-2 rev 4c § 6.2.8 (text layer): IDNF ($10) = "the requested sector's
-    // ID field could not be found". POM2 handed the caller 512 zeros with DRDY|DSC and no ERR —
-    // so a driver walking past the end of a truncated image read an empty
-    // block as real data. WRITE already refused; READ is the half that was
-    // missing (bug hunt 4 #11).
+    // ID field could not be found". With zeros and no ERR, a driver walking past
+    // the end of a truncated image would take an empty block for real data.
     {
         AtaBlockDevice a;
         assert(a.backing().loadFromBytes(makeImage(4), "oor", ""));
@@ -502,12 +500,11 @@ int main() {
 
     // ── Device-select bit: the SLAVE address answers nothing ──────────────
     // Register 6 bit 4 (IDE_DEVICE_HEAD_DRV) picks master/slave on the shared
-    // cable. POM2 read it NOWHERE, so the CFFA firmware's slave scan — which
-    // MAME deliberately enables by patching m_rom[0x800]/[0x801] to 0x0D
-    // (a2cffa.cpp device_start, copied in CffaCard::loadRom), and which the
-    // firmware drives at $CCC with `LDA $05F8,Y / EOR #$10 / STA $C08E,X` —
-    // found a SECOND drive that was the same medium, and a write addressed to
-    // it landed on the master's image (bug hunt 4 #6).
+    // cable. Ignored, the CFFA firmware's slave scan — which MAME deliberately
+    // enables by patching m_rom[0x800]/[0x801] to 0x0D (a2cffa.cpp
+    // device_start, copied in CffaCard::loadRom), and which the firmware
+    // drives at $CCC with `LDA $05F8,Y / EOR #$10 / STA $C08E,X` — finds a
+    // SECOND drive on the same medium, and its writes land on the master's image.
     // [B] ATA-2 rev 4c § 8.7 d-e (text layer), Device 0 alone: Status and
     // Alternate Status read 00h, every other register as Device 0's.
     {
@@ -610,9 +607,8 @@ int main() {
         // Not DF: ATA-1's Drive Write Fault is a write attempted and failed,
         // not a command refused before data moved (MAME sets ERR only).
         assert((st & AtaBlockDevice::kStDF) == 0);
-        // IDNF, not ABRT: an address off the end and a write-protected medium
-        // are different faults and used to share one Error code, so a driver
-        // could not tell "locked disk" from "block past the end" (ATA-1 §9.1).
+        // IDNF, not ABRT: a driver must be able to tell "block past the end"
+        // from "locked disk" (ATA-1 §9.1).
         assert((static_cast<uint8_t>(a.cs0_r(1)) &
                 AtaBlockDevice::kErrIDNF) != 0);
         assert(!a.backing().hasUnsavedChanges());
@@ -682,8 +678,7 @@ int main() {
 
     // ── CHS addressing (devHead bit 6 clear) ──────────────────────────────
     // [B] ATA-2 §§6.2.7, 7.2. With bit 6 clear, the taskfile decodes as
-    // cylinder/head/sector through the latched geometry — POM2 used to
-    // decode the same registers as a raw LBA28 and read the wrong block.
+    // cylinder/head/sector through the latched geometry, not as a raw LBA28.
     {
         AtaBlockDevice a;
         assert(a.backing().loadFromBytes(makeImage(1200), "chs", ""));
@@ -782,8 +777,7 @@ int main() {
     std::printf("ata_block_device_test: OK\n");
     // ── The taskfile steps across a multi-sector transfer (MAME next_sector) ──
     // A driver that reads the registers back after a READ must see where the
-    // head stopped: the last sector read, count 0. They used to stand still,
-    // then to end one past it (until 2026-12-23).
+    // head stopped: the last sector read (not one past it), count 0.
     {
         AtaBlockDevice a;
         const uint32_t blocks = 100;
@@ -831,9 +825,9 @@ int main() {
     // ── A reset leaves the taskfile as ATA-2 says, geometry back to default ──
     // [B] ATA-2 rev 4c § 8.1.1 g / § 8.2.1 g: SC 01h, SN 01h, cylinder 0,
     // D/H 00h; § 8.1.1 h + Annex A.4: Error 01h (device 0 passed, no device
-    // 1). POM2 left SC 0, SN 0, D/H $A0 until 2026-11-29. [B] § 7.2 and the
-    // SanDisk CF manual § 5.1.18: the default translation geometry comes
-    // back on a reset, SRST included. No feature $66 was sent here.
+    // 1). [B] § 7.2 and the SanDisk CF manual § 5.1.18: the default
+    // translation geometry comes back on a reset, SRST included. No feature
+    // $66 was sent here.
     {
         AtaBlockDevice a;
         assert(a.backing().loadFromBytes(makeImage(1200), "ata-reset", ""));

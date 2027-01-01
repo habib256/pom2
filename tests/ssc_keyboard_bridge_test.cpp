@@ -15,31 +15,29 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Super Serial Card — the telnet CONSOLE seam, and two 6551 receiver rules
-// the ACIA suite does not reach. Four defects found by the 2026-09-09 I/O
-// bug hunt, each pinned here.
+// the ACIA suite does not reach.
 //
-//  1. The telnet -> keyboard bridge must deliver CONTROL bytes. The sink in
-//     MainWindow_SlotConfig.cpp / pom2_headless.cpp used Memory::pasteText,
-//     whose filter drops everything below $20 except CR and HT — a CLIPBOARD
-//     policy. A terminal is the opposite case, and through that filter a
-//     telnet user could type but never interrupt (Ctrl-C), correct ($08, the
-//     Apple II's own left-arrow) or escape ($1B). Memory::pasteKeyStream is
-//     the terminal entry point; it keeps the FIFO, the cap and the ][/][+
+//  1. The telnet -> keyboard bridge must deliver CONTROL bytes: Ctrl-C, $08
+//     (the Apple II's own left-arrow), $1B. Memory::pasteText's filter drops
+//     everything below $20 except CR and HT — a CLIPBOARD policy.
+//     Memory::pasteKeyStream is the terminal entry point (wired in
+//     SuperSerialKeyboard.h); it keeps the FIFO, the cap and the ][/][+
 //     case-fold, and drops nothing.
 //
 //  2. ENTER must land as ONE carriage return once the peer negotiates telnet
 //     BINARY. BINARY switches off the card's own NVT filter (that is the
 //     point of BINARY — the ACIA stays 8-bit clean), so the CR LF reaches the
-//     sink intact; with a per-call CR state the LF became a second CR and
-//     every line was submitted twice. pasteKeyStream's CR state is a member.
+//     sink intact; pasteKeyStream's CR state is a member because a per-call
+//     one would turn the LF into a second CR and submit every line twice.
 //
 //  3. A new telnet client must not be answered with the PREVIOUS client's
 //     unread typing. A real 6551 has a one-byte RDR: bytes the guest never
-//     read are gone when the carrier drops. POM2's 4 KB host ring kept them.
+//     read are gone when the carrier drops, so POM2's 4 KB host ring drops
+//     them too.
 //
 //  4. RDR is a LATCH. MAME `mos6551.cpp::read_rdr()` clears the status bits
-//     and then `return m_rdr;` — reading $C0n8 twice yields the same byte.
-//     POM2 returned $00 on the second read, i.e. a NUL the peer never sent.
+//     and then `return m_rdr;` — reading $C0n8 twice yields the same byte,
+//     not a $00 the peer never sent.
 
 #include "Memory.h"
 #include "SocketUtil.h"
@@ -149,7 +147,7 @@ void testAByteReadFromTheCardIsNotTyped()
 }
 
 // The user's paste may begin with the very character the card typed: only the
-// card's own copy is taken back (bug hunt 2026-12-30: `PRINT 1` lost its P).
+// card's own copy is taken back (or `PRINT 1` loses its P).
 void testAPasteKeepsItsFirstLetter()
 {
     Memory mem;
@@ -166,7 +164,7 @@ void testAPasteKeepsItsFirstLetter()
 }
 
 // `IN#2` turns DTR on. What the keyboard typed before that is not received
-// again ([B] SSC manual 1981 p. 54): every earlier line used to run twice.
+// again ([B] SSC manual 1981 p. 54), or every earlier line would run twice.
 void testDtrDropsWhatWasTyped()
 {
     Memory mem;
@@ -270,7 +268,7 @@ void testRdrIsALatch()
     assert(ssc.deviceSelectRead(kRdrAddr) == 0x00);
 }
 
-// A clipboard paste keeps its filter — the fix must not widen pasteText.
+// A clipboard paste keeps its filter: only pasteKeyStream lets control bytes by.
 void testClipboardPasteStillFilters()
 {
     Memory mem;
@@ -283,9 +281,9 @@ void testClipboardPasteStillFilters()
 }  // namespace
 
 // ── Hayes modem: the escape guard runs on the MACHINE's time ──────────────
-// (bug hunt 2026-12-16). The guard used the host's steady_clock at drain
-// time: under MAX the escape was never recognised, across a pause a false
-// one was. Every time here is the machine's (SuperSerialCard::lineSeconds).
+// On the host's clock at drain time, MAX would never recognise the escape and
+// a pause would invent one. Every time here is the machine's
+// (SuperSerialCard::lineSeconds).
 namespace hayes {
 struct Rig {
     pom2::HayesModem modem;
@@ -324,7 +322,7 @@ static void testHayesOrdinaryCommands()
         r.command(line);
         assert(r.replies == error);
     }
-    {   // A speaker command before the dial no longer stops the line.
+    {   // A speaker command before the dial does not stop the line.
         Rig r; r.command("ATS0=0M1DT1");
         assert(r.dials == 1);
         for (char c : std::string("A/")) r.feed(c, 0.0, false);   // no return needed
@@ -400,7 +398,7 @@ static void testHayesGuardIsMachineTime()
     }
     {   // "+++" in one burst after data (a paused machine, a slow host): no
         // leading guard in the GUEST's time, so no escape whatever the host
-        // clock does. The host-clock version escaped here.
+        // clock does.
         Rig r; r.modem.data = true;
         r.feed('x', 10.0);
         r.feed('+', 10.0001); r.feed('+', 10.0002); r.feed('+', 10.0003);
@@ -409,8 +407,7 @@ static void testHayesGuardIsMachineTime()
     }
     {   // A lone "+" after a pause (a BBS's "+ for the next page"): once the
         // guard runs out with no second one the escape has failed, and the
-        // character goes to the line. It was held until the guest's next
-        // byte (bug hunt 2026-12-16, pass 4).
+        // character goes to the line without waiting for the guest's next byte.
         Rig r; r.modem.data = true;
         r.feed('x', 10.0);
         r.feed('+', 11.5);
@@ -646,8 +643,8 @@ static void testHayes()
     assert(recvSocket(peer,&c,1)==0);
     expect("OK");                       // &D2's hang-up answers OK (Hayes 44-012 p. 1-18)
     closeHostSocketValue(peer);
-    // Q1: no result code at all, the remote's hang-up included (its NO
-    // CARRIER bypassed Q1 until the fourth pass of 2026-12-16).
+    // Q1: no result code at all, the NO CARRIER of the remote's hang-up
+    // included.
     type("ATZ\r"); expect("OK");
     type("ATE0Q1\r");
     type("ATDT1\r");

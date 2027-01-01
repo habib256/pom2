@@ -6,8 +6,8 @@
 // read whole (DiskImage_Catalog.cpp, SectorFields.h, DiskCatalog::openIncomplete):
 //
 //   - a WOZ whose tracks start inside a data field, right before an FF FF of
-//     that data: every sector is read (the reader used to cut the track at the
-//     first FF FF, taking it for sync, and lost that sector and the disk);
+//     that data: every sector is read (cutting the track at the first FF FF,
+//     as if it were sync, loses that sector and the disk);
 //   - DOS 3.3 sectors behind other marks, 13-sector ones too;
 //   - a disk with its own 6-and-2 table, kept on track 0;
 //   - a track never formatted: the files that do not need it are read, the one

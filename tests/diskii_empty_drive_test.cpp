@@ -25,16 +25,13 @@
 // with no disk (or, for drive 2 on a one-drive machine, no drive at all)
 // leaves the read amplifier on noise: the latch keeps shifting garbage,
 // bit 7 comes up, the loop exits, and RWTS times out into a clean I/O
-// error. POM2's bit-level LSS instead FROZE its data register for an
-// unloaded drive, so bit 7 never came up and the loop spun forever — the
-// guest never reached its own timeout, and the machine was dead.
+// error. A data register frozen for an unloaded drive spins that loop
+// forever and the guest never reaches its own timeout.
 //
-// Found in Ultima V: "Save Music Configuration" writes to the BRITANNIA
-// disk in DRIVE 2 and polls at $D407. With drive 2 empty POM2 hung there
-// on any .woz. The legacy nibble gate never had the bug (deviceSelectRead
-// returns $FF for an empty drive), which is exactly why the same game
-// errored out cleanly from a .dsk and froze from a .woz — so this test
-// pins BOTH gates, and both drives.
+// Real case: Ultima V's "Save Music Configuration" writes to the BRITANNIA
+// disk in DRIVE 2 and polls at $D407. The two gates answer by different
+// code (the legacy one returns $FF from deviceSelectRead), so this test pins
+// BOTH gates, and both drives.
 //
 // See DiskIICard::lssSync's `!img.isLoaded()` branch.
 
@@ -162,14 +159,12 @@ long pollUntilByteReady(bool useBitLss, const std::string& p6Rom,
 // ── The other thing an empty drive has to answer consistently ────────────
 //
 // Write-protect is ONE wire, read the Apple way: `LDA $C08D,X / LDA
-// $C08E,X / BMI`. POM2 also used to answer it at $C0nD directly, a shortcut
-// no hardware has (an odd read is undriven, testOddReadsFloat; removed
-// 2026-10-31), and the two once disagreed about an empty drive. The
-// `shortcut` field now carries the canonical answer.
+// $C08E,X / BMI`. No hardware answers it at $C0nD directly (an odd read is
+// undriven, testOddReadsFloat), so the `shortcut` field carries the
+// canonical answer.
 //
-// An empty drive reads write-ENABLED. This test pinned the opposite until
-// 2026-12-03, on a picture of the sensor nobody had sourced ("a
-// phototransistor the light reaches"). The measurement says otherwise:
+// An empty drive reads write-ENABLED. The opposite picture ("a
+// phototransistor the light reaches") has no source; the measurement says:
 // [A] (by report) tomcw, AppleWin issue #1433, 2025-10-03 — real Disk II card
 // and Disk II drive (A2M00003), door open, motor on: protected disk $FF, disk
 // removed $00. The Disk II's sense is a spring-loaded switch (Sather, UtA
@@ -245,8 +240,6 @@ WpAnswers readWriteProtect(bool useBitLss, const std::string& p6Rom,
     mem.memRead(0xC0ED);                                   // Q6 high
     raw->advanceCycles(8);   // the sequencer shifts the sense in, 8 bits of it
     const uint8_t canonical = mem.memRead(0xC0EE);         // Q7 low -> WP in b7
-    // There is no shortcut on either controller: an odd read is undriven
-    // (testOddReadsFloat), so only the Apple way carries the sense.
     shortcut = canonical;
     return { shortcut, canonical, true };
 }
@@ -408,12 +401,10 @@ int main()
     }
 
     const Case cases[] = {
-        // The regression, in the shape Ultima V hit it: media in drive 1,
-        // the guest polls the empty drive 2, bit-level LSS.
+        // The shape Ultima V meets.
         { true,  1, false, "bit-LSS, empty drive 2 (media in drive 1)" },
         { true,  0, false, "bit-LSS, empty drive 1 (media in drive 2)" },
         { true,  1, true,  "bit-LSS, both drives empty" },
-        // The gate that was already correct — guard it from regressing.
         { false, 1, false, "legacy gate, empty drive 2 (media in drive 1)" },
         { false, 1, true,  "legacy gate, both drives empty" },
     };
@@ -461,7 +452,7 @@ int main()
             // Empty and loaded write-enabled both read writable; the
             // "phase 1 reads protected" cases below keep a constant 0 from
             // passing. A protected medium is `disk_wp`'s subject.
-            const bool wantProtected = false;   // empty or write-enabled: both read writable
+            const bool wantProtected = false;
             const bool sProt = (w.shortcut  & 0x80) != 0;
             const bool cProt = (w.canonical & 0x80) != 0;
             if (sProt != cProt) {
@@ -489,12 +480,9 @@ int main()
     // Disk II analog card, which is why MAME's `wpt_r()` is
     // `m_wpt || (m_phases & 2)` (floppy.cpp:803-806 @ mame0289) and its
     // `writing_disabled()` is the same expression (floppy.cpp:1202-1207 @ mame0289).
-    // POM2 modelled the inhibit half (`DiskIICard::writingInhibited`) and left
-    // the sense half reading the medium's flag alone, so a guest that probed
-    // with phase 1 still on was told "writable" and then had its write current
-    // silently gated off — the two halves of one wire disagreeing (bug hunt 4
-    // #12). RWTS drops all four phases before it asks, which is exactly why
-    // this went unnoticed for so long.
+    // The sense must agree with `DiskIICard::writingInhibited`: a guest told
+    // "writable" with phase 1 on would have its write current silently gated
+    // off. RWTS drops all four phases before it asks, so no DOS boot covers it.
     for (bool bitLss : { true, false }) {
         const WpAnswers w = readWriteProtect(bitLss, p6, nib,
                                              /*probeLoadedDrive=*/true,

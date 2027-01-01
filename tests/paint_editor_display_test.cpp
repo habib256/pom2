@@ -17,9 +17,9 @@
 // paint_editor_display — the Paint and Text editors never change what the
 // running machine displays, except through the opt-in "Keep this page on
 // screen" hold, and the hold gives the PROGRAM's display back when it lets
-// go. Grouik's report of 2026-12-22: picking a mode or a page in either
-// editor put it on the Apple II screen, and on a program that sets its mode
-// once it stayed there.
+// go. Picking a mode or a page in either editor must not put it on the
+// Apple II screen: a program that sets its mode once would never take its
+// screen back.
 //
 // Both editors are driven through their own render() in a real ImGui
 // context with no backend (no GL, no window), over a real

@@ -14,20 +14,16 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// SmartPort slot-ROM driver WRITE-dispatch regression test.
+// SmartPort slot-ROM driver WRITE dispatch.
 //
-// The card's ProDOS driver dispatch at $Cn50 decodes the command in $42:
-// 1 = read, 2 = write, 0 = status. A one-byte branch-offset error made the
-// "BEQ write" land in the middle of the READ routine, so a ProDOS
-// WRITE_BLOCK (cmd=2) silently READ the block into the caller's buffer,
-// wrote nothing to media, and returned "success" — silent data loss on
-// every save (the card advertises itself write-capable via $CnFE=$13, and
-// ProDOS dispatches writes through $CnFF=$50 → $Cn50).
+// The ProDOS driver dispatch at $Cn50 decodes the command in $42: 1 = read,
+// 2 = write, 0 = status. The card says it can write ($CnFE=$13) and ProDOS
+// sends writes through $CnFF=$50 → $Cn50. The bug class guarded: a one-byte
+// branch-offset error sends "BEQ write" into the READ routine, and a
+// WRITE_BLOCK reads the block, writes nothing and returns "success".
 //
-// This drives the REAL firmware through a 6502: it JSRs $Cn50 with cmd=2
-// and a distinctive RAM buffer, then checks the mounted unit's block now
-// holds that buffer (write actually happened) rather than its original
-// content (the read-instead-of-write bug).
+// Runs the slot ROM through a 6502: JSR $Cn50 with cmd=2 and a distinctive
+// buffer, then the mounted unit's block must hold that buffer.
 
 #include "TestTempPath.h"
 #include "M6502.h"

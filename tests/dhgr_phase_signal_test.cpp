@@ -22,10 +22,9 @@
 // each of the four aligned repeating nibble patterns N ∈ {1,2,4,8} (the pure
 // subcarrier phases), the OE CPU demod's output hue must match the hue the
 // MAME-LUT path (ColorNTSC → renderDhgr) paints for the same memory contents.
-// A previous version of this test re-implemented the demod formula as its
-// anchor, which pinned the then-current double application of the phase
-// offset TAUTOLOGICALLY (every hue rotated 90°: N=1 demodulated green where
-// MAME renders dark blue).
+// Never re-implement the demod formula as the anchor: that pins a doubly
+// applied phase offset TAUTOLOGICALLY (every hue rotated 90°: N=1 demodulates
+// green where MAME renders dark blue).
 
 #include "Apple2Display.h"
 #include "Memory.h"
@@ -187,10 +186,9 @@ int main()
     }
 
     // ── DISPLAY-004: an HGR → DHGR split at scanline 96 demodulates each band
-    //    with its own phase. The phase was one constant per frame (the last
-    //    band's), so the HGR band above came out rotated by a quarter cycle.
-    //    Each band must equal, pixel for pixel, the same rows of a frame
-    //    entirely in its mode.
+    //    with its own phase; one constant per frame rotates the HGR band by a
+    //    quarter cycle. Each band must equal, pixel for pixel, the same rows
+    //    of a frame entirely in its mode.
     {
         auto rowOf = [](Memory& m, int y) {
             Apple2Display d;
@@ -236,11 +234,7 @@ int main()
         std::printf("split HGR/DHGR: each band demodulates with its own phase\n");
     }
 
-    // ── DISPLAY-004 (AppleWin pipeline): an HGR → DHGR split at scanline 96 demodulates each band
-    //    with its own phase. The phase was one constant per frame (the last
-    //    band's), so the HGR band above came out rotated by a quarter cycle.
-    //    Each band must equal, pixel for pixel, the same rows of a frame
-    //    entirely in its mode.
+    // ── DISPLAY-004, the same split through the AppleWin pipeline ─────────
     {
         auto rowOf = [](Memory& m, int y) {
             Apple2Display d;

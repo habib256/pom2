@@ -16,23 +16,18 @@
 
 // //c Disk II vs on-board IWM conflict — regression test.
 //
-// POM2 mirrors $C0E0-$C0EF into the on-board IWM on //c-class profiles
-// that have an alt firmware bank (the 32 KB //c rev-0/3/4 dump and the
-// //c+). MAME wires its IWM as *the* slot-6 controller, replacing the
-// Disk II; POM2 does not — the slot-6 DiskIICard stays authoritative for
-// 5.25" media. So on a plain //c the mirror added a SECOND controller on
-// the same soft switches without supplying the data path, and the IWM's
-// phase/motor handling fought the DiskIICard's over one drive.
+// MAME wires its IWM as *the* slot-6 controller, replacing the Disk II; POM2
+// does not — the slot-6 DiskIICard stays authoritative for 5.25" media. The
+// mirror of $C0E0-$C0EF into the on-board IWM is therefore gated on `isPlus_`:
+// only where the IWM owns a drive (the //c+ MIG / Sony 3.5" path). On a plain
+// //c it would be a SECOND controller on the same soft switches, without the
+// data path, its phase/motor handling fighting the DiskIICard's over one drive.
 //
-// The user-visible damage: the head position drifted, DOS 3.3 RWTS fell
-// into endless seek/retry storms ($B948-$B956 with the head oscillating
-// between the target track and 0), and Print Shop on a //c could neither
-// save its setup nor load its print overlay — so printing to the
-// ImageWriter silently produced nothing while the *serial* path was
-// provably byte-exact.
-//
-// The fix gates the mirror on `isPlus_`: the IWM is consulted only where
-// it actually owns a drive (the //c+ MIG / Sony 3.5" path).
+// The symptom then: the head position drifts, DOS 3.3 RWTS falls into endless
+// seek/retry storms ($B948-$B956, the head oscillating between the target track
+// and 0), and Print Shop can neither save its setup nor load its print overlay,
+// so printing to the ImageWriter silently produces nothing although the
+// *serial* path is byte-exact.
 //
 // What this test pins:
 //   * plain //c (32 KB alt-bank ROM, NOT //c+): $C0E0-$C0EF must NOT be
@@ -120,11 +115,10 @@ void testIIcPlusStillRoutesToIwm()
     IIcClassProfile profile(payload.data(), payload.size(), altBank.data(),
                             &iwm, &hub, /*iwmAuthoritative=*/true);
 
-    // Selective authority (2026-07-29): with NO 3.5" Sony active the
-    // access still TICKS the IWM (the mirror stays live for the MIG
-    // handshake) but the VALUE falls through to the DiskIICard LSS —
-    // the IWM's bit-cell walker mis-framed DOS 3.3 RWTS write-verify
-    // (SAVE → I/O ERROR on the //c+).
+    // Selective authority: with NO 3.5" Sony active the access still TICKS
+    // the IWM (the mirror stays live for the MIG handshake) but the VALUE
+    // falls through to the DiskIICard LSS — the IWM's bit-cell walker
+    // mis-frames DOS 3.3 RWTS write-verify (SAVE → I/O ERROR on the //c+).
     uint8_t out = 0xAB;
     assert(!profile.ioReadIWM(0xC0EC, /*cyc=*/5000, out));
     assert(out == 0xAB);                 // untouched — LSS answers

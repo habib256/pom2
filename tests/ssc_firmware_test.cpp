@@ -29,8 +29,8 @@
 //     communications mode on the 6551's transmit queue with the tap off —
 //     but only with DSR and DCD active: the firmware waits for
 //     `status & $70 == $10` ($CAF5), so with nothing on the line it waits,
-//     as a real card with no modem does. The hand-assembled page checked
-//     TDRE alone and printed into the void.
+//     as a real card with no modem does. POM2's hand-assembled page checks
+//     TDRE alone and would print into the void.
 //     ROM-gated: SKIPs when roms/apple2e.rom or the SSC dump is absent.
 
 #include "M6502.h"
@@ -161,8 +161,8 @@ void testCableLines()
     struct Row { Cable cable; uint8_t lineBits; };
     const Row rows[] = {
         // [B] SSC manual p. 48: 15 kΩ pull-ups on CTS/DCD/DSR — an unplugged
-        // SSC reads every line ACTIVE. This row pinned MAME's empty rs232
-        // port ($60) against the manual. parite-a2ssc-2026-11-01.md, 1.
+        // SSC reads every line ACTIVE. MAME's empty rs232 port gives $60,
+        // against the manual. docs/archive/parite-a2ssc-2026-11-01.md, 1.
         { Cable::Nothing,        0x10 },   // nothing plugged: all pulled active
         { Cable::PrinterReady,   0x10 },   // all active
         { Cable::PrinterOffline, 0x70 },   // DCD, DSR inactive; CTS active
@@ -231,7 +231,8 @@ void testCableLines()
         // the Command Register (IRD) is set to a 1 to disable IRQB". $0B
         // sets IRD, so it does NOT interrupt here. [B] Synertek's SY6551 sheet
         // (the SSC's part) asks for DTR alone: this pins POM2's present
-        // choice, an open one (DEV § Super Serial Card, "Tied modem lines").
+        // choice, an open one (docs/dev/card-super-serial.md § Super Serial Card: ACIA, firmware, switches, line interrupts,
+        // "Tied modem lines").
         card.deviceSelectWrite(0xA, 0x0B);          // DTR on, IRD SET
         card.setCable(Cable::PrinterReady);
         expect(card.irqState() == 0, "IRD set: a line change does NOT interrupt");
@@ -484,10 +485,9 @@ void testEndToEnd(const std::string& dump)
 }
 
 // Without the EPROM the card serves POM2's own page. The Monitor stores $Cn00
-// in CSW for PR#n and in KSW for IN#n, so $Cn00 has to tell the two apart:
-// it used to bind the OUTPUT hook whatever the call, so IN#2 read nothing,
-// looped rewriting CSW and returned $C2 as a keystroke, and the first
-// character handed to a fresh PR#2 was dropped.
+// in CSW for PR#n and in KSW for IN#n, so $Cn00 has to tell the two apart
+// (binding the OUTPUT hook on an IN#n reads nothing and returns $Cn as a
+// keystroke), and must not drop the first character handed to a fresh PR#2.
 void testHandRom()
 {
     const std::string rom = firstExisting({ "roms/apple2e.rom" });

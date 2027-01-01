@@ -16,21 +16,15 @@
 
 // Drive 2 smoke test for DiskIICard.
 //
-// Pins the dual-drive routing wired in for the MAME-style $C0nA / $C0nB
-// drive_select. Exercises:
+// Pins the dual-drive routing of the MAME-style $C0nA / $C0nB drive_select,
+// with two synthetic .nib images that carry a DIFFERENT marker byte after the
+// prologue at track 0 byte 64:
 //
-//   1. Independent insert into drives 1 and 2 with two synthetic .nib
-//      images that carry a DIFFERENT marker byte at track 0 byte 64.
-//   2. After a $C0EA access (drive 1 select) the LSS surfaces drive 1's
-//      marker; after $C0EB (drive 2 select) it surfaces drive 2's.
-//   3. Each drive's head position is independent — stepping the head
-//      while drive 1 is selected does not move drive 2's head, and vice
-//      versa.
-//   4. The legacy 32-cycle gate path (no P6 PROM loaded) honours the
-//      same drive_select switching, so software running on a controller
-//      built without `roms/diskii_p6.rom` still picks up the second drive.
+//   1. $C0EA (drive 1) surfaces drive 1's marker, $C0EB drive 2's;
+//   2. each drive's head moves only while that drive is selected;
+//   3. the legacy 32-cycle gate (no `roms/diskii_p6.rom`) switches the same.
 //
-// All synthetic — no Apple II ROM or real disk image required.
+// No Apple II ROM or real disk image required.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"
@@ -47,9 +41,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// Build a synthetic .nib track buffer (35 × 6656 bytes) with a single
-// `D5 AA 96 <marker>` quadruple at track 0 offset 64. Returns the path to
-// the temporary file.
+// A .nib file, all sync but one `D5 AA 96 <marker>` at track 0 offset 64.
+// Returns its path.
 std::string makeSyntheticNib(uint8_t marker, const char* tag) {
     constexpr int kTracks = DiskImage::kTracks;
     constexpr int kBytesPerTrack = DiskImage::kNibblesPerTrack;
@@ -70,10 +63,9 @@ std::string makeSyntheticNib(uint8_t marker, const char* tag) {
     return tmp.string();
 }
 
-// Drive the controller for `cpuCycles` worth of "spin", reading $C0EC at
-// every 8-cycle interval and recording bytes that arrive with bit 7 set
-// (= valid GCR nibble). De-duplicates consecutive reads of the same
-// latch value. Mirrors the spin loop used by diskii_lss_smoke.
+// Spin for `cpuCycles`, reading $C0EC every 8 cycles and recording bytes with
+// bit 7 set (= valid GCR nibble), consecutive equal reads once. Mirrors the
+// spin loop of diskii_lss_smoke.
 std::vector<uint8_t> spinAndCollect(DiskIICard& card,
                                     int cpuCycles,
                                     size_t maxBytes)
@@ -82,9 +74,8 @@ std::vector<uint8_t> spinAndCollect(DiskIICard& card,
     out.reserve(maxBytes);
     constexpr int kCyclesPerRead = 8;
 
-    // Make sure motor's running and we're in read mode (Q6L+Q7L). The
-    // caller is responsible for the drive_select access *before* the
-    // spin so the LSS catches the new flux events from the right drive.
+    // Motor on, read mode (Q6L+Q7L). The caller makes the drive_select
+    // access *before* the spin, so the LSS sees the right drive's flux.
     card.deviceSelectRead(0x9);   // motor on
     card.deviceSelectRead(0xE);   // Q7L
     card.deviceSelectRead(0xC);   // Q6L
@@ -121,9 +112,8 @@ std::string findFirst(std::initializer_list<const char*> candidates) {
     return {};
 }
 
-// Test 1: dual-drive routing under the bit-level LSS path. The card has
-// drive 1 = marker $A1, drive 2 = marker $B2; selecting drive 2 must
-// surface $B2 immediately after the prologue.
+// Test 1: dual-drive routing under the bit-level LSS path (the legacy gate
+// when the P6 PROM is absent). Drive 1 = marker $A1, drive 2 = marker $B2.
 bool testLssDualDriveRouting() {
     const std::string lssPath = findFirst({
         "../roms/diskii_p6.rom", "roms/diskii_p6.rom",
@@ -146,7 +136,6 @@ bool testLssDualDriveRouting() {
         std::printf("FAIL: both drives should report loaded\n"); return false;
     }
 
-    // Drive 1 first.
     card.deviceSelectRead(0xA);                // drive 1 select
     if (card.getActiveDrive() != 0) {
         std::printf("FAIL: getActiveDrive=%d after $C0EA\n",
@@ -158,7 +147,6 @@ bool testLssDualDriveRouting() {
                     bytes.size()); return false;
     }
 
-    // Drive 2 second.
     card.deviceSelectRead(0xB);                // drive 2 select
     if (card.getActiveDrive() != 1) {
         std::printf("FAIL: getActiveDrive=%d after $C0EB\n",
@@ -182,10 +170,8 @@ bool testLssDualDriveRouting() {
     return true;
 }
 
-// Test 2: independent head positions per drive. While drive 1 is selected
-// step its head a few quarter-tracks via phase pulses; switch to drive 2
-// and confirm drive 2's head is still at 0; then step drive 2's head and
-// confirm drive 1's is still where we left it.
+// Test 2: independent head positions: stepping the selected drive leaves the
+// other one's head where it was, both ways.
 bool testIndependentHeadPositions() {
     DiskIICard card;
     const std::string nib1 = makeSyntheticNib(0xA1, "d1head");
@@ -238,10 +224,8 @@ bool testIndependentHeadPositions() {
     return true;
 }
 
-// Test 3: legacy 32-cycle gate path also routes drive_select. Same as
-// test 1 but with no P6 PROM loaded — useBitLss stays false, so the
-// path through deviceSelectRead/legacyAdvance must consult activeDrive
-// when picking the image to read from.
+// Test 3: test 1 with no P6 PROM: useBitLss stays false, and
+// deviceSelectRead/legacyAdvance must consult activeDrive to pick the image.
 bool testLegacyDualDriveRouting() {
     DiskIICard card;     // no loadLssRom call → legacy gate
 

@@ -14,21 +14,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// imagewriter_bounds_cases.h — the page stack's byte bound and the
-// functional boundaries of the 2026-12-08 hunt, included by
-// imagewriter_smoke_test.cpp (one translation unit: it uses that file's
-// helpers). Split out on 2026-12-08 to keep the test file under its
-// size ceiling (tools/file_size_budget.txt), as debugger_test.cpp does.
+// imagewriter_bounds_cases.h — the page stack's byte bound and the printer's
+// functional boundaries, included by imagewriter_smoke_test.cpp (one
+// translation unit: it uses that file's helpers). Split out to keep the test
+// file under its size ceiling (tools/file_size_budget.txt).
 #pragma once
 
 #include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
-// The completed-sheet stack is bounded in BYTES as well as in sheets (bug
-// hunt 2026-11-18). The count alone bounded nothing: the form length is the
-// guest's (`ESC H`) and one 10" x 69" sheet at 300 dpi is ~62 MB, so the 32
-// the count allowed were ~2 GB.
+// The completed-sheet stack is bounded in BYTES as well as in sheets. The
+// count alone bounds nothing: the form length is the guest's (`ESC H`) and
+// one 10" x 69" sheet at 300 dpi is ~62 MB, so 32 of them are ~2 GB.
 static void testPageStackIsBoundedInBytes()
 {
     ImageWriter iw(ImageWriter::kMaxDpi, ImageWriter::PaperSize::Letter);

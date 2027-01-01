@@ -16,19 +16,13 @@
 
 // Pins MacBinary 128-byte wrapper stripping in DiskImage::detectFormat.
 //
-// MacBinary headers come from legacy Mac archives — when an Apple II disk
-// image was downloaded via a Mac and re-uploaded the way it was on disk,
-// the resulting file has 128 bytes of metadata in front of the actual
-// image. AppleWin recognises and strips this transparently; we now do
-// the same. MacBinary.h checks the name length, reserved bytes and version.
+// An Apple II image that passed through a Mac archive carries 128 bytes of
+// metadata in front; AppleWin strips them transparently and so does POM2.
+// MacBinary.h checks the name length, reserved bytes and version.
 //
-// Positive case: build a real MacBinary header + a known DOS 3.3 image
-// payload, write to disk, load via loadFile, verify the inner format
-// was correctly detected and the payload decodes.
-//
-// Negative case: a 143488-byte file (would-be MacBinary-wrapped DOS by
-// size) but with byte 0 ≠ 0 must NOT trigger the strip, leaving the
-// payload size unrecognised and the load refused with a clear error.
+// Positive: a real MacBinary header + a DOS 3.3 payload loads and decodes.
+// Negative: a 143488-byte file (the wrapped size) with byte 0 != 0 must NOT
+// be stripped, and the load is refused with a clear error.
 
 #include "DiskImage.h"
 #include "MacBinary.h"
@@ -47,8 +41,7 @@ namespace {
 bool loadPayload(std::vector<uint8_t>& out)
 {
     static const char* prefixes[] = {
-        // Sector images live under disks_5.4/dsk/ since the 2026 move; the
-        // bare roots are kept for older trees.
+        // Sector images live under disks_5.4/dsk/; the bare roots are for older trees.
         "../../disks_5.4/dsk/", "../disks_5.4/dsk/", "disks_5.4/dsk/",
         "../../disks_5.4/", "../../disks2/", "disks_5.4/", "disks2/"
     };
@@ -145,9 +138,8 @@ bool runNegative(const std::vector<uint8_t>& payload)
 }
 
 // A MacBinary-wrapped WOZ padded to 128 bytes, as the spec requires (and a
-// resource fork could follow): the pad sat inside the WOZ's CRC32 range and
-// every such file failed its CRC (bug hunt 2026-10-16). Self-contained — a
-// one-track WOZ2 built here, so it needs no fixture.
+// resource fork could follow): the pad must stay out of the WOZ's CRC32
+// range. Self-contained — a one-track WOZ2 built here.
 bool runPaddedWoz()
 {
     auto put32 = [](std::vector<uint8_t>& b, size_t o, uint32_t v) {
@@ -190,9 +182,8 @@ bool runPaddedWoz()
 
 }  // namespace
 
-// MacBinary II and III headers are recognised too (bug hunt 2026-12-09:
-// bytes 122/123 had to be 0, which only MacBinary I writes, and a .dsk
-// saved by a MacBinary II terminal program was refused).
+// MacBinary II and III headers are recognised too: only MacBinary I writes 0
+// in bytes 122/123, and MacBinary II terminal programs save .dsk files.
 static bool runHeaderVersions()
 {
     std::vector<uint8_t> h(128, 0);

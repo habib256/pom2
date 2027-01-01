@@ -200,11 +200,10 @@ void testIIPlus()
     check(pr.step == CardShortcutStep::AskSlot && optionSlots(pr) == std::vector<int>({7}),
           "the RVB Graph asks for slot 7 only, even with slot 3 free");
 
-    // Bug hunt 2026-11-29: a Chat Mauve already plugged OUTSIDE slot 7 was
-    // switched live to an RVB Graph there — a slot-7 card whose colour
-    // registers ($C70F-$C73F) and control register ($C0F0+) then sat in
-    // another slot's windows, where no RVB Graph software looks. The model
-    // switch honours the model's slots: refused, greyed, saying why.
+    // The live model switch honours the model's slots: the RVB Graph's colour
+    // registers ($C70F-$C73F) and control register ($C0F0+) are slot 7's, and
+    // no RVB Graph software looks in another slot's windows. Elsewhere it is
+    // refused, and the row greyed with the reason.
     CardShortcutMachine in6 = m;
     in6.plan[7].clear();
     in6.plan[6] = "chatmauve";
@@ -346,10 +345,9 @@ void testDraft()
           "the two families do not overlap");
 }
 
-/// Bug hunt 2026-11-29: the confirmation stays open across frames, and a
-/// session load or a profile switch can rebuild the machine under it.
-/// Acting on the plan made for the old machine wrote the old machine's card
-/// into the new one's keys.
+/// The confirmation stays open across frames, and a session load or a profile
+/// switch can rebuild the machine under it: a stale plan would write the old
+/// machine's card into the new one's keys.
 void testStaleConfirm()
 {
     std::printf("an open confirmation is re-checked against the machine\n");
@@ -392,9 +390,9 @@ void testStaleConfirm()
           "a Z80 card's removal holds while it is there");
 }
 
-/// Bug hunt 2026-11-29: the "which slot?" question could plug another card
-/// OVER the Chat Mauve, and only the explicit removal gave the display its
-/// pipeline back — the RGB monitor stayed on with no card behind it.
+/// The "which slot?" question can plug another card OVER the Chat Mauve: that
+/// must give the display its pipeline back as an explicit removal does, or
+/// the RGB monitor stays on with no card behind it.
 void testRgbCardLeaves()
 {
     std::printf("the RGB card leaving the plan\n");
@@ -488,10 +486,9 @@ void testPaletteCommands()
           "//c PAL rejects stale //e commands and protects its built-in RGB adapter");
 
     // The Premium SoftCard toggle rebuilds the machine, which reseeds Slot
-    // Configuration's draft: with edits staged there it is disabled, as the
-    // MEGA Audio install is (planMegaAudio) — it discarded them without a
-    // word until 2026-12-22. (A slot card's shortcut asks first instead:
-    // planCardShortcut's discardsStagedChanges.)
+    // Configuration's draft: with edits staged there it is disabled, or they
+    // would go without a word, as the MEGA Audio install is (planMegaAudio). A slot card's shortcut asks
+    // first instead (planCardShortcut's discardsStagedChanges).
     auto staged = machine(SystemProfile::AppleIIe);
     staged.stagedSlotChanges = 1;
     const auto stagedRows = pom2::cardShortcutCommands(staged, 0, false);

@@ -16,30 +16,22 @@
 
 // The NOTCH must never strand blocks the guest already wrote.
 //
-// CLAUDE.md's media rule makes write-protect a property of the DISK, modelled
-// as the image file's host read-only bit, and the media panels / Disk Library
-// flip it on a MOUNTED image (`StorageCoordinator::setMediaNotch`: chmod the
-// file, then `setHostWriteProtected(true)` on every mounted copy). That put a
-// silent data-loss path in the middle of the write-back:
+// Write-protect is the image file's host read-only bit, and the media panels /
+// Disk Library flip it on a MOUNTED image (`StorageCoordinator::setMediaNotch`:
+// chmod the file, then `setHostWriteProtected(true)` on every mounted copy).
+// So the FLUSH is gated on the medium's own lock (the 2IMG header bit,
+// `isMediumLocked()`), never on `isWriteProtected()`: gated on the notch,
+// blocks dirtied before it are refused by `takeWriteBack()`, skipped by the
+// card's eject guard, and dropped by `eject()`.
 //
-//   guest writes block 2  → dirty
-//   user ticks "Write-protected"
-//   `takeWriteBack()` refuses (it gated on `isWriteProtected()`)
-//   `saveDirty()` returns TRUE with `hasUnsavedChanges()` still true
-//   the card's eject guard (`!isWriteProtected()`) skips the flush
-//   `eject()` drops the image — and the guest's 512 bytes with it.
-//
-// The refusal was never necessary: the commit writes a temp SIBLING and
-// renames it, which a chmod-read-only file accepts (the rename needs the
-// directory, and `syncFileContents` opens O_RDONLY for exactly this reason —
-// AtomicFileReplace.h). And a medium protected at MOUNT time can hold no
-// dirty block at all, because `writeBlock`/`writeByte` refuse from the first
-// access — so gating the FLUSH on the medium's own lock (the 2IMG header bit,
-// `isMediumLocked()`) rather than on the notch changes exactly the case above.
+// The flush is safe: the commit writes a temp SIBLING and renames it, which a
+// chmod-read-only file accepts (the rename needs the directory, and
+// `syncFileContents` opens O_RDONLY for exactly this reason —
+// AtomicFileReplace.h). A medium protected at MOUNT time holds no dirty block,
+// because `writeBlock`/`writeByte` refuse from the first access.
 //
 // Pins, in order:
-//   1. an image protected at mount stays unwritable and never goes dirty
-//      (the pre-existing behaviour, which must not regress);
+//   1. an image protected at mount stays unwritable and never goes dirty;
 //   2. a 2IMG whose header says locked is likewise unwritable;
 //   3. a notch applied to a DIRTY mounted image still lets the write-back
 //      land, through both `saveDirty()` and the card's eject path;
@@ -176,9 +168,8 @@ int main()
     }
 
     // ── 3. The notch put on a DIRTY mounted image ────────────────────────
-    // This is the regression. `saveDirty()` must still land the blocks the
-    // guest wrote BEFORE the notch, and must not claim success while they
-    // are still only in RAM.
+    // `saveDirty()` must still land the blocks the guest wrote BEFORE the
+    // notch, and must not claim success while they are still only in RAM.
     {
         const fs::path p = dir / "notched-while-dirty.hdv";
         writeRaw(p, 8, 0x11);
@@ -220,9 +211,9 @@ int main()
     }
 
     // ── 4. The same through the card's eject path ────────────────────────
-    // `ProDOSHardDiskCard::ejectImage` owns the save-on-eject policy; its
-    // guard used to be `!isWriteProtected()`, so a notched-while-dirty image
-    // was dropped without a flush and without an error.
+    // `ProDOSHardDiskCard::ejectImage` owns the save-on-eject policy; a guard
+    // on `!isWriteProtected()` would drop a notched-while-dirty image without
+    // a flush and without an error.
     {
         const fs::path p = dir / "eject-after-notch.hdv";
         writeRaw(p, 8, 0x11);
@@ -280,9 +271,8 @@ int main()
 
     // 5. An image another program replaced while mounted (a sync tool) is
     //    never patched: the first save is refused, the next one goes to a
-    //    copy beside it, whole, and the mount can then be saved and ejected
-    //    (bug hunt 2026-11-25; before, the guest's blocks were merged into
-    //    the foreign volume).
+    //    copy beside it, whole, and the mount can then be saved and ejected.
+    //    The guest's blocks are never merged into the foreign volume.
     {
         const fs::path p = dir / "synced.hdv";
         writeRaw(p, 16, 0x11);
@@ -318,9 +308,9 @@ int main()
         check(firstByteOfBlock(p, 5) == 0x77, "and never the foreign file");
 
         // The copy is a file too, and another program can rewrite it. It is
-        // then left alone and the guest's disk goes, whole, to a fresh copy
-        // (bug hunt 2026-12-01; before, its blocks were merged into whatever
-        // had been put there: the copy carried no stamp to check against).
+        // then left alone and the guest's disk goes, whole, to a fresh copy.
+        // The mount never read the copy, so it has no mount-time stamp: it
+        // is checked against what POM2's own last commit left there.
         const auto copyTime = fs::last_write_time(copy);
         writeRaw(copy, 16, 0x66);
         fs::last_write_time(copy, copyTime);
@@ -345,9 +335,9 @@ int main()
               "and its later saves patch the new copy");
 
         // The copy deleted (it looks like junk beside the image): only the
-        // dirty blocks travel, so patching it again could never work — every
-        // later save failed, the quit included. The save starts a fresh copy
-        // and sends it the whole volume.
+        // dirty blocks travel, so patching it again could never work and every
+        // later save, the quit's included, would fail. The save starts a
+        // fresh copy and sends it the whole volume.
         std::error_code rmEc;
         fs::remove(copy2, rmEc);
         blk.assign(kBlk, 0xB5);
@@ -397,8 +387,8 @@ int main()
 
     // 7. Two captures of the image in flight when it is replaced (a sync or
     //    an eject during a background save): the late one's verdict about
-    //    the image must not touch the copy made since. It re-armed the
-    //    whole-volume capture for good, over a copy that already existed.
+    //    the image must not touch the copy made since, nor re-arm the
+    //    whole-volume capture over a copy that already exists.
     {
         const fs::path p = dir / "late.hdv";
         writeRaw(p, 16, 0x11);

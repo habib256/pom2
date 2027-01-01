@@ -139,8 +139,8 @@ struct Machine {
         // machine: its own reset (normal video, the text window, the I/O
         // hooks) and then the slot scan that finds this card. Jumping
         // straight to $Cs00 skips the first half, and the Monitor's COUT
-        // then prints through whatever INVFLG the RAM came up with — the
-        // message was there, in inverse.
+        // then prints through whatever INVFLG the RAM came up with (the
+        // message in inverse).
         cpu->hardReset();
         mem.slotBus().reset();
     }
@@ -250,7 +250,7 @@ int main()
         const std::string woz = writeFile("boot.woz", wozBytes);
         // GCC's worst case, not the values' real range: "$" + 8 hex digits +
         // ", " + 20 decimal digits + " bytes" + NUL is 37 (-Wformat-truncation
-        // under -Werror failed CI's Linux leg at 32).
+        // under -Werror, CI's Linux leg).
         char at[48];
         std::snprintf(at, sizeof at, "$%04X, %zu bytes", c.load, c.bytes);
         for (const auto& prom : proms) {

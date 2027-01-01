@@ -17,19 +17,15 @@
 // DIGIDREAM 2 (GROUiK / French Touch, 2020) Mockingboard AY trace — diagnostic,
 // NOT a pinned test (needs disks_5.4/demo/digidream/DD2.woz + roms/).
 //
-// Why
-// ---
-// DD2's music is a PYM ("Pattern YM") replay of an Atari ST YM2149 tune with
+// Why: DD2's music is a PYM ("Pattern YM") replay of an Atari ST YM2149 tune with
 // digidrums (Sources/main.a, shipped GPLv3 with the demo). It is a *buzzer*
 // tune: channel A has tone AND noise masked off and R8 = $10, so the ONLY
 // sound source is the hardware envelope generator run at note frequency, and
-// R13 is re-stored on every tracker row to restart it. That is precisely the
-// AY feature a point-sampled renderer degrades most, so before touching the
-// audio path we want the register traffic measured, not guessed.
+// R13 is re-stored on every tracker row to restart it: the AY feature a
+// point-sampled renderer degrades most. Measure this register traffic before
+// touching the audio path.
 //
-// What it does
-// ------------
-// Boots DD2.woz on //e Enhanced PAL (128 K) with a Disk II in slot 6 and a
+// It boots DD2.woz on a //e Enhanced PAL (128 K), Disk II in slot 6,
 // MockingboardCard in slot 4, then single-steps the CPU and decodes the AY
 // control bus by polling the two VIAs' Port A / Port B through the card's
 // side-effect-free `peekViaRegister` test hook:
@@ -43,7 +39,7 @@
 // Output: per-register histograms, R13/R11 (envelope) statistics, mixer and
 // amplitude statistics, and the measured replay-tick + digidrum-IRQ rates.
 //
-// Usage: build/tests/dd2_ay_trace [seconds] [disk.woz]
+// Usage: build/tests/dd2_ay_trace [seconds] [disk.woz] [raw-dump.csv]
 
 #include "DiskIICard.h"
 #include "M6502.h"

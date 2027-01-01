@@ -3,8 +3,8 @@
 //
 // diskii_step_rewind — a head step still inside its 256-cycle cancel window
 // (DiskIICard::seekPhaseW) belongs to the timeline it was made in. A rewind
-// or session load used to keep it, and the next phase access confirmed it:
-// a head-step click stamped with a cycle from the abandoned future.
+// or session load drops it; kept, the next phase access would confirm it: a
+// head-step click stamped with a cycle from the abandoned future.
 
 #include "DiskIICard.h"
 #include "FloppySoundSink.h"

@@ -174,8 +174,8 @@ int main(int argc, char** argv)
     M6502 cpu(&mem);
     mem.setCpu(&cpu);
     // The enhanced //e ROM is 65C02 code: on an NMOS core its reset path
-    // trips over KIL/undefined opcodes and the machine limps (CLAUDE.md,
-    // "//c-class CPU rules"). The DROL probe forgot this and hangs in DOS.
+    // trips over KIL/undefined opcodes and the machine limps
+    // (docs/machine-reference.md, "//c-class CPU + Chat Mauve rules").
     cpu.setCpuMode(knobNmos ? M6502::CpuMode::NMOS : M6502::CpuMode::CMOS);
     cpu.hardReset();
     mem.slotBus().reset();

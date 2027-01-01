@@ -41,12 +41,10 @@ public:
     W5100ConnectResult connect(uint32_t /*address*/, uint16_t port) override
     {
         ++connectCount;
-        // …and on the FACTORY too, which outlives us. `lastSocket` is a bare
-        // observer into a unique_ptr the device owns, so any test that asks
-        // "was connect() attempted?" *after* the device closed the socket —
-        // which is exactly what the loopback-refusal path does — was reading
-        // freed memory. ASan caught it nightly; a tally that survives the
-        // socket cannot be read too late.
+        // …and on the FACTORY too, which outlives this socket: the device
+        // owns the socket and may close it (the loopback refusal does), so a
+        // test asking "was connect() attempted?" afterwards through
+        // `lastSocket` would read freed memory.
         if (factoryConnectTally) ++*factoryConnectTally;
         lastConnectPort = port;
         return connectResult;
@@ -95,10 +93,8 @@ public:
                          W5100SendMode /*mode*/) override
     {
         // Same rule as connect(): the FACTORY keeps the tally, because the
-        // device may close (and free) this socket on the very SEND a test
-        // then asks about — the loopback refusal does exactly that, and
-        // `fake->lastSocket->sentBytes` was a read of freed memory (ASan,
-        // nightly 2026-09-08).
+        // loopback refusal frees this socket on the very SEND a test then
+        // asks about; `lastSocket->sentBytes` is then freed memory.
         if (factorySendTally) ++*factorySendTally;
         if (data && size) sentBytes.insert(sentBytes.end(), data, data + size);
         if (sendResult.status == W5100IoStatus::Ok && sendResult.bytes == 0)

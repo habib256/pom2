@@ -3,10 +3,8 @@
 # with CMakeLists.txt's `project(pom2_imgui VERSION x.y.z)`.
 #
 # Compiled code reads the version from the generated header, and release.yml
-# refuses a tag that differs from PROJECT_VERSION. Nothing checked the rest,
-# which CLAUDE.md § Version string locations lists as "manual": vcpkg.json sat
-# at "0.8" through three releases, and README carries the version in every
-# package filename a user copies. So, for version V:
+# refuses a tag that differs from PROJECT_VERSION. This checks the rest, the
+# places bumped by hand (CLAUDE.md § Version string locations). For version V:
 #   · vcpkg.json            "version-string": "V"
 #   · libretro/pom2_libretro.info  display_version = "V"
 #   · CLAUDE.md             Current release: **vV**
@@ -103,7 +101,7 @@ if [ -f libretro/pom2_libretro.info ]; then
     # Its firmware list: firmware_count must name every entry, and no entry
     # may be required — RetroArch has no "any one of several" (core_info.c
     # reads firmwareN_opt per file), and the Automatic machine runs with the
-    # ROMs of ANY one machine, so a required //e ROM refused a ][+ or //c set.
+    # ROMs of ANY one machine: a required //e ROM would refuse a ][+ or //c set.
     count=$(sed -n 's/^firmware_count[[:space:]]*=[[:space:]]*"\{0,1\}\([0-9]*\)"\{0,1\}.*/\1/p' libretro/pom2_libretro.info)
     paths=$(grep -c '^firmware[0-9]*_path[[:space:]]*=' libretro/pom2_libretro.info || true)
     opts=$(grep -c '^firmware[0-9]*_opt[[:space:]]*=[[:space:]]*"true"' libretro/pom2_libretro.info || true)
@@ -133,7 +131,7 @@ done < <(grep -oE 'POM2-([A-Za-z]+-)?v[0-9]+(\.[0-9]+)+|git tag v[0-9]+(\.[0-9]+
 
 MM=$(printf '%s' "$V" | cut -d. -f1-2)
 # The "What's new" banner under the title: its label and its link both name
-# the current release (a bump that missed it kept linking the old notes).
+# the current release.
 while IFS= read -r hit; do
     [ -n "$hit" ] || continue
     ver=$(printf '%s' "$hit" | sed -n 's/.*docs\/releases\/v\([0-9.]*[0-9]\)\.md.*/\1/p')

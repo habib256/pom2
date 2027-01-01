@@ -16,29 +16,19 @@
 
 // AI control server — the `/mem` bank parameter (bug hunt #16).
 //
-// Two defects, one parameter, both silent behind a 200:
-//
-//   1. Anything that was not exactly "aux" fell through to the main bank.
-//      `bank=lc`, `bank=AUX`, a typo — all answered 200 with another bank's
-//      bytes. Every sibling endpoint rejects an unknown value (`/speed`'s
-//      preset, `/reset`'s kind); this one guessed.
-//
-//   2. `main` is the RAW 64 KiB array, so $D000-$FFFF is always the ROM
-//      image and Language-Card RAM was UNREACHABLE — no value of `bank`
-//      could read it. A //e spends most of its life executing out of LC RAM
-//      (ProDOS, Pascal, Applesoft extensions), and the Debugger panel and
-//      the Memory viewer both show LC RAM at that address
-//      (`snapshotCpuView`). So the agent's view of $D000 and the GUI's view
-//      of the same address disagreed, with nothing anywhere to say so.
-//
-// The fix adds `bank=cpu` — `Memory::peekCpuView`, the side-effect-free
-// resolution of ALTZP / RAMRD / 80STORE / the two Language-Card latches that
-// the two panels already list from — and turns an unknown bank into a 400.
-// `main` and `aux` are unchanged, which is what the assertions below on the
-// ROM byte and the aux byte are for.
-//
-// Writes stay bank-EXPLICIT (bug hunt #7): `POST /mem?bank=cpu` is refused
-// rather than routed through whatever paging the guest happens to hold.
+//   * An unknown bank (`lc`, `AUX`, a typo) is a 400, as an unknown value is
+//     on every sibling endpoint (`/speed`'s preset, `/reset`'s kind) — never
+//     a 200 with another bank's bytes.
+//   * `main` is the RAW 64 KiB array: $D000-$FFFF there is always the ROM
+//     image, never Language-Card RAM, where a //e spends most of its life
+//     (ProDOS, Pascal, Applesoft extensions). The assertions on the ROM byte
+//     and the aux byte pin what `main` and `aux` answer.
+//   * `cpu` is `Memory::peekCpuView`, the side-effect-free resolution of
+//     ALTZP / RAMRD / 80STORE / the two Language-Card latches: what the
+//     Debugger panel and the Memory viewer show (`snapshotCpuView`), and the
+//     only value that reaches Language-Card RAM.
+//   * Writes stay bank-EXPLICIT (bug hunt #7): `POST /mem?bank=cpu` is
+//     refused rather than routed through whatever paging the guest holds.
 //
 // Also here, for its request helpers: the MCP refusal of an unknown protocol
 // version (testMcpUnknownVersion); the rest of /mcp is ai_control_server_smoke's.
@@ -126,7 +116,7 @@ bool contains(const std::string& h, const std::string& n)
 }
 
 // An unknown version is refused with what was asked beside what is known ([B]
-// MCP 2026-07-28: `requested` is required; it was absent until 2026-12-23).
+// MCP 2026-07-28: `requested` is required).
 // It is the client's text: escaped, and cut at 64 bytes, never mid-character.
 void testMcpUnknownVersion()
 {
@@ -186,7 +176,7 @@ int main()
         mem.memWrite(0xC004, 0);             // RAMWRT off
     }
 
-    // ── 1. `bank=main` (and the default) are UNCHANGED: the raw array.
+    // ── 1. `bank=main` (and the default): the raw array.
     Rsp r = get("/mem?addr=0xD000&len=1");
     assert(r.status == 200);
     assert(contains(r.body, "\"bank\":\"main\""));
@@ -196,7 +186,7 @@ int main()
     r = get("/mem?addr=0x400&len=1&bank=main");
     assert(r.status == 200 && contains(r.body, "\"data\":\"11\""));
 
-    // ── 2. `bank=aux` is UNCHANGED.
+    // ── 2. `bank=aux`: the //e aux bank (the active RamWorks one).
     r = get("/mem?addr=0x400&len=1&bank=aux");
     assert(r.status == 200);
     assert(contains(r.body, "\"bank\":\"aux\""));
@@ -224,9 +214,7 @@ int main()
         st.memory().memWrite(0xC002, 0);     // RAMRD off
     }
 
-    // ── 4. An unknown bank is a 400, never a silent "main". This is the half
-    // that made the endpoint lie: `bank=lc` used to answer 200 with the ROM
-    // byte and a body that named a bank the caller had not asked for.
+    // ── 4. An unknown bank is a 400, never a silent "main".
     for (const char* bad : { "lc", "AUX", "Main", "0", "cpu2" }) {
         r = get(std::string("/mem?addr=0xD000&len=1&bank=") + bad);
         assert(r.status == 400 && "an unknown GET bank must be refused");
@@ -234,8 +222,7 @@ int main()
     }
 
     // ── 5. Writes stay bank-EXPLICIT: main and aux only, `cpu` refused, an
-    // unknown value refused (it used to be written to main behind a 200 that
-    // named main while the caller had asked for something else).
+    // unknown value refused, never written to main behind a 200.
     r = post("/mem?addr=0x300&bank=aux", "{\"data\":\"7E\"}");
     assert(r.status == 200 && contains(r.body, "\"bank\":\"aux\""));
     r = post("/mem?addr=0x300&bank=main", "{\"data\":\"7F\"}");

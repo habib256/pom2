@@ -385,8 +385,8 @@ void testNoise()
         expect(same && a.rng == b.rng, "a write to the noise control clears the shift register");
     }
     // ...and the output follows the cleared register AT ONCE: it is the
-    // register's last stage. The block above only compared after a shift,
-    // so it never saw the old level left standing until the next one.
+    // register's last stage. The block above only compares after a shift,
+    // so it cannot see an old level left standing until the next one.
     {
         sn::ChipSynth chip;
         chip.powerOn(sn::kSN76489);

@@ -1,13 +1,13 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The Disk Commander's host-side guards (bug hunt 2026-12-22):
-//   - commanderMediaInUse (CommanderMediaGuard.h): Extract and Save as asked
-//     only mediaFileIsMounted, which does not see the "served" lock of an
-//     ADTPro server in ANOTHER POM2 process — a Save dialog's "Replace" could
-//     write over a volume a real Apple II was using;
-//   - writeRgbaPng(…, replace = false) (PngFile.h): Save as PNG to a typed
-//     path checked exists() and then wrote with replace, a window another
-//     program could fill.
+// The Disk Commander's host-side guards:
+//   - commanderMediaInUse (CommanderMediaGuard.h), for Extract and Save as:
+//     mediaFileIsMounted alone does not see the "served" lock of an ADTPro
+//     server in ANOTHER POM2 process, and a Save dialog's "Replace" could
+//     write over a volume a real Apple II is using;
+//   - writeRgbaPng(…, replace = false) (PngFile.h), for Save as PNG to a typed
+//     path: exists() then a replacing write leaves a window another program
+//     can fill.
 // A lock taken here stands for the other process: MediaFileLock's probe says
 // "held" for this process's own lock too (MediaFileLock.h).
 
@@ -64,7 +64,7 @@ void testServedElsewhere(const std::filesystem::path& dir)
     {
         // Another POM2's ADTPro server: only its "served" lock is visible.
         auto lock = std::make_unique<pom2::MediaFileLock>(path + pom2::kServedLockSuffix);
-        CHECK(!pom2::mediaFileIsMounted(path));        // the gap Extract and Save as had
+        CHECK(!pom2::mediaFileIsMounted(path));        // not enough for Extract and Save as
         CHECK(pom2::mediaFileServedElsewhere(path));
         CHECK(pom2::commanderMediaInUse(path));
     }
@@ -95,7 +95,7 @@ void testPngNoReplace(const std::filesystem::path& dir)
     { std::ofstream(taken, std::ios::binary) << "someone else's file"; }
     CHECK(!pom2::writeRgbaPng(taken, &pixel, 1, 1, ec, false));
     CHECK(slurp(taken) == "someone else's file");
-    // The default still replaces: every other caller asked for that.
+    // The default replaces: every other caller wants that.
     CHECK(pom2::writeRgbaPng(taken, &pixel, 1, 1, ec));
     CHECK(slurp(taken).compare(1, 3, "PNG") == 0);
 }

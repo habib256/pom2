@@ -113,7 +113,7 @@ static bool busAndRecords()
     const auto path = pom2test::tempPath("pom2-scsi-bus.hdv");
     { std::ofstream f(path, std::ios::binary); const std::string zero(64 * 512, '\0'); f.write(zero.data(), std::streamsize(zero.size())); }
     // Declared before the card, so the card saves into the file before it
-    // goes: the other order left a rescued copy in the temp folder each run.
+    // goes: the other order leaves a rescued copy in the temp folder each run.
     struct Remove { const std::string& p; ~Remove() { std::error_code e; std::filesystem::remove(p, e); } } remove{path};
     const auto card = std::make_unique<AppleScsiCard>(std::array<uint8_t, 16384>{});
     auto write = [&](int reg, int value) { card->deviceSelectWrite(uint8_t(reg), uint8_t(value)); };
@@ -137,7 +137,7 @@ static bool busAndRecords()
     send(cdb[0]);
 
     // One CDB byte in, REQ up again: the length is known. A record saying
-    // otherwise ran the next byte as a whole command, past its end.
+    // otherwise would run the next byte as a whole command, past its end.
     std::vector<uint8_t> record;
     card->appendSnapshotState(record);
     auto accepts = [&](const std::vector<uint8_t>& r) {
@@ -692,10 +692,9 @@ int main()
     }
     {
         // The debugger's view of the $C800 window (Memory::peekCpuView): the
-        // card's ROM and RAM, peeked. Without a peek it read the empty flat
-        // mirror, $00, so the listing showed BRKs and Break on BRK stopped on
-        // every instruction the card's firmware ran there (bug hunt
-        // 2026-12-16).
+        // card's ROM and RAM, peeked. Without a peek it reads the empty flat
+        // mirror, $00: the listing shows BRKs and Break on BRK stops on every
+        // instruction the card's firmware runs there.
         Memory mem;
         mem.setIIEMode(true);
         auto card = std::make_unique<pom2::scsi::AppleScsiCard>(marked);
@@ -934,7 +933,7 @@ int main()
     // A ProDOS FORMAT call. [C] 341-0437-A sends FORMAT UNIT, READ CAPACITY,
     // then writes a partition map: "ER" in block 0, "PM" in 1 and 2, and a
     // volume that starts at block $40. FORMAT UNIT itself keeps every other
-    // block. Before 2026-12-24 the target refused it and the call gave $27.
+    // block; a target that refuses it makes the call return $27.
     if (invoke(3, 0, 0) != 0x27) { std::fprintf(stderr, "FORMAT of a protected disk\n"); return 1; }
     {
         auto contents = [&] {

@@ -16,11 +16,11 @@
 
 // DiskIIRoms.h — the Disk II PROMs a hand-built DiskIICard needs.
 //
-// The card embedded Apple's 341-0027-A boot PROM and 341-0028-A sequencer
-// until 2026-10-29; they are copyrighted, so they now come from roms/ (CI
-// fetches them, tools/fetch_test_media.py). A test that boots a hand-built
-// card, or reads a WOZ on one, loads them here — and fails loudly when they
-// are missing rather than testing an empty PROM.
+// Apple's 341-0027-A boot PROM and 341-0028-A sequencer are copyrighted, so
+// the card embeds neither: they come from roms/ (CI fetches them,
+// tools/fetch_test_media.py). A test that boots a hand-built card, or reads a
+// WOZ on one, loads them here — and fails loudly when they are missing rather
+// than testing an empty PROM.
 #pragma once
 
 #include "DiskIICard.h"
@@ -45,7 +45,7 @@ inline std::string diskIIRomPath(const char* name)
 }
 
 // The boot PROM, and the sequencer table WITHOUT selecting the bit-level
-// LSS for nibble media — exactly the card's old embedded default.
+// LSS for nibble media.
 inline void loadDiskIIDefaults(DiskIICard& card)
 {
     if (!card.loadBootRom(diskIIRomPath("disk2.rom")) ||

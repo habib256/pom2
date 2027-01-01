@@ -206,8 +206,7 @@ static void testBlockReadThroughMemory()
 
 // The UI's //c HDV route (routeMountHdv) does NOT go through mountBay: it
 // swaps in a SmartPortHdvUnit and adopts a prepared image, the MediaMount
-// two-phase way. That combination had never met the $C500 stub until
-// SCOSWAMP.HDV booted a //c (2026-08-30) and hung with block 0 never read.
+// two-phase way. Block 0 must be read through the $C500 stub there too.
 static void testHdvUnitBlockReadThroughMemory()
 {
     const std::string rom = firstExisting({
@@ -305,7 +304,7 @@ static void testHdvBootExecution()
     cpu.hardReset();
     cpu.setProgramCounter(0xC500);
 
-    // Trace des premieres instructions : ou le stub deraille-t-il ?
+    // Trace of the first instructions: where does the stub go astray?
     struct Tracer : M6502DebugHook {
         std::vector<uint16_t> pcs;
         bool onInstruction(uint16_t pc) override {
@@ -358,8 +357,8 @@ static void testRealHdvBootTrace()
     pom2::SmartPortCard* raw = card.get();
     mem.slotBus().plug(5, std::move(card));
 
-    // La face du port compte : ProDOS //c sonde $C507 (classe SmartPort) —
-    // l'overlay Liron la fournit, comme au runtime.
+    // The port's face matters: ProDOS on a //c probes $C507 (SmartPort
+    // class), which the Liron overlay supplies, as at run time.
     if (!raw->loadLironRom("roms/liron.rom"))
         raw->loadLironRom("../roms/liron.rom");
     raw->setUnit(0, std::make_unique<pom2::SmartPortHdvUnit>());
@@ -383,7 +382,7 @@ static void testRealHdvBootTrace()
         bool onInstruction(uint16_t pc) override {
             ring[pos & 255] = pc; pos++;
             count++;
-            // premiere entree dans C800-CFFF DEPUIS l'exterieur
+            // first entry into C800-CFFF FROM outside
             if (pc >= 0xC800 && pc <= 0xCFFE) {
                 const uint16_t prev = ring[(pos - 2) & 255];
                 if (false) {
@@ -414,9 +413,9 @@ static void testRealHdvBootTrace()
     std::printf("\n");
 }
 
-// L'oracle //e : meme HDV, meme carte, meme boot force a $C500 — seule la
-// ROM change. Si P8 meurt ici aussi, le probleme est la carte face a
-// ProDOS ; s'il boote, la divergence est le chemin //c.
+// The //e oracle: same HDV, same card, same boot forced at $C500 — only the
+// ROM changes. If P8 dies here too, the problem is the card facing ProDOS; if
+// it boots, the divergence is the //c path.
 static void testRealHdvBootIIe()
 {
     const char* hdv = std::getenv("POM2_TRACE_HDV");
@@ -472,8 +471,8 @@ static void testRealHdvBootIIe()
     while (n < 60000000) n += cpu.run(4096);
     cpu.setDebugHook(nullptr);
 
-    // La page texte 40 colonnes, brute : le jeu affiche sa banniere ou P8
-    // son RESTART SYSTEM — l'un des deux dira qui a gagne.
+    // The raw 40-column text page: either the game's banner or P8's RESTART
+    // SYSTEM says which one won.
     std::printf("  //e: $2000=%02X $4000=%02X  ecran:",
                 mem.memRead(0x2000), mem.memRead(0x4000));
     for (uint16_t a = 0x05B2; a <= 0x05C6; ++a) {
@@ -491,13 +490,10 @@ static void testRealHdvBootIIe()
 // The $C800 window the //c punch opens is closed again by "the first $C0xx
 // access foreign to the slot's device-select" — that is what tells the
 // internal firmware (which hammers the soft switches constantly) apart from
-// the stub (which never touches them). Only the READ path implemented it: a
-// write to $C000-$C07F returned from memWriteSlow's soft-switch branch before
-// ever reaching the close. Firmware WRITES its soft switches at least as
-// often as it reads them (STA $C00D, STA $C051…), so the window stayed open
-// across them and the next JMP $CExx from the Monitor executed the card's
-// bank instead of the internal ROM — exactly the failure the guard exists to
-// prevent.
+// the stub (which never touches them). Writes count as well as reads: firmware
+// WRITES its soft switches at least as often (STA $C00D, STA $C051…), and with
+// the window left open the next JMP $CExx from the Monitor executes the card's
+// bank instead of the internal ROM.
 static void testSoftSwitchWriteClosesTheC800Window()
 {
     const std::string rom = firstExisting({
@@ -536,7 +532,7 @@ static void testSoftSwitchWriteClosesTheC800Window()
         assert(mem.memRead(0xC800) == cardC800 && "the window did not open");
     };
 
-    // The read path — the half that already worked, kept as the control.
+    // The read path, as the control.
     openWindow();
     (void)mem.memRead(0xC051);                       // TEXT on, by read
     assert(mem.memRead(0xC800) == internalC800);
@@ -564,10 +560,8 @@ static void testSoftSwitchWriteClosesTheC800Window()
 
 // An interrupt taken while the CPU runs the stub's $C800 code. The //c's
 // handler is internal ROM: it reads the soft switches and runs through
-// $C3xx, both of which close the card window — and nothing reopened it, so
-// the RTI came back to internal ROM bytes where the driver had been
-// (bug hunt 2026-10-25). The window open at entry is open again at the
-// matching RTI.
+// $C3xx, both of which close the card window. The window open at entry must
+// be open again at the matching RTI, or the driver resumes in internal ROM.
 static void testInterruptKeepsTheC800Window()
 {
     const std::string rom = firstExisting({
@@ -626,8 +620,7 @@ static void testInterruptKeepsTheC800Window()
 
     // The same, with the machine put back to a frame taken INSIDE the handler
     // once it has returned (a rewind), and into a machine that never took the
-    // interrupt (a session). The window owed to the RTI was in no snapshot
-    // until 2026-12-24, and the driver went on in internal ROM.
+    // interrupt (a session): the window owed to the RTI is in the snapshot.
     cpu.setStackPointer(0xF0);
     cpu.setStatusRegister(0x20);
     cpu.setProgramCounter(0xC800);

@@ -17,19 +17,16 @@
 // A //c+ Ctrl-Reset leaves the 3.5" head and the IWM alone — and a drive
 // that loses its /ENBL presets its latches.
 //
-// The soft reset used to call `SmartPortHub::reset()`, which reset every
-// Sony drive (head to track 0, motor off — a drive has no RESET line on its
-// connector, and MAME's `reset_w` touches no floppy state) and dropped the
-// hub's devsel to 0 while the IWM, which a Ctrl-Reset does not reset, still
-// drove 2. The IWM reports devsel on a change only, so the firmware's next
-// internal-drive select ($CC80) was routed with devsel 0 and the internal
-// drive stayed unreachable. `warmReset()` drops the MIG selection only and
-// recomputes the routing from the IWM (bug hunt 2026-10-25).
+// A drive has no RESET line on its connector, MAME's `reset_w` touches no
+// floppy state, and a Ctrl-Reset does not reset the IWM. So a soft reset must
+// not call `SmartPortHub::reset()`: that would send every Sony head to track
+// 0 and drop the hub's devsel to 0 while the IWM still drives 2; as the IWM
+// reports devsel on a change only, the internal drive would be unreachable at
+// the firmware's next select ($CC80). `warmReset()` drops the MIG selection
+// only and recomputes the routing from the IWM.
 //
-// The motor and the direction latch are another matter (2026-12-22, this
-// supersedes the morning's "the direction survives a warm reset" reading).
-// The drive port has no RESET line — that fact stays, the head keeps its
-// track — but [B] Apple 699-0452-A 800K Double-Sided Drive ERS (1986), sheet
+// The motor and the direction latch are another matter: the head keeps its
+// track, but [B] Apple 699-0452-A 800K Double-Sided Drive ERS (1986), sheet
 // 18 § 3.2.2 / § 3.2.4.1 and sheet 19 § 3.2.4.3 (page images): "When the
 // /ENBL is high (drive disabled) ... the control latches are preset",
 // "/DIRTN is set to zero", "/MOTORON is set to high". Ctrl-Reset drops the

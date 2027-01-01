@@ -14,9 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Pins the two pure helpers behind the debugger's 2026-11-25 additions: the
-// instruction-by-instruction walk the mouse wheel uses (DisasmNavigation.h)
-// and the beam H/V readout (BeamPosition.h). Since 2026-12-16 also the
+// Pins the instruction-by-instruction walk the mouse wheel uses
+// (DisasmNavigation.h), the beam H/V readout (BeamPosition.h), and the
 // listing's walk over real code: the //e and ][+ ROMs (when roms/ has them,
 // run from the source tree) with a recursive descent as the truth, and
 // synthetic code with tables, a string and undocumented opcodes.
@@ -109,9 +108,9 @@ void testBeam()
 
 } // namespace
 
-// "Follow the operand" (the listing's Right arrow, the Debugger's and a
-// Memory Viewer's code view since 2026-11-30): absolute operands, branches
-// both ways, BRA only from the 65C02, BBR/BBS only on a Rockwell/WDC part.
+// "Follow the operand" (the listing's Right arrow, in the Debugger and a
+// Memory Viewer's code view): absolute operands, branches both ways, BRA only
+// from the 65C02, BBR/BBS only on a Rockwell/WDC part.
 void testFollowTarget()
 {
     using pom2::Cpu6502Set;
@@ -205,12 +204,10 @@ bool sameLines(const std::vector<DisasmLine>& a, const std::vector<DisasmLine>& 
     return true;
 }
 
-// The "shift by one byte" (2026-12-16): no chain of instructions before
-// $0900 lands on it, so the step back answered $08FF — a two-byte opcode,
-// which the listing decoded whole, over $0900. Once the wheel took $08FF to
-// the anchor, the lines under it were decoded from $08FF again: $0900
-// vanished and every line under it was read from the middle of an
-// instruction. The walk keeps $08FF as one byte of data.
+// The "shift by one byte": no chain of instructions before $0900 lands on it,
+// so the step back answers $08FF — a two-byte opcode. Decoded whole it covers
+// $0900, and with $08FF as the anchor every line under it is read from the
+// middle of an instruction. The walk keeps $08FF as one byte of data.
 void testNoChainLands()
 {
     const auto set = Cpu6502Set::Nmos6502;
@@ -531,8 +528,8 @@ void testRom(const char* path, Cpu6502Set set, const char* name)
     }
 }
 
-// The regression the report was: in the //e enhanced ROM the vote stepped
-// back from $C207 to $C206, the operand of $C205's LDA $28.
+// In the //e enhanced ROM, stepping back from $C207 must not land on $C206,
+// the operand of $C205's LDA $28 (a plain vote does).
 void testRomRegression()
 {
     RomTruth t;
@@ -542,9 +539,9 @@ void testRomRegression()
         check(pom2::disasmPrevious(view, 0xC207) == 0xC205, "//e ROM $C207: back to $C205's LDA, not into it");
 }
 
-// Grouik's report (2026-12-31): Go to $0C00, the operand of $0BFF's STA $58,
-// drew two `.BYTE` lines that neither the wheel nor an STA $59 assembled at
-// $0BFF ever turned back into an instruction.
+// Go to $0C00, the operand of $0BFF's STA $58, draws two `.BYTE` lines; "from
+// here", a new Go to, or an STA $59 assembled at $0BFF must turn them back
+// into an instruction.
 void testDisassembleFromHere()
 {
     std::vector<uint8_t> mem(0x10000, 0xEA);
@@ -620,7 +617,7 @@ void testDisassembleFromHere()
         healed("Go to the anchor's own .BYTE line reads it again");
     }
     {   // Code, RTS, a table: going up to the Known RTS from inside the table
-        // never swallows it (it did, whenever a long run ended just before).
+        // never swallows it, even when a long run ends just before.
         std::vector<uint8_t> prog(0x10000, 0xEA);
         prog[0x0304] = 0x60;
         for (int a = 0x0305; a < 0x0340; ++a) prog[a] = a < 0x0307 ? 0x02 : 0x00;

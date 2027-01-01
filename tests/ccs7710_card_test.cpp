@@ -108,11 +108,10 @@ void testAcia()
     std::printf("[ OK ] 6850: decode, reset, spool, receive queue, IRQs\n");
 }
 
-// CPU-2 (bug hunt 2026-11-01 round 2): the 6850 has no RESET pin, so an
-// interrupt it holds survives RESET — and the CPU must still see it. The CPU
-// reset used to wipe the wire-OR mask while the card, whose `assertIrq` is
-// edge-tracked, still believed it held the line: the IRQ was lost, and the
-// card could never raise it again.
+// CPU-2: the 6850 has no RESET pin, so an interrupt it holds survives RESET —
+// and the CPU must still see it. The card's `assertIrq` is edge-tracked: a CPU
+// reset that wiped the wire-OR mask would lose the IRQ, and the card could
+// never raise it again.
 void testIrqSurvivesReset()
 {
     Memory mem;
@@ -257,8 +256,7 @@ std::vector<Step> terminalSession(bool lle)
 void testTerminalModeAgainstProm()
 {
     if (!std::filesystem::is_regular_file("roms/apple2p.rom")) {
-        // Was a bare `return;` with NO message: nothing in any log a
-        // checker reads said the comparison had not run.
+        // Say so: a log checker must see that the comparison did not run.
         std::printf("SKIP ccs7710: terminal mode needs roms/apple2p.rom\n");
         return;
     }
@@ -391,10 +389,10 @@ void testProtocol()
 } // namespace
 
 // The spool is PRINTED OUTPUT — irreversible, so every append bumps the rewind
-// epoch at the leaf (CLAUDE.md; the 2026-10-27 fix every other printer spool
-// got: without it a held F6 rewound past bytes the next drain then printed
-// while the guest sent them again). And it is capped like its siblings, with
-// absolute offsets so the drain cursor survives the trim.
+// epoch at the leaf (CLAUDE.md), like every other printer spool: without it a
+// held F6 rewinds past bytes the next drain then prints while the guest sends
+// them again. And it is capped like its siblings, with absolute offsets so the
+// drain cursor survives the trim.
 void testSpoolIsPrintedOutput()
 {
     Ccs7710Card c(1);

@@ -169,8 +169,8 @@ void testProtocol()
     c.onReset();
     CHECK(c.romPage() == 0 && c.deviceSelectRead(2) == 0x80);
 
-    // Replies nobody reads do not pile up without bound (bug hunt
-    // 2026-12-08): the record stays loadable and under a session's 4096.
+    // Replies nobody reads do not pile up without bound: the record stays
+    // loadable and under a session's 4096.
     for (bool syncProbe : {false, true}) {
         Dan2Card q(7);
         for (int i = 0; i < 20000; ++i) {
@@ -189,7 +189,7 @@ void testProtocol()
     }
     // A record that says "collecting, 6 bytes in" or "write in flight, 512
     // bytes in" names a state the card cannot be in: refused, not loaded
-    // (it wedged the parser, every later byte growing a vector).
+    // (loaded, it would wedge the parser, every later byte growing a vector).
     {
         Dan2Card fresh(7);
         std::vector<uint8_t> good;
@@ -318,8 +318,8 @@ void report(const char* what, const DriverResults& r)
 
 } // namespace
 
-// Another disk put in while the driver streams a block into the old one: the
-// whole block, the old disk's first part included, used to land on the new.
+// Another disk put in while the driver streams a block into the old one: no
+// part of that block may land on the new one.
 void testSwapInTheMiddleOfAWrite()
 {
     Dan2Card c(7);

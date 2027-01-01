@@ -16,11 +16,9 @@
 
 // Disk II controller write-side smoke test.
 //
-// Goal: simulate the cycle-paced write pattern DOS 3.3 RWTS uses to write
-// a sector, then read the track back and confirm the bytes we wrote are
-// what's on the disk. If this test fails, the bug is in DiskIICard's
-// write/LSS plumbing — not in DiskImage's codec (which has its own test)
-// or in DOS itself.
+// Simulates the cycle-paced write pattern of DOS 3.3 RWTS, then reads the
+// track back. If this fails, the bug is in DiskIICard's write/LSS plumbing,
+// not in DiskImage's codec (which has its own test) or in DOS.
 //
 // Real DOS 3.3 RWTS write loop, condensed (slot 6 → $C0E0+):
 //   STA $C0EF      ; Q7H — enable write mode (turn on write current)
@@ -35,8 +33,7 @@
 // Critical hardware fact (cross-checked: Sather "Understanding the Apple II"
 // 9-13, AppleWin Disk.cpp DataLatchWriteWOZ): the data latch is loaded
 // only on Q6H writes (low4 == 0x0D). Q6L writes (low4 == 0x0C) are SHIFT
-// strobes — they do NOT update the latch register. POM2 currently mishandles
-// this; the test below pins the corrected semantics.
+// strobes — they do NOT update the latch register.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"
@@ -64,13 +61,11 @@ void tick(DiskIICard& card, int cycles)
     card.advanceCycles(cycles);
 }
 
-// Mimic STA $C0Ex from a CPU running at our nominal clock: write the byte,
-// then let `cyclesAfter` worth of time elapse before the next access. The
-// hardware pacing for a 32-cycle DOS write loop is roughly:
+// Mimic STA $C0Ex: write the byte, then let `cyclesAfter` CPU cycles elapse
+// before the next access (the whole period: the store's 5 cycles are counted
+// in it). A DOS write loop takes about 32 cycles a byte:
 //   STA abs,X        ; 5 cycles
 //   <pad ~27 cycles> ; LDA, EOR, etc.
-// We split the same way: 5 cycles consumed at-store time, then `cyclesAfter`
-// passed for the rest. The total per byte = 32 cycles.
 void cpuStore(DiskIICard& card, uint8_t low4, uint8_t v, int cyclesAfter)
 {
     card.deviceSelectWrite(low4, v);
@@ -127,14 +122,10 @@ int main()
     {
         fs::path p = writeBlankDsk("roundtrip.dsk");
 
-        // Reach into the GCR-encoded byte stream the way real DOS would
-        // need to. We can't easily synthesise a complete D5-AA-AD data
-        // field with a 343-nibble payload here, so instead we just verify
-        // that the bytes we asked the controller to write actually
-        // appear on the track at a position consistent with the LSS
-        // pacing. This is the smallest test that would have caught the
-        // current bug (where every nibble across a write batch was the
-        // same value).
+        // Not a complete D5-AA-AD data field with its 343-nibble payload: only
+        // that the bytes handed to the controller appear on the track, at a
+        // position consistent with the LSS pacing. It catches a write batch
+        // whose every nibble is the same value.
         DiskIICard card;
         card.setWriteBackEnabled(true);
         assert(card.insertDisk(p.string()));
@@ -158,24 +149,14 @@ int main()
 
         card.deviceSelectWrite(0xE, 0);   // back to read
 
-        // Now read back the same 16 nibble positions via $C0nC reads.
-        // We peek at the track buffer through deviceSelectRead with the
-        // head NOT moving (motor on, but we drive trackPos manually).
-        // Switch back to read mode and walk one nibble at a time.
-        // Simpler: extract nibbles from the controller via repeated
-        // motor-on reads. The controller advances trackPos one per ~32
-        // cycles, and reads return the latched byte.
-
-        // Actually the cleanest verification: look directly at the
-        // image buffer — but that's private. We don't have a read-back
-        // path that doesn't advance trackPos. The pragmatic alternative:
-        // assert the *count of distinct values* on the track is > 1.
-        // The bug manifests as all 16 positions holding the *same* byte
-        // (the last latch value, $96 + 15 = $A5).
-
-        // Step the controller in read mode for 16 nibble-times and
-        // sample the output sequence.
-        // Reset to the same head position we wrote at.
+        // Read back via $C0nC, which returns the latched byte while trackPos
+        // advances one nibble per ~32 cycles. There is no public read-back that
+        // leaves trackPos alone, so the check is the COUNT of distinct values: a
+        // collapsed batch holds the last latch value ($96 + 15 = $A5) at all
+        // 16 positions.
+        //
+        // Back to the head position the writes started at, then sample 16
+        // nibble-times in read mode.
         card.seekTrack0();
         for (int i = 0; i < posBefore; ++i) {
             tick(card, kCyclesPerNibble);
@@ -189,7 +170,6 @@ int main()
             seen.push_back(b);
         }
 
-        // Count distinct values.
         std::array<bool, 256> present{};
         for (uint8_t b : seen) present[b] = true;
         int distinct = 0;
@@ -203,10 +183,9 @@ int main()
         for (uint8_t b : seen) std::printf(" %02X", b);
         std::printf("\n");
 
-        // The bug manifests as `distinct <= 2` (one stale value plus
-        // one final value, or all the same). With the fix, we expect
-        // close to 16 distinct values (allowing some slop for the LSS
-        // pacing).
+        // A collapsed batch gives `distinct <= 2` (one stale value plus one
+        // final value). Close to 16 expected, with some slop for the LSS
+        // pacing.
         assert(distinct > 8 && "controller writes collapse to one value — known bug");
 
         fs::remove(p);

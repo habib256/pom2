@@ -118,8 +118,8 @@ int main()
         }
     }
 
-    // ── 1b. HGR decode parity (LUT row 0 swap, 2026-07-12): the HGR importer's
-    // internal decode is byte-identical to renderHiRes ColorNTSC too ──────────
+    // ── 1b. HGR decode parity (LUT row 0 swap): the HGR importer's internal
+    // decode is byte-identical to renderHiRes ColorNTSC too ──────────────────
     {
         mem.memWrite(0xC00C, 0);   // 80COL off
         mem.memWrite(0xC05F, 0);   // AN3/DHGR off → legacy 280-wide HGR path
@@ -223,8 +223,7 @@ int main()
     // ── 4. NTSC 8-px chroma model (ii-pix palette) sanity ────────────────────
     {
         // Table anchors: all-dots-off is black, all-on is (255,255,254) — the
-        // ii-pix values; a corrupted regeneration of the embedded table would
-        // trip these.
+        // ii-pix values, to catch a corrupted regeneration of the table.
         for (int p = 0; p < 4; ++p) {
             assert(kDhgrNtsc8Srgb[p][0][0] == 0 && kDhgrNtsc8Srgb[p][0][1] == 0 &&
                    kDhgrNtsc8Srgb[p][0][2] == 0);
@@ -256,12 +255,11 @@ int main()
         }
     }
 
-    // ── Import aspect (bug hunt #7) ──────────────────────────────────────────
+    // ── Import aspect ────────────────────────────────────────────────────────
     // A GR block is 7 canvas px wide and 4 tall, a 140-model DHGR pixel is 2
-    // wide and 1 tall. The converters handed the resampler its 1.0 default,
-    // which called both grids square: a 4:3 photo fit + letterboxed as if the
-    // 40x48 grid were 40x48 canvas px and came out 2.33:1. An all-white 4:3
-    // source must fill the full height and ~4/3 of it in width on both.
+    // wide and 1 tall; the resampler's 1.0 default calls both grids square and
+    // a 4:3 photo comes out 2.33:1 on GR. An all-white 4:3 source must fill the
+    // full height and ~4/3 of it in width on both.
     {
         const int SW = 400, SH = 300;
         std::vector<uint8_t> src(static_cast<size_t>(SW) * SH * 4, 255);

@@ -127,7 +127,7 @@ void debuggerTravelsWithTheSession()
         bool present = false; SessionDebuggerRecord record;
         assert(readSessionDebugger(archive.core, present, record, error) && present);
         // What v1.3.2 meets: version 1, and no flag it refuses. The switched-off
-        // ones are in DEBUGEXT, which it skips (2026-12-14).
+        // ones are in DEBUGEXT, which it skips.
         {
             std::vector<uint8_t> known, extra; bool found = false;
             assert(findSessionCoreSection(archive.core, kSessionDebuggerSection, 1 << 20, known, found, error) && found);
@@ -302,11 +302,11 @@ void debuggerTravelsWithTheSession()
         assert(readSessionDebugger(archive.core, present, record, error) && !present);
     }
     // The machine is HELD from before the swap until the session's
-    // breakpoints are in: a running worker once ran the restored program for
-    // a chunk — over HTTP a whole UI frame, while debuggerUiHoldsState
-    // waited for the window — with none of them, or with the old program's
-    // still armed (bug hunt 2026-12-22, round 3). Then given back: saved
-    // running comes back running; with no RUNSTATE, the mode it had.
+    // breakpoints are in. Otherwise a running worker runs the restored
+    // program for a chunk (over HTTP a whole UI frame, while
+    // debuggerUiHoldsState waits for the window) with none of them, or with
+    // the old program's still armed. Then given back: saved running comes
+    // back running; with no RUNSTATE, the mode it had.
     {
         source->setMode(EmulationController::Mode::Running);   // no worker: the mode alone
         assert(saveSessionFile(*source, bundle, error, save));

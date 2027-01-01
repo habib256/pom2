@@ -210,11 +210,10 @@ void optionalSections()
     assert(readSessionDebugger(decoded.core, present, back, e) && present && back.breakpoints.size() == 1 &&
            back.breakpoints[0].at.addr == 0x0803 && back.ui.watchList == "*:$0010/b,main:$0803/w");
 
-    // A session from before the $E000 fold may hold lc1:$E000 AND lc2:$E000:
-    // one cell since 2026-12-16 (lc0). The first entry is kept whole, the
-    // second dropped — not merged in record order, which let an
-    // unconditional second entry erase the first one's condition (bug hunt
-    // 2026-12-16, pass 4).
+    // A session from before the $E000 fold may hold lc1:$E000 AND lc2:$E000,
+    // now one cell (lc0). The first entry is kept whole, the second dropped:
+    // merging in record order would let an unconditional second entry erase
+    // the first one's condition.
     SessionArchive twice = m.capture();
     SessionDebuggerRecord both;
     SessionDebuggerRecord::Breakpoint first, second;
@@ -232,8 +231,7 @@ void optionalSections()
     assert(readSessionDebugger(twice.core, present, merged, e) && present);
     assert(merged.breakpoints.size() == 1 && merged.breakpoints[0].hasCondition &&
            merged.breakpoints[0].at.bank.segment == 0);
-    // The watches merge their modes: one per cell, the access a mask
-    // (pass 9; pass 4 kept the first one's Write alone).
+    // The watches merge their modes: one per cell, the access a mask.
     assert(merged.watchpoints.size() == 1 && merged.watchpoints[0].access == Debugger::ReadWrite);
 }
 

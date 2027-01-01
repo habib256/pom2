@@ -190,7 +190,7 @@ def check_formats(module, system, root, disk):
         z.write(disk, "Game (Disk 1).dsk")
         z.write(disk, "Game (Disk 2).dsk")
         z.writestr("readme.txt", "not a disk")
-    # Hostile and awkward archives (bug hunt 2026-11-25): names in CP437 with
+    # Hostile and awkward archives: names in CP437 with
     # the UTF-8 flag clear (Windows' own zipper), a program beside the disk,
     # disks named "#1 ..." (a playlist line starting with '#'), a member
     # named with a drive letter (outside the cache folder on Windows).
@@ -272,17 +272,16 @@ def check_formats(module, system, root, disk):
     count, _, text = boot("dirtbike.sdk", 300)
     require(count == 1 and "DIRTBIKE" in text, "the ShrinkIt disk archive did not boot Dirtbike")
     # A .7z of two blocks of 50 MiB whose disks alternate between them in
-    # name order: read by name, every switch decoded a block again (300 MiB,
-    # past the 256 MiB a .7z may decode). Each block is decoded once: the six
-    # disks load.
+    # name order. Each block must be decoded once: decoding one again at every
+    # switch costs 300 MiB, past the 256 MiB a .7z may decode.
     (content / "blocks.7z").write_bytes(seven_zip_blocks(
         [[("padA.txt", 50, b"")] + [(f"Game {n}.dsk", 0, disk.read_bytes()) for n in (1, 3, 5)],
          [("padB.txt", 50, b"")] + [(f"Game {n}.dsk", 0, disk.read_bytes()) for n in (2, 4, 6)]]))
     count, _, _ = boot("blocks.7z", 60)
     require(count == 6, f"a .7z of two blocks read by name should hold 6 disks, not {count}")
     # The same with blocks of 100 MiB and Game 3 failing its own CRC: it is
-    # left out, and its block stays decoded for Game 5. Dropped with it, the
-    # block was decoded again for Game 5, past 256 MiB, and Game 5 was lost.
+    # left out, and its block stays decoded for Game 5 (decoding it again
+    # passes 256 MiB and loses Game 5).
     (content / "damaged.7z").write_bytes(seven_zip_blocks(
         [[("padA.txt", 100, b"")] + [(f"Game {n}.dsk", 0, disk.read_bytes()) for n in (1, 3, 5)],
          [("padB.txt", 100, b"")] + [(f"Game {n}.dsk", 0, disk.read_bytes()) for n in (2, 4, 6)]],
@@ -409,8 +408,8 @@ def check_formats(module, system, root, disk):
     finally:
         host.close()
     # The netplay keyboard (port 3) repeats a held key while port 1 is the
-    # joystick: the joystick path used to reset the repeat every frame, so a
-    # held key typed once (bug hunt 2026-11-25).
+    # joystick: the joystick path must not reset the repeat every frame, or a
+    # held key types once.
     (content / "echo.bas").write_text('10 GET A$: PRINT A$;: GOTO 10\n')
     class KeyboardHost(Host):
         held = set()
@@ -433,8 +432,8 @@ def check_formats(module, system, root, disk):
         host.close()
     # A restore of the machine's own state changes nothing in it, with the
     # default ports (typed keyboard, port 3 on None) as with any: save, load,
-    # save gives the same bytes. Netplay and run-ahead compare them (bug hunt
-    # 2026-11-25: a restore rebuilt the held keys and flipped keyboard flags).
+    # save gives the same bytes. Netplay and run-ahead compare them: a restore
+    # may not rebuild the held keys or flip keyboard flags.
     for device, pad in ((1, ()), (0x101, (4,))):   # joystick; "Keyboard: arrows" with Up held
         host = Host(module, system, root / "saves", {})
         try:
@@ -699,13 +698,12 @@ def main():
         return 77
     # The desktop scenario reads the screen at fixed places: it needs the
     # REFERENCE disk, not one a session has written to (A2DeskTop saves where
-    # its icons and windows are; the local copy had been used in the emulator
-    # and the test failed on "did not move the volume icon", 2026-12-05).
-    # ctest never writes to it (POM2_MEDIA_WRITE_DEFAULT=protected); using it
-    # by hand does. So a disk that is not the one tools/test_media.sha256
-    # records is put back from the reference tools/fetch_test_media.py keeps
-    # beside the tree (test_media_reference/<same path>), the owner's copy
-    # saved under a dated name first; with no reference, the test says so.
+    # its icons and windows are, and the test then fails on "did not move the
+    # volume icon"). ctest never writes to it (POM2_MEDIA_WRITE_DEFAULT=
+    # protected); using it by hand does. So a disk that is not the one
+    # tools/test_media.sha256 records is put back from the reference
+    # tools/fetch_test_media.py keeps beside the tree (test_media_reference/
+    # <same path>); with no reference, the test says so.
     if args.scenario == "desktop":
         repo = Path(__file__).resolve().parents[1]
         manifest = repo / "tools" / "test_media.sha256"
@@ -719,8 +717,8 @@ def main():
             if (reference.is_file()
                     and hashlib.sha256(reference.read_bytes()).hexdigest() == wanted[key]):
                 # The owner's rule (2026-12-08): A2DeskTop always goes back
-                # to the reference; their copy is saved beside it first
-                # (tools/fetch_test_media.py, ALWAYS_RESTORE).
+                # to the reference; their copy is saved beside it first, under
+                # a dated name (tools/fetch_test_media.py, ALWAYS_RESTORE).
                 sys.path.insert(0, str(repo / "tools"))
                 import fetch_test_media
                 saved = fetch_test_media.restore_reference(
@@ -749,7 +747,7 @@ def main():
             print("PASS formats")
             return 0
         # The clock off: DeskTop draws the time, and a clock started at the
-        # host's date made the scripted drag depend on when the test ran.
+        # host's date makes the scripted drag depend on when the test runs.
         host = Host(args.module.resolve(), folder.parent, root / "saves",
                     {"pom2_mouse": "enabled" if args.scenario == "desktop" else "disabled",
                      "pom2_clock": "disabled"})

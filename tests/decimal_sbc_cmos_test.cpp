@@ -22,22 +22,19 @@
 // in `w65c02.cpp:28-46` (do_sbc_cd): "SBC allows
 // interdigit carry from decimal adjustment on 65C02". The NMOS part corrects
 // each nibble in isolation and never propagates that borrow, so the two CPUs
-// return DIFFERENT accumulators for the same operands. POM2 modelled only the
-// NMOS rule for both, which cost ~3.4% of every decimal SBC addressing mode on
-// Tom Harte `wdc65c02/v1/{e1,e5,e9,ed,f1,f2,f5,f9,fd}`.
+// return DIFFERENT accumulators for the same operands. The NMOS rule on a CMOS
+// part fails ~3.4% of every decimal SBC addressing mode on Tom Harte
+// `wdc65c02/v1/{e1,e5,e9,ed,f1,f2,f5,f9,fd}`.
 //
 // Vectors below are lifted verbatim from that corpus (`e9.json`, SBC #imm,
-// D=1; [D], an emulator's) so this file pins the rule without needing the 1.4 GB
+// D=1; [D], an emulator's) so this file pins the rule without the 1.4 GB
 // download that `tomharte_65c02` is gated behind:
 //
-//   * kInterdigit — cases the pre-fix nibble-isolated code got wrong. Each
-//     expected value differs from the old result by exactly $10, the dropped
-//     inter-nibble borrow.
-//   * kValidBcd   — valid-BCD operands, where both rules agree. Guards against
-//     "fixing" the edge case by breaking the common path.
-//   * kNmosVsCmos — the same operands under BOTH cpu modes, with the two
-//     distinct expected accumulators. This is the pin that actually fails if
-//     the branches are ever cross-wired.
+//   * kInterdigit — the nibble-isolated rule is off by exactly $10 here, the
+//     dropped inter-nibble borrow.
+//   * kValidBcd   — valid-BCD operands, where both rules agree: the common path.
+//   * kNmosVsCmos — the same operands under BOTH cpu modes. The pin that fails
+//     if the branches are ever cross-wired.
 //
 // Flags are checked too: N/Z come from the adjusted accumulator on CMOS, and
 // V/C are the binary-difference overflow/borrow on both parts.
@@ -95,7 +92,7 @@ void checkSet(Memory& mem, M6502& cpu, M6502::CpuMode mode, const char* modeName
     }
 }
 
-// ── WDC 65C02, D=1: interdigit-carry cases (pre-fix code returned expA+$10) ──
+// ── WDC 65C02, D=1: interdigit-carry cases (the NMOS rule returns expA+$10) ──
 constexpr Vec kInterdigit[] = {
     { 0x10, 0xFC, 0x01, 0xAE, 0xBC },
     { 0xB0, 0x5F, 0x00, 0x4A, 0x79 },
@@ -159,7 +156,6 @@ int main()
                         "nmos got $%02X want $%02X, cmos got $%02X want $%02X\n",
                         s.operand, s.a, s.carryIn, nmos, s.nmosA, cmos, s.cmosA);
         }
-        // The whole point of the split: the two parts must NOT agree.
         if (s.nmosA == s.cmosA) {
             ++failures;
             std::printf("  FAIL split table: vector A=$%02X op=$%02X is not "

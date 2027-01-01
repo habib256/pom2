@@ -220,8 +220,8 @@ void testIdentificationOnTheLine()
     std::printf("  ok: ESC ? answers \"IW10C\" + CR up the line at its rate\n");
 }
 
-// The reviewers' two Applesoft streams (hunt 2026-12-09), byte for byte as
-// they reached the printer: `PRINT E$;"D";CHR$(6);CHR$(0);` (French) then
+// Two Applesoft streams, byte for byte as they reached the printer:
+// `PRINT E$;"D";CHR$(6);CHR$(0);` (French) then
 // `PRINT E$;"Z";CHR$(7);CHR$(0);` (American) through an SSC — CR-only lines —
 // and the ESC D one through the //c port — CR LF lines. Bit 7 rides on every
 // byte, so the pattern bytes $86 / $87 also close / open switch A-8.
@@ -299,7 +299,7 @@ void testGuestA8Decision()
     const int zBefore = crs(kStreamZ, 0, 44);         // up to ESC Z
     const int dAll = crs(kStreamD, 0, kStreamD.size());
     const int dBefore = crs(kStreamD, 0, 25);         // up to ESC D
-    // 1. Auto, ESC Z through the SSC: every line still fed (was: overprint).
+    // 1. Auto, ESC Z through the SSC: every line still fed, no overprint.
     assert(near(linesFed(kStreamZ, AF::Auto, false, false), zAll));
     // 2. Auto, ESC D through the //c port, CR LF lines: single spacing.
     assert(near(linesFed(kStreamD, AF::Auto, true, false), dAll));
@@ -321,11 +321,9 @@ void testGuestA8Decision()
     std::printf("  ok: guest A-8 obeyed only with the switch set by the user\n");
 }
 
-// Finding 32 (hunt 2026-12-09, already in v1.3.1): after POM2's ADTPro
-// server ran on the printer port, PR#1 never reached the ImageWriter again —
-// the server's start turned the tap off, cabled a null modem and selected
-// communications mode, and its stop put back only the transport. The card
-// now restores its printer side when the server's transport leaves.
+// POM2's ADTPro server on the printer port turns the tap off, cables a null
+// modem and selects communications mode. When its transport leaves, the card
+// restores its printer side, or PR#1 never reaches the ImageWriter again.
 struct FakeTransport : pom2::SuperSerialTransport {
     explicit FakeTransport(bool server) : server_(server) {}
     bool start(uint16_t) override { return true; }

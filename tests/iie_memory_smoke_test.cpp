@@ -144,8 +144,8 @@ void testINTCXROMandSLOTC3ROM(Memory& mem)
     // slot 1 card, slotRomRead returns the FLOATING BUS — MAME
     // `apple2e.cpp:2970-2987` `read_slot_rom` ends in
     // `return read_floatingbus();` when `m_slotdevice[slotnum]` is null.
-    // (It used to be a hard $FF, which is only what SlotBus answers when
-    // nobody installed a floating-bus source; Memory always does.)
+    // (A hard $FF is only what SlotBus answers when nobody installed a
+    // floating-bus source; Memory always does.)
     //
     // We can't directly poke internalIORom from outside; instead rely on
     // it being all-zero (constructor) and check that INTCXROM=on returns

@@ -17,9 +17,8 @@
 // Beam-racing the composite signal — pins that fillCompositeSignal() honours
 // mid-frame display soft-switch edges. A frame that starts in TEXT and flips
 // to graphics+HIRES at scanline 96 must produce a TEXT waveform in the top
-// band and an HGR waveform in the bottom band of signalBuf — not the old
-// behaviour where the whole frame was painted from the end-of-frame state
-// (which would have made the top band HGR too).
+// band and an HGR waveform in the bottom band of signalBuf, not a whole frame
+// painted from the end-of-frame state.
 
 #include "Apple2Display.h"
 #include "Memory.h"
@@ -137,17 +136,16 @@ int main()
     assert(bandEqual(sigBeam, sigHgr, kSplitScanline, 192)
            && "beam-race: bottom band must be HGR (post-switch state)");
 
-    // Regression guard: the old whole-frame path would have painted the top
-    // band from the end-of-frame (HGR) state. Prove we are NOT doing that.
+    // Regression guard: the top band is not painted from the end-of-frame
+    // (HGR) state.
     assert(!bandEqual(sigBeam, sigHgr, 0, kSplitScanline)
            && "top band must NOT be HGR — that is the pre-beam-race bug");
 
     // ── Non-row-aligned split: TEXT → HGR @ scanline 100 (12×8 + 4) ───────
-    // Text row 12 straddles the split. The old inward bandRows rounding
-    // painted that row in NEITHER band (text band stopped at scanline 96,
-    // leaving 96-99 stale); the outward-rounding + per-scanline clip policy
+    // Text row 12 straddles the split. Outward rounding + per-scanline clip
     // paints scanlines 96-99 as text and 100-103 as HGR — every scanline
-    // exactly once, from the state the beam saw.
+    // exactly once, from the state the beam saw. Inward bandRows rounding
+    // would paint that row in NEITHER band, leaving 96-99 stale.
     {
         constexpr int kSplit = 100;
         Memory beam2;
@@ -171,9 +169,9 @@ int main()
 
     // ── Non-block-aligned split: LO-RES → TEXT @ scanline 50 ──────────────
     // Lo-res block row 12 (scanlines 48-51) straddles the split. Outward
-    // block rounding + clip must paint 48-49 as lo-res and 50-51 as text —
-    // the old gLo/4 floor overdrew the neighbour band's scanlines, and the
-    // text band's inward row rounding skipped its straddled row 6.
+    // block rounding + clip must paint 48-49 as lo-res and 50-51 as text. A
+    // plain gLo/4 floor overdraws the neighbour band's scanlines; inward row
+    // rounding in the text band skips its straddled row 6.
     {
         constexpr int kSplit = 50;
         Memory loRef;
@@ -205,7 +203,7 @@ int main()
 
     // ── Same non-row-aligned split through the RGBA framebuffer path ──────
     // renderBeamRacing shares forEachBeamSegment with the signal builder but
-    // paints through renderInternalBand/Segment — pin the band-rounding fix
+    // paints through renderInternalBand/Segment — pin the band rounding
     // there too (TEXT → LO-RES @ scanline 50, legacy 280-wide path).
     {
         constexpr int kSplit = 50;
@@ -250,10 +248,9 @@ int main()
     // ── Switch thrown during VBL: NO visible split this frame ─────────────
     // Flipping modes inside VBL (scanline >= 192) is the canonical
     // tear-free idiom — the beam already painted the whole picture in the
-    // pre-switch state. The event used to be clamped to scanline 191 with
-    // an arbitrary byteCol, painting a spurious post-switch tail on the
-    // last visible line; it is now stamped as scanline 192 ("frame end")
-    // and skipped by the visible replay.
+    // pre-switch state. The event is stamped as scanline 192 ("frame end")
+    // and skipped by the visible replay; clamping it to 191 would paint a
+    // spurious post-switch tail on the last visible line.
     {
         Memory beamVbl;
         populate(beamVbl);

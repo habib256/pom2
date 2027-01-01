@@ -18,28 +18,19 @@
 // Monitor ROM — pins the same path Ultima IV / Nox Archaist / every
 // IRQ-driven music driver runs.
 //
-// Why the existing `mockingboard_irq_delivery_smoke_test` is not enough:
-// it hand-wires $FFFE/$FFFF to a tiny trampoline and runs against a
-// bare Memory. Real games run with `apple2e.rom` loaded. The //e
-// Monitor IRQ entry at $C3FA does several things our simpler harness
-// skips, including `STA $C007` (SETINTCXROM) which routes the
-// $C100-$CFFF read window to motherboard internal ROM. After that
-// write, *reading* a Mockingboard register returns internal ROM bytes,
-// not VIA state. Music drivers that ack T1 via a read of $C404 break
-// silently. Drivers that ack via *writing* $7F to $C40D (clearing IFR
-// bits 0..6) keep working — writes ignore INTCXROM in our model
-// (`Memory.cpp:1050-1066`).
+// `mockingboard_irq_delivery_smoke_test` hand-wires $FFFE/$FFFF to a
+// trampoline on a bare Memory. Real games go through the //e Monitor IRQ
+// entry at $C3FA, which does `STA $C007` (SETINTCXROM): the $C100-$CFFF
+// read window becomes motherboard internal ROM, so *reading* a
+// Mockingboard register returns ROM bytes, not VIA state. Music drivers
+// that ack T1 via a read of $C404 break silently. Drivers that ack via
+// *writing* $7F to $C40D (clearing IFR bits 0..6) keep working — writes
+// ignore INTCXROM in our model (`Memory.cpp:1050-1066`).
 //
-// This test boots the //e ROM cold, installs a tiny user IRQ handler
-// at $03FE/$03FF that:
-//   1. Writes $7F → $C40D (clear all VIA #1 interrupt flags — the
-//      Nox Archaist ack pattern, found at HDV file offset 0x00B6F0).
-//   2. Bumps a counter byte in zero page.
-//   3. RTIs.
-//
-// Then it programs T1 in continuous mode and runs the CPU long enough
-// to see multiple IRQs reach the user handler. Skips silently if the
-// IIe ROM isn't present.
+// The user handler, installed through $03FE/$03FF, writes $7F → $C40D (the
+// Nox Archaist ack pattern, found at HDV file offset 0x00B6F0), bumps a
+// zero-page counter and RTIs; T1 runs in continuous mode. Skipped (77) if
+// the IIe ROM isn't present.
 
 #include "Memory.h"
 #include "M6502.h"
@@ -94,15 +85,9 @@ int main_impl()
     cardPtr->onReset();
 
     // ─── User IRQ handler at $0300 ───────────────────────────────────
-    // The //e Monitor IRQ entry at $C3FA eventually chains to user
-    // code via $03FE/$03FF. The handler must:
-    //   - PHA (preserve A)
-    //   - Write $7F → $C40D (clear all VIA #1 IFR bits — this is the
-    //     write-side ack; reads of $C404 would land in internal ROM
-    //     because the Monitor entry forced INTCXROM=on at $C3FD).
-    //   - INC $06 (telemetry counter)
-    //   - PLA (restore A)
-    //   - RTI
+    // The //e Monitor IRQ entry at $C3FA eventually chains to user code
+    // via $03FE/$03FF. The ack is write-side: a read of $C404 would land in
+    // internal ROM, the Monitor entry having forced INTCXROM=on at $C3FD.
     const uint8_t handler[] = {
         0x48,                     // PHA
         0xA9, 0x7F,               // LDA #$7F

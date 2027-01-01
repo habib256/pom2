@@ -287,7 +287,7 @@ int main(int argc, char** argv)
                     "refresh + paint %.2f ms)\n", ms, heat.lastPaintMs());
     }
 
-    // At 1500 wide the toolbar is one row, as it always was.
+    // At 1500 wide the toolbar is one row.
     {
         float r0 = 0, r1 = 0, r2 = 0, r3 = 0, l0 = 0, l1 = 0, l2 = 0, l3 = 0;
         heat.toolbarRect(0, r0, r1, r2, r3);

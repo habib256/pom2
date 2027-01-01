@@ -10,9 +10,8 @@
 # the x6).
 #
 # They only cover what was registered BEFORE them, so their guarantee is an
-# ORDERING — and the ordering broke twice. This reads the GENERATED
-# CTestTestfile.cmake back and checks the RESULT, which no declaration order
-# can fool.
+# ORDERING, easy to break. This reads the GENERATED CTestTestfile.cmake back
+# and checks the RESULT, which no declaration order can fool.
 #
 #   cmake -DCTESTFILE=<build>/tests/CTestTestfile.cmake \
 #         -DFLOOR=30 -DSCALE=1 -P CheckTestProperties.cmake

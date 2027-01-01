@@ -14,20 +14,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// The //c+ on-board 3.5" drives' two host paths that the slot-card bays had
-// already been fixed for (bug hunt 2026-10-06):
+// Two host paths of the //c+ on-board 3.5" drives:
 //
 //   1. mount35 over the SAME file under another spelling of its path (the
 //      Disk Library's relative path against a file dialog's absolute one,
-//      `dir/./x.po`, a symlink). A string compare decided "different file",
-//      so phase 1 read the pre-flush bytes, phase 2 flushed the guest's
-//      blocks and then installed that stale copy — and the next autosave
-//      wrote it back over the file. `Block512Backing::sameFile` decides now.
+//      `dir/./x.po`, a symlink). `Block512Backing::sameFile` decides, not a
+//      string compare: taken for a different file, the pre-flush bytes read in
+//      phase 1 are installed over the guest's flushed blocks, and the next
+//      autosave writes that stale copy over the file.
 //
-//   2. eject35 while the guest keeps writing: phase 1 captured and cleared
-//      the dirty flag, phase 2 committed unlocked, phase 3 ejected without
-//      looking again. A block written during the commit was gone, and the
-//      eject reported success. Phase 3 captures again and commits inline.
+//   2. eject35 while the guest keeps writing: phase 1 captures and clears the
+//      dirty flag, phase 2 commits unlocked, so phase 3 must capture again and
+//      commit inline, or a block written during the commit is lost while the
+//      eject reports success.
 
 #include "TestTempPath.h"
 #include "Disk35Image.h"
@@ -67,11 +66,9 @@ void writeBlankImage(const fs::path& po, char fill)
 
 }  // namespace
 
-// A MacBinary-wrapped 800K image (bug hunt 2026-11-01 round 4): only the
-// 5.25" loader unwrapped the envelope, and a 3.5" one was refused on its
-// size. It mounts now, read-only whatever the notch says — a save would write
-// the bare payload over the wrapped file — and an ordinary image whose first
-// bytes happen to look like a header is not stripped.
+// A MacBinary-wrapped 800K image mounts, read-only whatever the notch says — a
+// save would write the bare payload over the wrapped file — and an ordinary
+// image whose first bytes happen to look like a header is not stripped.
 void testMacBinaryWrapped35()
 {
     const fs::path dir = pom2test::tempDir() / "pom2_macbinary35";
@@ -163,10 +160,9 @@ int main()
     // A writer thread stamps block 4 with a running counter under the
     // machine lock for as long as the medium accepts it; the host eject runs
     // on this thread. Whatever the LAST accepted write was, it was in
-    // memory when the eject retired the medium, so the file must hold it:
-    // the pre-fix phase 3 dropped every write that landed during the
-    // unlocked commit. Several rounds, because the window is the commit's
-    // own duration (an 800 KB write plus fsync).
+    // memory when the eject retired the medium, so the file must hold it.
+    // Several rounds, because the window is the unlocked commit's own
+    // duration (an 800 KB write plus fsync).
     for (int round = 0; round < 6; ++round) {
         writeBlankImage(po, 0x11);
         EmulationController controller;

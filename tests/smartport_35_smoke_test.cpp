@@ -14,9 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Smoke test for the Phase 1 SmartPort 3.5" plumbing — Disk35Image,
-// Sony35Drive, SmartPortHub. Verifies the surface the //c+ alt
-// firmware sees on its cold-boot probe path:
+// Smoke test for the SmartPort 3.5" plumbing — Disk35Image, Sony35Drive,
+// SmartPortHub — and for the Sony GCR read / write paths (below). The
+// surface the //c+ alt firmware sees on its cold-boot probe path:
 //
 //   1. Disk35Image refuses non-800K images and accepts ProDOS-ordered
 //      819 200-byte raw payloads + 2IMG-wrapped variants.
@@ -27,9 +27,6 @@
 //      for the four interesting MIG state combinations.
 //   4. The IWM forwards phase strobes to the active 3.5" drive (MAME
 //      `iwm.cpp:177-182 @ mame0289 update_phases` → `phases_cb` → `seek_phase_w`).
-//
-// Bit-cell read / write paths are NOT covered here — they need the
-// Phase 2 Sony zoned GCR encoder.
 
 #include "TestTempPath.h"
 #include "CpuClock.h"
@@ -55,10 +52,8 @@ namespace fs = std::filesystem;
 
 static std::string makeRaw800k(uint8_t fillKey)
 {
-    // Synthesize a "looks-ProDOS" 800K image: block 2 = volume key
-    // block with the canonical ProDOS header sniff bytes that
-    // Disk35Image::loadFile checks for. Filler is `fillKey` so each
-    // test gets a distinguishable payload.
+    // A "looks-ProDOS" 800K image: block 2 carries the volume header bytes
+    // Disk35Image::loadFile sniffs for; the rest is `fillKey`.
     const fs::path p =
         pom2test::tempDir() /
         ("pom2_disk35_smoke_" + std::to_string(fillKey) + ".po");
@@ -265,8 +260,7 @@ void testSony35MotorStrobe()
     // /READY (sense reg 0xE = HDSEL|CA2|CA1) follows the spindle: [B] Apple
     // 699-0452-A 800K Double-Sided ERS (1986) § 3.2.4.12 — "/READY is a
     // zero when the head position is settled on desired track, motor is at
-    // the desired speed, and a diskette is in the drive". A medium alone
-    // read READY until 2026-12-10.
+    // the desired speed, and a diskette is in the drive".
     const auto ready = [&drv] {
         drv.ssW(true); drv.seekPhaseW(0x06);   // reg 0xE, LSTRB low
         const bool notReady = drv.senseR();
@@ -282,7 +276,7 @@ void testSony35MotorStrobe()
     assert(ready());                           // spinning (no spin-up time)
 
     // MAME: reg 0x3 is EjectOff (a no-op) — strobing it must NOT stop
-    // the motor (the old boot-tuned map put MotorOff there).
+    // the motor.
     drv.seekPhaseW(0x03);
     drv.seekPhaseW(0x0B);
     assert(drv.isMotorOn());
@@ -310,7 +304,6 @@ void testHubRecalcIntDrive()
     assert(hub.active35() == nullptr);
 
     // MAME line 657: devsel=2, intdrive=true → m_floppy[2] = internal 3.5".
-    // Replicate by pumping the hub state.
     hub.setMig35Sel(false);
     hub.setMigIntDrive(true);
     // devsel transitions on IWM motor-on. Simulate by writing $C0E9
@@ -340,29 +333,23 @@ void testHubRecalc35External()
     std::printf("  ok: SmartPortHub routes devsel=1+35sel → external 3.5\"\n");
 }
 
-// Phase 2: encoder validation. Pulls the bit-cell stream that
-// Sony35Drive.nextTransition would clock out and verifies it carries
-// the expected Sony 800K track structure (MAME `flopimg.cpp:2019 @ mame0289
-// build_mac_track_gcr`).
+// Encoder validation: the bit-cell stream Sony35Drive.nextTransition would
+// clock out carries the Sony 800K track structure (MAME
+// `flopimg.cpp:2019 @ mame0289 build_mac_track_gcr`).
 
 static std::vector<uint8_t> dumpTrackCells(pom2::Sony35Drive& drv)
 {
-    // Use the test backdoor — equivalent to what nextTransition()
-    // produces but byte-exact (the lossy reverse-mapping from cycle
-    // back to cell index in cycleForCell rounding is a side effect
-    // of the IWM walker's coarse cycle granularity, not an encoder
-    // bug).
+    // Test backdoor: what nextTransition() produces, but byte-exact. Mapping
+    // cycles back to cell indexes is lossy (cycleForCell rounding), which is
+    // the IWM walker's coarse cycle granularity, not an encoder bug.
     return drv.debugCellStream();
 }
 
-// Repack bits into bytes for marker scanning. Cells are MSB-first
-// (raw_w writes high-bit first, per MAME `raw_w` loop direction).
+// Counts a marker in the cells, which are MSB-first (per MAME's `raw_w`
+// loop direction). Wraps, so a marker straddling the revolution counts.
 static int countMarker(const std::vector<uint8_t>& cells,
                        uint32_t markerBits, int markerLen)
 {
-    // Sliding window through the cells, looking for the marker bit
-    // sequence. Wraps modulo cells.size() so markers straddling the
-    // revolution boundary still count.
     const int n = static_cast<int>(cells.size());
     int hits = 0;
     for (int i = 0; i < n; ++i) {
@@ -396,9 +383,7 @@ void testGcrEncoderShape()
     assert(static_cast<int>(cells.size()) == 74558);
 
     // Each sector emits one D5 AA 96 (address prologue) and one
-    // D5 AA AD (data prologue). MAME 2057 / 2071. For a 12-sector
-    // track we expect 12 of each. The markers are stored MSB-first
-    // as 24-bit raw values 0xD5AA96 / 0xD5AAAD.
+    // D5 AA AD (data prologue): MAME 2057 / 2071.
     const int addrCnt = countMarker(cells, 0xD5AA96u, 24);
     const int dataCnt = countMarker(cells, 0xD5AAADu, 24);
     std::printf("    address markers: %d (want 12)\n", addrCnt);
@@ -438,10 +423,8 @@ static void stepOut(pom2::Sony35Drive& drv, int track, uint64_t at = 0)
 
 void testGcrEncoderZones()
 {
-    // Walk through all 5 zones; each zone has 16 tracks and one
-    // fewer sector than the previous. Verify cellsPerRev matches
-    // 60 x 489600 / RPM (Sony35Drive.cpp, kSonyCellNumerator) and that
-    // the address-marker count matches the zone's sector count.
+    // All 5 zones: 16 tracks each, one sector fewer than the previous.
+    // cellsPerRev = 60 x 489600 / RPM (Sony35Drive.cpp, kSonyCellNumerator).
     const std::string p = makeRaw800k(0x55);
     pom2::Disk35Image img;
     assert(img.loadFile(p));
@@ -639,7 +622,7 @@ void testRevolutionAnchorBelongsToTheDisk()
     // The snapshot carries it — and stays a record v1.3.0 reads: version 1,
     // the 18 bytes it knows, the anchor as an 8-byte tail it ignores (its
     // reader: magic, 1 <= version <= 1, at least 18 bytes; nothing after).
-    // A version 2 made 1.3.0 refuse every session and snapshot.
+    // A version 2 makes 1.3.0 refuse every session and snapshot.
     auto v130Accepts = [](const std::vector<uint8_t>& r) {
         return r.size() >= 18 && r[0] == 'S' && r[1] == 'O' && r[2] == 'N' && r[3] == 'Y' &&
                (r[4] | (r[5] << 8)) >= 1 && (r[4] | (r[5] << 8)) <= 1;
@@ -738,8 +721,8 @@ void testRevolutionAnchorBelongsToTheDisk()
     }
     // A write restored in progress (a session, an SDK state: mechanism record
     // then the write state) is aimed with the RESTORED disk's angle, not with
-    // the one the live drive latched at its own last writeStart — another
-    // timeline's, which spliced the rest of the field elsewhere on the track.
+    // the one the live drive latched at its own last writeStart: another
+    // timeline's, it would splice the rest of the field elsewhere on the track.
     {
         pom2::Sony35Drive saved, live;
         pom2::Disk35Image is, il;
@@ -805,10 +788,9 @@ void testIwmForwardsPhases()
     std::printf("  ok: IWM forwards phase bits to active 3.5\" drive\n");
 }
 
-// End-to-end: clock the IWM bit-cell walker across enough Sony 3.5"
-// flux events to populate the data register, then read $C0EC and
-// expect a GCR sync byte (top bit = 1, since every $kGcr6fw[] entry
-// has bit 7 set). Validates that:
+// End-to-end: clock the IWM bit-cell walker across enough Sony 3.5" flux
+// events to populate the data register and expect a GCR byte (top bit = 1:
+// every kGcr6fw[] entry has bit 7 set). Validates that:
 //   * IWM.setSony35 routes nextTransition() through Sony35Drive
 //   * The cycle-per-cell timing produces transitions the IWM walker's
 //     bit-window can latch
@@ -841,9 +823,8 @@ void testIwmReadsGcrSyncByte()
     iwm.write(0xE, 0);                         // Q7 clear
     iwm.setSony35(&drv);
     iwm.write(0x9, 0);                         // motor enable → MODE_ACTIVE (READ)
-    // Pump cycles: each Sony cell = ~2 CPU cycles, a $FF self-sync
-    // byte = 10 cells = 20 cycles, so 1000 cycles covers ~50 bytes
-    // — more than enough to capture at least one full byte in m_data.
+    // Each Sony cell = ~2 CPU cycles, a $FF self-sync byte = 10 cells =
+    // 20 cycles, so 1000 cycles covers ~50 bytes.
     bool sawHighBit = false;
     uint8_t lastNonZero = 0;
     for (uint64_t cy = 0; cy < 4000; cy += 4) {
@@ -863,13 +844,11 @@ void testIwmReadsGcrSyncByte()
     std::printf("  ok: IWM reads GCR bytes from Sony 3.5\" stream (top bit asserted)\n");
 }
 
-// Phase 4: flux write-back round trip. Encodes a source image's
-// track-0 cell stream, converts cells → flux events (cycle stamps),
-// hands them to a *different* image's Sony35Drive via writeFlux(),
-// and verifies the destination image now matches the source on
-// sector 0. Port of MAME `flopimg.cpp:2109 @ mame0289 extract_sectors_from_track_mac_gcr6`
-// is exercised end-to-end with the encoder from
-// `flopimg.cpp:2019 @ mame0289 build_mac_track_gcr`.
+// Flux write-back round trip: a source image's track-0 cells become flux
+// events, writeFlux() hands them to a *different* image's drive, and that
+// image must match the source on block 0. Exercises the ports of MAME
+// `flopimg.cpp:2109 @ mame0289 extract_sectors_from_track_mac_gcr6` and
+// `flopimg.cpp:2019 @ mame0289 build_mac_track_gcr` end to end.
 void testFluxWriteBackRoundTrip()
 {
     // ── Source: image whose block 0 carries a distinctive pattern ──
@@ -889,12 +868,10 @@ void testFluxWriteBackRoundTrip()
     srcDrv.notifyMediaChange();
     const auto cells  = srcDrv.debugCellStream();
     const int  ncells = srcDrv.cellsPerRev();
-    // IWM TICKS, not CPU cycles (2026-09-01). The drive's flux timeline moved
-    // to the controller's own 7.16 MHz clock because a 2 µs Sony cell is only
-    // 2.02 CPU cycles wide and the IWM's window walker could not place an
-    // edge inside one — see CpuClock.h and `sony35_iwm_read_path`. The write
-    // side has to speak the same unit as the read side or a write lands on a
-    // different cell than the read that verifies it.
+    // IWM TICKS (7.16 MHz), not CPU cycles: a 2 µs Sony cell is only 2.02 CPU
+    // cycles wide, too coarse for the IWM's window walker to place an edge
+    // inside one (CpuClock.h, `sony35_iwm_read_path`). Read and write must
+    // share the unit, or a write lands on another cell than its read-back.
     const int64_t per = srcDrv.ticksPerRev();
     assert(static_cast<int>(cells.size()) == ncells);
 
@@ -933,10 +910,8 @@ void testFluxWriteBackRoundTrip()
                      /*revStartTick*/ 0,
                      /*bitPeriodTicks*/ 0);
 
-    // ── Verify the destination image now mirrors the source on
-    //    block 0 (and the rest of the encoded track too). The
-    //    decoder runs over all 12 sector slots; any logical sector
-    //    that validates writes its 512-byte payload back. ──
+    // ── The destination now mirrors the source on block 0. The decoder runs
+    //    over all 12 sector slots; each one that validates is written back. ──
     uint8_t after[pom2::Disk35Image::kBlockBytes];
     assert(dst.readBlock(0, after));
     if (std::memcmp(after, srcBlock0, pom2::Disk35Image::kBlockBytes) != 0) {
@@ -955,28 +930,17 @@ void testFluxWriteBackRoundTrip()
     std::printf("  ok: writeFlux round-trips one 512-byte block end-to-end\n");
 }
 
-// Same setup as the round-trip test, but the destination image has
-// write-back disabled — the splice must NOT mutate the underlying
-// blocks. Confirms the gating in `Sony35Drive::writeFlux` honours
-// the host's write-protect opt-out.
-// ─────────────────────────────────────────────────────────────────────────
-// Bug hunt #4 · #1 — a write laid down at the CONTROLLER's bit period must
-// survive, and it must not eat every ~23rd bit.
+// A write laid down at the CONTROLLER's bit period must survive, and it must
+// not eat every ~23rd bit.
 //
-// `Sony35Drive::writeFlux` used to quantise every flux stamp onto the
-// ENCODER's cell grid: cell = round((t - revStart) * n / period). That grid
-// is 14.6224 IWM ticks wide on track 0 (74558 cells over 1090215 ticks),
-// while the IWM lays one bit every `2 * half_window_size()` ticks — 14 in
-// the mode the read path decodes, 28/32/16 otherwise (MAME iwm.cpp:335-347 @ mame0289).
-// 14 != 14.6224, so two consecutive written bits collided into one cell
-// roughly every 23 bits and 4 % of the stream was silently deleted: no
-// sector on the track decoded afterwards, and the sector aimed at was
-// destroyed. The read path never showed it because its window walker
-// re-syncs on every transition.
-//
-// The regression this pins is exactly the one the round-trip test above
-// could not see: that test generates its flux AT the cell period, the one
-// rate the broken mapping inverted cleanly.
+// The trap: the ENCODER's cell grid is 14.6224 IWM ticks wide on track 0
+// (74558 cells over 1090215 ticks), while the IWM lays one bit every
+// `2 * half_window_size()` ticks — 14 in the mode the read path decodes,
+// 28/32/16 otherwise (MAME iwm.cpp:335-347 @ mame0289). Quantising each stamp
+// onto that grid merges two written bits about every 23, deletes 4 % of the
+// stream and destroys the sector aimed at. The read path cannot show it (its
+// window walker re-syncs on every transition), nor can the round-trip test
+// above, whose flux is generated AT the cell period.
 void testWriteFluxAtControllerBitPeriod()
 {
     const std::string srcPath = makeRaw800k(0xC1);
@@ -1034,10 +998,9 @@ void testWriteFluxAtControllerBitPeriod()
                          /*revStartTick*/ 0,
                          bitTicks);
 
-        // Every block whose sector fits has to land, not just block 0 —
-        // the old code left 11 of 12 sectors readable and destroyed one, so
-        // a block-0-only assertion would have passed 11 times out of 12.
-        // The others keep the image's own contents.
+        // Every block whose sector fits has to land, not just block 0: a
+        // mapping that destroys one sector of 12 would pass a block-0-only
+        // check 11 times out of 12. The others keep the image's own contents.
         pom2::Disk35Image old;
         assert(old.loadFile(dstPath));
         int landed = 0;
@@ -1064,6 +1027,8 @@ void testWriteFluxAtControllerBitPeriod()
                 "(14/16/28 ticks)\n");
 }
 
+// Same setup as the round-trip test, but the destination image has write-back
+// disabled: `Sony35Drive::writeFlux` must NOT mutate the underlying blocks.
 void testFluxWriteBackWriteProtect()
 {
     const std::string srcPath = makeRaw800k(0xD2);
@@ -1089,8 +1054,7 @@ void testFluxWriteBackWriteProtect()
     const std::string dstPath = makeRaw800k(0x33);
     pom2::Disk35Image dst;
     assert(dst.loadFile(dstPath));
-    // Intentionally leave write-back DISABLED. isWriteProtected()
-    // will return true → writeFlux must be a no-op.
+    // Write-back left DISABLED on purpose: isWriteProtected() is true.
     pom2::Sony35Drive dstDrv;
     dstDrv.setImage(&dst);
     dstDrv.notifyMediaChange();

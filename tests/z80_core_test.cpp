@@ -468,9 +468,8 @@ int main()
     }
     for (const bool viaBlob : {false, true}) {
         // The same, with a session / rewind capture between LD A,I and the
-        // interrupt (bug hunt 2026-12-17): the "last step was LD A,I" bit is
-        // part of Z80::State and of the blob (misc bit 6), so the restored
-        // CPU still clears P/V. setState() used to drop it.
+        // interrupt: the "last step was LD A,I" bit is part of Z80::State and
+        // of the blob (misc bit 6), so the restored CPU still clears P/V.
         Rig r;
         r.bus.ram[0x38] = 0x76;
         r.runInstr({0x31, 0x00, 0xF0,   // LD SP,$F000

@@ -27,12 +27,10 @@
 // 2. A SOURCE SCAN for the Emscripten GLFW entry points that are implemented
 //    as `abort('… not implemented.')` in the upstream port. An abort() tears
 //    the whole WASM module down — the page reports a load failure and the
-//    machine is gone — and none of these are compile errors, so the browser
-//    build ships them happily. `glfwGetKeyName` was reached on EVERY Ctrl+key
-//    in the browser: the first Ctrl-C in Applesoft killed the session. The
-//    scan is a mini-preprocessor: it walks the #if/#ifdef/#else/#endif nesting
-//    and fails on any call site that is still compiled when __EMSCRIPTEN__ is
-//    defined.
+//    machine is gone — and none of these are compile errors (an unguarded
+//    `glfwGetKeyName` dies on the first Ctrl-C in Applesoft). The scan is a
+//    mini-preprocessor: it walks the #if/#ifdef/#else/#endif nesting and fails
+//    on any call site still compiled when __EMSCRIPTEN__ is defined.
 
 #include "TestTempPath.h"
 #include "HostAltKeys.h"
@@ -76,23 +74,21 @@ void testLayoutLetter()
           "the LAYOUT's letter wins over the US position");
     check(letterFromKeyName("A", kKeyA) == 'A', "an uppercase name is kept");
 
-    // The regression: a key whose layout name is NOT a letter must yield
-    // nothing. On AZERTY the key at QWERTY's M position types ',' — the old
-    // fallback called it 'M' and Ctrl+',' arrived as Ctrl-M, i.e. RETURN.
+    // A key whose layout name is NOT a letter must yield nothing. On AZERTY
+    // the key at QWERTY's M position types ',': falling back to 'M' would make
+    // Ctrl+',' a Ctrl-M, i.e. RETURN.
     check(letterFromKeyName(",", 77 /* GLFW_KEY_M */) == 0,
           "a punctuation key is not the US letter at its position");
     check(letterFromKeyName(";", 77) == 0, "…for any punctuation");
     check(letterFromKeyName("\xd1\x81", kKeyA + 2) == 'C',
           "a non-Latin cap falls back to the US position — Ctrl-C must reach Applesoft");
-    // A multi-byte cap (non-Latin layout) is not a Ctrl-letter either.
     // A multi-byte cap (a non-Latin layout) is NOT "no letter": the key
     // falls back to its US position, or Ctrl-C could never break Applesoft.
     check(letterFromKeyName("\xD0\xB9", kKeyA) != 0,
           "a multi-byte key name falls back to the US position");
 
-    // The fallback survives for the case it was written for: GLFW has no
-    // name at all (non-printable key, or the browser, where the entry point
-    // must not even be called).
+    // The fallback's own case: GLFW has no name at all (non-printable key, or
+    // the browser, where the entry point must not even be called).
     check(letterFromKeyName(nullptr, kKeyA) == 'A',
           "no name at all falls back to the US position");
     check(letterFromKeyName("", kKeyZ) == 'Z', "…as does an empty name");
@@ -168,11 +164,10 @@ void testAltAppleKeys()
 
 // GLFW entry points Emscripten's port implements as abort(): every
 // `name: (...) => abort(` line of src/lib/libglfw.js, derived from
-// emscripten 6.0.8 (2026-11-07, WASM-6). The hand list it replaces had
-// drifted both ways: it missed most of these, and three of its six
-// (glfwSetWindowIcon / SizeLimits / AspectRatio) are silent no-ops there.
-// The CI WASM job re-derives the list from the toolchain it pins (6.0.9)
-// and fails on a name missing here: tools/check_glfw_abort_stubs.sh.
+// emscripten 6.0.8 (2026-11-07, WASM-6). glfwSetWindowIcon / SizeLimits /
+// AspectRatio are silent no-ops there, so not listed. The CI WASM job
+// re-derives the list from the toolchain it pins (6.0.9) and fails on a name
+// missing here: tools/check_glfw_abort_stubs.sh.
 const char* const kAbortStubs[] = {
     "glfwBroadcastCond",
     "glfwCreateCond",
@@ -212,15 +207,12 @@ const char* const kAbortStubs[] = {
 const char* const kThreadSpawns[] = {
     "pom2::guardedThread",
     "guardedThread",
-    // The raw forms the comment names (bug hunt 2026-12-10: the list held
-    // only the wrapper).
     "std::" "thread(",                   // split: a name, not a use of <thread>
     "std::" "async(std::launch::async",
 };
 
-// Every TU of src/ the browser build compiles (2026-11-07, WASM-6: the hand
-// list covered 9 of ~540 files). The POM2 target compiles the whole SOURCES
-// list for WASM; what it does not compile are the host tools' mains.
+// Every TU of src/ the browser build compiles (WASM-6): the POM2 target
+// compiles the whole SOURCES list for WASM, all but the host tools' mains.
 bool scannedForBrowser(const std::filesystem::path& p)
 {
     const std::string name = p.filename().string();
@@ -236,13 +228,11 @@ bool scannedForBrowser(const std::filesystem::path& p)
 /// A line is browser-reachable when no open frame excludes Emscripten.
 struct PpFrame { bool excludesEmscripten; bool sawEmscriptenCond; };
 
-/// How many browser-reachable lines the last scan actually inspected. The
-/// scanner had NO POSITIVE CONTROL: if the PpFrame model ever broke so that
-/// every line looked excluded, it would inspect nothing and pass — which is
-/// precisely the state in which a newly added unguarded call ships and
-/// abort()s the whole WASM module. `testNoEmscriptenAbortStubs` now asserts
-/// this is non-trivial, and `testScannerSeesWhatItShould` feeds it fixtures
-/// with a known answer.
+/// How many browser-reachable lines the last scan inspected: the POSITIVE
+/// CONTROL. If the PpFrame model broke so that every line looked excluded,
+/// the scan would inspect nothing and pass. `testNoEmscriptenAbortStubs`
+/// asserts this is non-trivial, and `testScannerSeesWhatItShould` feeds the
+/// scanner fixtures with a known answer.
 int g_linesInspected = 0;
 
 bool scanFile(const std::string& path)
@@ -268,10 +258,11 @@ bool scanFile(const std::string& path)
         if (!s.empty() && s[0] == '#') {
             const bool hasEms = s.find("__EMSCRIPTEN__") != std::string::npos;
             // `#if !defined(__EMSCRIPTEN__)` (or `!__EMSCRIPTEN__`) excludes
-            // the browser exactly like #ifndef; it was read as an Emscripten
-            // branch — a false alarm inside, blind to the real one after
-            // #else (WASM-6). An `||` makes the branch reachable from either
-            // side, so it is scanned both ways (conservative).
+            // the browser exactly like #ifndef (WASM-6); taken for an
+            // Emscripten branch it is a false alarm inside, and the real
+            // branch after #else goes unscanned. An `||` makes the
+            // branch reachable from either side, so it is scanned both ways
+            // (conservative).
             const bool negated = s.find("!defined(__EMSCRIPTEN__)") != std::string::npos ||
                                  s.find("! defined(__EMSCRIPTEN__)") != std::string::npos ||
                                  s.find("!__EMSCRIPTEN__") != std::string::npos;
@@ -307,17 +298,13 @@ bool scanFile(const std::string& path)
         if (!browserReachable) continue;
         ++g_linesInspected;
 
-        // A THREAD SPAWN is browser-fatal too, and it is the class the GLFW
-        // list could not see. The browser build has no pthreads by design, so
-        // `pthread_create` answers ENOTSUP and `std::thread`'s constructor
-        // throws — into a build with no exception landing pads at all
-        // (`-fignore-exceptions` is emcc's default and nothing turns it off),
-        // so the throw reaches abort(). Printing ONE page used to tear the
-        // tab down this way (PrinterHistory), and so did switching the head
-        // to the LaserWriter (PostScriptRender). The correctly-guarded
-        // spawners — BlockWriteBackExecutor, EmulationController's
-        // WriteBackQueue, the socket workers — all sit behind a guard and are
-        // invisible here, which is the point.
+        // A THREAD SPAWN is browser-fatal too. The browser build has no
+        // pthreads by design, so `pthread_create` answers ENOTSUP and
+        // `std::thread`'s constructor throws — into a build with no exception
+        // landing pads at all (`-fignore-exceptions` is emcc's default and
+        // nothing turns it off), so the throw reaches abort(). Correctly
+        // guarded spawners (BlockWriteBackExecutor, EmulationController's
+        // WriteBackQueue, the socket workers) are invisible here.
         for (const char* fn : kThreadSpawns) {
             const std::string needle = std::string(fn) + "(";
             const std::size_t at = s.find(needle);
@@ -352,9 +339,6 @@ bool scanFile(const std::string& path)
     return ok;
 }
 
-// Open-Apple / Solid-Apple + key typed no key at all: GLFW sends no
-// character for an Alt chord (bug hunt 2026-10-23). The chord's key comes
-// from the layout name, with the //e's US shifted symbols.
 // ── HostAltKeys: the ORDERINGS, not just the predicates ─────────────────
 // Each check below fails if the typing gate, the reset hold, the re-publish
 // at the end of typing, the AltGr exclusions or the change detection is
@@ -534,6 +518,8 @@ void testHostAltWiring()
           "an unchanged level is pushed as no input event");
 }
 
+// Open-Apple / Solid-Apple + key: GLFW sends no character for an Alt chord, so
+// the chord's key comes from the layout name, with the //e's US shifted symbols.
 void testAppleChordChar()
 {
     using pom2::keychord::appleChordChar;
@@ -542,7 +528,7 @@ void testAppleChordChar()
     check(appleChordChar("/", 47, true) == '?', "OA-? types ?");
     // A non-US layout: AZERTY's ',' / '?' key (GLFW_KEY_M = 77). The name is
     // the UNSHIFTED cap; once the host has typed Shift+key, the learnt '?'
-    // wins over the US table's '<' (bug hunt 2026-12-09).
+    // wins over the US table's '<'.
     {
         pom2::keychord::ShiftedChars memo;
         check(appleChordChar(",", 77, true, memo.shifted(77)) == '<', "unlearnt: the US table");
@@ -599,10 +585,8 @@ void testLinuxAltGr()
 
 // POSITIVE CONTROL. Two fixtures with a known answer, written to a temp file:
 // one whose offending call is browser-reachable (must be caught) and one where
-// the same call sits under `#ifndef __EMSCRIPTEN__` (must not be). Without
-// this the scanner's own correctness rested on nothing — the shape
-// `bundle_manifest --self-test` and `check_ctest_skips.sh --self-test` both
-// already use.
+// the same call sits under `#ifndef __EMSCRIPTEN__` (must not be). Same shape
+// as `bundle_manifest --self-test` and `check_ctest_skips.sh --self-test`.
 void testScannerSeesWhatItShould()
 {
     namespace fs = std::filesystem;
@@ -639,7 +623,7 @@ void f() {
 #endif
 }
 )CPP";
-    // An unguarded thread spawn — the class that killed the tab.
+    // An unguarded thread spawn — must FAIL.
     const std::string thread = R"CPP(
 void f() {
     worker_ = pom2::guardedThread("X", []{});

@@ -66,7 +66,7 @@ int main()
     assert(ctrl->getMode() == EmulationController::Mode::Stopped);
     // A refused capture skips this checkpoint and keeps the previous durable
     // one; it does not suspend, and the next checkpoint after the cause is
-    // gone writes by itself — no Retry (bug hunt 2026-12-19, sessions F1).
+    // gone writes by itself — no Retry.
     { auto state = ctrl->lockState(); state.memory().slotBus().plug(3, std::make_unique<Unsupported>()); }
     restored.checkpoint(*ctrl, false);
     assert(!restored.suspended() && !restored.error().empty());

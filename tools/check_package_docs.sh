@@ -5,12 +5,9 @@
 # A package ships README.md and THIRD-PARTY.md, and none of CHANGELOG.md,
 # DEV.md, TODO.md, docs/, libretro/, tests/ (owner, 2026-12-04: the README
 # links to them online; 3 MB less in every package). pic/ ships as
-# application data, but not where the README sits on Linux or macOS, so the
-# README's relative image links did not resolve there. Until
-# 2026-12-04 the three packagers copied the files as they are, so every
-# relative link in them — the README's whole Documentation section — pointed
-# at a file the user did not have (reported from a Windows zip, 2026-12-03).
-# packaging/package_docs.cmake now writes the copies a package takes, with
+# application data, but not where the README sits on Linux or macOS, so a
+# relative image link does not resolve there.
+# packaging/package_docs.cmake writes the copies a package takes, with
 # those links made absolute on the release's tag. This checks its output:
 #
 #   1. no relative link is left in any written file — the inline form
@@ -46,7 +43,7 @@
 set -euo pipefail
 export LC_ALL=C
 # git honours these over `git -C <dir>`: run from a hook (a pre-commit sets
-# GIT_INDEX_FILE), the self-test's `git -C "$S" init/add` wrote its scratch
+# GIT_INDEX_FILE), the self-test's `git -C "$S" init/add` would write its scratch
 # files into the REAL index, and in_tree would read the wrong repository.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 
@@ -292,11 +289,11 @@ EOF
     check_tree "$S" "$TMP/neg"
     [ "$fail" = 0 ] || { echo "self-test: an absolute reference, a footnote, an absolute HTML value or a blob link was refused" >&2; exit 1; }
     cp "$TMP/README.good" "$S/README.md"
-    # Positive controls: Markdown that is fine and that an earlier version
-    # refused — code is not a link (a code span, an environment variable and
-    # an <iframe> in fences of both kinds), an attribute is one only inside a
-    # tag and after a space, any scheme is absolute, a srcset URL may hold a
-    # comma, and GitHub serves a blob image's bytes with ?raw=true.
+    # Positive controls: Markdown that is fine — code is not a link (a code
+    # span, an environment variable and an <iframe> in fences of both kinds),
+    # an attribute is one only inside a tag and after a space, any scheme is
+    # absolute, a srcset URL may hold a comma, and GitHub serves a blob image's
+    # bytes with ?raw=true.
     accepted() {
         { cat "$TMP/README.good"; printf '%s\n' "$2"; } > "$S/README.md"
         rm -rf "$TMP/pos"
@@ -348,10 +345,9 @@ cmake -DPOM2_DOC_REF="$REF" -DPOM2_DOC_OUT="$TMP/out" -P "$ROOT/packaging/packag
 check_tree "$ROOT" "$TMP/out"
 notices "$TMP/out/THIRD-PARTY.md"
 
-# The packagers must take the written copies. The checks read COMMANDS — a
-# comment naming the script satisfied the first version of this guard, and
-# `copy /y .\README.md` slipped past its anchored patterns (bug hunt
-# 2026-12-04).
+# The packagers must take the written copies. The checks read COMMANDS: a
+# comment naming the script does not count. The file-name patterns are not
+# anchored, so that `copy /y .\README.md` is caught.
 # `grep -q` in a pipeline closes it at the first match, and under pipefail the
 # writer's SIGPIPE then fails the whole test — at random, on a long file.
 # `has` reads to the end.

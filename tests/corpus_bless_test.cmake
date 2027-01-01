@@ -76,9 +76,9 @@ if(UNIX)
     endif()
 endif()
 
-# An expectations file that is there and cannot be read is not an empty one:
-# a bless took it for one and replaced it with the titles that ran. A
-# directory in its place is unreadable everywhere (chmod does not stop root).
+# An expectations file that is there and cannot be read is not an empty one: a
+# bless must not replace it with the titles that ran. A directory in its place
+# is unreadable everywhere (chmod does not stop root).
 file(REMOVE "${WORK}/baseline.expected")
 file(MAKE_DIRECTORY "${WORK}/baseline.expected")
 run(2 complete.manifest --bless)

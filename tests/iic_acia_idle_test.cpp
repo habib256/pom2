@@ -1,12 +1,11 @@
 // POM2 Apple II Emulator — GPL-3.0-or-later
 // Copyright (C) 2026 VERHILLE Arnaud
-// Regression: on a //c with no SSC model in slots 1/2, the ACIA registers
-// ($C098-$C09F, $C0A8-$C0AF) read the floating bus. The //c ROM polls both
-// ACIA status registers on every IRQ; a video byte with bit 7 set passed for
-// a serial interrupt, the ROM swallowed it, and the VBL IRQ never reached the
-// program's $03FE handler (ChromaBreak's DHGR screen is cleared to $80, so
-// its timing_ticks stuck at 2). The ACIAs are soldered to the //c board, so
-// they must answer as an idle 6551 whether or not a card models them.
+// On a //c with no SSC model in slots 1/2, the ACIA registers ($C098-$C09F,
+// $C0A8-$C0AF) must answer as an idle 6551, never the floating bus: the ACIAs
+// are soldered to the board. The //c ROM polls both status registers on every
+// IRQ; a video byte with bit 7 set passes for a serial interrupt, the ROM
+// swallows it, and the VBL IRQ never reaches the program's $03FE handler
+// (ChromaBreak clears its DHGR screen to $80: its timing_ticks stick at 2).
 #include "M6502.h"
 #include "Memory.h"
 

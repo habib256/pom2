@@ -93,7 +93,7 @@ int main()
            "vapor-lock poll loop never locked within two frames");
     std::printf("  NTSC: real 6502 $C058 poll loop LOCKED on the marker\n");
 
-    // ── (c) Geometry follows the video standard (the PAL fix). ────────────
+    // ── (c) Geometry follows the video standard. ──────────────────────────
     // Fill the scanner's reachable RAM with a per-address hash so the floating
     // bus byte reflects the scanner ADDRESS, then verify peekFloatingBus is
     // periodic with the standard's frame — and NOT the other standard's.
@@ -122,11 +122,11 @@ int main()
     // cut-scenes with
     //     LDX #$02 / l: LDA $C050 / CMP #$80 / BNE l / DEX / BPL l
     // — three consecutive scanner reads of $80 from a display soft switch.
-    // POM2 used to return a hard 0 for $C050-$C057 reads → the loop span
-    // forever (same hang LinApple had; AppleWin fixed it in 1.13.0 with the
-    // floating bus). The HGR page is filled with $80 (black-with-palette-bit,
-    // DROL's cleared background), so once the loop's own $C050 access has
-    // dropped TEXT the scanner serves $80 and the lock must take.
+    // A hard 0 from $C050-$C057 reads makes the loop spin forever (LinApple
+    // had that hang; AppleWin 1.13.0 returns the floating bus). The HGR page is
+    // filled with $80 (black-with-palette-bit, DROL's cleared background), so
+    // once the loop's own $C050 access has dropped TEXT the scanner serves $80
+    // and the lock must take.
     mem.setVideoStandard(VideoStandard::NTSC);
     mem.resetSoftSwitches();
     (void)mem.memRead(0xC051);                                  // TEXT on

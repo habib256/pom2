@@ -18,23 +18,18 @@
 //
 // `decodeVolumeToFolder` is not atomic across a tree: it writes file by file
 // and stops at the first I/O failure, so a failed pass usually leaves part of
-// the folder already rewritten — with an mtime NEWER than the volume's mount
-// stamp. `preserveNewerThan` reads "newer than the mount" as "the user edited
-// this behind POM2's back, keep it", so on the retry those files were skipped
-// and the guest's own saves were discarded. Permanently: nothing ever moved
-// the stamp forward, so every later flush skipped them again.
-//
-// Two halves of the same fix (bug hunt 4 #4):
-//   * `commitWriteBack` publishes `completedAt` BEFORE the `!r.ok` return
-//     (ProDOSVolume.cpp:1409-1410 fills it unconditionally),
-//   * `saveDirty` adopts the stamp on the FAILURE path too.
+// the folder rewritten, with an mtime NEWER than the volume's mount stamp.
+// `preserveNewerThan` reads that as "the user edited this, keep it": unless
+// the stamp moves, every later flush skips those files and discards the
+// guest's saves. So the stamp is published and adopted on failure too:
+//   * `commitWriteBack` publishes `completedAt` BEFORE the `!r.ok` return,
+//   * `saveDirty` adopts the stamp on the FAILURE path.
 //
 // Forcing a PARTIAL failure without root: the volume carries two files, the
 // host edits the second, so the guest's copy of it goes to the conflict
 // folder — and a plain FILE sits where that folder belongs. The first file is
 // already on disk, and the walk reports ioFailed. (A directory in the second
-// one's place was the trap until 2026-12-12: the decode now writes beside it,
-// under the tagged name, and the save succeeds.)
+// one's place is no trap: the decode writes beside it, under the tagged name.)
 
 #include "TestTempPath.h"
 #include "Block512Backing.h"
@@ -173,10 +168,9 @@ int main()
     }
     assert(backing.hasUnsavedChanges());   // failure re-marked the blocks
 
-    // Clear the trap and retry. The retry is what the defect broke: AFILE.TXT
-    // now carries an mtime newer than the (never-updated) mount stamp, so the
-    // decode preserved it as a "host edit" — and the SECOND guest write below
-    // was thrown away for the rest of the session.
+    // Clear the trap and retry. AFILE.TXT now carries an mtime newer than the
+    // mount's: without the restamp the decode preserves it as a "host edit"
+    // and throws the SECOND guest write below away.
     fs::remove_all(bfile, ec);
     fs::remove(noConflicts, ec);
     assert(guestPatch(backing, "GUESTWROTETHISA1", "GUESTWROTETHISA2"));
@@ -211,9 +205,9 @@ int main()
 
     // A pass that fails BEFORE its walk — the folder gone (an unplugged USB
     // stick) and the path not creatable — wrote nothing and must leave the
-    // mount stamp alone. It used to adopt the decode's default stamp, the
-    // clock's epoch: from then on every host file read as a host edit and
-    // each guest save went to .pom2-conflicts/ instead of the file.
+    // mount stamp alone. Adopting the decode's default stamp, the clock's
+    // epoch, would make every host file read as a host edit and send each
+    // guest save to .pom2-conflicts/ instead of the file.
     {
         const fs::path vol = pom2test::tempDir() / "pom2_synth_prewalk";
         const fs::path away = pom2test::tempDir() / "pom2_synth_prewalk_away";
@@ -263,10 +257,9 @@ int main()
     }
 
     // The two-phase EJECT path (StorageCoordinator): capture under the lock,
-    // static commit unlocked, and on failure the medium stays mounted. It
-    // passed a null stamp and only re-marked the blocks, so the retry saw the
-    // files the failed pass wrote as host edits (STORAGE-014 #2). The caller
-    // now hands the published stamp to `adoptFolderStamp`.
+    // static commit unlocked, and on failure the medium stays mounted. The
+    // caller must hand the published stamp to `adoptFolderStamp`, or the retry
+    // sees the files the failed pass wrote as host edits (STORAGE-014 #2).
     {
         const fs::path vol = pom2test::tempDir() / "pom2_synth_eject_fail";
         fs::remove_all(vol, ec);

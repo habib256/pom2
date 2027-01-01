@@ -178,16 +178,15 @@ void testVideoSwitchAndPageLatch()
 // The HD6845S's INTERLACE-AND-VIDEO adjust (R8 bits 1-0 == 11): a character
 // row is R9 + 2 rasters tall, not R9 + 1 (mc6845.cpp:81, :1213-1215 @ mame0289 — the
 // datasheet's "when the total number of rasters is RN, RN-2 shall be
-// programmed"). R8 was latched and read by nothing.
+// programmed").
 //
 // The witness is the card's OWN FIRMWARE: [C] roms/videx_ultraterm_frm_b537.bin
 // carries eight 16-byte CRTC tables at 0xF25..0xF95; the three
 // non-interlaced ones (80x24, 96x24, 160x24) use R8 = 0 with R9 = 8 — the
 // nine rasters a 9x9 glyph needs — and the five interlaced ones use R8 = 3
 // with their own R9 (14, 11, 7, 14, 11) precisely because the chip adds 2. So
-// the 80x48 table below asks for nine rasters and used to get eight: the
-// ninth raster of every glyph on all 48 rows was never painted, and the
-// picture came out 48 scanlines short.
+// the 80x48 table below asks for nine rasters; without the adjust the ninth
+// is never painted and the picture is 48 scanlines short.
 void testInterlaceAndVideoRasterAdjust()
 {
     VidexUltratermCard c(3);
@@ -225,8 +224,8 @@ void testInterlaceAndVideoRasterAdjust()
         CHECK(field > 59.9 && field < 60.05);
         CHECK(frame > 30.0 && frame < 30.2);
         // Fast blink (R10 = $40, 16-field period: 8 dark, 8 lit) on a cursor
-        // over cell 0, rasters 0-8. Field 9.5 is lit; at the old 30.1 Hz
-        // count it was frame ~4.7, dark.
+        // over cell 0, rasters 0-8. Field 9.5 is lit; counted in 30.1 Hz
+        // frames it would be frame ~4.7, dark.
         reg(10, 0x40); reg(11, 8); reg(14, 0); reg(15, 0);
         c.deviceSelectWrite(2, VidexUltratermCard::kPages256);   // low clock
         const auto at = [&](double f) { return uint64_t(f * 1022727.0 / field); };
@@ -282,7 +281,7 @@ void testPicture()
 // The ninth dot (VidexUltratermCard.h): blank for a text glyph whose bit 0 is
 // lit, bit 0 repeated for the line-drawing / graphics codes $00-$1F (with or
 // without VRAM bit 7), inverted under the cursor. [B] UltraTerm manual App. Y
-// § Y.5; MAME's every-glyph repeat painted 'A' joined to its neighbour.
+// § Y.5; MAME's every-glyph repeat paints 'A' joined to its neighbour.
 void testNinthDot()
 {
     VidexUltratermCard c(3);

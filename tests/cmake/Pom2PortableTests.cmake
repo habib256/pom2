@@ -5,29 +5,29 @@ set(_pom2_portable_cases
     w5100_socket_seam vidhd_card snesmax_card snapshot_environment snapshot_preflight session_snapshot session_machine
     # Every media write-back commits through AtomicFileReplace.h, and its six
     # _WIN32 branches (MoveFileExW, the read-only attribute, FlushFileBuffers)
-    # ran in no CI job until this one (2026-11-01 round-2 audit, item 4).
+    # run in no CI job but this subset's Windows one.
     atomic_file_replace
-    # A disk the last save could not write goes to a rescue copy (2026-12-03):
-    # the exclusive publish (MoveFileExW without REPLACE_EXISTING) and the
+    # A disk the last save could not write goes to a rescue copy: the
+    # exclusive publish (MoveFileExW without REPLACE_EXISTING) and the
     # failing saves it rescues from, on the file system that matters most.
     media_rescue
-    # Hard disk images saved over a file already there (2026-12-24): a stream
-    # left open on the image made every such save fail on Windows alone.
+    # Hard disk images saved over a file already there: a stream left open on
+    # the image makes every such save fail, on Windows alone.
     block_autosave media_contract
-    # Windows paths, proven where Windows runs (2026-11-29): UTF-8 names in
+    # Windows paths, proven where Windows runs: UTF-8 names in
     # non-ASCII folders through every helper of src/Utf8Path.h, with the
     # runner's ANSI code page left as it is (no manifest on a test binary);
     # the keyboard chord policy (AltGr) and the CLI parser's Windows paths.
     utf8_paths key_chord_policy cli_kiosk
     # The AI control server re-binding its own port after served
     # connections, where SO_EXCLUSIVEADDRUSE makes that a question
-    # (finishSendingAndDrain, SocketUtil.h; 2026-12-22).
+    # (finishSendingAndDrain, SocketUtil.h).
     ai_control_rebind)
 # tests/CMakeLists.txt returns before its directory-wide sweeps when only
 # this subset is configured, so the two properties the sweeps give every
 # other test are given here: 77 means SKIPPED (bus_fastpath and
-# memory_cpu_view return it — a skip on Linux was a hard failure here, from
-# the same source line), and the in-test time scale (TestTimeScale.h).
+# memory_cpu_view return it; without the property a skip is a hard failure
+# here), and the in-test time scale (TestTimeScale.h).
 if(NOT DEFINED POM2_TEST_TIMEOUT_SCALE)
     set(POM2_TEST_TIMEOUT_SCALE 1)
 endif()

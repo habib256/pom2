@@ -2,7 +2,7 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 //
 // adt_volumes — what the ADTPro Server does with the FILES it is given, as a
-// user meets it (the findings of the 2026-12-09 user-perspective review):
+// user meets it:
 //   * which file can be a VSDrive volume, and the words when it cannot: a
 //     .2mg in ProDOS order is served — its header and what follows its blocks
 //     kept, its "locked" flag honoured —, a DOS-order or nibble image is
@@ -354,7 +354,7 @@ int main()
 #ifndef _WIN32
     // ── The same with an image that cannot be written: one whole copy, the
     //    image untouched, no second copy; the OTHER drive's writes land in
-    //    its image (they were dropped from the queue and rescued too) ─────
+    //    its image, neither dropped from the queue nor rescued ───────────
     {
         const fs::path bad = dir / "unsavable.po", good = dir / "savable.po";
         const Bytes before = pattern(40 * 512, 43);
@@ -412,7 +412,7 @@ int main()
     //    that server takes on the image's canonical form too (a lock held by
     //    hand here, as the other process holds it): through the file's own
     //    name and through a link. Its plain lock is on the name IT used, so
-    //    the claim's other checks passed (bug hunt 2026-12-22) ─────
+    //    the claim's other checks do not see it ───────────────────────────
     {
         const fs::path vol = dir / "served_elsewhere.po";
         put(vol, blocks);
@@ -443,7 +443,7 @@ int main()
 
     // ── A disk sent under the name of a side file a drive or a diverted
     //    VSDrive saves into (a `.guest-…` copy): refused like the volume
-    //    itself (bug hunt 2026-12-09: it replaced the guest's writes) ─────
+    //    itself, or it would replace the guest's writes ──────────────────
     {
         const fs::path side = dir / "folder" / "SIDE.po";
         put(side, blocks);
@@ -547,8 +547,7 @@ int main()
 
     // ── pom2_adt wav --file: the file must end below $C000, where the
     //    Monitor's R stores with STA (A1L,X) ($FF19) — from $C000 up a byte
-    //    hits a soft switch, then ROM. It accepted anything below $10000
-    //    (bug hunt 2026-12-22) ───────────────────────────────────────────
+    //    hits a soft switch, then ROM ────────────────────────────────────
     {
         const fs::path bin = dir / "eight.bin", wav = dir / "eight.wav";
         put(bin, Bytes(8192, 0x5A));

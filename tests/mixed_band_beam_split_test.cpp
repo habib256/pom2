@@ -20,16 +20,16 @@
 // every band that is mixed GRAPHICS: crisp mono text is composited over the
 // demodulated picture afterwards by patchMixedTextBand. Which frames need
 // that patch is therefore a property of the BANDS, not of the frame's final
-// soft-switch state — and gating it on the final state lost the rows on
-// every frame that left mixed mode inside or below the band:
+// soft-switch state: gated on the final state, a frame that leaves mixed mode
+// inside or below the band keeps its text scanlines BLACK in the OE-CPU,
+// AppleWin and OE-GPU pipelines (the LUT and mono ones are right). The
+// reference case, a French Touch-style raster split that ends in graphics:
 //
 //   HGR + MIXED from scanline 0, `$C052` thrown at scanline 170
-//     beam truth : 160..169 = text rows 20-21, 170..191 = HGR
-//     LUT / mono : exactly that
-//     OE-CPU / AppleWin / OE-GPU : ten BLACK scanlines
+//     beam truth : 160..169 = text rows 20-21 (the ten at risk),
+//                  170..191 = HGR
 //
-// A French Touch-style raster split that ends in graphics is precisely this
-// shape. What this pins:
+// What this pins:
 //
 //   1. rows 160..169 carry pixels in the CPU-demodulated pipelines, not
 //      just in the LUT one (HGR, lo-res and DHGR flavours);
@@ -61,14 +61,14 @@ void fill(Memory& mem)
         mem.memWrite(static_cast<uint16_t>(a), 0x2A);            // HGR pattern
 }
 
-// HGR (or lo-res) + MIXED from scanline 0; `$C052` at `clearLine`, in HBL so
-// it takes effect from byte column 0 of that line.
 // A PAL //e for the builds that follow: the machine whose MIXED band is left
 // black in the signal and patched with crisp text (its latch cuts the text's
 // chroma). Under the NTSC rules the band's dots are in the signal and are
-// demodulated with the rest (since 2026-12-05, whatever Sharp text says).
+// demodulated with the rest, whatever Sharp text says.
 bool gPalIIe = false;
 
+// HGR (or lo-res) + MIXED from scanline 0; `$C052` at `clearLine`, in HBL so
+// it takes effect from byte column 0 of that line.
 void build(Memory& mem, int clearLine, bool hiRes, bool dhgr80)
 {
     if (dhgr80 || gPalIIe) mem.setIIEMode(true);

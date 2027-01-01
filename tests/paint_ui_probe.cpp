@@ -23,16 +23,11 @@
 // a picture on HGR page 1, a text screen and a few pages of colour. For each
 // window size (1500x900, 1180x760, 960x640, 800x560) and each UI scale (1.0,
 // 1.5 — Pom2Theme's zoom, fonts AND geometry) it draws the editor in every
-// state that changes the layout: the Pencil, Select (with a clip), Text and
-// Palette-shift tools, DHGR, GR with its
-// 16-colour bar, a long status line, and the two modals (file browser,
-// import preview).
+// state that changes the layout: tools, DHGR, GR with its 16-colour bar, a
+// long status line, and the two modals (file browser, import preview).
 //
-// Then the PAGE INSPECTOR (hgrpaint/PageMonitorView, same host — a window of
-// its own since 2026-11-29, the editor's old Monitor / Split boxes) at the
-// same sizes and scales: one pane on TEXT page 1, one following the page on
-// screen, the split (HGR page 1 next to TEXT page 1, with and without the
-// mouse over A — its tooltip), and the split at 2x, scrolled — PNGs
+// Then the PAGE INSPECTOR (hgrpaint/PageMonitorView, same host) at the same
+// sizes and scales: one pane, the split, the split scrolled at 2x — PNGs
 // `monitor_<W>x<H>_s10|s15_<step>.png`.
 //
 // After each frame it walks the editor's ImGui windows and reports any whose
@@ -43,17 +38,12 @@
 //
 // Then the HGR SPRITE EDITOR (src/hgrsprite, same host), with a few pixels
 // drawn, at 380 / 465 (a docked column) / 700 / 1000 / 1340 x 750 and the same
-// two scales: the default 2 x 16 sprite, x2 at an odd Byte X with a long
-// status, the DHGR target (its swatches), an 8 x 24 sprite and a 1 x 96 one —
-// PNGs `sprite_<W>x<H>_s10|s15_<step>.png`, the same CUT / HSCRL checks (its
-// canvas pane is checked too: Fit must make the canvases fit it).
+// two scales — PNGs `sprite_<W>x<H>_s10|s15_<step>.png`, the same CUT / HSCRL
+// checks (its canvas pane is checked too: Fit must make the canvases fit it).
 //
-// Then the TEXT EDITOR (src/textpaint, same host) at the editor's sizes and
-// scales: the Text tool (Tool::Type) with its cursor, Select with a clip and a long
-// status, the Pencil zoomed past Fit, 80 columns on page 2, the picture
-// import dialog, and ALTCHARSET on (typing, and the import with its switch
-// tick) — PNGs `text_<W>x<H>_s10|s15_<step>.png`, the same checks
-// (its canvas scrolls by design, like the Paint editor's).
+// Then the TEXT EDITOR (src/textpaint, same host) at the Paint editor's sizes
+// and scales — PNGs `text_<W>x<H>_s10|s15_<step>.png`, the same checks (its
+// canvas scrolls by design, like the Paint editor's).
 //
 // Not a ctest test: it needs a GL context, and its PNGs are for eyes.
 // `cmake --build build --target paint_ui_probe`, then look in
@@ -357,9 +347,8 @@ struct TextEditorTestAccess {
         e.clip = {}; e.status.clear();
     }
     // The preference too: render() puts the view back to it every frame, so
-    // a bare switchPage(…, true) drew 40 columns (the "80col" PNGs were not).
-    // And a pick by hand, or the first render would open on the page the
-    // live machine shows instead.
+    // a bare switchPage(…, true) would draw 40 columns. And a pick by hand,
+    // or the first render opens on the page the live machine shows instead.
     static void page(E& e, bool p2, bool c80)
     {
         e.pickedByHand = true;
@@ -479,9 +468,8 @@ std::vector<Overflow> overflows(const char* title)
         if (!ours) continue;
         // A window (a menu, a dialog) that hangs off the screen is cut too.
         // Not a CHILD: one that reaches past the screen sits in a parent that
-        // scrolls, and that parent is reported below with its scroll bar (the
-        // sprite editor's canvas pane at 380 px and UI scale 1.5 was flagged
-        // CUT for being scrolled).
+        // scrolls, and that parent is reported below with its scroll bar (e.g.
+        // the sprite editor's canvas pane at 380 px and UI scale 1.5).
         const ImVec2 d = ImGui::GetIO().DisplaySize;
         if (!(w->Flags & ImGuiWindowFlags_ChildWindow) &&
             (w->Pos.x < -0.5f || w->Pos.y < -0.5f ||
@@ -904,7 +892,7 @@ int main(int argc, char** argv)
 
     // The Text tool's keys, end to end through ImGui (issue #28 review D1,
     // D2): a caret with the box NOT focused, then L typed — it types, the
-    // tool stays Text (it used to pick Line); Enter stamps; Ctrl+Z with the
+    // tool stays Text and does not become Line; Enter stamps; Ctrl+Z with the
     // (empty) box focused undoes the stamp; Esc, Esc lifts the caret.
     {
         pom2::applyTheme(pom2::UiAccent::Amber, 1.0f, 1.0f);
@@ -1121,10 +1109,9 @@ int main(int argc, char** argv)
 
         // A pick in either editor writes no switch on the REAL host: every
         // page of the Paint editor's row, every page and width of the Text
-        // editor's, with an input recording running — it survives them all
-        // (a pick is no change by hand any more). Grouik's report of
-        // 2026-12-22: a pick used to put its mode on the Apple II screen
-        // (ctest paint_editor_display pins the same over PaintDisplayHold).
+        // editor's, with an input recording running — it survives them all:
+        // a pick must never put its mode on the Apple II screen (ctest
+        // paint_editor_display pins the same over PaintDisplayHold).
         {
             setScreen(true);                            // HGR mixed, page 1
             auto guest = [&] {

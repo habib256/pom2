@@ -14,28 +14,21 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Bug hunt #17 — the two SDLC seams a LocalTalk frame actually crosses,
-// and what the transmitter and the address search do around a frame.
+// The two SDLC seams a LocalTalk frame actually crosses, and what the
+// transmitter and the address search do around a frame.
 //
-//  1. **WR0 Send Abort left the transmit buffer loaded.** The command means
-//     "flush the transmitter", and POM2 flushed the frame and the shift
-//     register but not the one-byte buffer behind them: RR0 D2 (Tx Buffer
-//     Empty) stayed CLEAR with the aborted frame's next byte still in the
-//     slot. `data_write`'s full test on a one-slot FIFO is exactly !TBE, so
-//     the first byte of the RETRANSMISSION was discarded and the stale byte
-//     was loaded in its place. A LocalTalk frame resent after a collision
-//     therefore opened with a byte from the frame that collided.
+//  1. **WR0 Send Abort empties the transmit buffer too**, not only the frame
+//     and the shift register: RR0 D2 (Tx Buffer Empty) must be set.
+//     `data_write`'s full test on a one-slot FIFO is exactly !TBE, so a byte
+//     left there makes a LocalTalk frame resent after a collision open with a
+//     byte of the frame that collided, its own first byte discarded.
 //
-//  2. **`receiveFrame` dropped everything past the second byte, in silence.**
-//     The receive FIFO then held two bytes (a 3-slot ring that signals full
-//     one slot early; since 2026-09-29 it is MAME master's 3 + 1 ring and
-//     holds the chip's three) — and
-//     `receiveFrame` pushed the whole frame in with no chance for the driver
-//     to drain. The overrun bit landed on the slot the write pointer never
-//     left and End Of Frame was marked there too, so NEITHER reached RR1: a
-//     3-byte LLAP control frame arrived as two bytes, with no error and no
-//     end of frame, and a 603-byte data frame lost 601 of them. The tail is
-//     now held and fed as the reader makes room, which is what the wire does.
+//  2. **`receiveFrame` loses nothing past the FIFO.** The receive FIFO is MAME
+//     master's 3 + 1 ring (revision: Scc8530Device.h, kRxFifoSz) and holds the
+//     chip's three bytes; the frame's tail is held and fed as the reader makes
+//     room, which is what the wire does.
+//     Pushed in whole, a frame longer than the FIFO loses its tail AND its End
+//     Of Frame, with no error in RR1.
 
 #include "Scc8530Device.h"
 
@@ -141,8 +134,8 @@ void testWholeFrameReachesTheDriver()
     assert(eofOnLast && "End Of Frame never reached RR1 D7");
     assert(scc.rxFifoCount(A) == 0);
     // The frame is drained and its End Of Frame reset: nothing is left to
-    // interrupt for. The Special Receive Condition's IP outlived Error Reset
-    // and held /INT for good after the first frame (bug hunt 2026-10-23).
+    // interrupt for. A Special Receive Condition's IP that outlives Error
+    // Reset would hold /INT for good after the first frame.
     assert(!scc.intAsserted() && "/INT still asserted with the FIFO empty");
     assert((scc.peekRr(A, 3) & 0x20) == 0 && "RR3 still shows A Rx IP");
 

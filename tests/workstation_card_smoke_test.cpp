@@ -85,7 +85,7 @@ ResetPath traceResetPath(pom2::WorkstationCard& card, uint16_t stopPc)
 } // namespace
 
 // An asynchronous call (InstallTimer) ends by an interrupt on the Apple II, whose
-// handler calls $Cn19; without it the card's 65C02 waited at $C533 for ever.
+// handler calls $Cn19; without it the card's 65C02 waits at $C533 for ever.
 static bool asyncCallCompletes(const std::string& romPath)
 {
     Memory host;
@@ -147,12 +147,9 @@ int main()
                     "(roms/341-0358-A.bin not found)\n");
         return 77;   // ctest SKIP_RETURN_CODE
     }
-    // The ATINIT driver-call case below needs the //e ROM too. It used to
-    // probe for it in the middle of the run, print "(skipped ...)" and fall
-    // through to `return 0` — a run that did NOT exercise the two-CPU
-    // handshake reported PASS, which is exactly the honesty the global
-    // SKIP_RETURN_CODE 77 exists to prevent. Probe it here, once, and skip
-    // the whole binary the way the card ROM does.
+    // The ATINIT driver-call case below needs the //e ROM too. Skip the whole
+    // binary here (77), not that case mid-run: a run that did not exercise
+    // the two-CPU handshake must not report PASS.
     {
         std::ifstream f("roms/apple2e.rom", std::ios::binary);
         if (!f.good()) {
@@ -184,9 +181,8 @@ int main()
     std::printf("  ok: cold reset enters $C000 in the high ROM half\n");
 
     // Collect LLAP frames from the start: the card's node-address
-    // acquisition burst happens in the first 3 s, before anything below runs
-    // (node acquired at ~2.9 s since the card runs at Q3, 2026-12-17; ~5.5 s
-    // when it ran at phi0).
+    // acquisition burst happens in the first 3 s (node acquired at ~2.9 s
+    // with the card at Q3), before anything below runs.
     std::vector<std::vector<uint8_t>> frames;
     card.scc().setFrameCallback([&](int ch, const std::vector<uint8_t>& f) {
         assert(ch == pom2::Scc8530Device::CHAN_A);
@@ -194,9 +190,8 @@ int main()
     });
 
     // ─── The firmware boots ──────────────────────────────────────────────
-    // The self-test and the far-call trampoline checked further down came
-    // at ~4 s and ~5.3 s when the card ran at phi0, sooner at Q3, so give it
-    // 8 and leave margin either side.
+    // 8 s: the self-test and the far-call trampoline checked further down
+    // come sooner than the ~4 s and ~5.3 s measured with the card at phi0.
     runFrames(card, 400);
 
     assert(!card.cardHalted() && "the card CPU executed STP — it ran off the map");
@@ -287,10 +282,9 @@ int main()
     // ─── The expansion ROM is the dump's own host-side driver ────────────
     // The `$Cn00` page enters this window with `JMP $CC00`, and $CC00 is
     // where the host-side prologue lives: CLD / PHP / SEI / LDA #$50 /
-    // STA $C080,X. Getting the window's base wrong by $400 — which is what
-    // it was until the driver call was actually driven — lands the host on a
+    // STA $C080,X. A window base wrong by $400 lands the host on a
     // block-copy loop instead and deadlocks the whole handshake, with no
-    // symptom this test could otherwise see.
+    // other symptom here.
     assert(card.expansionRomRead(0x400) == 0xD8);   // CLD
     assert(card.expansionRomRead(0x401) == 0x08);   // PHP
     assert(card.expansionRomRead(0x402) == 0x78);   // SEI
@@ -434,9 +428,8 @@ int main()
     // `TranswarpCard` and `NoSlotClock` already use. A blob from a NEWER
     // build is refused (its tail is unknown); one at or below the current
     // version is read, because the fixed part has never changed shape.
-    // Strict equality meant the next time the constant is bumped, every
-    // blob already in the rewind ring would be dropped in silence and the
-    // card would come back with stale RAM under a rewound machine.
+    // Strict equality would, at the next version bump, silently drop every
+    // blob in the rewind ring and leave stale card RAM under a rewound machine.
     {
         const std::size_t kVersionByte = 4;         // right after the u32 magic
         const uint8_t     current      = blob[kVersionByte];
@@ -457,8 +450,7 @@ int main()
         card.loadSnapshotState(zero.data(), zero.size());
         assert(card.cardPc() == movedPc && "version 0 must be refused");
 
-        // An OLDER-but-readable blob restores. On the old strict-equality
-        // gate this returned silently and the card kept its moved state.
+        // An OLDER-but-readable blob restores.
         std::vector<uint8_t> older = blob;
         older[kVersionByte] = static_cast<uint8_t>(current - 1);
         card.loadSnapshotState(older.data(), older.size());
@@ -472,12 +464,11 @@ int main()
     // ─── Ctrl-Reset is a WARM start; power off/on is a cold one ──────────
     // [A] The bus RESET reaches the card's 65SC02 and its ROM-half latch
     // through a TL7705, and nothing reaches the SRAMs (markadev 820-0204-B
-    // trace, docs/audits/reset-wiring-2026-11-29.md § 1). [C] The firmware
+    // trace, docs/archive/reset-wiring-2026-11-29.md § 1). [C] The firmware
     // relies on it: $C0F9 tests a warm-start mark at $01FB-$01FD and jumps
     // through it at $C103, and it saves $084E / $0AE4 around its RAM test.
-    // Until 2026-11-29 onReset zeroed all card RAM, so every reset was a
-    // cold start ($C106) and those two bytes were lost; this case asserted
-    // that wipe.
+    // So onReset must not wipe card RAM: that forces a cold start ($C106)
+    // and loses those two bytes.
     {
         // Plant two values the firmware means to keep, the way a running
         // card would hold them. Card RAM starts at byte 5 of the blob.
@@ -654,11 +645,11 @@ int main()
                     "through Memory\n");
     }
 
-    // ─── Ctrl-Reset releases the card's /IRQ (bug hunt 2026-11-07) ───────
-    // onReset cleared the timer flag but never re-published the line, and
-    // hardReset keeps the source mask: a flag up at reset held /IRQ with no
-    // source, and every CLI then counted spurious interrupts. Raise the flag
-    // through a restored blob, then reset.
+    // ─── Ctrl-Reset releases the card's /IRQ ─────────────────────────────
+    // onReset must re-publish the line after clearing the timer flag:
+    // hardReset keeps the source mask, so a flag up at reset would hold /IRQ
+    // with no source and every CLI would count spurious interrupts. Raise
+    // the flag through a restored blob, then reset.
     {
         std::vector<uint8_t> b;
         card.appendSnapshotState(b);
@@ -673,8 +664,8 @@ int main()
 
     // ─── A host accelerator does not speed up the card ───────────────────
     // The card's 65C02 and timer run off its own crystal. Paced one card
-    // cycle per HOST cycle, a 4 MHz Zip ran it ~4x fast against its SCC and
-    // the POST's loopback poll failed (bug hunt 2026-10-23).
+    // cycle per HOST cycle, a 4 MHz Zip would run it ~4x fast against its
+    // SCC and the POST's loopback poll would fail.
     {
         pom2::WorkstationCard fast(4);
         assert(fast.loadRom(romPath));
@@ -691,9 +682,8 @@ int main()
     // A FASTChip //e set to 0.2 MHz hands the card ~10 of its cycles per
     // host cycle, so one 12-host-cycle slice is ~120 card cycles run before
     // the SCC moves: more than the 31-cycle poll iteration of the POST's
-    // loopback, still a fraction of one byte time. Suspected in the bug hunt
-    // of 2026-12-22, measured to pass; this keeps it so. Both grains: the
-    // worker's 4096-cycle chunks and one host instruction (4 cycles).
+    // loopback, still a fraction of one byte time, and measured to pass. Both
+    // grains: the worker's 4096-cycle chunks and one host instruction (4 cycles).
     for (const int grain : { 4096, 4 }) {
         pom2::WorkstationCard slow(4);
         assert(slow.loadRom(romPath));
@@ -710,7 +700,7 @@ int main()
     }
     std::printf("  ok: a 0.2 MHz host leaves the card on its own clock\n");
 
-    // ─── The card's 65C02 runs at Q3, twice Φ0 (2026-12-17) ──────────────
+    // ─── The card's 65C02 runs at Q3, twice Φ0 ───────────────────────────
     // [A] the 820-0204-B trace feeds U10's Φ0IN from the bus Q3. A million
     // host cycles of the early POST (ROM checksum, RAM test) buy two million
     // card cycles, less only the SCC waits — never one for one.

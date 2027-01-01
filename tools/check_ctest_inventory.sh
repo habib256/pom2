@@ -25,9 +25,8 @@ platform() {
 }
 
 # required <list> <platform> → the names that platform must register, sorted.
-# A line that is neither `name` nor `name linux|macos` is an ERROR: a
-# misspelt tag or a trailing comment used to make the name required on no
-# platform, silently (bug hunt 2026-12-10).
+# A line that is neither `name` nor `name linux|macos` is an ERROR: a misspelt
+# tag or a trailing comment would make the name required on no platform, silently.
 required() {
     awk -v plat="$2" '
         /^[ \t]*#/ || NF == 0 { next }

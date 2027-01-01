@@ -17,14 +17,11 @@
 // Pin for Memory::peekCpuView / snapshotCpuView / peekCpuWriteTarget — the
 // side-effect-free paged view the Debugger panel and the Memory Viewer read.
 //
-// The bug it exists for (hunt #4, #11 + #12): both panels snapshotted
-// `Memory::data()`, the flat MAIN-bank mirror. On a //e executing out of aux,
-// out of a RamWorks bank or out of language-card RAM, the disassembly showed
-// bytes the CPU never fetches — so the instruction boundaries were wrong and
-// every breakpoint set by clicking that listing landed mid-instruction. The
-// Memory Viewer had the matching write bug: it read the mirror but wrote
-// through memWrite(), so under 80STORE/RAMWRT an Undo pushed a main-RAM byte
-// into aux.
+// `Memory::data()` is the flat MAIN-bank mirror, not that view. On a //e
+// executing out of aux, a RamWorks bank or language-card RAM it holds bytes
+// the CPU never fetches: wrong instruction boundaries, and breakpoints set by
+// clicking the listing land mid-instruction. For an Undo record it is wrong
+// too: under 80STORE/RAMWRT memWrite() would push a main-RAM byte into aux.
 //
 // Three properties are asserted, over the same paging matrix bus_fastpath_test
 // walks:
@@ -131,10 +128,9 @@ bool mapsInternalIORom(unsigned s, unsigned addr)
 }  // namespace
 
 // A //c forces INTCXROM, yet lets a card that exposesIicOnboardRom through
-// at its $Cn page — the AppleWin-HLE mouse in slot 4 here. The view stopped
-// at the //c's own ROM, so the debugger disassembled the IOU mouse firmware
-// while the CPU ran the card's EPROM: 246 of 256 bytes differed (bug hunt
-// 2026-10-16). memRead of $C4xx has no side effect for this card.
+// at its $Cn page — the AppleWin-HLE mouse in slot 4 here. The view must show
+// the card's EPROM, which the CPU runs, not the //c's own IOU mouse firmware
+// (246 of 256 bytes differ). memRead of $C4xx has no side effect for this card.
 int testIicPunchedCardRom()
 {
     namespace fs = std::filesystem;
@@ -174,10 +170,9 @@ int testIicPunchedCardRom()
     return 0;
 }
 
-// A //e with a card's firmware mapped (INTCXROM off): the view used to fall
-// back to the flat mirror, never filled there, so card ROM read as $00 —
-// BRKs in the disassembly, and Step Over never saw the card's RTS (bug hunt
-// 2026-10-23). The card's side-effect-free peek is asked now.
+// A //e with a card's firmware mapped (INTCXROM off): the view asks the
+// card's side-effect-free peek. The flat mirror is never filled there: it
+// would read $00, BRKs in the disassembly, and Step Over would miss the RTS.
 struct RomCard final : SlotPeripheral {
     uint8_t slotRomRead(uint8_t low8) override { return static_cast<uint8_t>(low8 ^ 0x60); }
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override {
@@ -208,10 +203,9 @@ int testIieCardRomView()
 // it inverts A15 the 6502's aux accesses land on the physical cell
 // addr ^ $8000, and under RAMRD with the Z80 running a read of aux $2000 is
 // the card's status byte. The CPU takes both (Memory.cpp iieMemRead /
-// iieMemWrite); the view returned aux[addr], so the listing, the viewers and
-// the Watch showed a byte the CPU was not reading, and the debug bank named
-// the wrong RAM. This port answers as PremiumSoftCard.h does, own DRAM cell
-// at $0400-$07FF included.
+// iieMemWrite); the view and the debug bank must follow, not aux[addr]. This
+// port answers as PremiumSoftCard.h does, own DRAM cell at $0400-$07FF
+// included.
 struct PremiumPort final : Memory::AuxSlotPort {
     bool flip = false, run = false;
     uint8_t status = 0x5A;
@@ -445,8 +439,7 @@ int main()
             ++g_failures;
         }
 
-        // Language card, the #11 headline: LC RAM mapped in, and the flat
-        // mirror still holds ROM.
+        // Language card: LC RAM mapped in, and the flat mirror still holds ROM.
         applyState(m, S_LCRAM);
         const uint8_t lcView   = m.peekCpuView(0xD000);
         const uint8_t lcBus    = m.memRead(0xD000);

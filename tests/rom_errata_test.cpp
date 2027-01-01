@@ -16,9 +16,9 @@
 
 // rom_errata — known dump defects are put right in memory, and only on the
 // exact dump (RomErrata.h). The ][+ dump POM2 pins carries $FF59 at $FFFE
-// where Apple's 341-0020-00 has $FA40: every IRQ and BRK fell into the
-// Monitor's reset entry. The file on disk must stay byte-identical (it is
-// SHA-256-pinned); the machine must see $FA40.
+// where Apple's 341-0020-00 has $FA40: uncorrected, every IRQ and BRK falls
+// into the Monitor's reset entry. The file on disk must stay byte-identical
+// (it is SHA-256-pinned); the machine must see $FA40.
 
 #include "Memory.h"
 #include "RomErrata.h"
@@ -84,10 +84,9 @@ int main()
         expect(after == file, "the pinned file is not modified");
 
         // A .pom2snap or session saved BEFORE the erratum carries $59 $FF in
-        // its ENV section: it must still name this machine's firmware, and a
-        // session installed from it must run the corrected vector (bug hunt
-        // 2026-11-07 — it was refused as "firmware differs", and the session
-        // path brought $FF59 back).
+        // its ENV section: it must still name this machine's firmware (not be
+        // refused as "firmware differs"), and a session installed from it must
+        // run the corrected vector, not bring $FF59 back.
         std::vector<std::uint8_t> live;
         m.appendSnapshotEnvironment(live);
         const std::size_t at = 8 + (0xFFFE - 0xD000) * 2 + 1;   // (flag, byte) pairs

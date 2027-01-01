@@ -16,17 +16,13 @@
 
 // SlotRomAsm — the assembler itself.
 //
-// Six cards publish `romLayoutError()` and each of their tests asserts it is
-// CLEAR. That is necessary and nowhere near sufficient: an assembler whose
-// `finish()` was `return true` would satisfy every one of them. Something has
-// to assert the failures are reachable, and prove the arithmetic on values
-// that were previously typed by hand. That is this file.
-//
-// The three ways a hand-assembled page went wrong, all of which had fired:
-// a region outgrew its budget and ate its neighbour; a region shrank and left
-// a displacement pointing past the routine it named; a displacement was simply
-// mistyped. The first is still detected here. The other two are gone — an
-// address is a label now, and the assembler computes the byte.
+// The cards' own tests only assert that `romLayoutError()` is CLEAR, which an
+// assembler whose `finish()` was `return true` would satisfy. This file
+// asserts that the failures are reachable and proves the displacement
+// arithmetic. The bug class it guards: a region that outgrows its budget and
+// eats its neighbour (see SlotRomAsm.h). The two other ways a hand-typed page
+// goes wrong, a displacement left stale by a region that shrank and a mistyped
+// one, cannot happen here: an address is a label and the assembler computes it.
 
 #include "SlotRomAsm.h"
 
@@ -44,9 +40,8 @@ void expect(bool cond, const std::string& what)
     if (!cond) { std::printf("FAIL: %s\n", what.c_str()); ++failures; }
 }
 
-/// The error must NAME the thing that went wrong. A layout error that says
-/// only "false" sends the reader back to counting bytes, which is the activity
-/// this whole exercise exists to abolish.
+/// The error must NAME the thing that went wrong: a bare "false" sends the
+/// reader back to counting bytes.
 void expectErrorMentions(const pom2::SlotRomAsm& a,
                          std::initializer_list<const char*> needles,
                          const std::string& what)
@@ -80,8 +75,6 @@ int main()
     }
 
     // ── A forward branch resolves; the label may not exist yet ───────────
-    // This is the case hand-assembly could not do at all: `BEQ read` had to be
-    // written as a number because the routine it names comes later in the file.
     {
         Page rom{};
         pom2::SlotRomAsm a(rom, 5);
@@ -91,8 +84,7 @@ int main()
         a.region("read", 0x66, 0x91).emit({ 0x60 });
         expect(a.finish(), "a forward branch must resolve");
         expect(rom[0x54] == 0xF0, "the branch opcode survives");
-        // $Cn66 - ($Cn55 + 1) = $10. This is the literal the HDV dispatch used
-        // to carry as `0xF0, 0x10  // BEQ read (+16)`.
+        // $Cn66 - ($Cn55 + 1) = $10: the HDV dispatch's `BEQ read` (+16).
         expect(rom[0x55] == 0x10,
                "forward displacement must be $10, got $" +
                std::to_string(rom[0x55]));
@@ -141,9 +133,8 @@ int main()
     }
 
     // ── Two regions claiming the same bytes ──────────────────────────────
-    // The SmartPort bug in its purest form, caught before a byte is written.
-    // The bounded builder this replaced could not see it at all: it checked
-    // each region against its own limit, never against the others.
+    // Caught before a byte is written. Checking each region against its own
+    // limit alone would not see it.
     {
         Page rom{};
         pom2::SlotRomAsm a(rom, 5);
@@ -167,10 +158,9 @@ int main()
 
     // ── A failed page must not be patched afterwards ─────────────────────
     // `put()` refuses to write past `limit_` but does NOT advance `pc_`, so a
-    // branch or a jmp emitted at an overflow recorded its operand at
-    // `at == limit_` — the neighbour's first byte. `finish()` applied the
-    // fixups of a failed assembly anyway, so the overflow it had just
-    // reported went on to corrupt the region next door.
+    // branch or a jmp emitted at an overflow records its operand at
+    // `at == limit_` — the neighbour's first byte. `finish()` must not apply
+    // the fixups of a failed assembly.
     {
         Page rom{}; rom.fill(0xEA);
         rom[0x10] = 0x4C;                      // the neighbour's first byte
@@ -186,8 +176,8 @@ int main()
     }
 
     // ── …and never one past the end of the page ──────────────────────────
-    // The same overflow in a region that ENDS the page recorded `at == 256`,
-    // which is out of bounds on the card's `std::array<uint8_t, 256>`. The
+    // The same overflow in a region that ENDS the page records `at == 256`,
+    // out of bounds on the card's `std::array<uint8_t, 256>`. The
     // canary sits immediately after the page (both are byte-aligned, so the
     // struct has no padding) and catches the write the sanitisers would only
     // see on a heap-allocated member.
@@ -203,8 +193,8 @@ int main()
     }
 
     // ── Exactly filling a region is legal ────────────────────────────────
-    // Several real layouts do it — FujiNetCard's boot routine ends on the very
-    // byte before its successor. Crying wolf there would be worse than useless.
+    // Several real layouts do it: FujiNetCard's boot routine ends on the very
+    // byte before its successor.
     {
         Page rom{};
         pom2::SlotRomAsm a(rom, 5);
@@ -213,7 +203,6 @@ int main()
     }
 
     // ── jmp / jsr carry the page's own high byte ─────────────────────────
-    // Every card used to compute `0xC0 + slot` itself, once per reference.
     {
         Page rom{};
         pom2::SlotRomAsm a(rom, 7);
@@ -270,8 +259,8 @@ int main()
     }
 
     // ── The listing names regions, labels and their occupancy ────────────
-    // It exists to be diffed across a change; a listing that omitted the
-    // occupancy would hide exactly the drift that matters.
+    // It exists to be diffed across a change, and occupancy is the drift that
+    // matters.
     {
         Page rom{};
         pom2::SlotRomAsm a(rom, 5);
@@ -287,8 +276,7 @@ int main()
     }
 
     // ── The first error is kept, not the last ────────────────────────────
-    // Later errors are usually consequences of the first; reporting the tail
-    // of a cascade would point at the wrong region.
+    // Later errors are usually consequences of the first.
     {
         Page rom{};
         pom2::SlotRomAsm a(rom, 5);

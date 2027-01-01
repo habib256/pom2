@@ -19,8 +19,7 @@
 // few PC samples so we can confirm the disk image loads, ProDOS scans
 // it, and Total Replay's text UI appears.
 //
-// Mirrors `iic_boot_trace.cpp`'s pattern: minimal Memory + M6502 +
-// SmartPortCard, no GUI / EmulationController. Run from build/ or
+// As `iic_boot_trace.cpp`: no GUI / EmulationController. Run from build/ or
 // from the repo root (paths probe both prefixes).
 
 #include "M6502.h"

@@ -23,8 +23,8 @@
 //     The camera is not the monitor: hue survives an affine camera, chroma
 //     RATIOS do, absolute saturation and the per-colour light level do not
 //     — so only the first two are pinned here, with tolerances that cover
-//     the two readings' spread and the white balance (DEV.md § PAL colour
-//     encoder has every number).
+//     the two readings' spread and the white balance. Every number:
+//     docs/dev/display-pal-encoder.md § PAL //e colour encoder.
 
 #include "Apple2Display.h"
 #include "BurstMonitor.h"

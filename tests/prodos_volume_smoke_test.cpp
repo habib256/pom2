@@ -81,12 +81,9 @@ static void testEmptyFolder()
     assert(br.ok);
     assert(br.filesIncluded == 0);
     assert(br.filesSkipped  == 0);
-    // 2 boot + 4 vol dir + 1 bitmap + the free-block slack. The volume used
-    // to be sized to fit its contents EXACTLY, which left ProDOS reporting
-    // zero free blocks: the guest could not create or re-SAVE a single file
-    // on a folder it was told was writable. The slack is 10 % of the content
-    // with a 64-block floor, so an empty folder gets the floor.
-    // (Bug hunt 2026-09-06 #H12.)
+    // 2 boot + 4 vol dir + 1 bitmap + the free-block slack: 10 % of the
+    // content with a 64-block floor. Without slack ProDOS reports zero free
+    // blocks and the guest cannot create or re-SAVE a file on the folder.
     assert(br.totalBlocks   == 7 + 64);
     assert(img.size() == (7 + 64) * kBlockBytes);
 
@@ -217,14 +214,7 @@ static void testSeedlingAndSapling()
     assert(e2[0x10] == 0xFC);                 // BAS
     assert(rd24(e2 + 0x15) == 200);
 
-    // Bitmap sanity: structural blocks 0..6 are USED (bits cleared); the
-    // first data block (block 7) is also USED; last allocated block (19)
-    // is USED; block 20+ is "out of range" — must be USED too (since we
-    // initialised only bits 0..total_blocks-1 to free, and only freed within
-    // total_blocks, the byte covering block 20+ stays as we set it). We
-    // only assert the structural + first data + a clearly free expectation
-    // depending on layout. With totalBlocks=20, all blocks 0..19 are used
-    // (every block is part of either structure or file data).
+    // Bitmap sanity: every block 0..19 is structure or file data, so USED.
     const std::uint8_t* bm = img.data() + 6 * kBlockBytes;
     auto blockFree = [bm](std::size_t b) {
         const std::size_t byteIdx = b >> 3;
@@ -431,10 +421,8 @@ static void testSubdirsBuildAndDecode()
     // The subdirectory marker, at ENTRY offset $10. The ProDOS 8 TRM calls it
     // byte $14, counting from the start of the BLOCK — a directory block
     // opens with a 4-byte prev/next pair, so the header entry begins at block
-    // offset 4. This test asserted $14 entry-relative for as long as the
-    // encoder wrote it there, and both were wrong: 84 real subdirectory
-    // headers across the images in this tree carry $75 or $76 at entry $10,
-    // and $00 at entry $14.
+    // offset 4. Checked on media: 84 real subdirectory headers across the
+    // images in this tree carry $75 or $76 at entry $10, and $00 at entry $14.
     assert(hdr[0x10] == 0x75);
     assert(hdr[0x14] == 0x00);   // and nothing here, which is what ProDOS does
     assert(rd16(hdr + 0x21) == 2);                                // 2 children
@@ -524,18 +512,15 @@ static void testMetadataTagParsing()
 
 // ── Two ProDOS entries must never land on ONE host file ──────────────────
 //
-// Found by fuzzing the build/decode round trip (bug hunt 8 round 3). The
-// decode strips trailing dots before composing a host name — legal in ProDOS,
-// awkward-to-illegal on the host — so `README` and `README.` both came out as
-// `README`, and the SECOND write silently replaced the first while both
-// halves reported success (build: 2 included, 0 skipped; decode: 2 written).
-// The user's file was simply gone after a write-back.
+// The decode strips trailing dots before composing a host name (legal in
+// ProDOS, awkward-to-illegal on the host), so `README` and `README.` both
+// compose to `README`: the second write must not replace the first while both
+// halves report success.
 //
-// The build path manufactures that pair without anyone trying:
-// sanitiseProDOSName maps every character outside A-Z 0-9 '.' to '.', so a
-// host folder holding `README` and `README!` becomes `README` + `README.` in
-// the volume. The guest can also create both names inside the volume itself,
-// so the decode has to be safe on its own.
+// The build makes that pair by itself: sanitiseProDOSName maps every character
+// outside A-Z 0-9 '.' to '.', so `README` and `README!` become `README` +
+// `README.`. The guest can also create both names inside the volume, so the
+// decode has to be safe on its own.
 static void testDecodeNeverMergesTwoEntriesOntoOneFile()
 {
     const fs::path src = makeTempDir("merge_src");
@@ -556,8 +541,7 @@ static void testDecodeNeverMergesTwoEntriesOntoOneFile()
         pom2::decodeVolumeToFolder(image, dst.string());
     assert(dr.ok);
 
-    // BOTH bodies must exist on the host — the count AND the contents, since
-    // the failure mode was one file holding the other's bytes.
+    // BOTH bodies must exist on the host: the count AND the contents.
     int files = 0;
     bool sawA = false, sawB = false;
     std::error_code ec;
@@ -591,9 +575,9 @@ static void testDecodeNeverMergesTwoEntriesOntoOneFile()
     std::printf("prodos_volume_smoke: colliding host names stay distinct OK\n");
 }
 
-// A SCOSWAMP-sized host tree exceeds the old single-bitmap 4096-block cap.
-// Pin two properties: synthesis succeeds beyond 2 MiB, and allocation starts
-// after every contiguous bitmap block rather than overwriting bitmap #2.
+// A volume past 4096 blocks needs more than one bitmap block. Two properties:
+// synthesis succeeds beyond 2 MiB, and allocation starts after every
+// contiguous bitmap block rather than overwriting bitmap #2.
 static void testMultipleBitmapBlocks()
 {
     const fs::path src = makeTempDir("multi_bitmap_src");
@@ -639,9 +623,9 @@ static std::string slurp(const fs::path& p)
 }
 
 // A host file edited AFTER the mount snapshot must survive the write-back:
-// the volume holds the mount-time copy, and rewriting it silently reverted
-// the user's edit while reporting a successful save. The legacy nullptr
-// call keeps the overwrite-everything behaviour.
+// the volume holds the mount-time copy, and rewriting it would silently revert
+// the user's edit. The legacy nullptr call keeps the overwrite-everything
+// behaviour.
 static void testHostNewerFilePreserved()
 {
     const fs::path dir = makeTempDir("hostnewer");
@@ -650,11 +634,9 @@ static void testHostNewerFilePreserved()
     std::vector<std::uint8_t> img;
     assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", img).ok);
 
-    // Guard the round-trip name EXPLICITLY (the reason this test used to fail
-    // only on case-sensitive Linux): decode the volume into a fresh, empty
-    // directory and require the file it writes back to be exactly "NOTES.txt".
-    // A case-sensitive FS is what makes a mismatch fatal, so name it directly
-    // rather than trust the case-insensitive host to hide it.
+    // Guard the round-trip name EXPLICITLY: decode into a fresh, empty
+    // directory and require exactly "NOTES.txt". Only a case-sensitive FS
+    // makes a mismatch fatal below; a case-insensitive host hides it.
     {
         const fs::path fresh = makeTempDir("hostnewer_rt");
         auto rr = pom2::decodeVolumeToFolder(img, fresh.string(), nullptr);
@@ -668,16 +650,12 @@ static void testHostNewerFilePreserved()
     // The user edits the file on the host AFTER the mount snapshot.
     writeFile(dir / "NOTES.txt", {'n', 'e', 'w', 'e', 'r'});
 
-    // The filename must round-trip through the ProDOS name normalisation
-    // UNCHANGED, or the skip cannot match the on-disk file. sanitiseProDOSName
-    // uppercases the base and strips a known extension into the file_type;
-    // decode re-adds it via extensionForProdosType, which is LOWERCASE (".txt"). So
-    // "NOTES.TXT" comes back as "NOTES.txt" — a no-op on a case-insensitive FS
-    // (macOS), but on a case-sensitive one (Linux CI) `last_write_time(dest)`
-    // then misses the file, sets its error_code, and the newer-file skip never
-    // runs (filesSkipped stays 0). "NOTES.txt" is already the round-trip form,
-    // so dest == the host file on every FS. (This, not any clock/mtime issue,
-    // is why the test failed only on Linux.)
+    // The filename must round-trip UNCHANGED, or the skip cannot match the
+    // on-disk file. sanitiseProDOSName uppercases the base and strips a known
+    // extension into the file_type; decode re-adds it in LOWERCASE
+    // (extensionForProdosType). So "NOTES.TXT" comes back as "NOTES.txt", and
+    // on a case-sensitive FS `last_write_time(dest)` misses the file and the
+    // newer-file skip never runs. "NOTES.txt" is already the round-trip form.
     //
     // Derive the mount stamp from the edited file's OWN recorded mtime backed
     // off 24 h — no `now()` clock mixing (libc++ aliases the file clock,
@@ -692,10 +670,10 @@ static void testHostNewerFilePreserved()
     assert(slurp(dir / "NOTES.txt") == "newer" &&
            "write-back reverted a host-newer file to the mount snapshot");
 
-    // The SECOND flush of the same mount (2026-09-17). The caller restamps
-    // the volume with `completedAt`, which is later than the user's edit, so
-    // the mtime test alone lets the stale copy through. The sticky set is
-    // what keeps the file preserved for the rest of the mount.
+    // The SECOND flush of the same mount. The caller restamps the volume
+    // with `completedAt`, which is later than the user's edit, so the mtime
+    // test alone lets the stale copy through. The sticky set is what keeps
+    // the file preserved for the rest of the mount.
     {
         std::set<std::string> sticky;
         auto p1 = pom2::decodeVolumeToFolder(img, dir.string(), &newerThan, &sticky);
@@ -725,10 +703,8 @@ static void testHostNewerFilePreserved()
 }
 
 // A host folder is not a closed tree: `directory_iterator` and `is_directory`
-// both DEREFERENCE symlinks, so the scanner followed any link it met. `ln -s
-// . loop` recursed to the depth cap, and a link to a directory outside the
-// folder served that directory to the guest as part of the volume.
-// (Bug hunt 2026-09-06 #H11.)
+// both DEREFERENCE symlinks. Followed, `ln -s . loop` recurses to the depth
+// cap, and a link out of the folder serves that directory to the guest.
 static void testSymlinkLoopsAndEscapesAreRefused()
 {
     const fs::path root    = makeTempDir("symlink_root");
@@ -768,9 +744,8 @@ static void testSymlinkLoopsAndEscapesAreRefused()
 }
 
 // `HELLO.BAS` → ProDOS `HELLO` (+type $FC) → decode `HELLO` + ".bas". On a
-// case-sensitive filesystem that is a SECOND file beside the user's, which
-// the next mount turns into two ProDOS entries, and so on every cycle.
-// (Bug hunt 2026-09-06 #H24.)
+// case-sensitive filesystem that would be a SECOND file beside the user's,
+// which the next mount turns into two ProDOS entries, and so on every cycle.
 static void testExtensionCaseRoundTripDoesNotDuplicate()
 {
     const fs::path dir = makeTempDir("extcase");
@@ -793,8 +768,7 @@ static void testExtensionCaseRoundTripDoesNotDuplicate()
 }
 
 // `AUX`, `CON`, `COM1`… are legal ProDOS names AND Windows DOS devices in
-// every directory, with any extension. Writing one back opened a port.
-// (Bug hunt 2026-09-06 #H24.)
+// every directory, with any extension: writing one back opens a port.
 static void testWindowsReservedNamesRefused()
 {
     assert(!pom2::isHostSafeProDOSName("AUX"));
@@ -812,11 +786,9 @@ static void testWindowsReservedNamesRefused()
 }
 
 // ── R4a: a host file whose ProDOS name would be a DOS device ────────────
-// `aux.txt` entered the volume as `AUX`, the guest edited it, and the write-
-// back skipped it — `isHostSafeProDOSName` refuses device names (rightly: on
-// Windows `AUX` is a serial port), but nothing said so and the decode still
-// reported success. A name the write-back cannot honour must not enter the
-// volume at all. (Bug hunt 3 R4.)
+// `isHostSafeProDOSName` refuses device names (on Windows `AUX` is a serial
+// port), so an `aux.txt` served as `AUX` could never be written back. A name
+// the write-back cannot honour must not enter the volume at all.
 static void testDeviceNamesNeverEnterTheVolume()
 {
     const fs::path dir = makeTempDir("devname");
@@ -858,9 +830,8 @@ static void testDeviceNamesNeverEnterTheVolume()
 
 // ── R4b: a file the write-back cannot place FAILS the save ──────────────
 // The guest can mint a name the host will not take (it writes the directory
-// bytes itself). The decode counted it in `filesSkipped` and returned ok, so
-// the caller marked the blocks clean and the file was gone with one log line
-// as its trace. (Bug hunt 3 R4.)
+// bytes itself). Were the decode to return ok, the caller would mark the
+// blocks clean and the file would be gone.
 static void testUnsavedEntryFailsTheDecode()
 {
     const fs::path dir = makeTempDir("unsaved");
@@ -901,10 +872,9 @@ static void testUnsavedEntryFailsTheDecode()
 }
 
 // ── R4c: tree ($3) files decode ─────────────────────────────────────────
-// The build side only emits seedlings and saplings, but the volume carries
-// free slack and ProDOS promotes a file past 128 KB to a tree by itself. The
-// decode skipped those, so "your file grew past 128 KB" meant "your file is
-// gone". A tree is one more level of index. (Bug hunt 3 R4.)
+// ProDOS promotes a file past 128 KB to a tree by itself, using the volume's
+// free slack, so the decode must read one more level of index or the file is
+// lost at the write-back. Here the tree is made by hand from a sapling.
 static void testTreeFileDecodes()
 {
     const fs::path dir = makeTempDir("tree");
@@ -999,9 +969,9 @@ static void testDecodeRefusesToWriteThroughASymlink()
 }
 
 // ── S6: no dotfiles ─────────────────────────────────────────────────────
-// A guest could plant `.bashrc` / `.git` in the served folder; the scan then
-// hid it, so the user never saw it. The name is refused as a host component;
-// the entry itself is written under an escaped spelling
+// A guest could plant `.bashrc` / `.git` in the served folder, and the scan
+// hides dotfiles, so the user would never see it. The name is refused as a
+// host component; the entry itself is written under an escaped spelling
 // (prodos_dot_names_test.cpp).
 static void testLeadingDotNamesRefused()
 {
@@ -1025,19 +995,14 @@ static void testLeadingDotNamesRefused()
 
 // ── Type and aux type survive the write-back ────────────────────────────
 //
-// An extension names a TYPE and nothing else, and the decode used to compose
-// one regardless: every aux_type came back as 0 and every type it had no
-// extension for came back as BIN. Found by probing the round trip the
-// CHANGELOG promises for the HGR Paint editor's `PIC#062000`: with nothing
-// changed in the volume, ONE flush wrote a second file `PIC.bin` beside it
-// (nothing on disk was called that), and the next mount served `PIC` +
-// `PIC.1`. A guest `BSAVE X,A$2000` lost its load address the same way — the
-// next `BLOAD X` landed at $0000 — and an AppleWorks document ($1A) became a
-// BIN AppleWorks no longer listed.
+// An extension names a TYPE and nothing else: composing one regardless loses
+// every aux_type (a guest `BSAVE X,A$2000` would `BLOAD` at $0000) and turns
+// every type without an extension into BIN (an AppleWorks document, $1A, is
+// then no longer listed by AppleWorks).
 //
-// The decode now composes the CiderPress tag whenever the extension cannot
-// carry the pair, and an entry whose metadata changed RENAMES the host file
-// it came from instead of leaving it behind as a duplicate.
+// The decode composes the CiderPress tag whenever the extension cannot carry
+// the pair, and an entry whose metadata changed RENAMES the host file it came
+// from instead of leaving it behind as a duplicate.
 static void testTypeAndAuxSurviveTheWriteBack()
 {
     const fs::path dir = makeTempDir("typeaux");
@@ -1128,14 +1093,11 @@ static void testTypeAndAuxSurviveTheWriteBack()
 
 // ── Two host files that differ only by a known extension ─────────────────
 //
-// `hello.bas` + `hello.txt` both sanitise to `HELLO`; the second used to take
-// a numeric suffix, `HELLO.1`. That is a name the write-back cannot undo: it
-// reads as "a file called HELLO.1 with no extension", so no `.txt` is
-// appended, a NEW host file `HELLO.1` lands beside `hello.txt`, and the next
-// mount finds three files. One more per flush, for ever (the probe counted
-// `HELLO.1`, `HELLO.2`, `HELLO.3` after three cycles). The second file keeps
-// its extension in the volume instead — `HELLO.TXT` — which the decode's
-// case-folded lookup lands back on `hello.txt`.
+// `hello.bas` + `hello.txt` both sanitise to `HELLO`. A numeric suffix
+// (`HELLO.1`) is a name the write-back cannot undo: it reads as "HELLO.1 with
+// no extension", so a NEW host file lands beside `hello.txt`, one more per
+// flush. The second file keeps its extension in the volume instead —
+// `HELLO.TXT` — which the decode's case-folded lookup lands on `hello.txt`.
 static void testKnownExtensionSiblingsDoNotAccrete()
 {
     const fs::path dir = makeTempDir("extsiblings");
@@ -1164,11 +1126,9 @@ static void testKnownExtensionSiblingsDoNotAccrete()
 // ── The write-back carries the host file's mode ──────────────────────────
 //
 // `writeFileAtomic` writes a sibling temp file and renames it over the
-// original, so the original's permission bits were replaced by the umask
-// default on every flush: an executable script kept its bytes and lost its
-// `x`, a 0600 note became 0644. The other two members of the atomic-write
-// family (`DiskImage`, `Block512Backing`) carried the mode; this was the one
-// TODO.md listed as the family's last divergence.
+// original, so the original's permission bits must be carried over, or the
+// umask default replaces them: a script loses its `x`, a 0600 note becomes
+// 0644. `DiskImage` and `Block512Backing` carry the mode the same way.
 static void testWriteBackCarriesFileMode()
 {
 #ifndef _WIN32
@@ -1211,11 +1171,10 @@ static void testWriteBackCarriesFileMode()
 //
 // `README!` sanitises to `README.`, `Hello World.txt` to `HELLO.WORLD`, and a
 // third `Foo*.bin` gets a numeric suffix: none of these host names can be
-// recomposed from the ProDOS name. The decode used to compose one anyway and,
-// finding no such file, write a NEW one beside the source — `README.1`,
-// `HELLOWORLD.txt`, `FOO..1` — which the next mount served as an extra entry.
-// One more per flush. The decode now replays the build's naming pass over the
-// folder (`nameHostDir`) and writes each entry into the file it came from.
+// recomposed from the ProDOS name, and composing one anyway writes a NEW file
+// beside the source on every flush. The decode replays the build's naming pass
+// over the folder (`nameHostDir`) and writes each entry into the file it came
+// from.
 static void testLossyHostNamesRoundTripInPlace()
 {
     const fs::path dir = makeTempDir("lossy");
@@ -1443,8 +1402,7 @@ static void testConcurrentConflictCopiesNeverReplaceEachOther()
 
 // TN ProDOS #30, "Sparse Files". A file's all-zero 512-byte chunks need no
 // block (index entry 0 reads back as zeros) — except the first, which
-// ProDOS 8 always allocates. The build side used to allocate every chunk,
-// so a mostly-empty host file cost its full size on the volume.
+// ProDOS 8 always allocates.
 static void testSparseFiles()
 {
     auto firstEntry = [](const std::vector<std::uint8_t>& img) {
@@ -1558,7 +1516,7 @@ static void testSparseFiles()
     std::printf("  sparse files (TN ProDOS #30): OK\n");
 }
 
-// Bug hunt 2026-10-23, five ways a write-back lost or duplicated files.
+// Seven ways a write-back could lose, duplicate or needlessly rewrite files.
 static void testWriteBackRoundTripsHostStructure()
 {
     std::error_code ec;
@@ -1568,9 +1526,8 @@ static void testWriteBackRoundTripsHostStructure()
         return n;
     };
 
-    // 1. A subfolder the build renamed goes back into ITSELF. `My Stuff` is
-    //    served as MY.STUFF; the decode created MY.STUFF/ beside it with a
-    //    copy of the subtree, one more folder per cycle.
+    // 1. A subfolder the build renamed goes back into ITSELF: `My Stuff`,
+    //    served as MY.STUFF, must not come back as a second folder.
     {
         const fs::path dir = makeTempDir("wb_subdir");
         fs::create_directories(dir / "My Stuff");
@@ -1607,8 +1564,8 @@ static void testWriteBackRoundTripsHostStructure()
     }
 
     // 3. Two NEW guest files whose host names differ only in case stay two
-    //    files. `HELLO` (TXT) and `HELLO.TXT` (TXT): on macOS / Windows the
-    //    second write landed on the first.
+    //    files: `HELLO` (TXT) and `HELLO.TXT` (TXT), which macOS / Windows
+    //    would take for one.
     {
         const fs::path src = makeTempDir("wb_case_src");
         writeFile(src / "hello.txt", {'1'});
@@ -1634,7 +1591,7 @@ static void testWriteBackRoundTripsHostStructure()
 
     // 4. Sparse files the guest saved do not make the folder unmountable:
     //    two `BSAVE ...,B$FFFFFE` cost ~10 blocks on the volume and 32 MB on
-    //    the host, and the build gated on the 32 MB.
+    //    the host, so the build must not gate on the host size.
     {
         const fs::path dir = makeTempDir("wb_sparse");
         std::vector<std::uint8_t> big(0xFFFFFF, 0);
@@ -1648,7 +1605,7 @@ static void testWriteBackRoundTripsHostStructure()
     }
 
     // 5. A symlinked file inside the folder is served; left unchanged it is
-    //    no save at all. Refused on every flush, it failed them all.
+    //    no save at all, and must not fail the flush.
     {
         const fs::path dir = makeTempDir("wb_link");
         writeFile(dir / "real.bin", {'r'});
@@ -1663,9 +1620,9 @@ static void testWriteBackRoundTripsHostStructure()
         }
         fs::remove_all(dir, ec);
     }
-    // 6. Text exchange keeps the host file's own line endings: a CRLF (or
-    //    old-Mac CR) file the guest never touched was rewritten as LF on the
-    //    first flush; an edited one keeps its convention.
+    // 6. Text exchange keeps the host file's own line endings (CRLF, old-Mac
+    //    CR): a file the guest never touched is not rewritten, an edited one
+    //    keeps its convention.
     {
         const fs::path dir = makeTempDir("wb_crlf");
         writeFile(dir / "dos.txt", {'a', '\r', '\n', 'b', '\r', '\n'});
@@ -1688,8 +1645,8 @@ static void testWriteBackRoundTripsHostStructure()
         fs::remove_all(dir, ec);
     }
 
-    // 7. A subfolder past ~3300 entries is written back whole. The decode
-    //    followed 256 directory blocks and silently dropped the rest.
+    // 7. A subfolder past ~3300 entries (256 directory blocks) is written
+    //    back whole.
     {
         const fs::path dir = makeTempDir("wb_bigdir");
         fs::create_directories(dir / "BIG");
@@ -1722,9 +1679,9 @@ static void testWriteBackRoundTripsHostStructure()
 
 // ── STORAGE-014 #1: the write-back follows the names the folder was SERVED
 //    under (takeFolderNameMap), not a replay of the folder at eject. Two host
-//    names colliding on HELLO.WORLD: delete the first on the host while
-//    mounted, and the replay gave its ProDOS name — and its bytes — to the
-//    survivor. And a file deleted on the host came back on every eject.
+//    names collide on HELLO.WORLD: delete the first on the host while mounted,
+//    and a replay would give its ProDOS name — and its bytes — to the
+//    survivor. An untouched file deleted on the host must stay deleted.
 static void testMountNamesSurviveHostDeletes()
 {
     const fs::path dir = makeTempDir("mountnames");
@@ -1769,12 +1726,10 @@ static void testMountNamesSurviveHostDeletes()
 
 // A guest LOCK / UNLOCK reaches the host file's read-only bit.
 //
-// The build has always read the bit INBOUND (a read-only host file is served
-// with access $01). Outbound, the write-back took the entry's file_type and
-// aux and never its access byte (+$1E), so `LOCK HELLO` was dropped at every
-// flush; and since `writeFileAtomic` carries the original's mode onto the
-// replacement, `UNLOCK` could not take effect either. Fixed 2026-11-01, after
-// the sbabcoc Host File Transfer Card's `,attr` field pointed at the gap.
+// Inbound, a read-only host file is served with access $01. Outbound, the
+// write-back must take the entry's access byte (+$1E) as well as its type and
+// aux; `writeFileAtomic` carries the original's mode onto the replacement, so
+// an `UNLOCK` has to be applied explicitly.
 //
 // The sharp part: a LOCK writes no file data at all, so the bit has to be
 // applied on the path where the write-back decides the bytes are unchanged.
@@ -1814,8 +1769,7 @@ static void testLockFollowsTheHostReadOnlyBit()
     ent[0x1E] = 0x01;
     auto r = pom2::decodeVolumeToFolder(img, dir.string(), nullptr);
     assert(r.ok);
-    // Nothing was written: the bytes are the same ones the host already has.
-    // The lock still has to land, which is the whole point.
+    // The bytes are the ones the host already has; the lock still has to land.
     assert(r.filesWritten == 0 && "a LOCK changes no file data");
     assert(hostIsReadOnly(dir / "NOTES.txt") &&
            "a guest LOCK must reach the host read-only bit");
@@ -1849,8 +1803,7 @@ static void testLockFollowsTheHostReadOnlyBit()
     std::printf("prodos_volume_smoke: LOCK follows the host read-only bit OK\n");
 }
 
-// Bug hunt 2026-11-07. Three ways the write-back overruled a host it should
-// have left alone, each needing the mount's name map to be seen.
+// An entry of the volume's root directory that is a file, by name.
 static std::uint8_t* findRootEntry(std::vector<std::uint8_t>& img, const char* name)
 {
     for (int blk = 2; blk <= 5; ++blk)
@@ -1866,8 +1819,10 @@ static std::uint8_t* findRootEntry(std::vector<std::uint8_t>& img, const char* n
 
 static void testUntouchedFilesKeepTheHostCopy()
 {
+    // The write-back must leave the host alone in three cases, each needing
+    // the mount's name map to be seen.
     // 1. A host file replaced with an OLDER mtime (`cp -p`, a restore) and
-    //    never touched by the guest: the stale mount-time copy overwrote it.
+    //    never touched by the guest keeps the host's bytes.
     const fs::path dir = makeTempDir("untouched");
     writeFile(dir / "NOTES.txt", {'o', 'l', 'd'});
     writeFile(dir / "OTHER.txt", {'a', 'b', 'c'});
@@ -1904,8 +1859,8 @@ static void testUntouchedFilesKeepTheHostCopy()
     assert(pom2::decodeVolumeToFolder(img, dir.string(), &stamp, &sticky, false, names.get()).ok);
     assert(slurp(dir / "OTHER.txt") == "abc" && "a revert to the mount bytes was dropped");
 
-    // 2. A host `chmod -w` after the mount, the guest never touching the
-    //    lock: every flush gave the write bits back.
+    // 2. A host `chmod -w` after the mount stays, the guest never having
+    //    touched the lock.
     constexpr fs::perms kW = fs::perms::owner_write | fs::perms::group_write |
                              fs::perms::others_write;
     fs::permissions(dir / "NOTES.txt", kW, fs::perm_options::remove);
@@ -1926,8 +1881,9 @@ static void testUntouchedFilesKeepTheHostCopy()
     std::error_code ec;
     fs::remove_all(dir, ec);
 
-    // 3. An unreadable root file the build skipped still counted as served
-    //    in the map, so with 52 files the 52nd went to a new `.1` sibling.
+    // 3. An unreadable root file the build skipped does not count as served
+    //    in the map. Were it to, with 52 files the 52nd would go to a new
+    //    `.1` sibling.
     const fs::path many = makeTempDir("unreadable52");
     char nm[16];
     for (int i = 0; i < 52; ++i) {
@@ -1956,8 +1912,7 @@ static void testUntouchedFilesKeepTheHostCopy()
 int main()
 {
     // Unbuffered, so a crash still leaves the last section that passed in
-    // the log: on 2026-11-08 the Linux CI leg died with a SIGSEGV here and
-    // only the stderr warnings survived (stdout was lost in the buffer).
+    // the log.
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     testFolderTextModeAndMetadata();
     std::printf("prodos_volume_smoke: text mode + metadata OK\n");

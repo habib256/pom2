@@ -14,14 +14,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Display golden-hash oracle — Phase 0 regression net for the display
-// reorganization (CLAUDE.md "layers d'effets" refactor).
-//
-// Purpose: freeze the EXACT current output of every CPU decode path so a
-// mechanical refactor (factoring shared decoders, splitting HiResMode into
-// pipeline+effect layers) can be proven byte-for-byte behaviour-preserving.
-// This is the oracle the refactor leans on — if a hash changes unexpectedly
-// during Phases 1-2, a decoder was altered, not just moved.
+// Display golden-hash oracle: freezes the EXACT current output of every CPU
+// decode path, so a mechanical refactor can be proven byte-for-byte
+// behaviour-preserving. An unexpected hash change means a decoder was
+// altered, not just moved.
 //
 // What it covers: the cross product of
 //   scenes  = {real-ROM text40/text80 with ALTCHAR off/on,
@@ -67,8 +63,7 @@
 //   POM2_GOLDEN_RECORD=1 build/tests/test_display_golden
 // then paste the printed table over kGolden[] below.
 //
-// Looking at a line instead of a hash (the per-dot RGB dump the Chat Mauve
-// plan asks for, so a rule is argued from pixels, not from a sentence):
+// Looking at a line instead of a hash, to argue a rule from pixels:
 //   POM2_GOLDEN_DUMP=cm/dhgr-mixed-boundary:1 build/tests/test_display_golden
 // prints that entry's scanline 1 as one hex RGB word per dot (560 or 280).
 
@@ -349,9 +344,8 @@ void sHgr80StorePage2(Memory& m) {
     m.memWrite(0xC001, 0 /*80STORE on*/); m.memRead(0xC055);
 }
 // IIe rev-0 DHIRES quirk: AN3 on + 80COL OFF in plain HGR suppresses the
-// bit-7 half-dot delay (MAME bit7_mask). Pins the signal path's mask too —
-// the 2026-07-12 paintHgr fix (composite disagreed with the LUT modes)
-// would have been caught by this scene.
+// bit-7 half-dot delay (MAME bit7_mask). Pins the signal path's mask too:
+// composite and the LUT modes must agree.
 void sHgrAn3(Memory& m) {
     baseline(m); m.memRead(SET_HIRES); m.memRead(DHIRES_ON);  // 80COL off
     fillMain(m, 0x2000, 0x4000, 4);
@@ -442,9 +436,9 @@ const ModeEntry kModes[] = {
 
 // ── PAL beam-raced splits (DISPLAY-002) ───────────────────────────────────
 // A frame painted as bands: soft switches thrown at a named raster position
-// (line, horizontal cycle) of a 312-line frame. Until 2026-11-17 this path
-// had behavioural coverage only (display_dirty_skip compares two renders of
-// the same split; it cannot see both being wrong the same way).
+// (line, horizontal cycle) of a 312-line frame. display_dirty_skip only
+// compares two renders of the same split: it cannot see both being wrong the
+// same way.
 //
 // The script names RASTER positions, and the cycle each one falls on is
 // derived from the standard's own frame length. So the same script run on
@@ -704,8 +698,9 @@ const std::map<std::string, uint64_t> kGolden = {
     { "iie/hgran3/monogreen", 0xb3ce77e90deedf83ULL },
     { "iie/hgran3/monoamber", 0xd15625c7a582af83ULL },
     { "iie/hgran3/signal", 0x61b68cc1d13d53c3ULL },
-    // 2026-12-31: 567 dots wide, the 80 columns 7 dots left of the HGR picture
-    // (Apple2Display::noteDoubleResRows); the RGB card too; signal unchanged.
+    // 567 dots wide, the 80 columns 7 dots left of the HGR picture
+    // (Apple2Display::noteDoubleResRows); the RGB card too. The signal hash
+    // does not depend on that lead.
     { "iie/hgr80colmix/ntsc", 0xe4ee6180d9a03cdcULL },
     { "iie/hgr80colmix/medium", 0x1361ad9627fed39cULL },
     { "iie/hgr80colmix/4bit", 0xc7b276170ebb6e9cULL },
@@ -730,7 +725,7 @@ const std::map<std::string, uint64_t> kGolden = {
     { "ii+/lores/monogreen", 0x784a2da00d18d583ULL },
     { "ii+/lores/monoamber", 0x0792e3401ddb2a83ULL },
     { "ii+/lores/signal", 0x7aab3d2b6d9e0d83ULL },
-    // 2026-12-25: the left-edge dot of a ][+ (Apple2Display::hblDot) is the one change.
+    // Differs from iie/hgr by the left-edge dot of a ][+ (Apple2Display::hblDot).
     { "ii+/hgr/ntsc", 0xf3eacd9da3bf907aULL },
     { "ii+/hgr/medium", 0x798df39367ba9e79ULL },
     { "ii+/hgr/4bit", 0x20f0aa03962cbe31ULL },
@@ -751,9 +746,9 @@ const std::map<std::string, uint64_t> kGolden = {
     { "cm/video7/textcolor", 0x5505a9f6ca612d83ULL },
     { "cm/eve/dhgr-col140", 0x9adb0fbcb42d8883ULL },
     { "cm/eve/dhgr-mixed-to-140", 0x9adb0fbcb42d8883ULL },
-    // 2026-12-24: HR3 without HR2 is black, not BW560 — the Eve's PLA drives
-    // no colour there ([B] fuse map, roles inferred, chatmauve_plan.md
-    // § 3.5.1). BW560 is HR2 + HR3 (table IX-1), under the hash HR3 had.
+    // HR3 without HR2 is black, not BW560 — the Eve's PLA drives no colour
+    // there ([B] fuse map, roles inferred, chatmauve_plan.md § 3.5.1).
+    // BW560 is HR2 + HR3 (table IX-1).
     { "cm/eve/dhgr-hr23-bw560", 0xaae75d8da1df975cULL },
     { "cm/eve/dhgr-hr3-blank", 0x9d77ba5943260383ULL },
     { "cm/eve/dhgr-hr13-blank", 0x9d77ba5943260383ULL },
@@ -763,9 +758,9 @@ const std::map<std::string, uint64_t> kGolden = {
     { "cm/eve/dhgr-hr123-cp280", 0xe969bf343d0230c3ULL },
     { "cm/eve/hgr-hrbw", 0x9cae0da6ceb78b83ULL },
     { "cm/eve/hgr-spec1", 0x54c471d499232f03ULL },
-    // 2026-12-24: SPEC2 is HR1 + HR2 (Purplesoft `& GR 3`), its picture
-    // unchanged; HR2 alone and the three HRDASH rows have their own, checked
-    // dot by dot against the PLA's terms by chatmauve_dot_rules § 5.
+    // SPEC2 is HR1 + HR2 (Purplesoft `& GR 3`); HR2 alone and the three
+    // HRDASH rows are checked dot by dot against the PLA's terms by
+    // chatmauve_dot_rules § 5.
     { "cm/eve/hgr-spec2", 0x133d67239b8d9f83ULL },
     { "cm/eve/hgr-hr2-only", 0x3ed6899c537ad603ULL },
     { "cm/eve/hgr-hrdash", 0x96ed58bdd3f31303ULL },
@@ -775,12 +770,12 @@ const std::map<std::string, uint64_t> kGolden = {
     { "cm/eve/text-txtgreen", 0x410cfa554e3ec4a6ULL },
     { "cm/eve/text80-txtgreen", 0x6b1d5c10e24e8003ULL },
     { "cm/eve/hgrmixed-txtgreen", 0xe9987dd425c80803ULL },
-    // PAL beam-raced splits (DISPLAY-002, 2026-11-17).
-    // 2026-11-28: the TEXT band (lines 64-127) carries no colour burst, and
-    // the PAL decoder brings colour back several lines after it ends
-    // (BurstMonitor.h, [A] photographs): the first HGR lines below the band
-    // are grey on PAL. NTSC's killer holds colour across a 64-line band.
-    // (2026-11-29: the frame stays 280 wide — only the dot stream needs 560.)
+    // PAL beam-raced splits (DISPLAY-002).
+    // The TEXT band (lines 64-127) carries no colour burst, and the PAL
+    // decoder brings colour back several lines after it ends (BurstMonitor.h,
+    // [A] photographs): the first HGR lines below the band are grey on PAL.
+    // NTSC's killer holds colour across a 64-line band.
+    // The frame stays 280 wide: only the dot stream needs 560.
     { "pal/split-bands/ntsc", 0x6a5cfc5a5341d9f0ULL },
     { "pal/split-bands/medium", 0x61a74296071eed74ULL },
     { "pal/split-bands/4bit", 0x08f198960d08bc02ULL },
@@ -789,11 +784,11 @@ const std::map<std::string, uint64_t> kGolden = {
     { "pal/split-bands/monogreen", 0x524fa865f8503c5cULL },
     { "pal/split-bands/monoamber", 0x5f4efe209850b7ccULL },
     { "pal/split-bands/signal", 0x31f281b24c93b7dcULL },
-    // 2026-11-28: TEXT is on at every burst window of this frame (the HGR
-    // part is thrown mid-line, after hpos 45), so no line carries a colour
-    // burst and the PAL decoder's killer leaves luminance only: the three
-    // colour LUTs now paint the HGR part from the dot stream and equal the
-    // white monitor (Apple2Display_Burst.cpp; Sather IIe p. 8-16).
+    // TEXT is on at every burst window of this frame (the HGR part is thrown
+    // mid-line, after hpos 45), so no line carries a colour burst and the PAL
+    // decoder's killer leaves luminance only: the three colour LUTs paint the
+    // HGR part from the dot stream and equal the white monitor
+    // (Apple2Display_Burst.cpp; Sather IIe p. 8-16).
     { "pal/split-midline/ntsc", 0x54e93cb20cdbdd5cULL },
     { "pal/split-midline/medium", 0x54e93cb20cdbdd5cULL },
     { "pal/split-midline/4bit", 0x54e93cb20cdbdd5cULL },
@@ -1018,10 +1013,9 @@ int main()
             ++failures;
         }
     }
-    // Every pinned path must have RUN. Without this, a loop that stopped
-    // producing results let the 185 pins decay to one with the test green
-    // (bug hunt 2026-11-01 round 2, test quality item 6). Names are unique
-    // keys on both sides, so equal sizes + no MISSING above = same set.
+    // Every pinned path must have RUN, or a loop that stops producing results
+    // leaves the test green with no pin checked. Names are unique keys on
+    // both sides, so equal sizes + no MISSING above = same set.
     std::set<std::string> produced;
     for (const auto& r : results) produced.insert(r.first);
     for (const auto& g : kGolden)

@@ -16,20 +16,18 @@
 
 // Audio-source teardown inventory smoke test.
 //
-// Pins the 2026-08-02 use-after-free: "mockingboard" (Variant::AC) and
+// Guards against a use-after-free: "mockingboard" (Variant::AC) and
 // "mockingboard_c" (Variant::SoundII) are DISTINCT catalog keys, so the Slot
-// Config uniqueness rule (which compares exact key strings) happily plugs
-// both — slot 4 = A/C, slot 5 = Sound II. MainWindow registered each card's
-// AudioSource with the AudioDevice but remembered only ONE raw alias
-// (`mockingboardCard`, last one wins), and teardown removed exactly that one
-// source before `slotBus().clear()` destroyed BOTH cards. The audio callback
-// thread then dereferenced the survivor every ~5 ms.
+// Config uniqueness rule (which compares exact key strings) plugs both —
+// slot 4 = A/C, slot 5 = Sound II. A teardown that removes one remembered
+// source before `slotBus().clear()` destroys BOTH cards leaves the audio
+// callback thread dereferencing the other every ~5 ms.
 //
-// The fix is structural: MainWindow keeps an inventory of every AudioSource
-// it registered (`registeredAudioSources_`) and unregisters all of them.
-// MainWindow itself needs GLFW/GL and can't be instantiated headlessly, so
-// this test pins the two facts the fix rests on, against the real cards and
-// the real AudioDevice:
+// So an inventory of every registered AudioSource is kept
+// (`AudioCoordinator::sources_`, behind MainWindow::registerAudioSource) and
+// all of them are unregistered. MainWindow needs GLFW/GL and can't be
+// instantiated headlessly, so this test pins the two facts the inventory
+// rests on, against the real cards and the real AudioDevice:
 //
 //   1. The two variants really are two coexisting cards on one bus, with two
 //      DISTINCT AudioSource pointers — no aliasing saves the alias-based
@@ -38,9 +36,9 @@
 //      mixSources), and only an inventory-shaped teardown empties the device.
 //
 // Registration oracle: AudioDevice::mixSources writes `lastBufferPeak` on
-// every source it visits (AudioDevice.cpp:138-142), and never on one it does
-// not. Parking a sentinel there and checking whether mixSources disturbed it
-// answers "is this source still registered?" without any accessor.
+// every source it visits (`pom2::mixSourcesInto`, AudioMix.h), and never on
+// one it does not. Parking a sentinel there and checking whether mixSources
+// disturbed it answers "is this source still registered?" without any accessor.
 
 #include "AudioDevice.h"
 #include "Mockingboard.h"
@@ -81,8 +79,7 @@ int main()
     AudioSource* acSrc = acRaw->audioSource();
     AudioSource* s2Src = s2Raw->audioSource();
     assert(acSrc && s2Src);
-    // (1) Two cards, two sources. A single `mockingboardCard` alias cannot
-    //     name both, which is the whole bug.
+    // (1) Two cards, two sources: a single alias cannot name both.
     assert(acSrc != s2Src);
 
     bus.plug(4, std::move(ac));
@@ -90,7 +87,7 @@ int main()
     assert(bus.peripheral(4) == acRaw);
     assert(bus.peripheral(5) == s2Raw);
 
-    // The inventory MainWindow::registerAudioSource() maintains.
+    // The inventory AudioCoordinator::registerSource() maintains.
     std::vector<AudioSource*> registered;
     for (AudioSource* s : { acSrc, s2Src }) {
         dev.addSource(s);
@@ -99,10 +96,9 @@ int main()
     assert(stillRegistered(dev, acSrc));
     assert(stillRegistered(dev, s2Src));
 
-    // (2) The old alias-based teardown: one removeSource for the one alias
-    //     (which pointed at the LAST card plugged). The other card's source
-    //     stays live in the device — that is the dangling pointer the audio
-    //     thread called through after slotBus().clear().
+    // (2) One removeSource, as an alias to the LAST card plugged would do:
+    //     the other card's source stays live in the device, a dangling
+    //     pointer once slotBus().clear() has run.
     dev.removeSource(s2Src);
     assert(!stillRegistered(dev, s2Src));
     assert(stillRegistered(dev, acSrc));

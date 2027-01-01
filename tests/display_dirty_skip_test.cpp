@@ -53,16 +53,11 @@
 //     hard-coded white-on-black)
 //   * the card's OWN $C0B8-$C0BB "Eve" registers, which are guest writes that
 //     change a full-screen text frame yet touch neither DisplayState nor the
-//     video-event log (section 9) — the case that caught a real regression
+//     video-event log (section 9)
 //
-// A second, separate script (section 10) covers the other side of the same
-// contract: a caller that rewrites the framebuffer AFTER render() returned.
-// demodCompositeForCapture() — the AI control server's `GET /screen` — is the
-// only production one, and the display must come back to its own image on the
-// next frame instead of skipping onto the capture's pixels. Section 11 then
-// checks that the skip is still actually TAKEN: every assertion above is an
-// equivalence, and a display that repainted unconditionally would satisfy all
-// of them while quietly throwing away the optimisation.
+// Section 10 covers a caller that rewrites the framebuffer AFTER render()
+// returned. Section 11 checks that the skip is still TAKEN: every assertion
+// above is an equivalence, which a display that always repaints also passes.
 //
 // Mutation-tested 2026-07-31: deleting the flash-phase, video-RAM,
 // DisplayState, colour-mode, Chat-Mauve-state or beam-raced-frame terms from
@@ -75,18 +70,9 @@
 // untestable here — the harness loads no ROM, and ROMs are user-provided so no
 // test may require one.
 //
-// NOTE on section 9, because it is the trap this file exists to remember: the
-// card must be PLUGGED INTO THE SlotBus, not merely handed to the display via
-// setChatMauveCard(). Its registers arrive through
-// SlotBus::broadcastVideoSwitch, so with an unplugged card the guest writes go
-// nowhere and the section passes while testing nothing — which is exactly what
-// it did on the first attempt.
-//
-// and it runs the whole script under BOTH video standards, because the FLASH
-// phase derives from the emulated frame index — cycleCounter / (65 *
-// scanlinesPerFrame) — so PAL's 312-line frame advances it at a different rate
-// than NTSC's 262-line one. A skip keyed on a frame counter that ignored the
-// standard would drift on PAL only.
+// The script runs under BOTH video standards: the //e FLASH phase derives from
+// the emulated frame index, cycleCounter / (65 * scanlinesPerFrame), so a skip
+// keyed on a frame counter that ignored the standard would drift on PAL only.
 
 #include "Apple2Display.h"
 #include "CpuClock.h"
@@ -294,12 +280,10 @@ void runScript(VideoStandard vs, const char* standard)
     //    frame80; $C0BB (TXTGREEN) tints the text — yet they do NOT touch
     //    Memory::DisplayState and, unlike
     //    $C05E/$C05F, they push NO video event (they reach the card through
-    //    broadcastVideoSwitch, not the display soft-switch decode). So the
-    //    frame after such a write has an EMPTY event log and an unchanged
-    //    DisplayState: nothing the rest of the key looks at has moved, and a
-    //    key that ignores the card's own state happily serves a stale screen.
-    //    This is the //c PAL profile's built-in slot-7 card — the French
-    //    Touch / DIX target hardware — so it is not a hypothetical corner.
+    //    broadcastVideoSwitch, not the display soft-switch decode). A key
+    //    that ignores the card's own state would serve a stale screen.
+    //    Slot 7 is where the //c PAL profile — the French Touch / DIX target
+    //    hardware — has its built-in card.
     for (Machine* mm : both) mm->disp.setHiResMode(Apple2Display::HiResMode::ChatMauveRGB);
     for (int i = 0; i < 2; ++i) frame("chat mauve armed");
     sw(0xC0B8); for (int i = 0; i < 3; ++i) frame("eve TXT16 OFF");
@@ -337,18 +321,13 @@ void seedStaticText(Memory& mem)
 // 10. THE SCREEN-CAPTURE PATH. `GET /screen` (AiControlServer::handleScreen)
 //     runs render(), then demodCompositeForCapture() so the PPM shows the
 //     composite image the GPU shader puts on screen rather than the LUT
-//     fallback framebuffer. That second call rewrites all 192 rows of frame80
-//     and flips the published buffer to 560 wide — behind render()'s back, on
-//     a frame the skip key still describes. With the key left standing, every
-//     later render() skipped, useFrame80 was never recomputed, and re-checking
-//     "Sharp text" presented the capture's soft demodulated text instead of the
-//     crisp framebuffer until the guest happened to touch a byte of the screen.
-//
-//     So: after a capture, the very next render() must republish the display's
-//     OWN image — same pixels, same geometry, for either setting of the
-//     sharp-text knob (with it on, the capture is a documented no-op and the
-//     skip may legitimately stay engaged; with it off, the capture mutates and
-//     the next frame must repaint).
+//     fallback framebuffer. That second call (the only production one of its
+//     kind) rewrites all 192 rows of frame80 and flips the published buffer to
+//     560 wide — behind render()'s back, on a frame the skip key still
+//     describes. So the very next render() must republish the display's OWN
+//     image, pixels and geometry, for either setting of the sharp-text knob
+//     (on: the capture is a documented no-op and the skip may stay engaged;
+//     off: the capture mutates and the next frame must repaint).
 void runCapturePath(bool textSharp)
 {
     const char* const what = textSharp ? "capture, sharp text ON"
@@ -514,11 +493,9 @@ int main()
 
     // ── A profile switch must GIVE BACK the user's colour pipeline ────────
     // A profile that ships an on-board Le Chat Mauve (the //c PAL's soldered
-    // Adaptateur IIc) comes up in RGB. Nothing used to restore the pipeline
-    // on the way out, and the live mode is persisted at quit — so one visit
-    // to the //c PAL rewrote `hi_res_mode` for good: back on the //e the RGB
-    // decode kept rendering, artifact colour was gone and the CRT Settings
-    // sliders did nothing, on that launch and on every later one.
+    // Adaptateur IIc) comes up in RGB, and the live mode is persisted at quit:
+    // without the restore, one visit to the //c PAL rewrites `hi_res_mode` for
+    // good (no artifact colour, dead CRT Settings sliders back on the //e).
     {
         using M  = Apple2Display::HiResMode;
         using PS = Apple2Display::ProfileModeSwitch;

@@ -14,16 +14,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Two MAME-parity pins on the Disk II READ path (bug hunt #16).
+// Pins on the Disk II READ path.
 //
 // 1. HEAD REACH. MAME `floppy_image_device::seek_phase_w` clamps the head
 //    to `(m_tracks-1)*4`, where `m_tracks` is the DRIVE's mechanical range
 //    — 42 for the 5.25" SD drive the Disk II uses
-//    (`imagedev/floppy.cpp`, floppy_525_sd::setup_characteristics). POM2's
-//    port used `(DiskImage::kTracks-1)*4` = 136, i.e. the IMAGE's 35-track
-//    count, so the head could never leave track 34 — while `loadWoz`
-//    populates all 160 TMAP quarter-track slots (up to track 39.75). A
-//    seek to track 35+ silently re-read TRACK 34's address fields.
+//    (`imagedev/floppy.cpp`, floppy_525_sd::setup_characteristics). The
+//    IMAGE's count, `(DiskImage::kTracks-1)*4` = 136, is the wrong clamp:
+//    `loadWoz` populates all 160 TMAP quarter-track slots (up to track
+//    39.75), and a seek to track 35+ would silently re-read TRACK 34.
 //    Pin: a 40-track WOZ whose address field carries its own track number
 //    must report track 39 after a seek to track 39.
 //
@@ -31,24 +30,22 @@
 //    weak zone (a gap ≥ `m_amplifier_freakout_time` = 16 µs) in fixed 4 µs
 //    intervals and returns the first whose hash bit is set — a ~50 %
 //    density pulse train for the whole length of the zone, re-drawn every
-//    revolution from `m_revolution_count`. POM2 served ONE blip per zone
-//    per revolution (and none at all when the caller asked after it had
-//    passed), so an erased stretch read back as a single constant byte,
-//    identical on every pass: a weak-bit check either always passed or
-//    always failed instead of being a coin toss.
+//    revolution from `m_revolution_count`. (POM2 draws the WOZ reference's
+//    30 %, testWeakZoneIsNoisyAndVaries.) ONE blip per zone per revolution
+//    is not enough: an erased stretch then reads as one constant byte, and a
+//    weak-bit check always passes or always fails instead of being a coin toss.
 //    Pin: an erased stretch must yield many distinct bytes AND differ
 //    between two consecutive revolutions, while a repeated identical
 //    `getNextTransition` call stays deterministic (rewind reproducibility).
 //
-// 3. THE ANGLE ACROSS A STEP (2026-11-05; not MAME parity — the WOZ
-//    reference, which outranks it). The tracks of a WOZ do not hold the same
-//    number of bit cells, and POM2 gives each cell a fixed duration, so its
-//    tracks do not share one revolution time. The angular position was kept
-//    as an offset in CYCLES, so a head that stepped at 90 % of a 50,000-cell
-//    track arrived at 86.5 % of its 52,000-cell neighbour: the platter had
-//    jumped back 3.5 % of a turn, some 220 nibbles. Software that times one
-//    track against another (cross-track synchronisation, the first thing
-//    the WOZ reference tells an implementer about) saw the wrong sector.
+// 3. THE ANGLE ACROSS A STEP (not MAME parity — the WOZ reference, which
+//    outranks it). The tracks of a WOZ do not hold the same number of bit
+//    cells, and POM2 gives each cell a fixed duration, so its tracks do not
+//    share one revolution time. An angle kept as an offset in CYCLES takes a
+//    head from 90 % of a 50,000-cell track to 86.5 % of its 52,000-cell
+//    neighbour, some 220 nibbles back: software that times one track against
+//    another (cross-track synchronisation, the first thing the WOZ reference
+//    tells an implementer about) then sees the wrong sector.
 //    Pin: stepping with no time elapsed keeps the FRACTION of the turn, in
 //    both directions, across the empty quarter-track in between.
 
@@ -250,8 +247,8 @@ void testWeakZoneIsNoisyAndVaries() {
     check(a == b, "getNextTransition is deterministic in the weak zone");
 
     // Density. [B] WOZ 2.1 reference, "Freaking Out Like a MC3470": of the
-    // random bits served while the head sees nothing, "roughly 30%" are 1.
-    // POM2 followed MAME's 50 % until 2026-11-06. Counted over the erased
+    // random bits served while the head sees nothing, "roughly 30%" are 1
+    // (MAME draws 50 %). Counted over the erased
     // stretch (the sync bytes end at cell 8000 = LSS cycle 64 000), on two
     // revolutions: each inside the band, and not the same count.
     int weakPulses[2] = {0, 0};
@@ -309,14 +306,13 @@ void testWeakZoneIsNoisyAndVaries() {
     std::error_code ec; fs::remove(p, ec);
 }
 
-// ── 3. a head step keeps the angle, not the cycle offset ────────────────
 // ── 2b. a short gap's draws are independent, revolution after revolution ─
 // SSI's RDOS check (Battalion Commander, Bomb Alley, Carrier Force) reads
 // `$EE` 28 cycles after an address field's `DE AA`, past 8 zero cells: it
 // passes only on a revolution whose 40 µs gap draws no pulse, and retries
 // 255 times for one. At 30 % over the gap's 6 intervals that is 0.7^6 =
-// 11.8 % of revolutions. Until 2026-11-24 the draws were not independent
-// and it was 0 % — the check never passed (DiskImage.cpp, weakHash).
+// 11.8 % of revolutions. With draws that are not independent it can be 0 %,
+// and the check never passes (DiskImage.cpp, weakHash).
 void testShortGapHasCleanRevolutions() {
     std::printf("\n-- weak zone: a 40 us gap, revolution after revolution --\n");
     // Sync, then AA, 8 zero cells, EE EF, then sync to the end.
@@ -356,7 +352,7 @@ void testFourZeroRunIsWeakAtTheThirdZero() {
     // the bit is random. $84 = 1 0000 1 00: the 3rd zero (cell 3, 12 us
     // after the first one) is the run's one random cell. Decimal and
     // Percent Word Problems needs a run like this to frame differently from
-    // one turn to the next; MAME's walk (18 us) never placed a bit there.
+    // one turn to the next; MAME's walk (18 us) never places a bit there.
     std::vector<uint8_t> nb(6000, 0xFF);
     const int at = 3000;
     nb[at] = 0x84;
@@ -391,6 +387,7 @@ void testFourZeroRunIsWeakAtTheThirdZero() {
     std::error_code ec; fs::remove(p, ec);
 }
 
+// ── 3. a head step keeps the angle, not the cycle offset ────────────────
 void testAngleCarriesAcrossAStep() {
     std::printf("\n-- cross-track angle: tracks of unequal length --\n");
     std::vector<uint8_t> t0 = trackNibbles(0), t1 = trackNibbles(1);
@@ -453,8 +450,8 @@ void testAngleCarriesAcrossAStep() {
 // ── 4. the track-0 stop is heard ────────────────────────────────────────
 // A recalibration steps outward far more times than there are tracks. With
 // the head already on track 0, every fourth pulse pulls the carriage against
-// its stop — the Disk II's boot rattle. The card reported nothing for it (the
-// head "did not move"), so no sound bank could ever play it.
+// its stop — the Disk II's boot rattle. The card reports it although the head
+// did not move, or no sound bank could play it.
 struct CountingSink : FloppySoundSink {
     int bumps = 0, steps = 0;
     void motor(bool, bool) override {}

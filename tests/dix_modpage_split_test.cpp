@@ -24,12 +24,11 @@
 // pages*. This test reproduces that exact pattern against POM2's beam-racing
 // (the horizontal mid-scanline split): a frame whose lower band re-flips
 // $C054/$C055 every scanline — PAGE1 from byte column 0, PAGE2 from byte
-// column 20 — must show page-1 HGR in the left 140 px and page-2 HGR in the
-// right 140 px, ON THE SAME LINE.
+// column 21 — must show page-1 HGR left of pixel 147 and page-2 HGR right of
+// it, ON THE SAME LINE.
 //
-// This validates the *rendering* half of DIX validation. The *timing* half
-// (PAL 50 Hz, Mockingboard-T2 frame sync) is a separate, documented machine
-// gap — see docs/test_corpus.md (DIX entry) and TODO.md.
+// This validates the *rendering* half of DIX only. The *timing* half (PAL
+// 50 Hz, Mockingboard-T2 frame sync) is separate: docs/test_corpus.md (DIX).
 
 #include "Apple2Display.h"
 #include "Memory.h"
@@ -49,7 +48,8 @@ constexpr uint16_t SET_PAGE2  = 0xC055;
 
 constexpr int W        = 280;
 constexpr int H        = 192;
-// Re-anchored 2026-11-08 with the $C019 one-cycle lead (arekkusu42 BEAMPOS; Apple2Display_Beam.cpp beamColForEvent): every switch kind moved one column right.
+// Anchored with the $C019 one-cycle lead (arekkusu42 BEAMPOS;
+// Apple2Display_Beam.cpp beamColForEvent).
 constexpr int kSplitPx = 21 * 7;       // 147 — hpos 45 → col 21 (`hpos - 24`)
 constexpr int kBandTop = 96;
 // The composite decode of a pixel sees the dots on both sides of it, so the
@@ -111,7 +111,7 @@ int main()
     }
 
     // ── Beam-raced "MODPAGE": top band page 1, lower band a per-scanline
-    // PAGE1|PAGE2 strip (page 1 in [0,20), page 2 in [20,40) on every line). ─
+    // PAGE1|PAGE2 strip (page 1 in [0,21), page 2 in [21,40) on every line). ─
     Memory beam; populate(beam); hgrMode(beam); beam.memRead(SET_PAGE1);
     beam.setCycleCounter(0);
     beam.beginVideoEventFrame();             // frame-start = HGR page 1
@@ -119,7 +119,7 @@ int main()
         beam.setCycleCounter(static_cast<uint64_t>(y) * 65 + 5);   // HBL → col 0
         beam.memRead(SET_PAGE1);             // page 1 from column 0
         beam.setCycleCounter(static_cast<uint64_t>(y) * 65 + 45);  // hpos 45 → col 21 (PAGE2 maps to `hpos - 24`)
-        beam.memRead(SET_PAGE2);             // page 2 from column 20
+        beam.memRead(SET_PAGE2);             // page 2 from column 21
     }
     const auto fBeam = frameOf(beam);
 
@@ -127,7 +127,7 @@ int main()
     for (int y : {8, 40, 88})
         assert(spanEqual(fBeam, fP1, y, 0, W) && "top band must be full-width page 1");
 
-    // Split band: LEFT 140 px page 1, RIGHT 140 px page 2 — same scanline.
+    // Split band: page 1 left of kSplitPx, page 2 right — same scanline.
     for (int y : {kBandTop, 104, 150, 191}) {
         assert(spanEqual(fBeam, fP1, y, 0, kSplitPx - kSeam)
                && "MODPAGE line: left window must be HGR page 1");

@@ -14,15 +14,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Mass-storage pinning for ProDOSHardDiskCard — the 32 MB ProDOS HDV /
-// 2IMG gaps from TODO § SmartPort that no existing test covered:
+// Mass-storage pinning for ProDOSHardDiskCard — 32 MB ProDOS HDV / 2IMG:
 //
 //   (a) 32 MB capacity boundary: exactly 65536 blocks (32 MiB) loads;
 //       65537 blocks is rejected; a non-512-multiple file is rejected.
 //   (a) 16-bit block addressing — a 32 MB volume needs block numbers up
 //       to 65535, so the HIGH byte of the block selector ($C0D1) must
-//       work. The existing smoke/write-back tests only ever touch blocks
-//       0-1 (low byte only); this reaches block 0x101.
+//       work: this reaches block 0x101.
 //   (b) .2mg with a data offset != 64 (extra header padding).
 //
 // NOT here (already pinned by `hdv_writeback_smoke_test.cpp`): 2IMG
@@ -169,8 +167,8 @@ int main()
             assert(mem.memRead(0xC0D2) == static_cast<uint8_t>(i ^ 0x5A));
     }
 
-    // A 2IMG header cannot extend into its own data window. The floppy and
-    // 3.5-inch loaders reject this; the HDV loader used to mount it anyway.
+    // A 2IMG header cannot extend into its own data window: the HDV loader
+    // rejects it, as the floppy and 3.5-inch loaders do.
     {
         auto valid = twoImgHeader(2, 64, 2 * kBlk);
         valid.insert(valid.end(), 2 * kBlk, 0x5A);

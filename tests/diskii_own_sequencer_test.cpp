@@ -256,8 +256,8 @@ int main()
         for (int lead = 0; lead < 200; lead += 10, ++senseRuns)
             senseSame += afterSense(woz, true, lead, hold) == afterSense(woz, false, lead, hold);
     std::printf("after $C08D: %d of %d streams are the P6's\n", senseSame, senseRuns);
-    // Not all: where a pulse falls beside a decision the two still differ. Frozen
-    // counters gave about a third (bug hunt 2026-12-30).
+    // Not all: where a pulse falls beside a decision the two still differ.
+    // Frozen counters give about a third.
     check(senseSame * 3 >= senseRuns * 2, "$C08D restarts the sequencer as Apple's P6 does");
 
     // 1. The read latch, nibble for nibble.
@@ -321,8 +321,8 @@ int main()
         std::printf("write bursts: %d of %d lay down Apple's flux\n", same, cases);
         check(same == cases, "RWTS-shaped writes lay down the same flux as Apple's P6");
 
-        // The stores with their false read, as the CPU makes them: one phase
-        // in four lost the last bit of every byte, and the sector with it.
+        // The stores with their false read, as the CPU makes them. Mishandled,
+        // one phase in four loses the last bit of every byte, and the sector.
         for (bool appleP6 : {true, false}) {
             int reads = cases = 0;
             for (int lead = 0; lead < 8; ++lead)

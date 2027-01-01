@@ -19,11 +19,9 @@
 
 // Where a probe drops the PPMs / dumps a human is meant to look at.
 //
-// NOT the current directory, which is what several probes used to default to:
-// they are run from `build/` (or, via ctest, from wherever ctest cd's), so a
-// single `./tests/dix_menu_raster_probe` left 53 untracked .ppm files in the
-// repo root — indistinguishable from real work in `git status`, and swept
-// into the next `git clean`.
+// NOT the current directory: one run of `dix_menu_raster_probe` drops 53 .ppm
+// files, which in the repo root are indistinguishable from real work in
+// `git status` and swept into the next `git clean`.
 //
 // Resolution order:
 //   1. an explicit directory the caller parsed off the command line (--out),
@@ -52,9 +50,7 @@ inline std::string probeOutDir(const std::string& explicitDir = {})
         dir = std::filesystem::temp_directory_path(ec) / "pom2_probes";
     }
     // An absolute place whatever the temp lookup says: with TMPDIR gone it
-    // returned "" and `"" / "pom2_probes"` is relative — the probes then
-    // wrote into the launch directory, the repo root included (bug hunt
-    // 2026-12-09).
+    // returns "", and `"" / "pom2_probes"` is relative — the launch directory.
     const auto absoluteFallback = [] {
 #ifdef _WIN32
         return std::filesystem::path("C:/Windows/Temp/pom2_probes");

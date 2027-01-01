@@ -4,13 +4,11 @@
 //
 // A test's "the guest wrote this track", done so that every sector survives.
 //
-// The old idiom was `writeNibbleAt(track, n, cur ^ 1)` at an arbitrary index.
-// Wherever that index fell inside an address or data field it made the sector
-// undecodable — and the write-back then "saved" the track with that sector
-// keeping the file's old bytes, which is what the tests using it were, without
-// knowing, asserting. The save now refuses a track that is not all there
-// (DiskImage_WriteBack.cpp, rule 2), so a test that only wants a DIRTY track
-// writes where a real drive leaves slack: one sync byte in the middle of a gap.
+// Do not use `writeNibbleAt(track, n, cur ^ 1)` at an arbitrary index: inside
+// an address or data field it makes the sector undecodable, and the save
+// refuses a track that is not all there (DiskImage_WriteBack.cpp, rule 2). A
+// test that only wants a DIRTY track writes where a real drive leaves slack:
+// one sync byte in the middle of a gap.
 
 #ifndef POM2_TESTS_SYNC_GAP_WRITE_H
 #define POM2_TESTS_SYNC_GAP_WRITE_H

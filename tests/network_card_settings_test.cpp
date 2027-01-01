@@ -2,19 +2,17 @@
 //
 // network_card_settings — `configureUthernetII` (src/NetworkCardSettings.cpp),
 // the one function Slot Config and a session load both give a Uthernet II
-// its host configuration through, driven directly. Until 2026-12-22 no test
-// linked the file: `setW5100HostAccess`, which it calls, was pinned by
-// session_cards_net, but the setting that decides the call was not.
+// its host configuration through, driven directly (session_cards_net pins
+// `setW5100HostAccess`, which it calls, but not the setting that decides it).
 //
-//   1. `uthernet_slirp_restricted` both ways, on ONE card, through the
-//      function itself: set, the card has no host socket factory and no
-//      name resolver; cleared, it has both again; set again, both go (the
-//      add-only branch of before 2026-12-22 left a restricted card its host
-//      sockets after a session load had wired them).
+//   1. `uthernet_slirp_restricted` both ways, on ONE card: set, the card has no
+//      host socket factory and no name resolver; cleared, it has both again;
+//      set again, both go. An add-only branch would leave a restricted card the
+//      host sockets a session load had wired.
 //   2. The other keys it reads: `uthernet_allow_loopback`,
 //      `uthernet2_virtual_dns`, and POM2's own listener ports as configured.
 //   3. A listener port no TCP port can be is the default, not its low 16
-//      bits: 70000 used to listen on 4464, a port the fence did not list.
+//      bits: 70000 would listen on 4464, a port the fence does not list.
 //
 // No host socket is opened: `ethernet_backend = none`, and nothing OPENs.
 

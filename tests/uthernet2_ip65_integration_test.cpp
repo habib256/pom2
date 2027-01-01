@@ -85,8 +85,8 @@ public:
             if (echo) outgoing += chunk;
             if (onRead) onRead();
         } else if (count == 0 || (finSent_ && errReset(lastSocketError()))) {
-            // IP65's client may abort a connection the server has already ended;
-            // since 2026-12-30 the NAT carries that reset to the server.
+            // IP65's client may abort a connection the server has already ended,
+            // and the NAT carries that reset to the server.
             closeHostSocket(peer_);
             peer_ = kInvalidSocket;
             return;

@@ -19,9 +19,8 @@
 // II/II+: the whole $C010-$C01F page is the strobe-clear mirror — MAME
 // `apple2.cpp:548` maps $C010 with `.mirror(0xf)`, read OR write. The II
 // decodes only A4-A7 in this page; there are no IIe status registers.
-// POM2 used to answer $C011/$C012 with IIe-style LC status on II+ and
-// left the strobe set — software acking a key via `STA $C01x` (x != 0)
-// hung in its key-poll loop.
+// Software that acks a key via `STA $C01x` (x != 0) hangs in its key-poll
+// loop if the strobe stays set.
 //
 // IIe: WRITES to any of $C010-$C01F clear the strobe (MAME `apple2e.cpp`
 // c000_w: `if ((offset & 0xf0) == 0x10) m_strobe = 0;`); READS of
@@ -31,10 +30,9 @@
 // is reset "by any access to $C01X"; Understanding the Apple IIe p. 2-16
 // (page image), "a read access to $C010 or a write access to $C01X".
 //
-// Sentinel regression: iieReadStatus used in-band 0xFE for "not a status
-// register". But 0x80 | transchar($7E '~') == 0xFE is a legitimate ON
-// reading — the collision sent RDRAMRD-class polls to the floating bus,
-// reporting the switch OFF while it was ON. The flag is out-of-band now.
+// Sentinel regression: iieReadStatus's "not a status register" flag is
+// out-of-band, because 0x80 | transchar($7E '~') == 0xFE is a legitimate ON
+// reading: an in-band 0xFE would send RDRAMRD-class polls to the floating bus.
 
 #include "Memory.h"
 #include "KeyChord.h"
@@ -80,8 +78,7 @@ int main()
         mem.releaseHeldKeys();
         assert(!(mem.memRead(0xC010) & 0x80));
         // A key injected with no host key held (gamepad, kiosk band, AI
-        // server) still raises AKD once, as before any host key existed —
-        // after the first host key it used to lose AKD for good.
+        // server) still raises AKD once, even after the first host key.
         mem.queueKey('J');
         assert(mem.memRead(0xC010) & 0x80);
         assert(!(mem.memRead(0xC010) & 0x80) && "one-shot");

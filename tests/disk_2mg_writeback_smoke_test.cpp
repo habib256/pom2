@@ -18,11 +18,10 @@
 // rewritten file must (a) preserve the 64-byte header byte-for-byte and
 // any comment/creator trailer chunks, and (b) reflect the new data in
 // the payload region — two sectors exchanged on track 17, nothing else.
-//
-// Why this matters: the 2IMG header carries the creator code, volume
-// number, and write-protect flag — losing them on round-trip would
-// strip metadata users care about. The trailer can hold a free-text
-// comment chunk; some archives append a creator chunk past the payload.
+// The header carries the creator code, volume number and write-protect
+// flag; the trailer can hold a comment chunk and a creator chunk.
+// This is the only test of DiskImage's 2IMG write path (the 3.5" one is in
+// disk35_atomic_save).
 
 #include "DiskImage.h"
 #include "SyncGapWrite.h"
@@ -87,9 +86,8 @@ std::vector<uint8_t> makeTwoImgDos(const std::vector<uint8_t>& payload,
     writeLe32(out, 16, 0);                                       // flags
     writeLe32(out, 24, 64);                                      // dataOffset
     writeLe32(out, 28, static_cast<uint32_t>(payload.size()));  // dataLength
-    // Comment chunk pointers — let's pretend the comment lives in the
-    // trailer at offset 64+payload, length = trailer.size(). Real readers
-    // (AppleWin) honour these; we just need to preserve them on save.
+    // Comment chunk offset and length: the trailer. Real readers (AppleWin)
+    // honour these; POM2 only has to preserve them on save.
     writeLe32(out, 32, static_cast<uint32_t>(64 + payload.size()));
     writeLe32(out, 36, static_cast<uint32_t>(trailer.size()));
     out.insert(out.end(), payload.begin(), payload.end());
@@ -100,8 +98,7 @@ std::vector<uint8_t> makeTwoImgDos(const std::vector<uint8_t>& payload,
 bool loadDosFixture(std::vector<uint8_t>& payload)
 {
     static const char* prefixes[] = {
-        // Sector images live under disks_5.4/dsk/ since the 2026 move; the
-        // bare roots are kept for older trees.
+        // The bare roots are for older trees.
         "../../disks_5.4/dsk/", "../disks_5.4/dsk/", "disks_5.4/dsk/",
         "../../disks_5.4/", "../../disks2/", "disks_5.4/", "disks2/"
     };
@@ -131,8 +128,6 @@ int main()
         return 77;   // ctest SKIP_RETURN_CODE
     }
 
-    // A 32-byte trailer: anything non-zero so we can verify it's
-    // preserved byte-for-byte across the round-trip.
     std::vector<uint8_t> trailer(32);
     for (int i = 0; i < 32; ++i) trailer[i] = static_cast<uint8_t>(0xC0 + i);
 
@@ -148,7 +143,6 @@ int main()
         return 1;
     }
 
-    // Load + mutate + save.
     DiskImage img;
     img.setWriteBackEnabled(true);
     if (!img.loadFile(path)) {
@@ -156,15 +150,12 @@ int main()
         std::remove(path.c_str());
         return 1;
     }
-    // Change two SECTORS, not one sync byte. The old mutation went in a sync
-    // gap, which decodes to the bytes the file already held — so every
-    // assertion below held for a save that never touched the payload, and
-    // this is the only test of the 2IMG write path (bug hunt 2026-11-01
-    // round 2, test quality item 6). A data field carries no sector number
-    // (D5 AA AD + 342 + checksum + DE AA EB, Beneath Apple DOS ch. 3), so
-    // exchanging two of them on one track leaves every sector decodable and
-    // the track's sectors swapped: the payload must come back with exactly
-    // those two 256-byte sectors exchanged, at the header's data offset.
+    // Change two SECTORS, not one sync byte: a write in a sync gap decodes to
+    // the bytes the file already held, so a save that never touched the
+    // payload would pass. A data field carries no sector number (D5 AA AD +
+    // 342 + checksum + DE AA EB, Beneath Apple DOS ch. 3), so exchanging two
+    // on one track leaves every sector decodable, and exactly those two
+    // 256-byte sectors come back swapped, at the header's data offset.
     constexpr int kTrack = 17;
     constexpr int kDataField = 3 + 342 + 1 + 3;
     std::vector<int> fields;
@@ -202,8 +193,6 @@ int main()
         return 1;
     }
 
-    // Re-read the file. Header bytes and trailer bytes must be intact;
-    // the file size must equal header + payload + trailer.
     const std::vector<uint8_t> newFile = readAll(path);
     std::remove(path.c_str());
     if (newFile.size() != origFile.size()) {

@@ -17,8 +17,7 @@
 // Slot-configuration policy smoke test.
 //
 // The frontend builds card objects, but the effective mapping is owned and
-// resolved by SlotConfigurationCoordinator. Pin the rules which previously
-// lived as mutable policy in MainWindow.cpp.
+// resolved by SlotConfigurationCoordinator. Pin its rules.
 
 #include "CffaCard.h"
 #include "Cffa3000Card.h"
@@ -159,8 +158,8 @@ int main()
     // …but sound cards are NOT: TRIBU (the Unreeeal Superhero 3 tribute in
     // the corpus) is a two-card release — "use 4 AY-3-8910 (2 MOCKINGBOARD
     // SLOT#4/SLOT#5)" — and its player writes $C4xx and $C5xx in one pass.
-    // The dedup used to empty slot 5 silently, and since the demo's own scan
-    // still found slot 4 it ran, playing half its voices (bug hunt #19).
+    // With slot 5 emptied, the demo's own scan still finds slot 4 and it runs,
+    // silently playing half its voices.
     settings.setString("slot_1_card", "");
     settings.setString("slot_2_card", "");
     settings.setString("slot_4_card", "mockingboard");
@@ -268,9 +267,9 @@ int main()
     expectLiveKey(std::make_unique<pom2::UthernetCard>(3), "uthernet");
     expectLiveKey(std::make_unique<pom2::UthernetIICard>(3), "uthernet2");
     expectLiveKey(pom2::makeFujiNetCard(3), "fujinet");
-    // hunt #4 #31g: these three had no liveCardKey branch, so captureLive()
-    // reported their slot as empty and every "planned vs plugged" comparison
-    // showed a pending change that could not be applied away.
+    // A card with no liveCardKey branch makes captureLive() report its slot
+    // empty, and every "planned vs plugged" comparison then shows a pending
+    // change that cannot be applied away.
     expectLiveKey(std::make_unique<pom2::WorkstationCard>(3), "workstation");
     expectLiveKey(std::make_unique<pom2::FourPlayCard>(3), "4play");
     expectLiveKey(std::make_unique<pom2::SnesMaxCard>(3), "snesmax");
@@ -311,11 +310,11 @@ int main()
         }
     }
 
-    // ── hunt #4 #7: the de-dup must not eat the user's saved key ────────
+    // ── The de-dup must not eat the user's saved key ────────────────────
     // Two slots asking for the same single-instance card: resolve() empties
     // the SECOND one. The shutdown writer persists the plan, so without a
-    // record of WHAT was dropped it wrote "" over slot_5_card and the card
-    // was gone on the next launch.
+    // record of WHAT was dropped it would write "" over slot_5_card and lose
+    // the card.
     settings.setString("slot_1_card", "");
     settings.setString("slot_2_card", "hdv");
     settings.setString("slot_3_card", "");
@@ -336,9 +335,8 @@ int main()
     assert(!slots.wouldDuplicate("", 3));
     assert(!slots.wouldDuplicate("cffa", 3));       // nobody holds it
 
-    // ── bug hunt 2026-10-06: a Videx saved on a ][+ must not follow the
-    // user onto a //e. The picker refused it there, resolve() did not: the
-    // card's $C0Bx decode then cut Le Chat Mauve's Eve window. Dropped on
+    // ── A Videx saved on a ][+ must not follow the user onto a //e: the
+    // card's $C0Bx decode would cut Le Chat Mauve's Eve window. Dropped on
     // every iieMode profile, kept on the ][ / ][+, and remembered so the
     // ][+ key survives the //e session's shutdown write.
     settings.setString("slot_1_card", "");
@@ -379,9 +377,8 @@ int main()
     // The SuperDrive card: the factory builds it on a //e only, enhanced or
     // not ([B] Apple's owner's guide says "Apple IIe"; [C] the card's host
     // code is NMOS-only on the //e branch — SystemProfile.h). On a ][ / ][+
-    // the saved key used to reach the factory, be refused in silence, and
-    // leave a staged change that never cleared (bug hunt 2026-11-01 round
-    // 4). Dropped and remembered instead.
+    // the saved key is dropped and remembered: reaching the factory, it would
+    // be refused in silence and leave a staged change that never clears.
     settings.setString("slot_3_card", "");
     settings.setString("slot_5_card", "superdrive");
     for (auto profile : { pom2::SystemProfile::AppleIIe,
@@ -418,11 +415,10 @@ int main()
 
     // ── The //c DB-15 adapter can be REMOVED, and the removal sticks ─────
     // resolve() plugs the adapter from the pre-split `slot_7_card` whenever
-    // the //c's own `iic_rgb_adapter` key is absent. The persist guards were
-    // handed the RAW key instead, so Apply saw "the user never saved an
-    // adapter", `slotKeyIsUserChoice` refused to write the removal, and the
-    // carry-over put the adapter straight back — on the next rebuild and on
-    // every later launch. The DB-15 row was a dead control.
+    // the //c's own `iic_rgb_adapter` key is absent. The persist guards must
+    // be handed that carried-over value, not the RAW key: otherwise
+    // `slotKeyIsUserChoice` refuses to write the removal and the carry-over
+    // puts the adapter straight back.
     {
         pom2::Settings cfgSettings;
         const auto& iicCfg = pom2::profileConfig(pom2::SystemProfile::AppleIIc);
@@ -455,8 +451,7 @@ int main()
                "chatmauve");
 
         // A //e's slot 7 is not a //c choice, even the Chat Mauve (the //e's
-        // fresh-install default): a //e configuration carries nothing over
-        // (bug hunt 2026-12-09).
+        // fresh-install default): a //e configuration carries nothing over.
         pom2::Settings iieQuit;
         iieQuit.setString("system_profile", std::string(iieCfg.key));
         iieQuit.setString("slot_7_card", "chatmauve");
@@ -483,12 +478,10 @@ int main()
     }
 
     // ── A loaded session's Apply writes only the slots the user changed ──
-    // (bug hunt 2026-11-29). A session brings its own layout; the user's
-    // keys describe the user's machine. Applying one SoftCard in a session
-    // used to write the session's WHOLE plan into slot_N_card — six slots
-    // the user never touched — because the rebuild reads its plan from
-    // settings. Now: writeDraftKeys(.., &baseline) writes the changed slot
-    // only, and the rebuild reads the staged plan through setPlanOverride.
+    // A session brings its own layout; the user's keys describe the user's
+    // machine. writeDraftKeys(.., &baseline) writes the changed slot only,
+    // and the rebuild reads the staged plan through setPlanOverride instead
+    // of from settings.
     {
         const auto& cfg = pom2::profileConfig(pom2::SystemProfile::AppleIIe);
         pom2::Settings user;
@@ -523,8 +516,8 @@ int main()
         Coordinator::CardMap draft = session;
         draft[4] = "softcard";
 
-        // Before the fix Apply wrote every user-editable slot: what the
-        // non-session path still does, and exactly what a session must not.
+        // Outside a session (no baseline) Apply writes every user-editable
+        // slot: exactly what a session must not do.
         {
             pom2::Settings old = user;
             const auto w = c.writeDraftKeys(old, cfg, draft, nullptr);

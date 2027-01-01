@@ -15,11 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MC68705P3 decode + execute smoke test — pins the verbatim port of
-// MAME's `src/devices/cpu/m6805/m6805.cpp` HMOS instruction set against
-// MAME-equivalent invariants. The mouse-card firmware will be the real
-// load test, but at this stage we drive synthetic firmware images to
-// confirm decode, addressing modes, stack semantics, and interrupt
-// handling all line up with MAME's documented behaviour.
+// MAME's `src/devices/cpu/m6805/m6805.cpp` HMOS instruction set, driving
+// synthetic firmware images through decode, addressing modes, stack and
+// interrupts.
 //
 // What is pinned:
 //
@@ -72,8 +70,6 @@ struct RomImage
 void test_reset_vector()
 {
     RomImage rom;
-    // Code at $0080: HALT-equivalent infinite loop (BRA $0080 = $20 $FE).
-    // ... but we just want the fetcher to land on the right byte.
     rom.emit(0x80, { 0x9D });        // NOP at chip $0080
     rom.setReset(0x0080);
 
@@ -270,23 +266,16 @@ void test_irq_vector_and_push_order()
     // Now assert IRQ. The next step() should service it.
     cpu.setIrq(true);
     cpu.step(); // serviceInterrupt + first instruction of handler
-    // After interrupt service, PC should be in the handler (post first
-    // LDA #$99, since serviceInterrupt is called, then we execute one
-    // instruction). Actually serviceInterrupt sets PC to vector then
-    // step() reads opcode at $0100 and executes it.
+    // serviceInterrupt sets PC to the vector, then the same step() executes
+    // the handler's first instruction (LDA #$99 at $0100).
     assert(cpu.getA() == 0x99);
     assert(cpu.getPC() == 0x0102);
 
-    // Stack should hold: SP=$7F-5=$7A, with PCH/PCL/X/A/CC at $7B..$7F.
-    // (Stack on real chip pushes from $7F down, decrementing.)
-    // After 5 pushes from $7F, SP = $7A.
+    // The stack pushes from $7F down: after 5 pushes SP = $7A.
     assert(cpu.getS() == 0x7A);
 
-    // Verify the actual stack contents. MAME's pushword pushes PCL
-    // first then PCH (each pushbyte writes at S then decrements S), so
-    // ascending addresses hold: $7F = PCL, $7E = PCH, $7D = X, $7C = A,
-    // $7B = CC. RTI's pullword reverses this: pulls PCH first, then
-    // PCL, reconstructing PC = (PCH << 8) | PCL.
+    // MAME's pushword pushes PCL first, then PCH (each pushbyte writes at S
+    // then decrements S). RTI's pullword reverses this: PCH first, then PCL.
     assert(cpu.peekRam(0x7F) == 0x85);              // PCL of $0085
     assert(cpu.peekRam(0x7E) == 0x00);              // PCH of $0085
     assert(cpu.peekRam(0x7D) == 0x22);              // X
@@ -430,7 +419,7 @@ void test_mul()
 // does NOT reprogram either. Only with TOPT clear does TCR own them
 // (TIMER_PGM). `roms/mouse_341-0269.bin`, the Apple Mouse Card's MCU dump,
 // carries MOR = $40 → ÷1, so the timer interrupt period is 256 MCU cycles,
-// not the 32768 a hard-coded TIMER_PGM ÷128 produced.
+// not the 32768 of a hard-coded TIMER_PGM ÷128.
 //
 // Measured the way the hardware defines it: MCU cycles between two entries
 // through the $07F8 timer vector.

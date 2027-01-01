@@ -1,9 +1,9 @@
 // POM2 — GPL-3.0-or-later
-// Included by debugger_test.cpp. The debugger gaps of the 2026-12-16 audit:
-// a user pause that brings an OPEN Debugger forward (and never opens it),
-// Break on BRK, the PC line's note naming the cell a store WRITES, symbol
-// files read by their assembler's number syntax and tolerant of the lines
-// they cannot read, and writes into a physical bank chosen by name.
+// Included by debugger_test.cpp. Debugger cases: a user pause that brings an
+// OPEN Debugger forward (and never opens it), the Memory row, Break on BRK,
+// the PC line's note naming the cell a store WRITES, symbol files read by
+// their assembler's number syntax and tolerant of the lines they cannot
+// read, and writes into a physical bank chosen by name.
 
 #include "debugger/Debugger_ImGui.h"     // FocusIfOpen (inline; the window itself is not linked)
 #include "DebuggerPatch.h"
@@ -154,11 +154,10 @@ void testSymbolFilesAsAssemblersWriteThem()
         assert(s.resolveName("vice", a) && a == 0x0800);
     }
     {
-        // POM2's older contract read EVERY bare equate as hex: a file written
-        // for it (`BUF EQU 0300`) loaded silently as $012C once bare equates
-        // became decimal. A zero-padded run of three or more digits is read
-        // as hex again, counted, and named in the summary (bug hunt
-        // 2026-12-17); `0`, `00` and an unpadded `128` stay decimal.
+        // Files written for POM2's older contract (EVERY bare equate hex,
+        // `BUF EQU 0300`) must not load silently as decimal $012C: a
+        // zero-padded run of three or more digits is read as hex, counted,
+        // and named in the summary; `0`, `00` and an unpadded `128` are decimal.
         pom2::DebuggerSymbols s;
         assert(s.load("ptr = 128\nBUF EQU 0300\nzero = 0\nzz = 00\nPAGE = 0800\nCOUT = $FDED\n", error));
         uint16_t a = 0;
@@ -215,8 +214,8 @@ void testSymbolFilesAsAssemblersWriteThem()
     {
         // ld65 -Ln (ld65 V2.18, run 2026-12-16) flattens a scoped label to
         // its own name: two .procs with a `loop:` each list `.loop` twice.
-        // One refused the whole file; a label list keeps the first address
-        // and counts the others (bug hunt 2026-12-16).
+        // That must not refuse the file: a label list keeps the first address
+        // and counts the others.
         pom2::DebuggerSymbols s;
         assert(s.load("al 00080B .loop\nal 000807 .loop\nal 00080B .two\nal 000807 .one\n"
                       "al 000800 .start\n0900 DUP\n0901 DUP\n", error) && error.empty());
@@ -259,7 +258,7 @@ void testWritePhysicalBank()
     std::printf("[ OK ] a physical bank chosen by name is written whatever is mapped\n");
 }
 
-// Bug hunt 2026-12-16: `lc1`/`lc2` at $E000-$FFFF name the card's shared
+// `lc1`/`lc2` at $E000-$FFFF name the card's shared
 // 8 KB (docs/debugger-banks.md; writePhysicalRam writes it), so a
 // breakpoint, a watch or a range watch given that way must stop there.
 void testLanguageCardHighRamUnderABankName()
@@ -301,7 +300,7 @@ void testLanguageCardHighRamUnderABankName()
 }  // namespace
 
 // The Memory row: the banks read AND written, the display pages only when
-// 80STORE sends them elsewhere (Grouik, 2026-12-31).
+// 80STORE sends them elsewhere.
 void testMemoryRow()
 {
     const auto text = [](const Memory& mem) {

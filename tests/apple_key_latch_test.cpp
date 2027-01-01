@@ -17,20 +17,15 @@
 // Open-Apple / Solid-Apple source arbitration — pins src/AppleKeyLatch.h.
 //
 // $C061/$C062 bit 7 is a single wire with two things pressing it: the host's
-// Left/Right Alt and the on-screen Apple //e keyboard's latches. What this
-// pins is the one property that makes that safe — the sources are
-// INDEPENDENT. Neither writer can express "…and release the other one".
+// Left/Right Alt and the on-screen Apple //e keyboard's latches. The sources
+// are INDEPENDENT: neither writer can express "…and release the other one".
 //
-// The regression it exists for: both sources used to assign the shared latch
-// directly. The keyboard panel republishes its latches every frame (the Apple
-// keys are levels, not events), so it stamped the host's Alt back to false
-// 60x/s; and since `keyboardPanel` is never destroyed once built, the panel's
-// *closed* branch went on clearing both wires for the rest of the session.
-// Opening the keyboard window once and closing it therefore disabled
-// Left/Right Alt for good: Open-Apple+Ctrl+Reset stopped cold-booting and
-// every //e title reading bit 7 as button 0/1 stopped seeing the keys. It
-// looked like an emulator fault rather than a UI one, because `Memory` ORs
-// the paddle buttons into the same case — so a real joystick kept working.
+// The trap is one shared latch. The keyboard panel republishes every frame
+// (the Apple keys are levels, not events), and its *closed* branch too, since
+// `keyboardPanel` is never destroyed once built: both would stamp the host's
+// Alt back to false 60x/s, and opening the keyboard window once would disable
+// Left/Right Alt (Open-Apple+Ctrl+Reset, buttons 0/1) for the session. A real
+// joystick would hide it: `Memory` ORs the paddle buttons into the same case.
 //
 // AppleKeyLatch.h is emulator-free, so this links no windowing stack.
 
@@ -63,9 +58,8 @@ void testEitherSourceAloneDrivesTheWire()
     assert(!k.openApple() && k.solidApple());
 }
 
-// THE regression. The panel publishes every frame; that must not disturb a
-// held Alt. Repeated to make the point that it is the *steady state* — one
-// frame of coincidence would not have hidden the original bug.
+// The panel publishes every frame; that must not disturb a held Alt, in the
+// *steady state* and not for one frame only.
 void testPanelRepublishNeverClearsHostAlt()
 {
     AppleKeyLatch k;
@@ -81,10 +75,9 @@ void testPanelRepublishNeverClearsHostAlt()
     assert(!k.openApple() && !k.solidApple());
 }
 
-// The other half of the regression: closing the window drops the PANEL's
-// latches only. `releasePanel` is what the closed branch calls, and it ran
-// every frame for the rest of the session — harmless now precisely because it
-// cannot reach the host half.
+// Closing the window drops the PANEL's latches only. The closed branch calls
+// `releasePanel` every frame for the rest of the session — harmless because
+// it cannot reach the host half.
 void testClosingThePanelLeavesHostAltAlone()
 {
     AppleKeyLatch k;
@@ -100,10 +93,9 @@ void testClosingThePanelLeavesHostAltAlone()
     assert(!k.panelOpen && !k.panelSolid && "the panel half really did drop");
 }
 
-// Symmetry: the host's release edge must not take the panel's latch with it
-// either. Latching OPEN-APPLE on the picture and then tapping host Alt is a
-// real gesture — it is how Open-Apple+Ctrl+Reset gets clicked one key at a
-// time, which is the whole reason the panel latches instead of chording.
+// The host's release edge must not take the panel's latch with it either:
+// Open-Apple+Ctrl+Reset gets clicked one key at a time, which is why the
+// panel latches instead of chording.
 void testHostReleaseLeavesPanelLatchAlone()
 {
     AppleKeyLatch k;
@@ -120,8 +112,8 @@ void testHostReleaseLeavesPanelLatchAlone()
 }
 
 // The two keys are separate wires: pressing one must never move the other.
-// A crossed assignment here would be invisible in normal use (both are
-// usually read as "some button") right up until a title distinguishes them.
+// A crossed assignment is invisible in normal use (both are usually read as
+// "some button") until a title distinguishes them.
 void testTheTwoKeysAreIndependent()
 {
     AppleKeyLatch k;

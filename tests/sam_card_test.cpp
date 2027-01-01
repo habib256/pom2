@@ -119,8 +119,8 @@ int main()
             jumped.onTimeJump();
             expect(jumped.dac().queuedWrites() == 0, "onTimeJump drops the stamped queue");
             // …and the jump itself is silent: the DAC is back at code $00
-            // with the DC blocker settled on it. It used to see $00 as a
-            // step and pop at half scale on every rewind (2026-12-08).
+            // with the DC blocker settled on it. Seen as a step, $00 would pop
+            // at half scale on every rewind.
             std::vector<float> quiet(256, 1.0f);
             jumped.dac().fillAudioBuffer(quiet.data(), 256);
             float peak = 0.0f;
@@ -158,7 +158,7 @@ int main()
     // back up. A pulse written while accelerated is 400 CPU cycles long but
     // only 100 cycles of real (stock) time: it must play as 10 samples at
     // 10 stock cycles a sample, whatever the clock is when the audio thread
-    // reaches it. Stamping raw CPU cycles played it as 40.
+    // reaches it. Stamping raw CPU cycles would play it as 40.
     {
         constexpr int kSlot = 4;
         constexpr double kStock = 441000.0;   // 10 cycles per output sample

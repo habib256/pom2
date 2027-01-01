@@ -1221,8 +1221,8 @@ void testFeatures(Core& core, const fs::path& firmware)
 }
 
 // Frameskip asks the frontend for more audio latency, and libretro.h allows
-// that call only from within retro_run: it came from retro_load_game, an
-// option change and retro_unload_game (bug hunt 2026-12-22).
+// that call only from within retro_run: never from retro_load_game, an
+// option change or retro_unload_game.
 void testAudioLatencyInRun(Core& core)
 {
     frontend.options["pom2_frameskip"] = "auto";
@@ -1306,9 +1306,9 @@ void testSecondDrive(Core& core, const fs::path& work, const fs::path& master)
 
 // One disk in both drives (Disc Control puts drive 1's disk in drive 2):
 // drive 1 saves it, drive 2 runs detached, and a state restore must not hand
-// drive 2 drive 1's working copy. It did: the state marked drive 2 writable,
-// the restore gave it drive 1's lease, and the guest's writes to drive 2
-// reached drive 1's copy (bug hunt 2026-12-22).
+// drive 2 drive 1's working copy (a state that marks drive 2 writable, a
+// restore that gives it drive 1's lease): the guest's writes to drive 2 would
+// reach drive 1's copy.
 void testOneDiskInBothDrives(Core& core, const fs::path& work, const fs::path& master)
 {
     const auto folder = work / "one-disk";
@@ -1437,9 +1437,9 @@ void testPersistentDisks(Core& core, const fs::path& work, const fs::path& firmw
                 !disk.get_eject_state() && disk.get_image_index() == 1,
             "restore did not recover the modified face B checkpoint");
     // A restore of the machine's own state changes nothing in it, a disk the
-    // guest wrote to included: netplay and run-ahead compare these bytes
-    // (bug hunt 2026-11-25: the tracks' "owed to the file" flags, this
-    // host's bookkeeping, were in the state).
+    // guest wrote to included: netplay and run-ahead compare these bytes. The
+    // tracks' "owed to the file" flags are this host's bookkeeping and stay
+    // out of the state.
     {
         const auto again = saveState(core);
         require(core.retro_unserialize(again.data(), again.size()) && saveState(core) == again,
@@ -1468,7 +1468,7 @@ void testPersistentDisks(Core& core, const fs::path& work, const fs::path& firmw
     // A copy another program replaced (a sync tool bringing another
     // device's save) while the game runs is never overwritten, even across a
     // state restore — which RetroArch's run-ahead makes every frame: the
-    // guest's disk goes to a sibling instead (bug hunt 2026-11-25).
+    // guest's disk goes to a sibling instead.
     {
         const auto copyB = storage / "Two sides" / "Face B.dsk";
         require(core.retro_load_game(&game), "could not reload the two-sided game");
@@ -1560,7 +1560,7 @@ void testPersistentDisks(Core& core, const fs::path& work, const fs::path& firmw
             "two independent instances could write the same backing");
     // RetroArch's second run-ahead instance restores the first one's states
     // every frame; the copy is the first one's, so the disk comes back
-    // detached instead of failing the restore (bug hunt 2026-11-25).
+    // detached instead of failing the restore.
     waitForDos(core);
     const auto primaryState = saveState(core);
     require(competing.retro_unserialize(primaryState.data(), primaryState.size()),

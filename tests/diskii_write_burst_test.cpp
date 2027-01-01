@@ -14,32 +14,26 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Disk II write-burst boundary test (bug hunt 12).
+// Disk II write-burst boundary test.
 //
 // The controller streams a write as one continuous burst and flushes it to
 // the image in pieces: every ~30 transitions, on Q7 falling edge, at
 // motor-off, on a drive swap, and through commitInFlightWrite() when
-// something outside the sequencer abandons the burst. Two of those
-// boundaries were wrong.
+// something outside the sequencer abandons the burst.
 //
-//   A. commitInFlightWrite() spliced [writeStartTime, now) and then left
-//      writeStartTime alone — unlike every other flush site, which re-bases
-//      it to `now`. A burst that CONTINUED after the commit was therefore
-//      flushed again as [old writeStartTime, now): the already-committed
-//      window re-spliced with only the new transitions in it. writeFlux saw
-//      a start that no longer matched writeFraming.nextCycle, treated it as
-//      a NEW burst, re-anchored on the angular position of the OLD start and
-//      threw away the half-assembled nibble — two nibbles lost and the rest
-//      of the burst shifted one slot early. Reachable from
+//   A. commitInFlightWrite() must re-base writeStartTime to `now`, like every
+//      other flush site, because the burst may CONTINUE after the commit.
+//      Otherwise the committed window is spliced again: its start no longer
+//      matches writeFraming.nextCycle, writeFlux takes it for a NEW burst
+//      anchored at the OLD start and drops the half-assembled nibble — two
+//      nibbles lost, the rest one slot early. Reachable from
 //      StorageCoordinator::flushAll (the WASM session heartbeat runs it
 //      mid-session) and from an insert/eject on the other drive while this
 //      one writes.
 //
-//   B. A stepper pulse moved headQuarterTrack[] while transitions were
-//      still sitting in writeBuffer, laid down on the track the head was
-//      leaving. Every flush site reads the head position AT FLUSH TIME, so
-//      the buffered bits were spliced onto the track the head had just
-//      arrived at — a write to track 0 silently mutating track 1.
+//   B. Every flush site reads the head position AT FLUSH TIME, so a stepper
+//      pulse must flush writeBuffer before it moves headQuarterTrack[], or
+//      the buffered bits land on the track the head has just arrived at.
 //
 // Method: a blank ($FF-filled) 232 960-byte .nib, so the framed nibbles land
 // in the file byte-for-byte with no GCR decode in the way. Write 24 nibbles
@@ -122,9 +116,8 @@ std::vector<uint8_t> runBurst(const Rig& rig, bool midFlush, bool midStep,
     card.advanceCycles(64);
     // Park the head ON a track — quarter-track 4, whole track 1 — and drop
     // every magnet again: phase 1 is the write gate and must be off before
-    // the burst starts. (The rig used to write from quarter-track 2, exactly
-    // between tracks 0 and 1; since 2026-12-03 such a write is not stored on
-    // a whole-track image — DiskImage::betweenTracks.)
+    // the burst starts. (A write from quarter-track 2, exactly between tracks
+    // 0 and 1, is not stored on a whole-track image — DiskImage::betweenTracks.)
     card.deviceSelectWrite(0x3, 0); card.advanceCycles(5000);   // phase 1 ON  → qt 2
     card.deviceSelectWrite(0x5, 0); card.advanceCycles(5000);   // phase 2 ON  → qt 3
     card.deviceSelectWrite(0x2, 0); card.advanceCycles(5000);   // phase 1 OFF → qt 4
@@ -186,10 +179,10 @@ std::vector<uint8_t> runBurst(const Rig& rig, bool midFlush, bool midStep,
 }
 
 // C. A burst the write gate refused (the disk is notched) must be DROPPED at
-//    motor-off, not kept. The motor-off flush skipped an inhibited burst but
-//    left `writePosition` standing, timed against a spin that had just ended;
-//    un-notching the disk and dropping Q7 afterwards spliced those stale
-//    transitions against the cleared revolution anchor (bug hunt 2026-09-16).
+//    motor-off, not kept. A `writePosition` left standing is timed against a
+//    spin that has just ended; un-notching the disk and dropping Q7 afterwards
+//    would splice those stale transitions against the cleared revolution
+//    anchor.
 int runInhibitedBurst(const Rig& rig)
 {
     fs::path p = makeBlankNib("inhibit");

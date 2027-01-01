@@ -4,9 +4,9 @@
 // The libretro core's archive cache, where a disk is played in place when
 // there is no save folder: loading the same archive again keeps every disk
 // under its name with the player's writes. The archive here holds a DiskCopy
-// image and a raw one of the same name (GAME.dc42, GAME.po), which the rule
-// for a core of v1.2.4 to v1.3.0 (NAME.dc42 unpacked as NAME.po) once took
-// for one disk: GAME.2mg was deleted with its writes on the second load.
+// image and a raw one of the same name (GAME.dc42, GAME.po): the rule for a
+// cache of a v1.2.4 to v1.3.0 core (NAME.dc42 unpacked as NAME.po) must not
+// take them for one disk and delete GAME.2mg with its writes.
 #include "TestTempPath.h"
 #include "archive_content.hpp"
 

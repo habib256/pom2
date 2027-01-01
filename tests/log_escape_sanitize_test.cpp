@@ -14,26 +14,16 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Logger: an UNTRUSTED string may not reach the terminal raw (hunt #15).
-//
-// Every one of POM2's 448 log call sites builds its message by concatenation,
-// and what is concatenated in is routinely not ours: a disk path read back out
-// of `state.cfg`, a filename read off the host filesystem, the path half of a
-// `tnfs://` URL. On POSIX a filename is any byte but '/' and NUL, so
-//
-//   "a.dsk\n[ERROR] ROM: apple2e.rom checksum FAILED"
-//
-// is a legal name — and `StorageCoordinator::restoreMediaFromSettings` puts a
-// persisted path straight into "persisted path not found: " + path, which
-// MainWindow_SlotConfig.cpp hands to pom2::log().warn(). Before the fix that
-// one call produced TWO lines on stderr, the second of them a complete,
-// convincing POM2 error about a subsystem that never spoke. The ESC forms are
-// worse in a different way: "\x1b[2J" clears the user's screen and
-// "\x1b]0;…\x07" rewrites the window title, from a file the user only listed.
+// Logger: an UNTRUSTED string may not reach the terminal raw. Log messages
+// are concatenated with strings that are not ours: a disk path out of
+// `state.cfg`, a host filename, the path half of a `tnfs://` URL. On POSIX a
+// filename is any byte but '/' and NUL, so "a.dsk\n[ERROR] ROM: ..." is a
+// legal name that forges a second, convincing POM2 error line
+// (`StorageCoordinator::restoreMediaFromSettings` logs a persisted path),
+// "\x1b[2J" clears the screen and "\x1b]0;…\x07" rewrites the window title.
 //
 // So: one log call, one line; no C0 control and no DEL on the wire; and every
-// byte >= 0x80 preserved, because the messages are full of UTF-8 and mangling
-// them would be its own bug.
+// byte >= 0x80 preserved, because the messages are full of UTF-8.
 
 #include "TestTempPath.h"
 #include "Logger.h"
@@ -50,8 +40,7 @@ namespace fs = std::filesystem;
 
 int main()
 {
-    // Never let a probe touch the real per-user config: nothing here reads it,
-    // but the standing rule is the standing rule.
+    // Standing rule: a probe never touches the real per-user config.
     const fs::path home = pom2test::tempDir() / "pom2_log_escape_home";
     fs::remove_all(home);
     fs::create_directories(home / ".config");
@@ -69,8 +58,8 @@ int main()
     const std::string utf8   = "Chargé : café — ダメ";
     const std::string tabs   = "a\tb\rc\x7f\x01";
     // Spelled out rather than taken from Logger.h, so this file compiles
-    // against the pre-fix header too and FAILS there at run time (a pin that
-    // fails to build proves nothing about behaviour).
+    // against a header without the cap too and FAILS there at run time (a pin
+    // that fails to build proves nothing about behaviour).
     constexpr std::size_t kCap = 8192;   // == pom2::kLogMaxMessageBytes
     const std::string huge(kCap + 4096, 'A');
     constexpr int kCalls = 6;
@@ -78,8 +67,8 @@ int main()
     std::fflush(stderr);
     FILE* redirected = std::freopen(capture.string().c_str(), "w", stderr);
     assert(redirected && "could not redirect stderr");
-    // The console prints Info and above by default (2026-11-29); this test
-    // is about what a line looks like, at every level.
+    // The console prints Info and above by default; this test is about what a
+    // line looks like, at every level.
     pom2::log().setConsoleLevel(pom2::LogLevel::Debug);
     pom2::log().error("CLI",     "--load cannot open " + ansi);
     pom2::log().warn ("Storage", "persisted path not found: " + forged);
@@ -96,7 +85,7 @@ int main()
                     std::istreambuf_iterator<char>());
     }
 
-    // 1. One log call, one line. The forged-newline payload made this 7.
+    // 1. One log call, one line: a forged newline makes this 7.
     std::size_t lines = 0;
     for (char c : text) if (c == '\n') ++lines;
     if (lines != kCalls) {

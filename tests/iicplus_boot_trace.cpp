@@ -25,8 +25,7 @@
 //
 // This is a diagnostic tool — it doesn't assert anything, it prints.
 // The CMake target is `test_iicplus_boot_trace`; run from the build
-// directory while we figure out why the //c+ refuses to boot a 5.25"
-// disk via the library-click path.
+// directory.
 
 #include "M6502.h"
 #include "Memory.h"

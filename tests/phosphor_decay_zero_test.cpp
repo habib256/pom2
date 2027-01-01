@@ -1,13 +1,11 @@
-// A zero-persistence phosphor has no history to preserve — bug hunt #10.
+// A zero-persistence phosphor has no history to preserve.
 //
-// The decay rule (today `Apple2Display::decayPhosphor`) answered "no decay" whenever the emulated frame
-// index stood still, for EVERY phosphor, MonoWhite (decay 0.00) included.
-// With merged = max(target, prev x decay) that made the mono painters
-// "pixels can only ever light up" for two permanent callers: the paint
-// editor's never-clocked canvas Memory and a paused / breakpointed machine
-// whose RAM the debugger or the AI server pokes. An erased MonoWhite dot
-// stayed lit forever. Green and amber keep their afterglow: that is the
-// documented intent while paused.
+// `Apple2Display::decayPhosphor` must not answer "no decay" for MonoWhite
+// (decay 0.00) when the emulated frame index stands still: with merged =
+// max(target, prev x decay) an erased dot would stay lit forever for two
+// permanent callers, the paint editor's never-clocked canvas Memory and a
+// paused / breakpointed machine whose RAM the debugger or the AI server pokes.
+// Green and amber keep their afterglow: the documented intent while paused.
 
 #include "Apple2Display.h"
 #include "Memory.h"

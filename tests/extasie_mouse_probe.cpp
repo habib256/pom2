@@ -16,10 +16,9 @@
 
 // Extasie mouse probe — diagnostic, no add_test.
 //
-// The user reports the mouse dead in Extasie (`disks_5.4/gist/Extasie
-// disk1.dsk`, ProDOS, Chat Mauve mixed-mode program). This boots it on a
-// //e with 128 K, a Le Chat Mauve (Féline) and an AppleWin-HLE mouse card,
-// and answers with data:
+// For a dead mouse in Extasie (`disks_5.4/gist/Extasie disk1.dsk`, ProDOS,
+// Chat Mauve mixed-mode program). Boots it on a //e with 128 K, a Le Chat
+// Mauve (Féline) and an AppleWin-HLE mouse card, and shows:
 //   * what the program shows (text-page dumps + PPM frames into
 //     POM2_PROBE_OUT);
 //   * whether it ever TOUCHES the mouse card — a write-watch sink over

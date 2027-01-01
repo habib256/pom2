@@ -16,15 +16,11 @@
 
 // Multi-card smoke for the SlotBus + MountableMediaCard capability layer.
 //
-// Regression guard for the single-instance GUI bugs fixed in the Slot
-// Manager work: several cards of the same media-bearing kind can coexist on
-// the bus. StorageCoordinator::topology and tickDriveActivity walk every
-// slot so a later card cannot hide an earlier one. This test covers
-//   * Two ProDOSHardDiskCards in different slots enumerate as TWO distinct
-//     ProDOSBlockCards; mounting/ejecting one never touches the other.
-//   * Two SmartPortCards likewise; per-card unit type + media are isolated.
-//   * The generic MountableMediaCard cross-cast finds every media card and
-//     reports the right bay count (block card = 1, SmartPort = 2).
+// Several cards of the same media-bearing kind can coexist on the bus:
+// StorageCoordinator::topology and tickDriveActivity walk every slot, so a
+// later card cannot hide an earlier one. Mounting or ejecting on one card
+// never touches the other, and the generic MountableMediaCard cross-cast
+// finds every media card with the right bay count.
 
 #include "TestTempPath.h"
 #include "MountableMediaCard.h"
@@ -126,7 +122,6 @@ bool testTwoBlockCardsIndependent()
         std::printf("FAIL: slot5 card not holding its mount\n"); return false;
     }
 
-    // Now mount the other image into slot 4 — both independent.
     if (!blocks[0]->mountBay(0, pB, err)) {
         std::printf("FAIL: mount slot4: %s\n", err.c_str()); return false;
     }
@@ -168,8 +163,7 @@ bool testTwoSmartPortCardsIndependent()
         return false;
     }
 
-    // Drive both via the generic capability interface (the same path the
-    // Slot Manager uses).
+    // The generic capability interface is the path the Slot Manager uses.
     auto* m2 = dynamic_cast<pom2::MountableMediaCard*>(sps[0]);
     auto* m5 = dynamic_cast<pom2::MountableMediaCard*>(sps[1]);
     if (!m2 || !m5) { std::printf("FAIL: SmartPort not MountableMediaCard\n"); return false; }
@@ -226,8 +220,7 @@ bool testMixedMediaEnumeration()
         std::printf("FAIL: mediaCards()=%zu (want 3)\n", media.size());
         return false;
     }
-    // slot 2 = SmartPort (8 bays by default), slot 5 = ProDOS HD (2 bays —
-    // drive 1 and drive 2), slot 6 = SmartPort (8). All since 2026-09-11.
+    // SmartPort: 8 bays by default. ProDOS HD: 2 bays, drive 1 and drive 2.
     if (media[0]->bayCount() != 8 || media[1]->bayCount() != 2 ||
         media[2]->bayCount() != 8) {
         std::printf("FAIL: bay counts %d,%d,%d (want 8,2,8)\n",

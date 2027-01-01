@@ -143,12 +143,11 @@ void testOutput()
 }
 
 // ── 4b. One replay position for the four DACs ───────────────────────────
-// Each DAC anchored its own cursor on its own first write, so a DAC started
-// later than another replayed the same bus cycle up to a frame apart from
-// it (bug hunt 2026-12-17: -19 ms measured in a harness). Now the card has
-// one cursor: a step written to DAC 0 (left) and DAC 1 (right) on the same
-// cycle reaches the same output sample, whichever DAC started first, and
-// again after a time jump.
+// The card has one cursor: a step written to DAC 0 (left) and DAC 1 (right) on
+// the same cycle reaches the same output sample, whichever DAC started first,
+// and again after a time jump. A cursor per DAC, anchored on its own first
+// write, replays the same bus cycle up to a frame apart (-19 ms measured in a
+// harness, 2026-12-17).
 int stepSample(const std::vector<float>& v, float threshold)
 {
     for (std::size_t k = 0; k < v.size(); ++k)

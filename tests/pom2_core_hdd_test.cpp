@@ -1016,7 +1016,7 @@ void testIIc()
         assert(core.hardDiskBlockCount(0) == blocks);
         assert(core.bootSlot(5));
         runUntilBooted(core, 0x50);
-        assert(guestStatusBlocks(core, 5) == 0xFFFF);  // 65536 used to read 0
+        assert(guestStatusBlocks(core, 5) == 0xFFFF);  // 65536 must not read 0
         assert(guestReadsBlock(core, 5, 0xFFFE));
         if (blocks == 65536) {
             assert(guestReadsBlock(core, 5, 0xFFFF));
@@ -1271,8 +1271,8 @@ void testStatesAgainstBase()
 // that sector's track as the write found it — the PREWRITE section of the
 // machine snapshot. Restored onto the disk's working copy (the libretro
 // core's restore, its run-ahead and rewind included), a flush or an eject
-// right there keeps the unfinished sector as it was, where it used to be
-// refused with a `.recovered.woz` beside the disk.
+// right there keeps the unfinished sector as it was; it is not refused with a
+// `.recovered.woz` beside the disk.
 void testDiskIIStateMidWrite()
 {
     const std::string disk = "pom2_core_hdd_midwrite.dsk";

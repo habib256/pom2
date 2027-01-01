@@ -160,12 +160,12 @@ void testCallgrind()
     assert(perFn.size() == 4);
 
     // A program's labels name RAM only: Monitor time stays its own page, it
-    // is not filed under the program's last symbol (bug hunt 2026-11-19).
+    // is not filed under the program's last symbol.
     const std::string rom = pom2::callgrindProfile(
         { { 0xFDED, 4, 40, pom2::DebugBank{ pom2::DebugBank::Rom, 0, 0 } } }, &syms, "");
     assert(rom.find("fn=page $FD\n") != std::string::npos);
     assert(rom.find("fn=sub") == std::string::npos);
-    // …nor DOS, far above the program in the same RAM (round 2).
+    // …nor DOS, far above the program in the same RAM.
     const std::string dos = pom2::callgrindProfile({ { 0xB7B5, 3, 30, main } }, &syms, "");
     assert(dos.find("fn=page $B7\n") != std::string::npos);
 

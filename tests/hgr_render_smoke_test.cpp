@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Smoke test for Apple2Display's HGR pipeline (3.0 — MAME-style decoder).
+// Smoke test for Apple2Display's HGR pipeline (MAME-style decoder).
 //
 // The colour path follows MAME apple2video.cpp by benrg (PR #10773):
 //   1. Build a 14-bit-per-byte stream (each visible HGR bit doubled);
@@ -131,8 +131,8 @@ int main()
     testMonochromeDotPatterns();
     Memory mem;
     Apple2Display display;
-    // Raw LUT output — easy to assert exactly. The CPU-side glow has been
-    // retired; the GPU CRT shader (handled in MainWindow) does halation now.
+    // Raw LUT output — easy to assert exactly: halation is the GPU CRT
+    // shader's (handled in MainWindow).
 
     // Force HGR mode: $C050 set graphics, $C057 set hi-res, page 1.
     (void)mem.memRead(0xC050);
@@ -144,8 +144,8 @@ int main()
     display.render(mem);
     for (int x = 0; x < 7; ++x) assert(*pixelAt(display, x, 0) == kBlack);
 
-    // ── $7F at col 0 (group 1): all 7 pixels white. The new renderer
-    //    achieves this because every 7-bit window over a fully-lit run
+    // ── $7F at col 0 (group 1): all 7 pixels white, because every 7-bit
+    //    window over a fully-lit run
     //    has either popcount ≥ 6 or all four NTSC phases lit, both of
     //    which short-circuit to white in the LUT.
     clearScanline(mem, 1);
@@ -295,11 +295,11 @@ int main()
         assert(got == kBlack);
     }
 
-    // ── 80STORE+PAGE2 must NOT redirect single-HGR to aux (round-5 fix) ──
+    // ── 80STORE+PAGE2 must NOT redirect single-HGR to aux ───────────────
     //    The //e video scanner only reads aux RAM in DHGR (80COL on); single
     //    hi-res always displays MAIN page 1. A MAIN row of $7F must render
     //    white even when aux page 1 holds $00 and 80STORE+HIRES+PAGE2 are
-    //    all set. (The bug redirected the scanner to aux → black garbage.)
+    //    all set.
     {
         Memory m2;
         m2.setIIEMode(true);

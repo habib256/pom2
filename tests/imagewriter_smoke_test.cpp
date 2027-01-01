@@ -231,9 +231,7 @@ void testBitImageGraphics()
     ImageWriter lq(144, ImageWriter::PaperSize::Letter);
     feed(lq, "\x1b" "E\x1b" "C0002");
     // …and it selects an LQ DENSITY: pitch index 2 | 8 = 10, which is
-    // 192 dpi, not the 96 dpi of index 2. The status line read the density
-    // out of a truncated 8-entry copy of the table with `printRes_ & 7`, so
-    // every LQ pass reported its non-LQ twin.
+    // 192 dpi, not the 96 dpi of index 2 (what `printRes_ & 7` would read).
     assert(lq.status().graphicsDpi == 192);
     for (int i = 0; i < 6; ++i) lq.printChar(0xFF);   // 2 columns x 3 bytes
     assert(!lq.status().inGraphics);
@@ -329,11 +327,9 @@ void testRgbaExport()
     }
     assert(sawBlackInk && sawWhitePaper);
 
-    // The output is sized from w*h but the loop used to run over pix.size(),
-    // so a Page whose pixel buffer is LONGER than its declared geometry wrote
-    // past the end of the caller's vector — a heap overflow driven by the
-    // page, not by the caller. Both directions are pinned here: an oversized
-    // buffer stops at w*h, and a short one fills the rest with bare paper.
+    // The loop is bounded by w*h, not pix.size() (else a heap overflow of the
+    // caller's vector): an oversized buffer stops at w*h, and a short one
+    // fills the rest with bare paper.
     {
         ImageWriter::Page big;
         big.w = 4; big.h = 2;
@@ -395,16 +391,11 @@ void testSpoolSeam()
     assert(iw.bytesReceived() == 4);
 
     // ─── Source handover ────────────────────────────────────────────────
-    // Regression: the cursor was re-seated at 0 on any source change, so a
-    // source whose spool outlives its source status re-delivered the whole
-    // thing. The SSC printer tap is exactly that — its spool is never
-    // cleared by the app, and the "Feed ImageWriter printer" checkbox is a
-    // one-click toggle. Two SSCs is the //c's default layout (slot 1 =
-    // printer port, slot 2 = modem port), so unticking slot 1 handed the
-    // source to slot 2 and printed the entire modem transcript.
-    //
-    // Modelled here with a second card standing in for the other source:
-    // what matters is that it arrives already holding bytes.
+    // A source change must not re-seat the cursor at 0: the SSC printer tap's
+    // spool is never cleared by the app, and two SSCs is the //c's default
+    // layout (slot 1 = printer port, slot 2 = modem port), so unticking
+    // slot 1's "Feed ImageWriter printer" would print the whole modem
+    // transcript. A second card already holding bytes stands in for it.
     {
         PrinterCard a(1), b(2);
         ImageWriter pr(72, ImageWriter::PaperSize::Letter);
@@ -445,8 +436,7 @@ void testSpoolSeam()
         assert(pr.bytesReceived() == 2);
 
         // A source dropping out entirely (card unplugged / tap unticked)
-        // and coming back must not replay either. That is the off/on
-        // toggle that reprinted whole jobs.
+        // and coming back must not replay either.
         src = nullptr;                      // the no-source frame
         assert(drain(a) == 0);
         assert(pr.bytesReceived() == 2);
@@ -469,13 +459,9 @@ void testMechanismPacing()
     assert(iw.bytesReceived() == 0);               // nothing printed yet
 
     // One 60 Hz frame buys 16.667 ms, and a draft character costs 1/250 s =
-    // 4.0 ms, so EXACTLY 4 characters land — the arithmetic this test has
-    // always stated in prose while asserting only `> 0 && < 11`, which held
-    // just as well for the 180 cps the model table had carried since
-    // d20871c3 (3 characters). Pin the rate, not the range: 4 at 250 cps, 3
-    // at 180. Apple's published figure is 250 (ImageWriter II Owner's Manual,
-    // "Specifications"), which is also what the Speed combo promises the
-    // user.
+    // 4.0 ms, so EXACTLY 4 characters land. Pin the rate, not a range: 4 at
+    // 250 cps, 3 at 180. Apple's published figure is 250 (ImageWriter II
+    // Owner's Manual, "Specifications"), which the Speed combo also promises.
     iw.tick(1.0 / 60.0);
     const uint64_t afterOneFrame = iw.bytesReceived();
     assert(afterOneFrame == 4);
@@ -504,8 +490,8 @@ void testMechanismPacing()
     nlq.tick(1.0 / 60.0);
     assert(nlq.bytesReceived() < afterOneFrame);
 
-    // Instant is the old behaviour — everything lands the moment it is
-    // queued and ticked, and switching to it never strands a job.
+    // Instant: everything lands the moment it is queued and ticked, and
+    // switching to it never strands a job.
     ImageWriter fast(72, ImageWriter::PaperSize::Letter);
     fast.queueBytes(reinterpret_cast<const uint8_t*>(line), std::strlen(line));
     fast.setSpeed(ImageWriter::Speed::Instant);
@@ -525,25 +511,22 @@ void testMechanismPacing()
 
 void testCommandBoundsAndTabs()
 {
-    // Six defects found by auditing the port against the ImageWriter II
-    // Technical Reference rather than only against greg-kennedy's
-    // imagewriter.cpp. Four are inherited reference bugs that still put
-    // wrong ink on paper, so POM2 deviates deliberately — the kind of
-    // divergence CLAUDE.md asks to be commented at the site and pinned.
+    // Behaviour per the ImageWriter II Technical Reference where
+    // greg-kennedy's imagewriter.cpp ("the reference" below) differs: some
+    // of its bugs put wrong ink on paper, so POM2 deviates deliberately.
     const double kChar = 1.0 / 12.0;           // 12 cpi default cell
 
     // 1. HT goes to the NEAREST stop right of the head, not the farthest.
     //    Reference (imagewriter.cpp:1131-1141) keeps overwriting as it
-    //    scans, so the first TAB jumped to the LAST stop and every later
-    //    one was a no-op — every columnar report came out as one column.
+    //    scans, so its first TAB jumps to the LAST stop and every later
+    //    one is a no-op.
     //
     //    The stops themselves are measured FROM THE LEFT MARGIN and numbered
     //    from 1: "Margin position column numbers start with 000, while tab
     //    position column numbers start with 001. Thus … a margin setting of 5
     //    starts each line at the same position as a tab setting of 6."
     //    (ImageWriter II Technical Reference, Setting a Line of Tab Stops.)
-    //    POM2 measured them from the paper edge, zero-based — which is why
-    //    the numbers below are margin + (n-1) cells and not n cells.
+    //    So the numbers below are margin + (n-1) cells and not n cells.
     {
         ImageWriter iw(144, ImageWriter::PaperSize::Letter);
         const double m = 0.25;                 // power-on left margin
@@ -557,9 +540,9 @@ void testCommandBoundsAndTabs()
         assert(std::abs(iw.status().headX - (m + 29 * kChar)) < 1e-9);
     }
 
-    // 1b. The manual's own worked equivalence, and the failure it hides.
-    //     With the margin moved right, a stop numbered below the margin's own
-    //     column used to land LEFT of the head and HT became a silent no-op.
+    // 1b. The manual's own worked equivalence, with the margin moved right:
+    //     a stop numbered below the margin's own column must not land LEFT
+    //     of the head, where HT is a silent no-op.
     {
         ImageWriter iw(144, ImageWriter::PaperSize::Letter);
         feed(iw, "\x1B" "E");                  // elite, 12 cpi
@@ -602,17 +585,14 @@ void testCommandBoundsAndTabs()
     //    proportional pitches as 144 dpi (Pica, ESC p) and 160 dpi (Elite,
     //    ESC P).
     //
-    //    This case used to assert ESC 3 as a PERSISTENT +3/120" added to
-    //    every following advance — half right (it is not the reference's
-    //    absolute `curX_ = n/unit`, which threw the head from 1.25" back to
-    //    0.02"), half wrong in both the shape and the unit. It ruined the
-    //    same justified line the reference's bug did, only more slowly.
+    //    Two wrong readings to avoid: the reference's absolute
+    //    `curX_ = n/unit` (throws the head from 1.25" back to 0.02"), and a
+    //    PERSISTENT +n/120" on every following advance.
     {
         // Baseline: what one 'X' advances by in proportional mode with no
-        // extra intercharacter space. NOT hardcoded — since the character
-        // ROMs landed, a proportional advance is the glyph's own escapement
-        // (see docs/printer_plan.md phase A), so pinning a number here would
-        // pin the font data rather than this command's behaviour.
+        // extra intercharacter space. NOT hardcoded — a proportional advance
+        // is the glyph's own escapement (see docs/printer_plan.md phase A), so
+        // a number here would pin the font data, not this command.
         double plain = 0.0;
         {
             ImageWriter iw(144, ImageWriter::PaperSize::Letter);
@@ -695,9 +675,8 @@ void testCommandBoundsAndTabs()
         assert(!iw.currentPageBlank());        // still on the platen
     }
 
-    // 4. `ESC H 0000` — a zero-length page made every LF eject, so three
-    //    line feeds produced three sheets and a real job rolled the whole
-    //    32-page stack away in blanks.
+    // 4. `ESC H 0000` — a zero-length page must not make every LF eject (a
+    //    real job would roll the whole 32-page stack away in blanks).
     {
         ImageWriter iw(144, ImageWriter::PaperSize::Letter);
         feed(iw, "\x1B" "H0000");
@@ -711,10 +690,8 @@ void testCommandBoundsAndTabs()
     //    example is unambiguous: "sets the left margin to the 36th character
     //    position (note that, since the first character position is in column
     //    0, the 36th position is in column 35): PRINT CHR$(27);"L035"".
-    //    POM2 subtracted one, so every margin sat a whole character too far
-    //    left and `ESC L 000` produced a negative one that clipped the first
-    //    glyph. The clamp to the sheet stays — `ESC L 999` put the margin 83"
-    //    out and every page came out blank, silently.
+    //    The margin is clamped to the sheet: unclamped, `ESC L 999` puts it
+    //    83" out and every page comes out blank, silently.
     {
         ImageWriter iw(144, ImageWriter::PaperSize::Letter);
         feed(iw, "\x1B" "L010");
@@ -723,8 +700,8 @@ void testCommandBoundsAndTabs()
         feed(iw, "\x1B" "L035");
         assert(std::abs(iw.status().headX - (ImageWriter::kHomeX + 35 * kChar)) < 1e-9);
         // …and 000 is position 0 exactly, the power-on far-left travel —
-        // where the head sits at power-on (kHomeX), not the paper edge: the
-        // margin used to land 1/4" LEFT of the power-on position (2026-10-27).
+        // where the head sits at power-on (kHomeX), not the paper edge 1/4"
+        // to its left.
         // Setting the margin does not RETRACT a head that is already past it
         // — the manual's model is that a new margin takes effect from the
         // next line — so ask the carriage to return and check where it lands.
@@ -747,9 +724,8 @@ void testCommandBoundsAndTabs()
     // 7. `US n` (CONTROL-_) feeds n blank lines, and the count is the byte
     //    RIGHT AFTER US — there is no command selector. Table 5-11: "CTRL-_ n
     //    | 31 dn | 1F hn | Feeds 1 to 15 lines of blank paper (n = 1 to 9, :,
-    //    ;, <, =, >, or ?)". POM2 decoded it like an ESC sequence, so only
-    //    `US '3'` did anything at all — and that swallowed the next byte of
-    //    text as its parameter.
+    //    ;, <, =, >, or ?)". Decoded like an ESC sequence, only `US '3'`
+    //    would work, and it would swallow the next byte of text.
     {
         const double kLine = 1.0 / 6.0;
 
@@ -759,7 +735,7 @@ void testCommandBoundsAndTabs()
         feed(one, "\x1F" "1");
         assert(std::abs(one.status().headY - (y0 + kLine)) < 1e-9);
 
-        // '?' is 15 — the top of the range, and the byte that used to feed 0.
+        // '?' is 15 — the top of the range.
         ImageWriter fifteen(144, ImageWriter::PaperSize::Letter);
         fifteen.setAutoFeed(false);
         feed(fifteen, "\x1F" "?");
@@ -771,7 +747,7 @@ void testCommandBoundsAndTabs()
         feed(five, "\x1F" "5");
         assert(std::abs(five.status().headY - 5 * kLine) < 1e-9);
 
-        // `US '3'` used to be the ONLY working spelling, and it ate the 'A'.
+        // `US '3'` must not eat the 'A'.
         ImageWriter three(144, ImageWriter::PaperSize::Letter);
         three.setAutoFeed(false);
         feed(three, "\x1F" "3AB");
@@ -814,10 +790,9 @@ void testCommandBoundsAndTabs()
     //    commands — "ESC D CTRL-@ CTRL-D … Perforation skip disabled / ESC Z
     //    CTRL-@ CTRL-D … Perforation skip enabled".
     //
-    //    POM2 read it off switch A bit 4, which is A-5 (soft select
-    //    response), with the opposite polarity and a quarter inch. So the
-    //    manual's own enable did nothing, while `ESC D <0x10><0>` — bits a
-    //    driver sets to restate the defaults — switched a margin ON.
+    //    Not to be confused with switch A bit 4, which is A-5 (soft select
+    //    response): `ESC D <0x10><0>`, which a driver sends to restate the
+    //    defaults, must not switch a margin ON.
     {
         // Power-on: no skip (SW 1-5 factory setting), so the sheet starts at
         // the very top and a fresh page has no margin.
@@ -855,10 +830,10 @@ void testCommandBoundsAndTabs()
     }
 
     // 6. The stall watchdog must not fire on a byte that is merely SLOW.
-    //    `ESC H 9999` + FF is honest mechanism time, and a flat 10 s cap
-    //    cut it short and logged a STALL for a printer working correctly.
-    //    ESC H is a FORM length now ([B] TR p. 61, 0001-9999), no longer
-    //    clamped to the sheet: 9999/144 = 69.4 inches of paper at 4 in/s.
+    //    `ESC H 9999` + FF is honest mechanism time; a flat 10 s cap would
+    //    cut it short and log a STALL for a printer working correctly. ESC H is a FORM length
+    //    ([B] TR p. 61, 0001-9999), not clamped to the sheet:
+    //    9999/144 = 69.4 inches of paper at 4 in/s.
     {
         ImageWriter iw(144, ImageWriter::PaperSize::Letter);
         iw.setSpeed(ImageWriter::Speed::Draft);
@@ -879,17 +854,13 @@ void testCommandBoundsAndTabs()
 
 void testBoundedCatchUp()
 {
-    // Regression: past a 1 MiB backlog, queueBytes() called flushPending()
-    // and printed the WHOLE backlog synchronously — on the UI thread, from
-    // pumpImageWriter(). Measured from a real 6502: 0.6 s for an Applesoft
-    // print loop, 5.4 s for random binary, 119 s for a form-feed storm,
-    // all inside one frame. The credit cap in tick() bounds credited
-    // *seconds*; it never bounded the *work*.
-    //
-    // The contract now: queueBytes() never prints, and each tick does a
-    // bounded slice — capped in bytes AND in sheet ejects, because an
-    // eject copies a whole page raster and so is orders of magnitude
-    // dearer than a glyph.
+    // queueBytes() never prints, and each tick does a bounded slice — capped
+    // in bytes AND in sheet ejects, because an eject copies a whole page
+    // raster and so is orders of magnitude dearer than a glyph. The CPU thread
+    // runs it under `stateMutex` (PrinterMechanism.h); a synchronous flush of
+    // a 1 MiB backlog, queued by a real 6502, was measured at 0.6 s for an
+    // Applesoft print loop, 5.4 s for random binary, 119 s for a form-feed
+    // storm. Bounding a tick's credited *seconds* does not bound its *work*.
     const size_t kOver = (1u << 20) + 4096;        // just past kMaxBacklog
 
     // 1. A 1 MiB+ dump of plain text: queueBytes prints nothing at all,
@@ -971,9 +942,8 @@ void testAutoLineFeedDetection()
 {
     // The SW A-8 question — feed on CR or not — has three right answers
     // depending on who is sending, and Auto settles it from the stream.
-    // Regression: with the printer always feeding, Print Shop's colour
-    // passes (separated by a bare CR so they overprint) marched down the
-    // page as a coloured staircase instead of landing on one line.
+    // A printer that always feeds turns Print Shop's colour passes
+    // (separated by a bare CR so they overprint) into a coloured staircase.
     const double kLine = 1.0 / 6.0;
 
     // 1. Bare CR (a plain PR#n : PRINT) — the printer must feed, or the
@@ -1007,9 +977,8 @@ void testAutoLineFeedDetection()
         assert(std::abs(iw.status().headX - 0.25) > 1e-9);   // it did print
     }
 
-    // 3b. The Diablo head latches the same way (bug hunt 2026-10-23): it
-    //     swallowed the LF but kept feeding on every later bare CR, so a
-    //     daisywheel driver's underline pass landed a line low.
+    // 3b. The Diablo head latches the same way, or a daisywheel driver's
+    //     underline pass lands a line low.
     {
         ImageWriter iw(72, ImageWriter::PaperSize::Letter);
         iw.setModel(pom2::IwModel::LaserWriterDiablo);
@@ -1056,12 +1025,10 @@ void testAutoLineFeedDetection()
     }
 
     // 7. `ESC c` (initialize printer) re-arms it too — and it is the only
-    //    thing a GUEST can send that does. Regression: the latch used to
-    //    survive every reset the guest could reach, so it was scoped to
-    //    the host session rather than the job. Job 1 in the CR+LF
-    //    convention latched CR "don't feed"; job 2 sending bare CRs (a
-    //    plain `PR#n : LIST`) then printed its whole listing overprinted
-    //    onto one black line, unrecoverable from inside the guest.
+    //    thing a GUEST can send that does. Without it, job 1 in the CR+LF
+    //    convention latches CR "don't feed" and job 2 sending bare CRs (a
+    //    plain `PR#n : LIST`) overprints its whole listing onto one line,
+    //    unrecoverable from inside the guest.
     {
         ImageWriter iw(72, ImageWriter::PaperSize::Letter);
         feed(iw, "REPORT\r\nTOTAL\r\n");           // job 1: CR+LF driver
@@ -1079,8 +1046,7 @@ void testAutoLineFeedDetection()
     // 8. …but a bare CR WITHOUT `ESC c` must still overprint. This is the
     //    guard on case 7: Print Shop separates its yellow/cyan/magenta
     //    passes with a bare CR and never sends `ESC c`, so re-arming on
-    //    anything looser would march its colour passes down the page as a
-    //    staircase — the exact bug the detector exists to prevent.
+    //    anything looser would bring the colour staircase back.
     {
         ImageWriter iw(72, ImageWriter::PaperSize::Letter);
         feed(iw, "PASS1\r\n");
@@ -1097,11 +1063,10 @@ void testAutoLineFeedDetection()
 
 void testNoUnaffordableByte()
 {
-    // Regression: the credit cap was a flat 1 s, but a form feed near the
-    // top of a Letter sheet costs 2.2 s of paper transport — so that byte
-    // could never be afforded, the queue stalled forever, and (with BUSY
-    // wired back to the card) the guest hung in its firmware ACK loop.
-    // Print Shop froze on every page eject.
+    // Credit must be able to reach the dearest byte: a form feed near the top
+    // of a Letter sheet costs 2.2 s of paper transport, so a flat 1 s credit
+    // cap would stall the queue forever and (with BUSY wired back to the card)
+    // hang the guest in its firmware ACK loop, as in Print Shop on page eject.
     ImageWriter iw(72, ImageWriter::PaperSize::Letter);
     iw.setSpeed(ImageWriter::Speed::Draft);
     const uint8_t job[] = { 'H', 'I', 0x0C };       // two chars, then FF
@@ -1112,7 +1077,7 @@ void testNoUnaffordableByte()
     assert(iw.completedPageCount() == 1);          // the sheet came out
 
     // Same for the NLQ carriage return, whose slew from the right margin
-    // is also longer than the old cap.
+    // is also longer than 1 s.
     ImageWriter nlq(72, ImageWriter::PaperSize::Ledger);   // 11 in wide
     nlq.setSpeed(ImageWriter::Speed::NLQ);
     const uint8_t wide[] = { 0x0C, 0x0D };
@@ -1135,15 +1100,10 @@ void testNoUnaffordableByte()
 
 void testTraceClosedOnDestruction()
 {
-    // Regression: the printer owned the trace `FILE*` but had no
-    // destructor, and `stopTrace()` was only ever reached from the
-    // panel's checkbox. Quitting while tracing therefore stranded the
-    // partial hex row inside `traceRow_` — it had never reached stdio, so
-    // the C runtime's exit flush could not save it — and the file ended
-    // with no footer. On the `POM2_TRACE_PRINTER=1` path (the one used to
-    // capture a trace for a bug report) that meant every trace ended
-    // truncated, with no way to tell it apart from one cut short by a
-    // crash.
+    // The destructor must stop the trace: the partial hex row lives in
+    // `traceRow_`, which the C runtime's exit flush cannot save, and a file
+    // with no footer cannot be told apart from one cut short by a crash
+    // (`POM2_TRACE_PRINTER=1` is how bug-report traces are captured).
     const std::string path = "imagewriter_trace_dtor_test.log";
     std::remove(path.c_str());
 
@@ -1155,7 +1115,7 @@ void testTraceClosedOnDestruction()
         // Fewer than the 16 bytes that force a row flush, so the whole
         // row is still buffered when the printer goes away.
         feed(iw, "HI");
-    }   // ← destructor: this is what used to lose the row
+    }   // ← destructor: must flush the row
 
     std::FILE* f = std::fopen(path.c_str(), "rb");
     assert(f);
@@ -1175,14 +1135,13 @@ void testTraceClosedOnDestruction()
     std::printf("  ok: trace flushed + closed when the printer is destroyed\n");
 }
 
-// 12. Parser hardening (bug-hunt 2026-07-28). Three ways a hostile or
-//     corrupted stream used to wedge or corrupt the parser:
-//       a) a non-digit inside an ESC G count went negative and the
-//          uint32_t cast turned it into ~4 G bytes of graphics data —
-//          the printer went deaf for the rest of the session;
-//       b) ESC ' / ESC I left the previous command's parameter count
-//          armed, so the next 1-6 printable characters were swallowed;
-//       c) ESC r (reverse feed) + LFs walked the head to negative Y.
+// 12. Parser hardening. Three ways a hostile or corrupted stream could
+//     wedge or corrupt the parser:
+//       a) a non-digit inside an ESC G count goes negative and a uint32_t
+//          cast makes it ~4 G bytes of graphics data (printer deaf);
+//       b) ESC ' / ESC I leaving the previous command's parameter count
+//          armed swallows the next 1-6 printable characters;
+//       c) ESC r (reverse feed) + LFs walks the head to negative Y.
 void testParserHardening()
 {
     // a) ESC G with a corrupted digit must not wedge in graphics mode.
@@ -1197,9 +1156,8 @@ void testParserHardening()
         assert(inkPixels(iw.currentPage()) > 0);
     }
 
-    // b) ESC I right after a parametered command must not eat text. The
-    //    stale parameter count used to swallow "HELL"; a whole custom-
-    //    character load (ESC I … CTRL-D, see testCustomCharacters) now sits
+    // b) ESC I right after a parametered command must not eat text. A whole
+    //    custom-character load (ESC I … CTRL-D, see testCustomCharacters) sits
     //    between the graphics and the text and must print nothing itself.
     {
         ImageWriter iw, ref;
@@ -1224,29 +1182,21 @@ void testParserHardening()
 
 void testEjectInvalidatesSheetReferences()
 {
-    // Regression (heap use-after-free, confirmed under AddressSanitizer).
-    // The ImageWriter panel bound
-    //
-    //     const Page& page = (shown < nDone) ? iw.completedPage(shown)
-    //                                        : iw.currentPage();
-    //
-    // near the top of the frame and then, further down the SAME frame, its
-    // "Print now" button called iw.flushPending() before handing `page` to
-    // uploadPage(). Whatever the queue held, that call can eject, and an
-    // eject invalidates the binding two different ways:
+    // Guards a heap use-after-free in the ImageWriter panel: a `const Page&`
+    // bound before its "Print now" button calls iw.flushPending(). That call
+    // can eject, which invalidates the binding two different ways:
     //
     //   * newPage() push_back()s into pages_, which REALLOCATES — the
-    //     reference dangles and uploadPage() read freed memory;
+    //     reference dangles;
     //   * at the 32-sheet cap it first erase()s the front, which shifts
     //     without reallocating — nothing dangles, but every index then
     //     names a different sheet, so `shown`, `nDone` and the panel's
     //     texture cache key (droppedPageCount() + shown) stop agreeing.
     //
-    // The panel is GL + Dear ImGui and cannot be driven headlessly, so what
-    // is pinned here is the printer-side fact its ordering discipline
-    // exists for. The discipline itself — mutate first, re-resolve after,
-    // never hold a Page reference across a call into the printer — lives
-    // next to the `Selection` helper in ImageWriter_ImGui.cpp.
+    // The panel is GL + Dear ImGui and cannot be driven headlessly, so only
+    // the printer-side fact is pinned here. The discipline — mutate first,
+    // re-resolve after, never hold a Page reference across a call into the
+    // printer — lives next to `Selection` in ImageWriter_ImGui.cpp.
     const uint8_t job[] = { 'Z', 0x0C };       // one inked line, then eject
 
     // 1. Ejecting reallocates: a reference taken before flushPending() does
@@ -1303,23 +1253,17 @@ void testEjectInvalidatesSheetReferences()
 
 void testRepeatIsPacedNotAtomic()
 {
-    // Regression: `ESC R nnn c` expanded all nnn copies inside the single
-    // input byte that completed the sequence — and `c` may itself be a form
-    // feed. Neither catch-up budget can bound that (both are only checked
-    // BETWEEN input bytes), and byteCost charged the terminating byte
-    // nothing, because `numParam_ < neededParam_` still holds on it, so the
-    // sequence ran free of credit on the paced path too.
-    //
-    // Measured for `PR#1 : PRINT CHR$(27);"R999";CHR$(12)`: 773 ms inside
-    // ONE tick() at Letter/144 dpi and 13.8 s at Ledger/288 dpi, with 999
-    // sheets ejected and 967 dropped — the user's whole tray gone in the
-    // same frame, worse than the freeze the catch-up budgets were added to
-    // fix.
-    //
     // The contract: a repeat run is resumable state paced by byteCost like
     // any other printing, and every one of the 999 sheets still comes out.
-    // Clamping the count is not a fix — a real printer prints 999
+    // Clamping the count is not an option — a real printer prints 999
     // characters, and truncating a valid job is silent output corruption.
+    //
+    // `ESC R nnn c` must not expand inside the input byte that completes it
+    // (`c` may itself be a form feed): the catch-up budgets are only checked
+    // BETWEEN input bytes, and byteCost charges that terminating byte
+    // nothing, because `numParam_ < neededParam_` still holds on it.
+    // Measured when atomic, `PR#1 : PRINT CHR$(27);"R999";CHR$(12)`: 773 ms
+    // in ONE tick() at Letter/144 dpi, 13.8 s at Ledger/288 dpi.
     const uint8_t job[] = { 0x1B, 'R', '9', '9', '9', 0x0C };
 
     // 1. Paced path. Six bytes is far under kMaxBacklog, so catch-up never
@@ -1380,11 +1324,10 @@ void testRepeatIsPacedNotAtomic()
 
     // 3. `ESC V nnnn c` / `ESC U nnnn abc` are the same shape at ten times
     //    the count. They eject nothing (a dot column never moves paper),
-    //    but a backlog of them cost 1.4 s in ONE catch-up tick against
-    //    9 ms for the same backlog of plain text, because every column ran
-    //    free inside one input byte. Routed through the same resumable
-    //    state they are ordinary bit-image bytes: paced, and priced at the
-    //    dot-column rate.
+    //    but expanded inside one input byte a backlog of them costs 1.4 s in
+    //    ONE catch-up tick, against 9 ms for plain text. Through the same
+    //    resumable state they are ordinary bit-image bytes: paced, and
+    //    priced at the dot-column rate.
     {
         ImageWriter iw(72, ImageWriter::PaperSize::Letter);
         iw.setSpeed(ImageWriter::Speed::Draft);
@@ -1431,13 +1374,9 @@ void testRepeatIsPacedNotAtomic()
 
 // The carriage stops at the right margin — including in GRAPHICS.
 //
-// Found by fuzzing the control stream (bug hunt 8 round 2). `printBitGraph`
-// advanced `curX_` per dot column with no margin test, while every other
-// head-motion path in the file has one, so an over-long bit-image run walked
-// the head off the sheet: `ESC V 9060 <col>` at 80 dpi parked it 113 inches
-// out on an 8.5-inch page and the mechanism charged the full dot-column rate
-// for all 9 060 columns — 22 emulated seconds of BUSY, printing nothing,
-// because fillDots had already clipped every one of those dots away.
+// Without a margin test in `printBitGraph`, `ESC V 9060 <col>` at 80 dpi
+// parks the head 113 inches out on an 8.5-inch page and charges 22 emulated
+// seconds of BUSY for dots that fillDots clips away.
 //
 // Two properties, and the first is what makes the second safe:
 //   1. OUTPUT NEUTRALITY. An over-long run must produce EXACTLY the page an
@@ -1471,10 +1410,8 @@ void testGraphicsStopsAtTheRightMargin()
     const auto huge  = runV("9999", 0xFF);
     const auto large = runV("4000", 0xFF);
 
-    // 1. Same ink, both times: everything past the margin was already being
-    //    thrown away by the raster clip, so dropping it earlier cannot move a
-    //    single dot. (This is the assertion that would fail if the excess were
-    //    wrapped to the next line instead of discarded.)
+    // 1. Same ink, both times. (This is the assertion that would fail if the
+    //    excess were wrapped to the next line instead of discarded.)
     assert(huge.first == large.first);
     // …and the page is not blank, so the comparison means something.
     bool anyInk = false;
@@ -1482,9 +1419,8 @@ void testGraphicsStopsAtTheRightMargin()
     assert(anyInk);
 
     // 2. Bounded time. One 8.5" line at 80 dpi Draft is well under a second of
-    //    mechanism time; before the fix this took 454 ticks (22.7 s) for the
-    //    9 060-column case and scaled with the count. Both counts must now
-    //    cost the same — the head stops in the same place either way.
+    //    mechanism time. Both counts must cost the same — the head stops in
+    //    the same place either way.
     assert(huge.second == large.second);
     assert(huge.second < 100);            // < 5 emulated seconds
 
@@ -1509,10 +1445,9 @@ void testGraphicsStopsAtTheRightMargin()
 // the WORK, and not every unit costs time: escape parameters are free, and so
 // is every bit-image column past the right margin (the carriage is against
 // the stop, the column is discarded). A guest that floods `ESC V 9999` past
-// the margin therefore queued millions of zero-cost units, and one tick — on
-// the UI thread, from pumpImageWriter() — drained the lot with the window
-// frozen for it. The catch-up path has had a per-tick budget since the
-// 1 MiB-backlog fix; this is the same budget on the paced path.
+// the margin queues millions of such units, and one unbounded tick would
+// stall its caller, the CPU thread (PrinterMechanism.h). So every unit is
+// charged at least one cycle (ImageWriter::cyclesFor).
 void testPacedDrainIsBounded()
 {
     ImageWriter iw(144, ImageWriter::PaperSize::Letter);
@@ -1555,10 +1490,7 @@ void testPacedDrainIsBounded()
 //   ESC K3 CR ESC G….      cyan    pass   — bare CR: SAME line
 //   ESC K2 CR ESC G….      magenta pass   — bare CR: SAME line
 //
-// Run in the DEFAULT AutoFeed::Auto, because that is what a user gets and
-// because the whole point of Auto is to settle "does CR feed paper?" from
-// the stream — get it wrong and the passes come out as a coloured staircase
-// instead of one picture.
+// Run in the DEFAULT AutoFeed::Auto, because that is what a user gets.
 void testPrintShopColourPass()
 {
     ImageWriter iw(144, ImageWriter::PaperSize::Letter);
@@ -1638,9 +1570,9 @@ void testPrintShopColourPass()
 // ── ESC V must not re-arm the 7-bit mask on a printer whose B-6 is open ──
 // `ESC Z $00 $20` opens B-6 (the eighth data bit reaches the character
 // generator — what any driver printing high-ASCII or MouseText does). The
-// ESC V / ESC U repeat raised the mask for its pattern byte and restored a
-// constant 0 afterwards, so from the first dot-column repeat on $8D was a
-// carriage return again instead of a glyph.
+// ESC V / ESC U repeat raises the mask for its pattern byte and must restore
+// the switch's value, not a constant 0, or $8D becomes a carriage return
+// again instead of a glyph.
 static void testRepeatRestoresEighthBitSwitch()
 {
     ImageWriter esc8(144, ImageWriter::PaperSize::Letter);
@@ -1664,8 +1596,8 @@ static void testRepeatRestoresEighthBitSwitch()
     std::printf("  ESC V keeps switch B-6's eighth bit: OK\n");
 
     // A power-off in the middle of the run abandons it, and the mask
-    // restore it owed with it: `ESC c` re-derives msb_, a power-off did
-    // not, so the next job's bytes kept ESC V's mask. Both B-6 settings.
+    // restore it owed with it: the power-off must re-derive msb_, as
+    // `ESC c` does. Both B-6 settings.
     for (const bool open : { false, true }) {
         ImageWriter iw(72, ImageWriter::PaperSize::Letter);
         iw.setPowered(true);
@@ -1689,10 +1621,10 @@ static void testRepeatRestoresEighthBitSwitch()
 }
 
 // ── Epson ESC R (charset) must not cancel ESC N (skip over perforation) ──
-// The ESC/P charset handler ran the whole C. Itoh updateSwitch(), whose
-// other half re-derives the page window from switch B-3 — which an FX-80
-// spells as ESC N / ESC O instead. Selecting a character set therefore
-// wiped the skip and the form came back an inch longer.
+// The ESC/P charset handler calls the C. Itoh updateSwitch(), whose other half
+// re-derives the page window from switch B-3 — which an FX-80 spells as ESC N /
+// ESC O instead. It must keep the margins across that call, or the skip is
+// wiped and the form comes back an inch longer.
 static void testEpsonCharsetKeepsPerforationSkip()
 {
     auto headYAfter66LF = [](bool escN, bool escR) {
@@ -1727,7 +1659,7 @@ static void testDmpIgnoresEscGOnly()
     std::printf("  DMP ignores ESC g and prints what follows: OK\n");
 }
 
-// ── Bug hunt #10: ESC/P proportional, master select, tab rack, A-8 ──────
+// ── ESC/P proportional, master select, tab rack, A-8 ────────────────────
 static void testEscPProportionalIsConsumed()
 {
     auto run = [](pom2::IwModel m, bool escP, bool escE = false) {
@@ -1816,10 +1748,10 @@ static void testLfAfterCrSwitchDoesNotStack()
     std::printf("  A-8 line feed does not stack with AutoFeed: OK\n");
 }
 
-// Bug hunt 2026-09-29. The C. Itoh B-6 switch masks bit 7 of TEXT, and the
-// mask ran on the Epson / Diablo parsers' raw binary parameters too: an FX-80
-// `ESC K 0xE0 0x01` (a full 480-column line) became 352 columns with 128
-// graphics bytes printed as text, and `ESC J 216` fed 88/216".
+// The C. Itoh B-6 switch masks bit 7 of TEXT only, never the Epson / Diablo
+// parsers' raw binary parameters: masked, an FX-80 `ESC K 0xE0 0x01` (a full
+// 480-column line) becomes 352 columns with 128 graphics bytes printed as
+// text, and `ESC J 216` feeds 88/216".
 static void testEpsonBinaryParamsKeepBit7()
 {
     {
@@ -1845,10 +1777,9 @@ static void testEpsonBinaryParamsKeepBit7()
     std::printf("  Epson binary parameters keep bit 7: OK\n");
 }
 
-// Parameter bytes are register loads, not mechanism moves. byteCost charged
-// an Epson/Diablo parameter of 12 as a form-feed slew: every `ESC A 12` (the
-// standard 1/6" spacing) held the paced drain — and a Grappler+'s BUSY line
-// with it — for ~2.2 s.
+// Parameter bytes are register loads, not mechanism moves. A parameter of 12
+// charged as a form-feed slew makes every `ESC A 12` (the standard 1/6"
+// spacing) hold the paced drain, and a Grappler+'s BUSY line, for ~2.2 s.
 static void testEpsonParamBytesCostNothing()
 {
     auto drain = [](pom2::IwModel m, std::vector<uint8_t> b) {
@@ -1936,8 +1867,8 @@ void testCustomCharacters()
         feedN(iw, "\x1B'A");
         assert(inkPixels(iw.currentPage()) == standardA);
     }
-    // A load cut off by power-off does not eat the next job: before, the
-    // printer came back still collecting key/width/data bytes.
+    // A load cut off by power-off does not eat the next job as
+    // key/width/data bytes.
     {
         ImageWriter iw;
         feedN(iw, std::string("\x1B-\x1BIAE", 6));

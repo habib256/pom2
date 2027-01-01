@@ -7,11 +7,11 @@
 #include <cstring>
 #include <vector>
 
-// ── 14. Bug hunt 2026-11-17: IPv4-mapped destinations over IPv6 ─────────
+// ── 14. IPv4-mapped destinations over IPv6 ──────────────────────────────
 //
 // A dual-stack host never puts ::ffff:a.b.c.d on the wire, but a raw IPv6
-// stack (the Uthernet I) can. Both answers used to leave as IPv4 frames the
-// guest's IPv6 socket never saw.
+// stack (the Uthernet I) can. Both answers must leave over IPv6: the guest's
+// IPv6 socket never sees an IPv4 frame.
 void testMappedOverIpv6()
 {
     std::printf("[14] IPv4-mapped DNS and forward peers answer over IPv6\n");

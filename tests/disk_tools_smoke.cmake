@@ -51,8 +51,8 @@ file(WRITE "${WORK}/prog.txt" "10 PRINT 1\n")
 
 # ── A formatted DOS 3.3 disk, filled by pom2_dos33 ───────────────────────────
 run(0 o "${DISK}" new d.dsk --dos33)
-# A host folder is no file: `put` used to replace the guest's file of that
-# name with an empty one, exit 0.
+# A host folder is no file: `put` must not replace the guest's file of that
+# name with an empty one.
 file(MAKE_DIRECTORY "${WORK}/FOLDER")
 file(SHA256 "${WORK}/d.dsk" _before)
 run(1 o "${DOS}" d.dsk put FOLDER)
@@ -77,8 +77,7 @@ endif()
 run(0 o "${DOS}" d.dsk list HELLO)
 expect("${o}" "20 FOR I=1 TO 3: PRINT I: NEXT" "the program lists back")
 # The type -t gives decides the tokenizing, not the host name's: -t T on a
-# listing stored the tokenized program as a T file, -t A on a .txt stored
-# ASCII as an A program.
+# listing stores text, -t A on a .txt stores a tokenized program.
 run(0 o "${DOS}" -t T d.dsk put hello.bas THELLO)
 if(o MATCHES "tokenized")
     message(FATAL_ERROR "-t T must keep a listing as text:\n${o}")
@@ -90,7 +89,7 @@ expect("${o}" " T [0-9]+ THELLO" "-t T stores text")
 expect("${o}" " A [0-9]+ APROG" "-t A stores an Applesoft program")
 run(0 o "${DOS}" d.dsk list APROG)
 expect("${o}" "10 PRINT 1" "the -t A program lists back")
-# An A file is taken off as HELLO.bas (it was HELLO#FC0000), and goes back.
+# An A file is taken off as HELLO.bas (not HELLO#FC0000), and goes back.
 set(saved "${WORK}")
 set(WORK "${WORK}/out")
 run(0 o "${DOS}" ../d.dsk get HELLO)
@@ -115,9 +114,9 @@ run(0 o "${DISK}" new d.dsk --dos33 --volume 123 --force)
 run(0 o "${DOS}" d.dsk ls)
 expect("${o}" "DISK VOLUME 123" "--force replaces it, --volume is honoured")
 # DOS compares the volume of the ADDRESS FIELD with the one asked for: D5 AA
-# 96, then 123 in 4-and-4 (BF FB). It was 254 (FF FE) until 2026-12-23. A
-# .nib holds all 560 fields on byte boundaries; in a .woz the 10-bit syncs
-# shift them, and the hex text shows those on a byte or half-byte boundary.
+# 96, then 123 in 4-and-4 (BF FB), not the default 254 (FF FE). A .nib holds
+# all 560 fields on byte boundaries; in a .woz the 10-bit syncs shift them,
+# and the hex text shows those on a byte or half-byte boundary.
 foreach(container IN ITEMS nib woz)
     run(0 o "${DISK}" new v.${container} --dos33 --volume 123)
     file(READ "${WORK}/v.${container}" surface HEX)
@@ -133,8 +132,7 @@ foreach(container IN ITEMS nib woz)
 endforeach()
 
 # A DOS 3.3 disk named .po: the catalog chain decides the order, not the
-# extension, which used to lose catalog entries and write sectors to the
-# wrong place (bug hunt 2026-11-07).
+# extension, which would lose catalog entries and misplace written sectors.
 run(0 o "${DISK}" new m.dsk --dos33)
 run(0 o "${DOS}" m.dsk put notes.txt)
 configure_file("${WORK}/m.dsk" "${WORK}/m.po" COPYONLY)
@@ -167,7 +165,7 @@ run(0 o "${PRODOS}" p.po ls GAMES)
 expect("${o}" "HELLO +BAS.*A=\\$0801" "the program, at Applesoft's address")
 run(0 o "${PRODOS}" p.po list GAMES/HELLO)
 expect("${o}" "10 PRINT \"HELLO\"" "the program lists back")
-# -t BAS tokenizes a .txt listing at $0801 (it stored ASCII at aux $0000).
+# -t BAS tokenizes a .txt listing at $0801 (not ASCII at aux $0000).
 run(0 o "${PRODOS}" -t BAS p.po put prog.txt BPROG)
 expect("${o}" "listing tokenized" "-t BAS tokenizes a listing")
 run(0 o "${PRODOS}" p.po ls)
@@ -363,8 +361,8 @@ foreach(name IN ITEMS hello HeLlO)
     file(REMOVE "${WORK}/extracted.bas")
 endforeach()
 
-# Literal host names on both sides of a transfer, including a help switch
-# which previously returned success without creating the requested file.
+# Literal host names on both sides of a transfer, including a help switch,
+# which must create the requested file and not just return success.
 function(literal_transfer tool image source destination)
     file(WRITE "${WORK}/${source}" "literal operand\n")
     run(0 o "${tool}" ${ARGN} "${image}" put -- "${source}" ODD.TXT)
@@ -394,9 +392,9 @@ if(NOT code EQUAL 1 OR NOT err MATCHES "hex address" OR NOT before STREQUAL afte
     message(FATAL_ERROR "empty DOS load address must fail before editing the image")
 endif()
 
-# ── Two tools on one disk, a full disk under `get`, and pipes (2026-12-23) ──
-# Started together, both `put` read the disk, both replaced it, both said 0,
-# and one file was gone: the second now waits (MediaCommitLock).
+# ── Two tools on one disk, a full disk under `get`, and pipes ───────────────
+# Two `put` started together: the second waits (MediaCommitLock). Otherwise
+# both read the disk, both replace it, both say 0, and one file is gone.
 if(UNIX)
     file(WRITE "${WORK}/six.sh" [=[
 p=

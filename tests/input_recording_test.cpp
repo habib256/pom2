@@ -134,12 +134,11 @@ void testCodec()
     std::swap(f.entries[0].cycle, f.entries[1].cycle);
     encodeInputRecording(f, bytes);
     assert(!decodeInputRecording(bytes, back, error) && "entries going back in time are refused");
-    // A change of speed whose numbers the beam and the cards cannot take: a
-    // ratio of 0 became an infinite beam clock ratio, a zero or NaN clock a
-    // dead conversion, and a machine clock of 1 Hz had every Z80 card owe
-    // millions of T-states per 6502 cycle, which held the CPU thread for
-    // minutes. Each is refused; the clocks real machines and every speed
-    // budget produce are read.
+    // A change of speed whose numbers the beam and the cards cannot take is
+    // refused: a ratio of 0 is an infinite beam clock ratio, a zero or NaN
+    // clock a dead conversion, and a machine clock of 1 Hz has every Z80 card
+    // owe millions of T-states per 6502 cycle, holding the CPU thread for
+    // minutes. The clocks real machines and every speed budget produce are read.
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
     const double fastChipLow = 1015625.0 * 0.2;            // a FASTChip at 0.2 MHz, PAL
@@ -179,7 +178,7 @@ void testCodec()
                "a damaged change of speed is refused, a sane one read");
     }
     // A Start whose host second or UTC offset is out of range, a Wiring
-    // whose values no machine has: refused (their arithmetic overflowed).
+    // whose values no machine has: refused (their arithmetic overflows).
     const auto refuses = [&](InputEvent::Kind kind, int64_t when, int32_t a, int32_t b) {
         InputRecordingFile g;
         TimedInput t;
@@ -339,8 +338,8 @@ void testEndedAfterTheFact(const std::string& rom)
     std::string error, why;
 
     // A jump BACK in time: noteTimeJump runs after the restore, on a machine
-    // whose cycle is earlier than every entry. The file used to close on that
-    // cycle and that machine's fingerprint, and the decoder refused it.
+    // whose cycle is earlier than every entry. Closed on that cycle and that
+    // machine's fingerprint, the file would be refused by the decoder.
     auto a = makeIIe(rom);
     frames(*a, 120);
     assert(saveSessionFile(*a, session, error));
@@ -362,7 +361,8 @@ void testEndedAfterTheFact(const std::string& rom)
     std::printf("[ OK ] a recording ended by a jump back in time is saved readable and plays to its end\n");
 
     // A change by hand: noteChangedByHand runs after the edit, and a closing
-    // fingerprint of the edited machine failed every playback on its last cycle.
+    // fingerprint of the edited machine would fail every playback on its last
+    // cycle.
     auto h = makeIIe(rom);
     frames(*h, 120);
     assert(startInputRecording(*h, error));
@@ -385,8 +385,7 @@ void testEndedAfterTheFact(const std::string& rom)
 // The cassette deck operated during a recording ends it, at the press: the
 // recording holds no cassette event, and its playback's deck never sees the
 // press, so the guest's tape reads would leave the recording at the next
-// fingerprint. A recording kept going used to be saved as valid and fail
-// every playback.
+// fingerprint.
 void testCassetteEndsTheRecording(const std::string& rom)
 {
     const std::string tapePath = pom2test::tempPath("input-recording-tape.aci");
@@ -470,7 +469,7 @@ void testStartLevels(const std::string& rom)
 // The //c 40/80 key and the joyport's mode travel in the recording (a
 // Wiring entry after Start); changing a wiring by hand ends one; a held
 // key auto-repeating refuses to start one; a save that cannot be written
-// keeps the recording (bug hunt 2026-12-04).
+// keeps the recording.
 void testWiringAndKeptSaves(const std::string& rom)
 {
     const std::string path = pom2test::tempPath("input-recording-wiring.pom2rec");
@@ -542,7 +541,7 @@ void testWiringAndKeptSaves(const std::string& rom)
     std::printf("[ OK ] a save that cannot be written keeps the recording\n");
 
     // Handed back while another recording runs: refused, and that recording
-    // keeps the session it started from (it used to be overwritten first).
+    // keeps the session it started from.
     assert(startInputRecording(*a, error));
     std::vector<uint8_t> oldSession;
     auto oldEntries = a->takeInputRecording(why, &oldSession);
@@ -851,9 +850,9 @@ void testMouseBaselineOtherModels(const std::string& rom)
         };
         auto b = makeIIe(rom);
         // The //c IOU mouse on this bare //e is a test bench, not a machine:
-        // a session REBUILD refuses to build that plan (slotPlanFits, bug
-        // hunt 2026-12-22 round 3), so the playing machine holds the same
-        // card and the recording's session loads in place.
+        // a session REBUILD refuses to build that plan (slotPlanFits), so the
+        // playing machine holds the same card and the recording's session
+        // loads in place.
         if (model == 1) {
             auto st = b->lockState();
             st.memory().slotBus().plug(4, std::make_unique<IIcMouse>(4));
@@ -879,13 +878,11 @@ void testMouseBaselineOtherModels(const std::string& rom)
     std::printf("[ OK ] the 68705 and //c IOU mice take the baseline too, and the live pointer back after\n");
 }
 
-// 2026-12-01. A playback applied the recording's Clock entries whole, paced
-// clocks included: recorded at x1 and played at x4, every sound source was
-// told k = 1 while the worker burned four times the cycles (three quarters
-// of the audio dropped), and a speed-menu change during the playback never
-// reached them. The machine clock stays the recording's; the pacing k is the
+// During a playback the machine clock is the recording's; the pacing k is the
 // playing host's, from the start and when it changes — and the fingerprints
-// still hold, since the guest cannot tell k (the host-pacing law).
+// still hold, since the guest cannot tell k (the host-pacing law). Applying
+// the recorded Clock entries whole would tell every sound source k = 1 in an
+// x4 playback of an x1 recording, dropping three quarters of the audio.
 void testPlaybackKeepsTheLivePacing(const std::string& rom)
 {
     const std::string path = pom2test::tempPath("input-recording-pacing.pom2rec");
@@ -924,8 +921,8 @@ void testPlaybackKeepsTheLivePacing(const std::string& rom)
 
 // A playback's end or a Step Back landing releases the modifier wires the
 // past held; it counts the release, so the UI re-publishes what the host
-// still holds (bug hunt 2026-12-09: a modifier still held read released
-// until pressed again — the wires are published only on a change).
+// still holds (the wires are published only on a change, so a modifier still
+// held would otherwise read released until pressed again).
 void testReleaseHostLevelsCounts()
 {
     EmulationController ctrl;

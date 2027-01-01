@@ -17,7 +17,8 @@
 // Phasor speech routing oracle: AppleWin 6c579da5bd94
 // Mockingboard.cpp:698-711,800-819; SSI263.cpp:806-869,930-957 — re-read at
 // 3f2fe6612d (2026-11-29): the routing is unchanged there; the warm reset is
-// not taken from it any more (testSnapshotsAndReset, DEV § SSI263 pin table).
+// NOT taken from it (testSnapshotsAndReset; pin table in
+// docs/dev/audio-ssi263.md § SSI 263 speech chip: registers, requests, timing, evidence).
 #include "PhasorCard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -167,7 +168,7 @@ void testSnapshotsAndReset()
     // Warm reset = PD/RST low: CTL set, A/R released, the other registers
     // kept ([B] SSI 263A data sheet, pin 18: "without disturbing register
     // contents"; Appletini ONE d225b751 agrees). AppleWin 3f2fe6612d wipes
-    // them (FILFREQ=0); POM2 did too until 2026-11-29. Power-on: FILFREQ=FF.
+    // them (FILFREQ=0); POM2 does not. Power-on: FILFREQ=FF.
     program(card, 0x60);                 // both chips: DURPHON C2, FILFREQ 80, AMP F
     card.advanceCycles(1000000);
     card.onReset();

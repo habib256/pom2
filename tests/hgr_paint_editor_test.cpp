@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // The HGR Paint editor's own strokes and canvas, without a GL context
-// (ImGui runs headless: no renderer, nothing drawn) — 2026-12-16.
+// (ImGui runs headless: no renderer, nothing drawn).
 //
 //   1. The white pen on a lone lit dot ($2000 = $88: one orange dot) turns
 //      it white by lighting its pair partner; on an unlit dot it lights
@@ -24,8 +24,8 @@
 //   2. A floating paste held at the edge of a zoomed view scrolls the view,
 //      as a drawing drag does, and the clip stays under the pointer.
 //   3. Two-colour patterns: with the default (black) secondary every
-//      pattern-gated brush plot is the old one, byte for byte, in all four
-//      modes (the old gate is the oracle); a mix over whole rows writes what
+//      pattern-gated brush plot is the single-colour gate's, byte for byte, in
+//      all four modes (oldGatePlot is the oracle); a mix over whole rows writes what
 //      Fill writes (the model's rule: pairs, bytes for two hue groups, white
 //      taking the hue's bit 7, "none" leaving the page); undo/redo; the
 //      page edges; the right button paints the secondary solid; the 16-colour
@@ -416,12 +416,9 @@ void randomise(std::vector<uint8_t>& page, uint32_t seed)
 const HgrColor kAll[6] = {HgrColor::Black, HgrColor::White, HgrColor::Violet,
                           HgrColor::Green, HgrColor::Blue, HgrColor::Orange};
 
-// The old pattern gate (HgrPaintEditor.h until 2026-12-16), the oracle:
-// a clear bit painted black; black bypassed the pattern; a HGR hue read it
-// once a pair. Two corrections of 2026-12-17 (testHunt20261217): a white
-// cell is one dot (the white pen's partner of a lone dot made a pattern
-// painted twice differ from it painted once), and GR / DLGR read the bit once
-// a block (per canvas pixel, a block took the bit of its last pixel painted).
+// The single-colour pattern gate, the oracle: a clear bit paints black; black
+// bypasses the pattern; a HGR hue reads it once a pair, GR / DLGR once a block;
+// a white cell is one dot, without the white pen's partner (testHunt20261217).
 void oldGatePlot(hgrpaint::HgrPaintEditor& e, int x, int y, HgrColor c)
 {
     const bool pair = !TA::sixteen(e) && hgrpaint::isPairHue(c);
@@ -476,7 +473,7 @@ void testDefaultIsTheOldOutput()
 // dot): every pair or byte is covered, so the brush's pair snapping lands
 // inside the cell. Only the Solid white pen keeps its own rule (a lone dot
 // lit before the stroke gets its partner: testWhitePen); a pattern's white
-// cell is the one dot (until 2026-12-17 it was the white pen's too).
+// cell is the one dot.
 void testBrushMatchesFill()
 {
     int cases = 0, bad = 0;
@@ -493,9 +490,7 @@ void testBrushMatchesFill()
                     m.primary = p; m.secondary = sc; m.secondaryNone = none; m.shift = shift;
                     m.pairCells = gr != 0;
                     if (pat == 0) m.secondaryNone = true;   // Solid: the primary alone
-                    // Solid white is the white pen (a lone dot gets its
-                    // partner: testWhitePen); a pattern's white cell is one
-                    // dot, as Fill writes it (since 2026-12-17).
+                    // Solid white is the white pen: not Fill's rule.
                     if (pat == 0 && p == HgrColor::White) continue;
                     hgrpaint::HgrPaintEditor e(nullptr);
                     randomise(TA::shadow(e), 99u + static_cast<uint32_t>(pat * 7 + si));
@@ -538,14 +533,8 @@ void testBrushMatchesFill()
     std::printf("  a brushed mix = the filled mix, %d cases (undo/redo): %s\n", cases, bad ? "FAIL" : "OK");
 }
 
-// A mirrored stroke of a byte-cell mix or of Rows takes the cell where each
-// mirrored dot LANDS, as the shades do (applyShadePlot): written with the
-// source dot's colour, a mirrored hue went into a byte of the other group
-// (two bit 7s in one byte: a blue dot and a white sliver out of violet and
-// orange), and Mirror Y on a full screen left the secondary on the even lines
-// of the top half (bug hunt pass 9, 2026-12-17).
 // A Greys tick left over from a black/white mix is not part of a hue mix's
-// pen (its box is hidden there): it made a second, identical Recent entry.
+// pen (its box is hidden there): it would make a second, identical Recent entry.
 void testHiddenGreysIsNotThePen()
 {
     hgrpaint::HgrPaintEditor e(nullptr);
@@ -558,6 +547,12 @@ void testHiddenGreysIsNotThePen()
     std::printf("  a hidden Greys tick is not part of the pen: OK\n");
 }
 
+// A mirrored stroke of a byte-cell mix or of Rows takes the cell where each
+// mirrored dot LANDS, as the shades do (applyShadePlot). With the source dot's
+// colour a mirrored hue goes into a byte of the other group (two bit 7s in one
+// byte: a blue dot and a white sliver out of violet and orange), and Mirror Y
+// on a full screen leaves the secondary on the even lines of the top half
+// (bug hunt 2026-12-17, pass 9).
 void testMirroredMixIsAnchored()
 {
     int bad = 0;
@@ -884,16 +879,16 @@ void testFourInkShades()
     std::printf("  four-ink shades: the row, Recent, the session: done\n");
 }
 
-// 6. Bug hunt of 2026-12-17 (pass 6).
+// Bug hunt of 2026-12-17 (pass 6).
 //   a. A pattern mix painted twice over the same place is painted once: the
-//      white pen's "a lone dot gets its partner" (testWhitePen) read every
-//      lone white dot of the FIRST pass as a dot to whiten, so a 25 % or
-//      50 % white/black repainted in a second stroke turned into white
-//      pairs, and a hue/white mix grew a dot outside the rectangle.
-//   b. The swap button in a 16-colour mode swapped the hidden HGR pens too,
-//      and the 16-colour plots read `color` only as "the eraser": with the
-//      default black secondary the left button then painted colour 0.
-//      A session saved there gave the same pens back.
+//      white pen's "a lone dot gets its partner" (testWhitePen) must not
+//      apply to a pattern's cells: a second stroke would turn the lone dots
+//      of a 25 % or 50 % white/black into white pairs, and grow a hue/white
+//      mix by a dot outside the rectangle.
+//   b. The swap button in a 16-colour mode leaves the hidden HGR pens alone:
+//      the 16-colour plots read `color` only as "the eraser", so a black
+//      HGR primary must not make the left button paint colour 0, neither
+//      after a swap nor from a restored session.
 //   c. A four-ink shade survives a session saved on a 16-colour page.
 //   d. A Recent entry is the mix its swatch draws.
 //   e. GR / DLGR: a brushed pattern is the filled pattern (one bit a block).
@@ -989,10 +984,9 @@ void testHunt20261217()
         }
     }
     // e. GR / DLGR: the brush reads the pattern once a BLOCK, as Fill does.
-    //    Read per canvas pixel, a block took the bit of the last of its 28
-    //    pixels a rectangle visited (row 4·by+3): "H lines" brushed solid
-    //    black (the secondary), Rows solid secondary, and a click took the
-    //    bit of whichever pixel of the block was under the pointer.
+    //    Read per canvas pixel, a block takes the bit of the last of its 28
+    //    pixels visited (row 4·by+3): "H lines" and Rows brush solid
+    //    secondary, and a click takes the bit of the pixel under the pointer.
     for (int mode : {1, 3})
         for (int pat : {4, tb::kPatternRows, 1, 2}) {
             hgrpaint::HgrPaintEditor a(nullptr), b(nullptr);
@@ -1032,9 +1026,9 @@ void testHunt20261217()
 }
 
 // [B] Blazing Paddles manual p. 26-27: two adjacent lit dots are white, a dot
-// alone is the hue of its column. A white run at an odd distance lost or
-// doubled dots when its ends were copied as hues; since 2026-12-28 a lone dot
-// lands where it is told to as well, whatever hue that column gives it.
+// alone is the hue of its column. The ends of a white run copied as hues would
+// lose or double dots at an odd distance; a lone dot too lands where it is told
+// to, whatever hue that column gives it.
 void testWhitePaste()
 {
     for (int pal = 0; pal <= 1; ++pal)
@@ -1062,8 +1056,8 @@ void testWhitePaste()
     std::printf("  white runs paste dot for dot at every offset: done\n");
 }
 
-// Blue pasted over orange came out white: the unlit dots of the clip left the
-// orange ones lit, and two adjacent lit dots are white.
+// The clip's unlit dots must clear the page's: blue pasted over orange would
+// otherwise come out white, two adjacent lit dots being white.
 void testOpaquePaste()
 {
     for (int dest = 40; dest <= 53; ++dest)

@@ -18,12 +18,10 @@
 // per-frame read the window makes): disks mounted the way the app mounts
 // them, booted, read by the guest, and looked at once a frame — with the
 // app's DISK TURBO (MainWindow::updateAutoTurbo: 1 000 000 cycles a frame
-// while a drive is busy, and 8 frames after), which is what hid every mark
-// from the owner: a 3 s fade counted in machine time was over in three
-// window frames. Each case asserts a mark stays on screen for at least 60
-// window frames after the burst (DiskInspectorView's TrailTime). What this
-// pins, each from a real boot:
-//
+// while a drive is busy, and 8 frames after). Under it a 3 s fade counted in
+// machine time is over in three window frames, so each case asserts a mark
+// stays on screen for at least 60 window frames after the burst
+// (DiskInspectorView's TrailTime). What this pins, each from a real boot:
 //   1. A PAL //e with a Mockingboard and `smartport35` in slot 5 (built by SlotCardFactory, as the
 //      app builds it), DIX on unit 1 restored from the settings the way a
 //      launch restores it: the inventory lists the unit as a two-sided 3.5",

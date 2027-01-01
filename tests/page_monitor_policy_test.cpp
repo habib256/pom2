@@ -34,8 +34,8 @@
 //     (shownPageLoss, what the hold acts on): exactly when it is gone, per cause,
 //     never 80STORE on a ][ / ][+; the switches the hold writes to show a
 //     page (pickSwitches); and the record of what the PROGRAM set, which
-//     the hold puts back when it lets go (HeldDisplay) — Grouik's report of
-//     2026-12-22: the editors must never leave their page on the screen.
+//     the hold puts back when it lets go (HeldDisplay): the editors must
+//     never leave their page on the screen.
 
 #include "hgrpaint/PageMonitor.h"
 
@@ -175,7 +175,7 @@ void testSettingsForm()
 
 } // namespace
 
-// The editors' page rows (2026-12-02): a page picked to be SHOWN is on the
+// The editors' page rows: a page picked to be SHOWN is on the
 // screen afterwards. With 80STORE on, PAGE2 is a memory switch, so page 2
 // needs 80STORE off first; page 1 and a ][ / ][+ never do — in every mode.
 void testPagePickUnder80Store()
@@ -367,8 +367,8 @@ void testPageHoldSteps()
 }
 
 // Zooming a scrolled canvas about a point keeps that point of the page
-// where it is (zoomAnchorScroll; the Paint editor's old formula forgot the
-// scroll and jumped by it — bug hunt r5 paint 1, proof hunt5/paint/wheel.cpp).
+// where it is (zoomAnchorScroll). Trap: a formula that forgets the scroll
+// jumps by it.
 void testZoomAnchor()
 {
     for (float scroll : {0.0f, 500.0f, 1234.5f})
@@ -382,14 +382,14 @@ void testZoomAnchor()
                         const float after = (anchor - (winX - s2)) / newS;  // the point under it after
                         CHECK(after - logical < 1e-3f && logical - after < 1e-3f);
                     }
-    // The old formula is exactly the one that forgot the scroll.
+    // Off by exactly the scroll from the formula that forgets it.
     CHECK(hp::zoomAnchorScroll(500.0f, 300.0f, 4.0f, 6.0f) - (300.0f / 4.0f * 6.0f - 300.0f) == 500.0f);
 }
 
 // The switches the hold writes to show a page (pickSwitches), over every
-// switch state: exactly the set the host used to write for a pick (TEXT /
-// GRAPHICS, MIXED off, 80STORE off for page 2 under 80STORE, PAGE2, LORES /
-// HIRES but not for TEXT, and on a //e 80COL and DHIRES), modelled here; the
+// switch state: exactly TEXT / GRAPHICS, MIXED off, 80STORE off for page 2
+// under 80STORE, PAGE2, LORES / HIRES but not for TEXT, and on a //e 80COL
+// and DHIRES, modelled here; the
 // page is then the one scanned; applying it again changes nothing (the host
 // writes only what differs, so a second pass writes nothing at all).
 void testPickSwitches()

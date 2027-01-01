@@ -16,38 +16,29 @@
 
 // Disk-image parser fuzz smoke — bounded, deterministic, self-contained.
 //
-// The image loaders are the widest untrusted-input surface POM2 has: a `.woz`
-// or a `.2mg` is something a user downloads and drags in, and every byte of
-// its header is attacker-chosen. `loadWoz` walks a chunk list driven by
-// 32-bit lengths, indexes TRKS entries through a TMAP byte, and hands a
-// caller-declared bit count to the cell walker — four separate chances to
-// trust a number that came out of the file.
+// The image loaders are the widest untrusted-input surface POM2 has: every
+// byte of a downloaded `.woz` or `.2mg` header is attacker-chosen, and
+// `loadWoz` walks a chunk list driven by 32-bit lengths, indexes TRKS entries
+// through a TMAP byte, and hands a declared bit count to the cell walker.
 //
 // So this feeds MUTATED containers to every loader and then USES what comes
 // back. Two deliberate choices:
 //
-//   • Seeds are SYNTHESISED here, never read from `disks_5.4/` or `hdv/`.
-//     Not one disk file is tracked by git, so a corpus-reading fuzzer would
-//     silently test nothing on a fresh clone or in CI — passing for the worst
-//     possible reason.
-//   • Seeds are VALID containers, not random bytes. Random bytes are rejected
-//     at the magic and never reach the section walker, which is where the
-//     bugs would be. The tracks inside carry pseudo-random bits — the GCR
-//     decode legitimately finds no sectors, and that is fine: what is under
-//     test is the container arithmetic, not the sector codec.
+//   • Seeds are SYNTHESISED here, never read from `disks_5.4/` or `hdv/`:
+//     a corpus-reading fuzzer would silently test nothing wherever those files
+//     are absent, passing for the worst possible reason.
+//   • Seeds are VALID containers: random bytes are rejected at the magic and
+//     never reach the section walker. The tracks carry pseudo-random bits, so
+//     the GCR decode finds no sectors; what is under test is the container
+//     arithmetic, not the sector codec.
 //
-// Mutations are STRUCTURE-AWARE, and that turned out to be the whole game. A
-// first version scattered byte-flips over the first 2 KB and could not catch a
-// deliberately removed TRKS bounds check even in 600 rounds: the fields that
-// matter are four bytes each in a ~250 KB file, so blind flipping essentially
-// never lands on one. `mutateWoz` instead parses the chunk list and aims at
-// the numbers the loader trusts — chunk lengths, TMAP track indices, and the
-// TRKS start/count/bit-count triple. With that, the same sabotage is caught in
-// well under a second.
-//
-// A flipped bit deep inside a track payload is deliberately NOT interesting:
-// it just produces undecodable GCR, which is a correct outcome rather than a
-// defect.
+// Mutations are STRUCTURE-AWARE: the fields that matter are four bytes each in
+// a ~250 KB file, so blind flipping essentially never lands on one (600 blind
+// rounds missed a deliberately removed TRKS bounds check; `mutateWoz` catches
+// it in well under a second). It aims at the numbers the loader trusts: chunk
+// lengths, TMAP track indices, the TRKS start/count/bit-count triple. A bit
+// flipped deep inside a track payload is deliberately NOT a target: it only
+// makes undecodable GCR, a correct outcome rather than a defect.
 //
 // Under a plain build this catches crashes, hangs and assertion failures.
 // Under `-fsanitize=address,undefined` it additionally catches every
@@ -183,9 +174,7 @@ uint32_t rd32(const uint8_t* p)
 void wr32(uint8_t* p, uint32_t v)
 { for (int i = 0; i < 4; ++i) p[i] = uint8_t(v >> (8 * i)); }
 
-/// Aim at the numbers `loadWoz` has to trust. Walking the container first is
-/// what makes the difference between a fuzzer that exercises the walker and
-/// one that mostly produces files rejected at the magic.
+/// Aim at the numbers `loadWoz` has to trust (see the head of this file).
 /// Returns false when `b` is not (or is no longer) a WOZ.
 bool mutateWoz(std::vector<uint8_t>& b, std::mt19937& rng)
 {
@@ -381,7 +370,7 @@ int main(int argc, char** argv)
         std::printf("  Sweet-16 2IMG with a zero data length loads (CiderPress parity)\n");
 
         // A 52-byte header with its data at 52 holds every defined field and
-        // is legal; only 64 is the usual size. All three loaders refused it.
+        // is legal; 64 is only the usual size.
         auto short52 = [&](size_t payload) {
             std::vector<uint8_t> v = make2img(payload, rng);
             v[8] = 52; v[9] = 0;

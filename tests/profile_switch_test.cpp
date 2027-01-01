@@ -16,16 +16,14 @@
 
 // A profile switch, step by step (TODO G5-6).
 //
-// `system_profile_smoke` replayed five of the fourteen steps by hand because
-// it could not reach MainWindow::applyProfile. The machine half now lives in
-// pom2::switchProfile, driven here with the window's hooks replaced by
-// recorders and a composer that plugs a Disk II. Per switch — //e → //c,
-// //c → //c PAL (NTSC → PAL), //c PAL → //e — it checks the steps that can
-// lose something: the hook ORDER, the media snapshot around the rebuild, the
-// rewind clear, the ROM, paging mode and CPU, the video standard and pacing,
-// the snapshot machine id, the persisted key, a running machine afterwards.
-// Then the CPU override policy, and a refused switch (a flush that fails)
-// that must leave everything as it was.
+// Drives pom2::switchProfile with the window's hooks replaced by recorders and
+// a composer that plugs a Disk II. Per switch — //e → //c, //c → //c PAL
+// (NTSC → PAL), //c PAL → //e — it checks the steps that can lose something:
+// the hook ORDER, the media snapshot around the rebuild, the rewind clear, the
+// ROM, paging mode and CPU, the video standard and pacing, the snapshot
+// machine id, the persisted key, a running machine afterwards. Then the CPU
+// override policy, and a refused switch (a flush that fails) that must leave
+// everything as it was.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"
@@ -116,15 +114,14 @@ void checkSwitch(EmulationController& c, pom2::StorageCoordinator& storage,
         // separate locks, so this capture can land between its last slice
         // and its capture, at the same cycle. Its capture then drops this
         // frame as "not older" (dropAbandonedFuture empties the ring) and
-        // pushes its own — and `empty()`, read here after the unlock, raced
-        // that: the nightly ASan leg, slow enough to land in it, failed on
-        // 44e97d5a (issue #18).
+        // pushes its own: reading `empty()` after an unlock races that
+        // (issue #18).
         auto st = c.lockState();
         c.rewind().capture(st.cpu(), st.memory());
         expect(!c.rewind().empty(), "the rewind ring holds a frame before the switch");
         // Paused recording keeps its frames but takes no new ones. Left on,
         // the worker the switch restarts could capture a fresh frame before
-        // the check below — it did, under a loaded full ctest run.
+        // the check below.
         c.rewind().setEnabled(false);
     }
 
@@ -248,8 +245,7 @@ int main()
                "switching to CMOS invalidates the NMOS rewind frames");
     }
     // A card whose firmware build was chosen by the CPU (the CFFA) asks for a
-    // slot rebuild when the CPU kind changes live, and only then — it used to
-    // keep its 65C02 build on a 6502 (bug hunt 2026-12-22, round 3).
+    // slot rebuild when the CPU kind changes live, and only then.
     {
         struct CpuFirmwareCard final : SlotPeripheral {
             std::string_view name() const override { return "cpu-firmware"; }
@@ -319,12 +315,12 @@ int main()
         expect(d && d->isDiskLoaded(0), "…with its disk still in");
     }
 
-    // Nothing restarts the worker mid-switch. The AI's `/program/load`
-    // (storeProgramImage, startProgramAt, MachineHold::resume) and the CLI's
-    // `--run` used to set the mode Running between two of the switch's lock
-    // scopes: the CPU ran on a half-built machine, and step 11's reset threw
-    // the started program away. Driven from inside a hook, where the other
-    // thread's request would land.
+    // Nothing restarts the worker mid-switch: not the AI's `/program/load`
+    // (storeProgramImage, startProgramAt, MachineHold::resume), not the CLI's
+    // `--run`. Running between two of the switch's lock scopes, the CPU would
+    // execute a half-built machine, and step 11's reset would throw the started
+    // program away. Driven from inside a hook, where the other thread's request
+    // would land.
     {
         std::printf("-> requests during the rebuild\n");
         Recorder rec;
@@ -337,7 +333,7 @@ int main()
             gated = controller.machineRebuilding();
             controller.setMode(EmulationController::Mode::Running);
             runHeld = controller.getMode() == EmulationController::Mode::Stopped;
-            // Refused, and SAID: the CLI's --step reported steps never taken.
+            // Refused, and SAID, or the CLI's --step reports steps never taken.
             stepHeld = !controller.requestStep(5) &&
                        controller.getMode() == EmulationController::Mode::Stopped;
             pom2::ProgramImage image;
@@ -390,10 +386,9 @@ int main()
                "…and runs the machine a deferred request asked to run");
     }
     // A Library Boot pressed mid-switch (bootFromSlot, from the UI thread
-    // while the AI server's switch runs): it stored Running directly, and the
-    // CPU ran on the half-built machine until step 11's reset. Now its run
-    // is deferred to the rebuild like setMode's: the worker stays parked
-    // inside the switch, and the switch's end runs the machine.
+    // while the AI server's switch runs): its run is deferred to the rebuild
+    // like setMode's. The worker stays parked inside the switch, and the
+    // switch's end runs the machine.
     {
         std::printf("-> a slot boot during the rebuild\n");
         Recorder rec;
@@ -442,9 +437,8 @@ int main()
     }
     // A run deferred between the gate going up and the rebuild's own stop
     // (a hold resuming just then) survives that stop: the owner's stop
-    // decides nothing about the end, and a refused rebuild of a parked
-    // machine used to leave it parked although the hold had asked for a run.
-    // Another thread's Stop still cancels it.
+    // decides nothing about the end, even when the rebuild of a parked
+    // machine is refused. Another thread's Stop still cancels it.
     {
         controller.stop();
         {
@@ -463,9 +457,9 @@ int main()
         controller.start();
     }
     // A MachineHold engaged DURING the switch (an AI /program/load landing
-    // mid-way): the switch's own start() ran the worker under it, and the
-    // sequence's store then landed on a running machine. Now the worker
-    // stays parked until the hold lets go, which gives the run back.
+    // mid-way): the switch's own start() must not run the worker under it, or
+    // the sequence's store lands on a running machine. The worker stays parked
+    // until the hold lets go, which gives the run back.
     {
         std::printf("-> a hold engaged during the rebuild\n");
         pom2::MachineHold hold(controller);
@@ -507,8 +501,7 @@ int main()
 
     // Two sequences holding the machine at once (an AI /program/load while
     // a CLI sequence runs): the first to let go must not restart the CPU
-    // under the other. It did until 2026-12-03 — resume() ran the machine
-    // whenever ITS hold had found it running, whatever else was engaged.
+    // under the other.
     {
         std::printf("-> two overlapping holds\n");
         expect(controller.getMode() == EmulationController::Mode::Running,
@@ -527,8 +520,7 @@ int main()
 
     // ...and an explicit "end stopped" wins whichever hold is let go last:
     // one sequence settles stopped and is let go first; the other found the
-    // machine RUNNING and decides nothing — the machine ends stopped. (It
-    // ended stopped only when the settling hold was released last.)
+    // machine RUNNING and decides nothing — the machine ends stopped.
     {
         // `second` is engaged FIRST: it is the one that finds the machine
         // running, so it is the one that would run it again when let go
@@ -596,10 +588,9 @@ int main()
                "a refused ROM preserves the paused machine, RAM, PC and firmware");
         for (const auto& o : overrides) fs::remove(o);
     }
-    // The probe order is a list of FALLBACKS: the first candidate that
-    // loads, not the first that exists. A bad apple2c-32Kv0.rom used to
-    // refuse the //c while a valid dump sat behind it (bug hunt 2026-11-18
-    // round 2).
+    // The probe order is a list of FALLBACKS: the first candidate that loads,
+    // not the first that exists. A bad apple2c-32Kv0.rom must not refuse the
+    // //c while a valid dump sits behind it.
     {
         const auto& order = pom2::profileConfig(pom2::SystemProfile::AppleIIc).romProbeOrder;
         const auto overrideRom = pom2::userDataDir() / order.front();

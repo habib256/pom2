@@ -4,9 +4,9 @@
 // 1) called by a boot block, on an 800K block image, a WOZ and a MOOF.
 //
 // The ROM writes each track in one go longer than a turn and checks it at
-// once ([C] roms/apple2cp.rom bank 1, $E1E1 and $ECCF). Until 2026-12-24 a
-// block image mixed the two laps and kept its nominal cell count, so the call
-// ended in $27 with the first blocks already wiped.
+// once ([C] roms/apple2cp.rom bank 1, $E1E1 and $ECCF). A block image that
+// mixes the two laps or keeps its nominal cell count makes the call end in
+// $27 with the first blocks already wiped.
 //
 // Then the same call cut half way, by an eject and by a power-off: the file
 // that is saved holds whole blocks, each one old or formatted.

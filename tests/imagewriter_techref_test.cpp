@@ -491,8 +491,8 @@ void testSelfTestAndHexDump()
     std::printf("  ok: self-test and hex dump at power-on\n");
 }
 
-// The owner's concern behind the old ESC c eject: "a short report with no
-// trailing form feed vanished the moment the next program sent its init".
+// A short report with no trailing form feed must not vanish when the next
+// program sends its init.
 // With ESC c moving no paper (TR p. 87) the report stays on the platen, the
 // next job prints below it on the same sheet, and the sheet reaches the tray
 // at the next form feed, at Tear off, and across a power-off.
@@ -522,7 +522,7 @@ void testShortReportIsNotLost()
         assert(iw.completedPageCount() == 1 && inkBox(iw.completedPage(0)).ink == ink);
     }
     {   // POWER off and on: the sheet stays on the platen (and quit feeds it
-        // out to the history: MainWindow's shutdown, bug hunt 2026-11-18)
+        // out to the history: MainWindow's shutdown)
         ImageWriter iw(144, ImageWriter::PaperSize::Letter);
         const size_t ink = both(iw);
         iw.setPowered(false);

@@ -1,5 +1,4 @@
-// The printer sound must not crackle — 2026-09-09 (A2 File Cmd report:
-// "the crackling comes from the printer sound").
+// The printer sound must not crackle.
 //
 // Same instrument as `floppy_sound_crackle`: render a realistic job and
 // count the frames whose |Δ| exceeds a bar. The grains here are bandpassed
@@ -72,8 +71,7 @@ Render render(pom2::PrinterSoundDevice& d, double ms, std::vector<Event> ev, flo
 
 int main()
 {
-    // Calibrate the bar on a sustained 180 cps buzz: the largest step inside
-    // steady state, times 1.5.
+    // Calibrate the bar on a sustained 180 cps buzz.
     float bar = 0.0f;
     {
         pom2::PrinterSoundDevice d;

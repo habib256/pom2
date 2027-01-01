@@ -17,22 +17,14 @@
 // Disk-turbo speed override composes with the base CPU budget.
 //
 // `MainWindow::updateAutoTurbo` cranks the machine to ~60x while a drive
-// streams. It used to do that by stashing `getCyclesPerFrame()` in a
-// MainWindow member and writing 1 000 000, then writing the member back when
-// the drive went idle. Anything that changed the machine's speed DURING the
-// burst was therefore silently reverted on exit:
+// streams. A speed change DURING the burst must survive its end: a profile
+// switch (defaultCyclesPerFrame is 20280 on PAL, 68180 on a //c+),
+// `setVideoStandard`, the speed menu, the AI `/speed`.
 //
-//   * a profile switch mid-load (applyProfile writes the new profile's
-//     defaultCyclesPerFrame — 20280 on PAL, 68180 on a //c+) came back as
-//     whatever was current when the motor spun up;
-//   * `setVideoStandard` likewise;
-//   * a speed-menu / AI `/speed` change during a load never took effect at
-//     all — the exit overwrote it.
-//
-// The override now lives in the controller: `setCyclesPerFrame` records the
+// So the override lives in the controller: `setCyclesPerFrame` records the
 // BASE, `setTurboOverride` / `clearTurboOverride` layer on top, and
-// `getCyclesPerFrame` reports the EFFECTIVE budget the worker burns (which is
-// what the toolbar's speed label and the AI `/speed` reply have always read).
+// `getCyclesPerFrame` reports the EFFECTIVE budget the worker burns (what the
+// toolbar's speed label and the AI `/speed` reply read).
 
 #include "EmulationController.h"
 #include "HostPacing.h"
@@ -93,9 +85,9 @@ int main()
         return false;
     };
 
-    // The PAL/NTSC rescale never passes the ceiling: 2 000 000 a frame on
-    // NTSC is 2 381 680 on PAL, and a session rebuild set it unclamped (bug
-    // hunt 2026-12-09). MAX keeps its fixed budget.
+    // The PAL/NTSC rescale (a session rebuild does one) never passes the
+    // ceiling: 2 000 000 a frame on NTSC would be 2 381 680 on PAL. MAX keeps
+    // its fixed budget.
     if (pom2::rescalePacingBudget(POM2_MAX_CYCLES_PER_FRAME, ntsc, pal,
                                   POM2_MAX_CYCLES_PER_FRAME) != POM2_MAX_CYCLES_PER_FRAME) {
         std::printf("FAIL: the rescaled budget passed the ceiling\n");
@@ -162,8 +154,7 @@ int main()
     assert(ctrl.getCyclesPerFrame() == 1'000'000);
 
     // Turbo lifts → the machine lands on what was last asked for, NOT on the
-    // value captured when the motor spun up. This is the assertion that
-    // fails on the old MainWindow-member shape (it restored the NTSC default).
+    // value current when the motor spun up.
     ctrl.clearTurboOverride();
     assert(!ctrl.turboOverrideActive());
     assert(ctrl.getCyclesPerFrame() == POM2_TIMING_PAL.cyclesPerFrame &&
@@ -181,12 +172,10 @@ int main()
     assert(ctrl.getCyclesPerFrame() == 68180);
 
     // The writers race: the UI lifts turbo while the AI `/speed` sets a new
-    // base. The three fields were separate atomics, so the turbo exit could
-    // load the OLD base, the speed change store base = n and the effective
-    // budget = n, and the turbo exit then store the old base over it — the
-    // machine ran at the old speed while `/speed` had replied n. Once both
-    // writers are done, with turbo off, the effective budget must be the
-    // base, whichever wrote last.
+    // base. As separate atomics, the turbo exit could store the OLD base over
+    // the new effective budget after `/speed` had replied. Once both writers
+    // are done, with turbo off, the effective budget must be the base,
+    // whichever wrote last.
     EmulationController& c = ctrl;
     for (int round = 0; round < 200; ++round) {
         c.clearTurboOverride();

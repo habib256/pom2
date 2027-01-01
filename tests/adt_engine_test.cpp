@@ -180,10 +180,10 @@ bool sameNameHere(const fs::path& dir, const std::string& a, const std::string& 
 }
 
 // The ADTPro Server window's drop (copyDiskIntoAdtFolder): never over a file,
-// never a removal. Until 2026-12-22 the window's copy_file failed on a name
-// its ASCII-only look missed (another case of an accented letter, another
-// Unicode normalisation) and then REMOVED the destination — the user's own
-// disk, on this Mac's case-insensitive volume (bug hunt 2026-12-22).
+// never a removal. The trap: an ASCII-only look for a taken name misses
+// another case of an accented letter or another Unicode normalisation, which
+// a case-insensitive volume (macOS) holds to be the same file; the copy then
+// fails, and a clean-up that removes the destination removes the user's disk.
 void testFolderCopy(const fs::path& root)
 {
     fs::remove_all(root);
@@ -256,7 +256,7 @@ int main()
     put(dir / "vsd.po", pattern(280 * 512, 5));
 
     // Speediboot states a file's length in 16 bits: a longer file is not
-    // taken (it went out whole under a length cut to 16 bits).
+    // taken, or it would go out whole under a length cut to 16 bits.
     {
         const fs::path boot = dir / "boot";
         fs::create_directories(boot);
@@ -341,9 +341,8 @@ int main()
         CHECK(talk(e, summary(0)).empty());
         CHECK(e.status().transfers == 1);
     }
-    // ── A send interrupted by a new command: its image and its bar go
-    //    (bug hunt 2026-12-09: an 800 KB image stayed in memory and its bar
-    //    on screen under "Waiting for the Apple II") ──────────────────────
+    // ── A send interrupted by a new command: its image leaves memory and
+    //    its progress bar the screen ─────────────────────────────────────
     {
         CHECK(!talk(e, request(0xDA, "BIG.PO")).empty());
         CHECK((talk(e, request(0xC7, "BIG.PO", {16})) == Bytes{0x00}));
@@ -515,9 +514,9 @@ int main()
     }
     // ── Get: an ACK is lost, so the client times out and NAKs with the block
     //    it wants NEXT. It stores what comes without looking at the number
-    //    ([C] serproto.asm:379-410, 485-493 @ 3580637b): the old packet sent
-    //    again went over the next blocks, and as the last one it did so
-    //    under "complete". Each ACK in turn, the first one included. ──────
+    //    ([C] serproto.asm:379-410, 485-493 @ 3580637b), so the old packet
+    //    sent again would overwrite the next blocks — under "complete" when
+    //    it is the last one. Each ACK in turn, the first one included. ────
     {
         const Bytes small = pattern(280 * 512, 33);
         put(dir / "LOSTACK.PO", small);
@@ -560,8 +559,7 @@ int main()
         // 'N' ($CE). A batch: 'M' ($CD), and each disk gets its number.
         // [C] the client's const.i CHR_N / CHR_M and serproto.asm
         // BATCHREQUEST; [D] CommsThread.dispatchCommand cases 206 and 205.
-        // protocolwide.apt's table ($CD / $CC) is wrong, and this test
-        // pinned it until 2026-12-08.
+        // protocolwide.apt's table ($CD / $CC) is wrong.
         auto sendNibbleDisk = [&](uint8_t command, const char* name) {
             CHECK((talk(e, request(command, name, {0, 0})) == Bytes{0x00}));
             for (int t = 0; t < 35; ++t) {
@@ -584,9 +582,9 @@ int main()
         CHECK(!fs::exists(dir / "SET.nib"));
     }
     // ── Nibble: the ACK of a track's LAST packet is lost, and the client
-    //    sends that packet again while the server expects the next track. It
-    //    was NAKed, and the fourth repeat cancelled the copy; sent 26 blocks
-    //    at a time, the repeat was stored as the next track. [C] SENDBLKS,
+    //    sends that packet again while the server expects the next track. The
+    //    repeat is ACKed: neither NAKed (the fourth would cancel the copy) nor,
+    //    at 26 blocks a packet, stored as the next track. [C] SENDBLKS,
     //    serproto.asm:423-444 and ethproto.asm:575-600 @ 3580637b. ───────
     {
         // One revolution per track, all different, read twice, from a field.
@@ -644,7 +642,7 @@ int main()
     // ── Nibble over Ethernet: the client reads one byte a datagram and takes
     //    the track's verdict from the same byte, so it goes on to the next
     //    track whatever the server asks ([C] GETREPLY2, ethproto.asm:81-102 @
-    //    3580637b). One unreadable track lost the whole copy. ─────────────
+    //    3580637b). One unreadable track must not lose the whole copy. ────
     {
         pom2::AdtEngine udp;
         pom2::AdtEngine::Config c = cfg;
@@ -706,8 +704,7 @@ int main()
     }
 
     // ── A Put packet of an odd number of pages (768 bytes, CRC valid) is
-    //    refused: stored, it shifted every later block by 256 bytes (bug hunt
-    //    2026-12-17) ─────────────────────────────────────────────────────
+    //    refused: stored, it would shift every later block by 256 bytes ───
     {
         const Bytes two = pattern(2 * 512, 21);
         CHECK((talk(e, request(0xD0, "ODDPAGES", {2, 0})) == Bytes{0x00}));
@@ -719,8 +716,7 @@ int main()
     }
 
     // ── A Put whose file name is a FOLDER in the disk folder is refused at
-    //    the request (0x02): it used to be accepted, every block ACKed, and
-    //    the final rename fail (bug hunt 2026-12-22) ────────────────────
+    //    the request (0x02), not at the final rename with every block ACKed ─
     {
         fs::create_directories(dir / "FOLDERDISK.po");
         CHECK((talk(e, request(0xD0, "FOLDERDISK", {0x20, 0x03})) == Bytes{0x02}));
@@ -731,10 +727,10 @@ int main()
     testFolderCopy(dir / "copy");
 
     // ── Stop while a VSDrive write is half in: the guest is never told a
-    //    block was written that no one commits (bug hunt 2026-12-17: the
-    //    tail fed after the worker's join was ACKed and queued on a dead
-    //    worker, racing vs_.close()). The window is short, so many tries;
-    //    run under TSan for the data race itself. ─────────────────────────
+    //    block was written that no one commits (a tail fed after the worker's
+    //    join must not be ACKed and queued on a dead worker, nor race
+    //    vs_.close()). The window is short, so many tries; run under TSan for
+    //    the data race itself. ────────────────────────────────────────────
     for (int iter = 0; iter < 40; ++iter) {
         const fs::path image = dir / "race.po";
         put(image, Bytes(16 * 512, 0));

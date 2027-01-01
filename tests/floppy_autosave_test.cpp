@@ -2,9 +2,7 @@
 //
 // floppy_autosave — a mounted floppy's host file follows the guest's writes
 // without an eject (MediaAutosave.h). Every check below reads the FILE while
-// the disk is still in the drive: that is the property this pins. Before it,
-// a 5.25" or 3.5" image reached its file only on eject / swap / quit, and any
-// check of its bytes had to eject first or it verified nothing.
+// the disk is still in the drive: that is the property this pins.
 //
 // Covers: the quiet-period autosave (5.25" .dsk and 3.5" .po), dirty state
 // kept until the commit lands and not retired over a write that raced it, the
@@ -175,10 +173,9 @@ int main()
         img.pollAutosave(ex, false);
         copyTrack(img, donor, 9);
         // The image's folder replaced by a regular FILE: nothing can be
-        // created under it, so the save fails. (A file that is merely gone is
-        // written again whole, 2026-12-17; a directory at the image's own
-        // name is saved to the `.guest-` sibling, never replaced, 2026-12-22
-        // — neither fails any more.)
+        // created under it, so the save fails. (Two cases that do NOT fail: a
+        // file that is merely gone is written again whole; a directory at the
+        // image's own name is saved to the `.guest-` sibling, never replaced.)
         fs::path away = dir;
         away += ".away";
         fs::rename(dir, away);
@@ -333,10 +330,10 @@ int main()
 
     // ── Re-inserting the same disk while its autosave lands ───────────────
     // Phase 1 of the mount reads the file unlocked; the autosave can land and
-    // clear the dirty flag before phase 2. installDisk re-read only a DIRTY
-    // same-file drive, so it installed the pre-save bytes: the drive showed
-    // the disk as it was, the file held the guest's write, and the next DOS
-    // write committed its stale catalog over it (bug hunt 2026-09-29).
+    // clear the dirty flag before phase 2. installDisk must re-read a same-file
+    // drive even when it is clean: the pre-save bytes would otherwise be
+    // installed, and the next DOS write would commit their stale catalog over
+    // the guest's write in the file.
     {
         const auto path = dir / "remount.dsk";
         writeFile(path, dskPattern(0x07));
@@ -361,11 +358,11 @@ int main()
 
     // ── No capture while the controller is writing to the drive ──────────
     // The sequencer folds a burst into the image every 30 transitions, so
-    // mid-write the surface holds part of a sector. A FORCED capture (POST
-    // /disk/sync, the save before a mount into the other drive) took it all
-    // the same: a sector image refused the save and left a stray
-    // .recovered.woz, a WOZ or .nib saved the torn sector (2026-12-01). The
-    // forced poll now reports why it did not save, and the disk stays owed.
+    // mid-write the surface holds part of a sector. Even a FORCED capture (POST
+    // /disk/sync, the save before a mount into the other drive) must not take
+    // it: a sector image would refuse the save and leave a stray
+    // .recovered.woz, a WOZ or .nib would save the torn sector. The forced
+    // poll reports why it did not save, and the disk stays owed.
     {
         const auto path = dir / "writing.dsk";
         writeFile(path, dskPattern(0x33));
@@ -390,8 +387,7 @@ int main()
         assert(readFile(path) == before && card->hasUnsavedChanges(0));
         // The notch set mid-write stops further folds, not the part-written
         // tracks already in the image: those are still owed, and a forced
-        // poll still must not take them (the bypass asked the protection
-        // flags, and the image's own poll captured them anyway).
+        // poll still must not take them, whatever the protection flags say.
         card->driveImage(0).setHostWriteProtected(true);
         op = medium->pollAutosave(ex, true);
         assert(op && !op->wait().ok);
@@ -409,11 +405,10 @@ int main()
     }
 
     // ── A recovery copy is its mount's until the disk is ejected ─────────
-    // A refused save's `.recovered.woz` was mountable in the other drive —
-    // the refusal even said it "mounts as it is" — that drive saved into it,
-    // and the next retry of the first replaced its work (2026-12-01). "One
-    // image, one drive" now covers the files a mount saves into beside its
-    // image, until that disk is ejected.
+    // "One image, one drive" also covers the files a mount saves into beside
+    // its image. Were a refused save's `.recovered.woz` mountable in the other
+    // drive, that drive would save into it and the first one's next retry
+    // would replace its work.
     {
         const auto path = dir / "held.dsk";
         writeFile(path, dskPattern(0x77));

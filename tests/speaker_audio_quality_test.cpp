@@ -82,10 +82,10 @@ void testPwmMusic()
 }
 
 // After a sound, a constant level: the DC blocker's state must reach exactly
-// zero. Its rounded recursion used to settle into a limit cycle in the
+// zero. Left alone, its rounded recursion settles into a limit cycle in the
 // subnormal range (a state of ~5e-322 for ever), and every x86 operation on
-// a subnormal costs ~100 cycles (bug hunt 2026-12-22). Producer and consumer
-// advance together, as on the desktop, so no catch-up purge is involved.
+// a subnormal costs ~100 cycles. Producer and consumer advance together, as
+// on the desktop, so no catch-up purge is involved.
 void testDcBlockerTailFlushed()
 {
     constexpr uint32_t rate = 48000;
@@ -162,7 +162,7 @@ int main()
     // (a //c+ Zip slow window opening on the speaker access): toggles made
     // at 4 MHz must still play at the pitch they were made at. Stamped in
     // CPU cycles and converted with the clock in force at playback, this
-    // 1 kHz tone came out at 250 Hz (bug hunt 2026-10-23).
+    // 1 kHz tone would come out at 250 Hz.
     {
         SpeakerDevice speaker;
         speaker.setSampleRate(48000);

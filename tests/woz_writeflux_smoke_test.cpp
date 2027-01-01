@@ -21,18 +21,15 @@
 // width as the read path (expandTrackFlux: cell i is centred at
 // `i*lssCyclesPerCell()`), i.e. `cell = t / lssCyclesPerCell()`.
 //
-// Regression: writeFlux hard-coded the divisor to 8. For a WOZ2 image
-// whose `optimal_bit_timing` is the default 32 (cyc = 8) that happens to
-// be correct, so the existing woz_writeback test (which fixes info[39]=32)
-// never caught it. But for a slower master (obt=40 → cyc=10), `/8`
-// scatters every written transition into the wrong cell, silently
-// corrupting the track on write-back.
+// A divisor of 8 is right only at the default `optimal_bit_timing` of 32
+// (cyc = 8), which is all woz_writeback covers (it fixes info[39]=32). On a
+// slower master (obt=40 → cyc=10) `/8` puts every written transition in the
+// wrong cell, silently corrupting the track on write-back.
 //
 // This test builds a WOZ2 with obt=40, writes a single transition that
 // should land in cell 100, and verifies the round-trip flux event comes
-// back at cell 100's centre (1005) — not cell 125 (1255), which is where
-// the `/8` bug parked it. An obt=32 control proves the default path is
-// unchanged.
+// back at cell 100's centre (1005) — not cell 125 (1255), where `/8` puts
+// it. obt=32 is the control.
 
 #include "TestTempPath.h"
 #include "DiskImage.h"
@@ -162,9 +159,8 @@ bool checkRoundTrip(uint8_t obt, int targetCell) {
 // through find_position anchored on m_revolution_start_time
 // ([D] floppy.cpp:1067-1089 @ mame0289); writeFlux's `revolutionStart`
 // parameter is the same anchor. A non-period-multiple anchor several
-// revolutions in must still land the transition in `targetCell` — the
-// old raw `start % period` reduction parked it `anchor % period` cells
-// away.
+// revolutions in must still land the transition in `targetCell` — a raw
+// `start % period` reduction would park it `anchor % period` cells away.
 bool checkAnchoredSplice(uint8_t obt, int targetCell) {
     const uint32_t bitCount = 200;
     const auto woz  = buildWoz2(obt, bitCount);

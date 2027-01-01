@@ -147,9 +147,8 @@ static void exercise(pom2::SystemProfile profile, const std::string& rom)
     assert(mouse->slotIrqAsserted());
     auto bad = pending; bad[14] = 65;
     assert(!mouse->loadIicMouseState(bad.data(), bad.size()));
-    // The stale-latch counter travels too (byte 19, bug hunt 2026-11-01
-    // round 4); a 19-byte blob from before it still loads, a counter past
-    // the saturation point does not.
+    // The stale-latch counter travels too (byte 19); an older 19-byte blob
+    // still loads, a counter past the saturation point does not.
     assert(pending.size() == 20);
     assert(mouse->loadIicMouseState(pending.data(), 19));
     auto badCount = pending; badCount[19] = 200;
@@ -201,8 +200,8 @@ static void exercise(pom2::SystemProfile profile, const std::string& rom)
         // (two transitions). Give its IRQ handler time to service each edge.
         // `setHostMouse` therefore queues TWO steps per commanded cursor unit,
         // so a host unit is a guest unit — the same contract `mouseaw` answers
-        // for the identical drive (iic_mouse_firmware_test). Queuing one per
-        // unit made the //c cursor travel half as far as the //e's.
+        // for the identical drive (iic_mouse_firmware_test). One per unit would
+        // make the //c cursor travel half as far as the //e's.
         for (int step=1; step<=20; ++step) {
             mouse->setHostMouse(step, std::min(step,12), true);
             cpu.run(2000);
@@ -214,11 +213,11 @@ static void exercise(pom2::SystemProfile profile, const std::string& rom)
         call(0x14, 0);
         assert(!(mem.memRead(0x778+slot) & 0x80));
 
-        // A fast drag: 100 units per axis in ONE host event. The IOU used to emit a
-        // transition every scanline regardless of the IRQ handler, so most
-        // edges landed while the previous one was still latched and the
-        // firmware counted ~40% of the move (A2DeskTop could not reach the
-        // screen edges). Pending latches now hold the queue: every unit lands.
+        // A fast drag: 100 units per axis in ONE host event. Pending latches
+        // hold the queue, so every unit lands. A transition every scanline
+        // regardless of the IRQ handler would land edges on a latch still set:
+        // the firmware then counts ~40% of the move (A2DeskTop cannot reach the
+        // screen edges).
         mouse->setHostMouse(120, 112, false);
         cpu.run(400000);
         call(0x14, 0);
@@ -229,8 +228,8 @@ static void exercise(pom2::SystemProfile profile, const std::string& rom)
 
 // No IOU mouse in slot 4 (an AppleWin-HLE `mouseaw`, or an empty slot): the
 // //c's IOU still answers $C015 / $C017 with its X0/Y0 interrupt flags, clear
-// (MAME c000_iic_r). They used to fall through to the //e's RDCXROM /
-// RDC3ROM — and INTCXROM is forced on a //c, so $C015 read a phantom mouse
+// (MAME c000_iic_r). They must not fall through to the //e's RDCXROM /
+// RDC3ROM: INTCXROM is forced on a //c, so $C015 would read a phantom mouse
 // X interrupt on every poll.
 static void noIouMouseReadsClearFlags(const std::string& rom)
 {
@@ -245,11 +244,11 @@ static void noIouMouseReadsClearFlags(const std::string& rom)
     assert(!(mem.memRead(0xC017) & 0x80) && "phantom Y0 interrupt without an IOU mouse");
 }
 
-// 2026-12-01. The IOU steps the quadrature once per scanline of the BEAM. On
-// a //c Plus at 4 MHz advanceCycles gets ~3.9 CPU cycles per bus tick, and
-// counting 65 of them as a line stepped the mouse ~3.9 times per line. Under
-// the fan-out's clocks the card counts bus ticks: twenty queued steps need
-// twenty lines at 4x as at 1x; a card given no clock keeps the old count.
+// The IOU steps the quadrature once per scanline of the BEAM. On a //c Plus at
+// 4 MHz advanceCycles gets ~3.9 CPU cycles per bus tick, so 65 CPU cycles are
+// not a line (counting them steps the mouse ~3.9 times per line). Under the fan-out's clocks the card counts bus ticks: twenty
+// queued steps need twenty lines at 4x as at 1x; a card given no clock counts
+// CPU cycles.
 static void stepsOncePerBeamLine()
 {
     const double bus = 1022727.0;

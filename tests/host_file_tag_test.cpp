@@ -22,9 +22,8 @@
 //   * the composed name PARSES BACK to the same (type, aux) — the property
 //     the whole convention exists for, checked over every type the tables
 //     know and a sweep of aux values;
-//   * a B file's load address survives (`GAME#064000`), which is the
-//     regression `pom2_dos33` carried until 2026-11-01: `get` dropped it and
-//     `put` defaulted to $2000, silently relocating the file;
+//   * a B file's load address survives (`GAME#064000`): a `pom2_dos33` `get`
+//     that drops it lets `put` relocate the file silently to its $2000 default;
 //   * the DOS 3.3 ↔ ProDOS type map is a bijection over the eight DOS types,
 //     so no `get` of any catalog type collides with another's spelling.
 
@@ -159,13 +158,13 @@ void testPrefersExtensions()
     CHECK(hostNameForType("DOC",  0x1A, 0x0000) == "DOC#1A0000");   // AppleWorks
     CHECK(hostNameForType("HELLO", 0xFC, 0x2000) == "HELLO#FC2000");
     // An Apple name that already ends in a stripped extension goes out
-    // TAGGED, or the import would rename it (`RUN HELLO.BAS` then failed).
+    // TAGGED, or the import would rename it (and `RUN HELLO.BAS` fail).
     CHECK(hostNameForType("HELLO.BAS", 0xFC, 0x0801) == "HELLO.BAS#FC0801");
     CHECK(hostNameForType("NOTES.TXT", 0x04, 0x0000) == "NOTES.TXT#040000");
     // A dotted name whose own suffix names the type needs nothing added.
     CHECK(hostNameForType("DATA.XYZ", 0x06, 0x0000) == "DATA.XYZ");
     // ...unless that plain name itself reads as a tag: the DOS 3.3 file
-    // `A.B#062000` (B at $0000) left plain and came back as `A.B` at $2000.
+    // `A.B#062000` (B at $0000) left plain would come back as `A.B` at $2000.
     CHECK(hostNameForType("A.B#062000", 0x06, 0x0000) == "A.B#062000#060000");
     CHECK(hostNameForType("X#062000", 0x00, 0x0000) == "X#062000#000000");
     // `X#062000.bin` is what `nulib2 -ee` calls X at $2000.
@@ -206,8 +205,8 @@ void testDos33LoadAddressSurvives()
     const std::string host =
         hostNameForType("GAME", prodosTypeFromDos33(0x04), 0x4000);
     CHECK(host == "GAME#064000");
-    // `put GAME#064000` must put it back at $4000, not at the old $2000
-    // default.
+    // `put GAME#064000` must put it back at $4000, not at
+    // the $2000 `put` gives a file with no address.
     std::string apple; std::uint8_t ptype = 0; std::uint16_t paux = 0;
     importName(host, apple, ptype, paux);
     std::uint8_t dosType = 0;
@@ -232,10 +231,9 @@ void testDos33LoadAddressSurvives()
     CHECK(dos33TypeFromProdos(ptype, dosType) && dosType == 0x02);
 }
 
-// A guest file whose name starts with a period leaves escaped AND tagged —
-// `pom2_prodos get ROOT/.PROFILE` wrote the host dotfile `.PROFILE#040000`
-// (bug hunt 2026-11-07); a TXT would otherwise take `.txt`, and an untagged
-// escape does not count on the way back.
+// A guest file whose name starts with a period leaves escaped AND tagged, so
+// `pom2_prodos get ROOT/.PROFILE` never writes a host dotfile. The tag is
+// needed even for a TXT: an untagged escape does not count on the way back.
 void testGuestDotName()
 {
     CHECK(hostNameForGuestFile(".PROFILE", 0x04, 0x0000) == "%2ePROFILE#040000");
@@ -249,8 +247,8 @@ void testGuestDotName()
 
 // A default host name made from a guest name stays a name: a hostile image's
 // A\..\X or C:X (DOS 3.3 names and the ProDOS lookup take any printable
-// ASCII) wrote outside the current directory on Windows (bug hunts
-// 2026-11-17 and 2026-12-09). The tools refuse such a default name.
+// ASCII) would write outside the current directory on Windows. The tools
+// refuse such a default name.
 void testDefaultNameIsNoPath()
 {
     CHECK(!hostNameWouldBePath("HELLO.bas"));

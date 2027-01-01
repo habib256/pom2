@@ -21,30 +21,26 @@
 //     MAME `apple2e.cpp:1939-1944` sets `m_migpage = 0; m_intdrive = false;
 //     m_35sel = false;` — one variable each. POM2 keeps intdrive twice:
 //     IIcClassProfile::migIntDrive_ (what the snapshot serialises) and
-//     SmartPortHub::intDrive_ (what routes the IWM to a drive). Only the
-//     hub's copy was cleared, so every $C028 toggle back to bank 0 left the
-//     profile claiming a drive the hub had already dropped — and the
-//     snapshot recorded the stale claim.
+//     SmartPortHub::intDrive_ (what routes the IWM to a drive). Both must be
+//     cleared, or the profile claims a drive the hub has dropped and the
+//     snapshot records the stale claim.
 //
 //  2. Restoring a MIG blob pushes intdrive + head-select back into the hub.
 //     SmartPortHub has no snapshot section of its own (it is derived state,
-//     the way MAME recomputes recalc_active_device after a state load), so
-//     restoring the profile's copy alone left the halves disagreeing. Worse,
+//     the way MAME recomputes recalc_active_device after a state load).
 //     `SmartPortHub::setMigIntDrive` early-returns on an unchanged value, so
-//     the guest's next identical MIG write could never resync it: a //c+
-//     snapshot or rewind taken with the internal 3.5" selected came back
-//     with `hub.active35() == nullptr` and the drive unreachable.
+//     the guest's next identical MIG write could never resync the halves: a
+//     //c+ snapshot or rewind taken with the internal 3.5" selected would come
+//     back with `hub.active35() == nullptr` and the drive unreachable.
 //
 //  3. RDVBLMSK ($C041) — MAME `c000_iic_r` `apple2e.cpp:2312-2313`:
-//     `(m_vblmask ? 0x80 : 0x00) | uFloatingBus7`, //c-class only. POM2
-//     returned the raw floating bus, so a //c program that armed its frame
-//     interrupt with $C05B and read the mask back got bit 7 of the video
-//     scanner byte.
+//     `(m_vblmask ? 0x80 : 0x00) | uFloatingBus7`, //c-class only. A //c
+//     program arms its frame interrupt with $C05B and reads the mask back;
+//     the raw floating bus would give it bit 7 of the video scanner byte.
 //
 //  4. RDDHIRES ($C079/$C07B/$C07D/$C07F) — MAME `apple2e.cpp:2341-2343`:
 //     `(get_dhires() ? 0x00 : 0x80) | uFloatingBus7`, //c-class only, and
-//     bit 7 is the INVERSE of DHGR (the IOU latches AN3). Same failure: the
-//     raw bus decided the answer.
+//     bit 7 is the INVERSE of DHGR (the IOU latches AN3).
 //
 // A plain //e must keep falling through to the bus for 3 and 4 — `c000_r`
 // has no case for either, and the IIe Technical Reference's listing of
@@ -136,9 +132,8 @@ void testRomSwitchClearsIntDrive()
 }
 
 // ── 1b. a reset clears the profile's copies, as it clears the hub's ────
-// Bug hunt 2026-09-29: only SmartPortHub::reset() cleared them, so a
-// snapshot after a reset taken with $CE40/$CC80 set wrote the stale
-// selection back into the hub on restore.
+// Otherwise a snapshot after a reset taken with $CE40/$CC80 set writes the
+// stale selection back into the hub on restore.
 void testResetClearsProfileCopies()
 {
     Rig r;

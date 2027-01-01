@@ -80,7 +80,7 @@ void registers()
     // ONE 20-bit register (IIc MemExp Ref. Manual ch. 2; RamFactor Manual
     // p. 45): re-writing ONE address byte keeps the other two at their
     // CURRENT value ($020001 → $0200FE), not at the transfer's start as
-    // MAME's m_wptr latch did ($01FFFE). Audit parite-a2memexp constat 1.
+    // MAME's m_wptr latch does ($01FFFE). Audit parite-a2memexp constat 1.
     c.deviceSelectWrite(0, 0xFE);
     expect(c.livePointer() == 0x0200FE, "an address write keeps the other bytes' current value");
     expect(c.deviceSelectRead(1) == 0x00 && c.deviceSelectRead(2) == 0xF2,
@@ -119,7 +119,7 @@ void registers()
     expect(c.ramAt(0x01FFFE) == 0x11, "reset keeps the RAM");
     // $C0n2 has no bits 4-7: "always "F" when you read it" (RamFactor
     // Manual p. 45) — after a RESET too, before any pointer write. MAME's
-    // device_reset left $00 there. Audit parite-a2memexp constat 2.
+    // device_reset leaves $00 there. Audit parite-a2memexp constat 2.
     expect(c.deviceSelectRead(2) == 0xF0, "after RESET $C0n2 reads $F0, not $00");
     expect(SlinkyCard(kSlot).deviceSelectRead(2) == 0xF0, "a fresh card's $C0n2 reads $F0");
 
@@ -213,9 +213,9 @@ int firmware()
 
 // A card whose every page has been written once (a RAM test, a zero-fill, a
 // RAM disk filled to 99 %) serialises to 32 + 258 x 4096 + 1 = 1 056 801
-// bytes — over the 1 MiB the rewind restore used to accept for a SLOTn
-// section. It skipped the section and reported success: main RAM went back
-// in time, the RAM disk did not (bug hunt 2026-11-01).
+// bytes, over 1 MiB. The rewind restore must accept a SLOTn section that
+// large: skipping it, and still reporting success, would send main RAM back
+// in time without the RAM disk.
 void rewindFullCard()
 {
     Memory mem;

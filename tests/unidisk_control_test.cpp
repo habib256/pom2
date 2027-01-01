@@ -137,8 +137,8 @@ int main()
     }
     // The ROM's own FORMAT of a track, called by a downloaded routine: motor
     // and recalibrate, zeros in the sector buffer, track 0 side 0 written in
-    // one go of 81427 bits (longer than the turn), then read back by the ROM.
-    // Until 2026-12-24 both laps were mixed and its check failed ([C] $E461).
+    // one go of 81427 bits (longer than the turn), then read back by the ROM:
+    // if the two laps are mixed, its check fails ([C] $E461).
     {
         const std::string path = pom2test::tempPath("unidisk-format.po");
         {
@@ -206,9 +206,9 @@ int main()
     }
     // The drive processor started on an empty bay, the disk came later: the
     // ROM strobes MotorOn at start-up with a disk in and before a transfer
-    // only, so the first EXECUTE read a stopped platter. The routine enables
-    // the drive, reads the data register and looks for D5 AA 96. The same in
-    // a session saved before that EXECUTE.
+    // only, so the first EXECUTE must not find a stopped platter. The routine
+    // enables the drive, reads the data register and looks for D5 AA 96. The
+    // same in a session saved before that EXECUTE.
     for (const bool restoredFirst : {false, true}) {
         const std::string path = pom2test::tempPath("unidisk-late.po");
         {

@@ -25,18 +25,16 @@
 //     else               nPhoneme -= 2;   // "Missing phoneme-1"
 //     m_phonemeLengthRemaining = g_nPhonemeInfo[nPhoneme].nLength;
 //
-// POM2 indexed the table by the RAW code, so every one of the 62 phonemes
-// rendered as the sound two codes higher, the PA pause ($00 — what a
-// speech driver emits between words) came out as an audible vowel at
-// RMS 0.19, and codes $3E/$3F fell off the end of the table and were
-// silent. Bug hunt 16.
+// Indexed by the RAW code, every phoneme would render as the sound two codes
+// higher, the PA pause ($00 — what a speech driver emits between words) as an
+// audible vowel, and codes $3E/$3F would fall off the end of the table.
 //
 // Second pin in the same file: the SSI263 decodes FILFREQ on A2 alone
 // (AppleWin `case SSI_FILFREQ: // RegAddr.b2=1 (b1 & b0 are: don't care)`
 // followed by `default:`), so register addresses 4..7 are all FILFREQ.
 // `MockingboardCard::slotRomWrite` forwards `$Cs40-$Cs4F` as
-// `low8 & 0x07`, so a Sound II driver reaches registers 5, 6 and 7; POM2
-// dropped those writes, and the $FF silence sentinel with them.
+// `low8 & 0x07`, so a Sound II driver reaches registers 5, 6 and 7, and may
+// send the $FF silence sentinel through them.
 
 #include "Ssi263.h"
 #include "Ssi263PhonemeData.h"
@@ -142,8 +140,7 @@ void testEveryCodeMapsToAppleWinsEntry()
 
 void testTopTwoCodesAreNotSilent()
 {
-    // Codes $3E/$3F are entries 60/61. Indexing by the raw code ran off the
-    // end of the 62-entry table and rendered nothing at all.
+    // Codes $3E/$3F are entries 60/61, the end of the 62-entry table.
     for (int code : {0x3E, 0x3F}) {
         const auto buf = renderCode(static_cast<uint8_t>(code), 4096);
         if (rms(buf) <= 0.005) {

@@ -16,23 +16,16 @@
 
 // Thread exception barrier — pins src/ThreadGuard.h.
 //
-// An exception escaping the callable of a std::thread does not propagate
-// anywhere: it calls std::terminate() and the whole emulator disappears with
-// no log line, no message and no snapshot — the user reports a crash that is
-// indistinguishable from a segfault. POM2 runs seven long-lived threads (CPU
-// worker, SSC telnet, FujiNet SP link, print-history writer, AI server, plus
-// two detached DNS lookups) and several of them allocate: the rewind capture
-// grows multi-MB vectors against a 256 MiB budget, so bad_alloc there is a
-// live possibility rather than a theoretical one.
+// An exception escaping a std::thread's callable calls std::terminate(): the
+// emulator disappears with no log line and no snapshot, like a segfault. The
+// long-lived threads (CPU worker, SSC telnet, FujiNet SP link, print-history
+// writer, AI server, detached DNS lookups) allocate: the rewind capture grows
+// multi-MB vectors against a 256 MiB budget, so bad_alloc is a live risk.
 //
-// What this pins is the property the guard exists for, and it cannot be
-// asserted the usual way: if the barrier regresses, the process dies instead
-// of failing an assertion. So the throwing cases run in a FORKED CHILD whose
-// exit status the parent checks — a child that terminates on the exception
-// exits by SIGABRT, a child whose guard held exits 0. On platforms without
-// fork() the throwing cases still run in-process: the guard is what keeps
-// them from aborting, so a regression is still a hard failure there, just
-// reported as a dead test binary rather than a clean assertion.
+// If the barrier regresses the process dies instead of failing an assertion,
+// so the throwing cases run in a FORKED CHILD whose exit status the parent
+// checks (SIGABRT = barrier gone, 0 = held). Without fork() they run
+// in-process only: a regression is then a dead test binary.
 
 #include "ThreadGuard.h"
 
@@ -73,8 +66,7 @@ void caseNonStdException()
 
 void caseThreadBodyThrows()
 {
-    // The real shape: a thread whose body throws must still be joinable and
-    // must not take the process with it.
+    // A thread whose body throws must still be joinable.
     std::atomic<bool> entered{false};
     std::thread t = pom2::guardedThread("test", [&] {
         entered.store(true);
@@ -86,8 +78,7 @@ void caseThreadBodyThrows()
 
 void caseCleanBodyStillRuns()
 {
-    // The guard must not change the ordinary path: side effects land, and a
-    // body that returns normally is indistinguishable from an unguarded one.
+    // The guard must not change the ordinary path.
     std::atomic<int> counter{0};
     std::thread t = pom2::guardedThread("test", [&] { counter.store(42); });
     t.join();
@@ -100,9 +91,8 @@ void caseCleanBodyStillRuns()
 
 void caseMoveOnlyBody()
 {
-    // Every real call site captures by reference or copies a shared_ptr, but
-    // FujiNetNetDevice moves a std::promise into its thread body. Pin that
-    // guardedThread can carry a move-only callable at all.
+    // FujiNetNetDevice moves a std::promise into its thread body, so
+    // guardedThread must carry a move-only callable.
     auto owned = std::make_unique<int>(5);
     std::atomic<int> seen{0};
     std::thread t = pom2::guardedThread(
@@ -146,7 +136,6 @@ bool throwingCasesSurviveInAChild()
 
 int main()
 {
-    // The non-throwing cases are ordinary in-process assertions.
     caseCleanBodyStillRuns();
     caseMoveOnlyBody();
 
@@ -155,9 +144,8 @@ int main()
         std::printf("thread_guard: FAILED — an exception escaped the guard\n");
         return 1;
     }
-    // Re-run them in-process too: the child proved the process survives, this
-    // proves the guard returns control to the caller rather than, say,
-    // looping or exiting quietly.
+    // In-process too: the child proved the process survives, this proves the
+    // guard returns control to the caller.
 #endif
     runAllThrowingCases();
 

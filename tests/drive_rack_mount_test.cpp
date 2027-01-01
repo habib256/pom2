@@ -143,7 +143,7 @@ int main() {
         }
     }
     // An empty Liron unit takes a 3.5" OR an HDV, chosen by the file. Its
-    // label ("…or SmartPort HD") used to make the rack call it a hard disk
+    // label ("…or SmartPort HD") must not make the rack call it a hard disk
     // and refuse every 800K image.
     {
         EmulationController controller;
@@ -156,12 +156,12 @@ int main() {
             auto* liron = dynamic_cast<pom2::LironCard*>(state.memory().slotBus().peripheral(2));
             assert(liron->bayInfo(0).acceptsSony35OrHdv);
         }
-        // The 3.5" click: a Liron bay had no sound path at all (bug hunt
-        // 2026-10-16). Counted on the 3.5" source's queue. Needs the bundled
-        // MAME samples to make a sound. A CI runner can open a real (or null)
-        // audio device whose callback drains that queue under our feet, so
-        // the source leaves the mixer first: `mixSources` holds the same
-        // mutex for the whole callback, so nothing drains it after this.
+        // The 3.5" click of a Liron bay, counted on the 3.5" source's queue.
+        // Needs the bundled MAME samples to make a sound. A CI runner can
+        // open a real (or null) audio device whose callback drains that queue
+        // under our feet, so the source leaves the mixer first: `mixSources`
+        // holds the same mutex for the whole callback, so nothing drains it
+        // after this.
         controller.audio().removeSource(&controller.floppySound35());
         std::string samples;
         for (const char* d : {"roms/floppy_samples", "../roms/floppy_samples",

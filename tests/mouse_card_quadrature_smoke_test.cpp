@@ -55,12 +55,10 @@ void test_set_host_mouse_does_not_crash()
     assert(card.loadRoms(p1, p2));
     card.onReset();
 
-    // Walk through a few host positions — should not throw / crash.
     for (int x = 0; x < 256; x += 17) {
         card.setHostMouse(static_cast<uint8_t>(x), 0, false);
         card.advanceCycles(100);
     }
-    // Button transitions.
     card.setHostMouse(0, 0, true);
     card.advanceCycles(50);
     card.setHostMouse(0, 0, false);

@@ -16,13 +16,12 @@
 
 // Chat Mauve mode-latch beam split (docs/chatmauve_plan.md P6, first rung).
 //
-// A mid-frame `$C05E/$C05F` pair reclocks the card's 2-bit latch; before
-// this, the renderer sampled the latch ONCE per frame (end state), so a
-// French-Touch-style frame that runs COL140 on top and BW560 below rendered
-// the whole frame in the end mode. Now the beam-raced replay walks the
-// latch from the same event log the DisplayState replay uses (a Dhgr
-// ON→OFF event = the AN3 rising edge, clocking the current 80COL level),
-// seeded by the card's timestamped ring (`latchBefore`). What this pins:
+// A mid-frame `$C05E/$C05F` pair reclocks the card's 2-bit latch. The
+// beam-raced replay walks the latch from the same event log the DisplayState
+// replay uses (a Dhgr ON→OFF event = the AN3 rising edge, clocking the
+// current 80COL level), seeded by the card's timestamped ring
+// (`latchBefore`). Sampling the latch once per frame would render the whole
+// frame in the end mode. What this pins:
 //
 //   1. One frame, latch COL140 at the top and clocked to BW560 at row 96
 //      (two $C05F/$C05E pairs with 80COL data low, ending back in DHGR):
@@ -31,11 +30,10 @@
 //   2. The reverse clocking (BW560 → COL140 mid-frame).
 //   3. A frame with events but no latch clock still renders uniformly
 //      (regression guard for the segment merge).
-//   4. TEXT40 ⇄ Chat Mauve HGR beam split (the DIX raster shape): before
-//      2026-09-02 the text band painted into the 280-wide `frame` while
-//      the HGR band painted into `frame80` — two buffers, last segment
-//      wins, half the picture lost. Every band under the card now lands
-//      in frame80 (the legacy band is pixel-doubled during a replay).
+//   4. TEXT40 ⇄ Chat Mauve HGR beam split (the DIX raster shape): every band
+//      under the card must land in `frame80` (the legacy 280-wide band is
+//      pixel-doubled during a replay). Two buffers lose half the picture.
+//   5. The latch ring and the video events are stamped with the same clock.
 
 #include "Apple2Display.h"
 #include "LeChatMauveCard.h"
@@ -129,8 +127,7 @@ bool rowEqual(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b, in
 
 // A clock jump the card's loader never sees (a .pom2snap load by the CLI or
 // the AI server restores CPU and memory only): the ring's edges are then in
-// the future and used to win every latchBefore() scan. onTimeJump clears it
-// (bug hunt 2026-11-07).
+// the future and would win every latchBefore() scan. onTimeJump clears it.
 void testTimeJumpClearsRing()
 {
     Rig rig;                                     // latch reset = COL140
@@ -144,11 +141,9 @@ void testTimeJumpClearsRing()
 }
 
 // The panel's "force mode" / "re-arm" and a model change move the latch
-// without a bus clock. A beam-raced frame asks latchBefore() for its start
-// value, and the ring still held the last BUS edge: the forced mode showed
-// only on event-free frames, any frame with a soft-switch event reverted to
-// the old one, until the program clocked the latch again (bug hunt
-// 2026-11-28). Both now leave an edge in the ring.
+// without a bus clock. They must leave an edge in the ring all the same: a
+// beam-raced frame asks latchBefore() for its start value, and the last BUS
+// edge would revert the forced mode on any frame with a soft-switch event.
 void testUiLatchMovesReachTheReplay(const std::vector<uint32_t>& col140,
                                     const std::vector<uint32_t>& bw560)
 {
@@ -246,7 +241,7 @@ int main()
             assert(rowEqual(split, col140, y) && "bottom band must be COL140");
     }
 
-    // 3. Events without a latch clock: uniform COL140 (the pre-P6 picture).
+    // 3. Events without a latch clock: uniform COL140.
     {
         Rig r;
         r.mem.setCycleCounter(0);
@@ -261,11 +256,11 @@ int main()
 
     // 5. The latch ring is stamped with the SAME clock as the video events.
     //    With a CPU driving the stores, an event is stamped at its data cycle
-    //    (instruction start + elapsed) while the card used to stamp its ring
-    //    at the instruction start. A frame whose FIRST event is the $C05F
-    //    edge then seeded the replay with the POST-clock latch and clocked
-    //    it a second time: the top band came out in the next mode. On a
-    //    Video-7, parked at 10 (Chunky160) before the frame, with 80COL on
+    //    (instruction start + elapsed); a ring stamped at the instruction
+    //    start would seed a frame whose FIRST event is the $C05F edge with
+    //    the POST-clock latch and clock it a second time: the top band comes
+    //    out in the next mode.
+    //    On a Video-7, parked at 10 (Chunky160) before the frame, 80COL on
     //    (data 1), two edges from a $C05F that is the first event of its
     //    frame clock 10 → 01 → 11: top band Chunky160, bottom band COL140.
     //    (Chunky160 is the one intermediate value that paints unlike BW560

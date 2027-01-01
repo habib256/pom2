@@ -18,11 +18,11 @@
 // the memory map, driving the REAL firmware ROM's view of the card:
 //   - 4 KB firmware ROM loads; per-slot $CnXX image visible at $C700 (slot 7)
 //   - ProDOS/SmartPort boot signature $Cn01/03/05/07 = $20/$00/$03/$3C
-//     (CFFA is F8-autobootable: $Cn07=$3C, like the synthetic HDV card since 2026-10-16)
+//     (CFFA is F8-autobootable: $Cn07=$3C, like the synthetic HDV card)
 //   - $C0nX → ATA decode (8↔16-bit data latch, taskfile regs): READ a sector
 //     and WRITE a sector round-trip through AtaBlockDevice via Memory I/O.
 //
-// ROM-gated: SKIPs cleanly (exit 0) when roms/cffa20ee02.bin is absent.
+// ROM-gated: SKIPs (exit 77) when roms/cffa20ee02.bin is absent.
 // Full ProDOS-boot parity is covered by the MAME oracle
 // (`mame apple2ee -sl7 cffa2 -hard1 <img>`), not this lean pin.
 
@@ -245,11 +245,10 @@ int main() {
 
     // ── adoptImage resets the ATA taskfile, exactly like loadImage ────────
     // `adoptImage` is phase 2 of the two-phase mount (pom2::mountBlockCard) —
-    // the path a GUI mount actually takes. It forwarded to the backing store
-    // and nothing else, so a mount landing mid-PIO left phase_/lba_/
-    // sectorsLeft_ describing the OUTGOING medium, and the next 256 words the
-    // guest fed the data port were flushed into the NEW image at the old LBA
-    // (bug hunt 4 #9).
+    // the path a GUI mount actually takes. A mount landing mid-PIO must not
+    // leave phase_/lba_/sectorsLeft_ describing the OUTGOING medium, or the
+    // next 256 words the guest feeds the data port are flushed into the NEW
+    // image at the old LBA.
     {
         // Start a WRITE and feed it half a sector, then mount over it.
         setLba(2, 1);
@@ -275,9 +274,9 @@ int main() {
                                                     prepErr));
         assert(cffa->adoptImage(std::move(prepared)));
 
-        // The taskfile must be idle: no DRQ, and nothing dirty. Before the
-        // fix the card sat in PioOut and the guest's next 128 words landed in
-        // block 2 of the image that had just been mounted.
+        // The taskfile must be idle: no DRQ, and nothing dirty — not in
+        // PioOut, where the guest's next words land in block 2 of the image
+        // just mounted.
         if ((regR(0xF) & pom2::AtaBlockDevice::kStDRQ) != 0) {
             std::printf("FAIL: DRQ still set after adoptImage — the ATA "
                         "taskfile survived the mount\n");

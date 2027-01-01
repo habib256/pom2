@@ -17,17 +17,12 @@
 // POM2 — FujiNet command-surface seam.
 //
 // Pins that FujiNetCard talks to a FujiNetLink rather than to SP-over-SLIP
-// directly, so card behaviour can be driven with canned SmartPort replies and
-// NO socket, helper process or peer.
+// directly, so card behaviour (the printer detection depends on the far end's
+// device enumeration) can be driven with canned SmartPort replies and NO
+// socket, helper process or peer.
 //
-// Everything below was previously reachable only by standing up a real
-// SP-over-SLIP peer on loopback: the card's printer-unit detection and its
-// printer tap both depend on what the far end reports in its device
-// enumeration, which a test had no way to control.
-//
-// The card now takes its host side by INJECTION, so the seam is structural
-// rather than a test hook: every card built here owns a fake link and the
-// null transport/network, and has no capacity to open a socket at all. That
+// The card takes its host side by INJECTION: every card built here owns a fake
+// link and the null transport/network, and cannot open a socket at all. That
 // is also what lets FujiNetCard be a DEVICE — a card may not own a thread.
 
 #include "FujiNetCard.h"
@@ -49,11 +44,8 @@ namespace {
 
 using namespace pom2;
 
-/// A card wired to a fake peer and to nothing else.
-///
-/// The fake is OWNED by the card (that is the production ownership shape), so
-/// the rig keeps a raw pointer to go on steering it after construction — the
-/// enumeration-is-live case depends on mutating the fake mid-test.
+/// A card wired to a fake peer and to nothing else. The card OWNS the fake (the
+/// production ownership shape); the raw pointer steers it mid-test.
 struct Rig {
     NullFujiNetTransport  transport;
     test::FakeFujiNetLink* fake   = nullptr;   // owned by the card
@@ -108,9 +100,8 @@ void testPrinterDetectedByType()
 
 // ── The enumeration is re-read, not cached at attach ─────────────────────
 //
-// A FujiNet re-enumerates when its config changes, and the card must follow.
-// Caching the answer meant plugging a printer into a running FujiNet never
-// reached the paper tray.
+// A FujiNet re-enumerates when its config changes, and the card must follow,
+// or a printer plugged into a running FujiNet never reaches the paper tray.
 void testEnumerationIsLive()
 {
     Rig rig;
@@ -125,10 +116,9 @@ void testEnumerationIsLive()
 
 // ── A card with no transport refuses, it does not pretend ────────────────
 //
-// The null transport is what "no host transport is wired" looks like without
-// a null pointer. The distinction that matters is that start() FAILS with a
-// message: a silent success would leave the panel showing a running link with
-// no peer behind it, which is exactly the state that is hardest to diagnose.
+// The null transport stands for "no host transport is wired". Its start() must
+// FAIL with a message: a silent success would leave the panel showing a
+// running link with no peer behind it.
 void testNullTransportRefusesToStart()
 {
     Rig rig;
@@ -241,9 +231,8 @@ void testFenceHoldsWhileTheChainIsUnknown()
 }
 
 // No peer when the card looked: the dial-out call is refused HERE with $28.
-// It used to go to the link, whose transport check runs later under its own
-// lock, so a peer that connected in between got it — the fake answers like
-// such a peer would (bug hunt 2026-12-22).
+// The link's own transport check runs later under its own lock, so a peer that
+// connected in between would get it — the fake answers like such a peer.
 void testFenceHoldsWithNoPeerAtTheCheck()
 {
     CallRig rig;

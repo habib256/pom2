@@ -14,10 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// HGR sprite blit smoke test — the harness `HgrSpriteBlit.h` has always
-// claimed ("unit-tests standalone (hgr_sprite_blit_smoke)") and POM2 never
-// had. It pins the byte-level layer the sprite editor adds on top of the
-// already-pinned hgrpaint pixel model:
+// HGR sprite blit smoke test (hgr_sprite_blit_smoke): pins the byte-level
+// layer `HgrSpriteBlit.h` adds on top of the hgrpaint pixel model:
 //
 //   1. extract / stamp round-trip through the Apple II non-linear row
 //      interleave, and their documented clipping at the page edges.
@@ -25,13 +23,12 @@
 //      clock (Violet/Blue = even column, Green/Orange = odd, White = both)
 //      and the per-byte palette high bit.
 //   3. dhgrExportRowBytes / extractDhgrPlanes — the DHGR-target ca65 export
-//      path, and the bug hunt 8 defect behind them: the export used to derive
-//      its per-row byte count from the UN-CLIPPED shape width, while the
-//      rasteriser clips at kDhgrWidth (140 colour pixels = one 40-byte plane
-//      row). From W = 21 bytes the tables ran on into the following rows'
-//      bytes; from W = 25, on the last row (y = 191, page offset $1FD0), they
-//      ran past the end of the 16 KB pair itself — a heap over-read of up to
-//      31 bytes at the UI maximum W = 40 / H = 192.
+//      path (bug hunt 8). The per-row byte count must be clipped as the
+//      rasteriser clips, at kDhgrWidth (140 colour pixels = one 40-byte plane
+//      row): an un-clipped width runs into the following rows from W = 21
+//      bytes, and from W = 25, on the last row (y = 191, page offset $1FD0),
+//      past the end of the 16 KB pair (a heap over-read, up to 31 bytes at
+//      the UI maximum W = 40 / H = 192).
 
 #include "hgrpaint/HgrPaintModel.h"
 #include "hgrsprite/HgrSpriteBlit.h"
@@ -149,9 +146,9 @@ void testDhgrExportRowBytes()
     // Degenerate input is not a row.
     assert(dhgrExportRowBytes(0) == 0);
     assert(dhgrExportRowBytes(-5) == 0);
-    // THE REGRESSION: every width the editor's sliders can produce (1..40
-    // bytes, i.e. 7..280 shape pixels) must stay inside one plane row. The old
-    // formula returned 2*wBytes here — 80 at the maximum, twice the row.
+    // Every width the editor's sliders can produce (1..40 bytes, i.e. 7..280
+    // shape pixels) must stay inside one plane row; an un-clipped 2*wBytes
+    // would give 80 at the maximum, twice the row.
     for (int wBytes = 1; wBytes <= kByteCols; ++wBytes) {
         const int nPer = dhgrExportRowBytes(wBytes * 7);
         assert(nPer >= 1 && nPer <= kByteCols);
@@ -175,8 +172,8 @@ void testExtractDhgrPlanesStaysInsideThePair()
 
     for (int r = 0; r < hR; ++r) {
         const int rowBase = hgrpaint::hgrByteOffset(0, r);
-        // The row must fit the plane it is read from — the property whose
-        // absence let the last row (rowBase $1FD0) run off the end of `pair`.
+        // The row must fit the plane it is read from, or the last row
+        // (rowBase $1FD0) runs off the end of `pair`.
         assert(rowBase + nPer <= hgrpaint::kHiresSize);
         for (int i = 0; i < nPer; ++i) {
             assert(aux [static_cast<size_t>(r) * nPer + i] == pair[rowBase + i]);
@@ -205,9 +202,9 @@ void testExtractDhgrPlanesStaysInsideThePair()
 
 }  // namespace
 
-// Bug hunt #11: the sprite editor's flood used artifact-colour connectivity,
-// so a full-width shape's first and last pixel columns never joined the
-// region — a fill (or erase) left a 1-px frame down both sides.
+// Bug hunt #11: the sprite editor's flood is monochrome. By artifact-colour
+// connectivity a full-width shape's first and last pixel columns never join
+// the region, and a fill (or erase) leaves a 1-px frame down both sides.
 static void testFloodFillMonoReachesTheEdgeColumns()
 {
     using namespace hgrpaint;

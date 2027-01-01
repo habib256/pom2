@@ -265,9 +265,9 @@ void banksApart()
     rw.memWrite(0xC073, 0);
     assert(rw.auxPhysicalPeek(2, 0x1234) == 0x5A && "bank 2 read from the backing store");
     assert(rw.auxPhysicalPeek(0, 0x1234) == 0 && "bank 0 never written");
-    // Clear releases a RamWorks plane instead of filling it (with 8 MB all
-    // touched that was ~357 MiB written under the lock); it comes back on
-    // the next access. MAIN, ROM and AUX 0 stay, zeroed.
+    // Clear releases a RamWorks plane instead of filling it (8 MB all touched
+    // would be ~357 MiB written under the lock); it comes back on the next
+    // access. MAIN, ROM and AUX 0 stay, zeroed.
     heat2.clear();
     assert(!heat2.hasPlane(HeatData::auxPlane(2)) && "Clear releases a RamWorks plane");
     assert(heat2.hasPlane(HeatData::kMain) && heat2.hasPlane(HeatData::kRom) &&
@@ -742,8 +742,8 @@ void options()
     assert(back.style.show[HeatData::Read] && !back.showRom && back.showMain && back.auxChoice == 5);
     assert(!back.bottomUp && !back.fill && !back.loupe && back.rails);
     assert(back.style.palette == hv::Palette::Ft && !back.minimap && !back.glow && back.labels);
-    // A string saved before the palette, minimap, labels and glow existed
-    // (2026-11-27) still loads, and the new choices take their defaults.
+    // A string without the palette, minimap, labels and glow (an older save)
+    // still loads, and those choices take their defaults.
     const hv::Options old = hv::parseOptions(
         "mode=recent fade=40 bg=bits trail=1 show=1101 rom=1 main=1 aux=0 auxbank=-1 "
         "bottomup=1 fill=1 regions=1 rails=1 loupe=1 inspector=0");
@@ -970,9 +970,8 @@ void screenSpots()
 // The fade and every "N frames ago" count VIDEO frames (Style::frameCycles is
 // one video frame, as the debugger's interrupt-load strip counts them,
 // Debugger::frameOfRetired). Under an accelerator the 6502 burns more cycles
-// per frame — the //c+'s built-in Zip runs four — so a stamp taken off the
-// CPU counter aged four frames a frame, and the fade ran out in a quarter of
-// the frames the View popup says (bug hunt 2026-11-29).
+// per frame (the //c+'s built-in Zip runs four), so a stamp taken off the
+// CPU counter would age four frames a frame and the fade run out early.
 void acceleratedAges()
 {
     Memory mem;
@@ -1559,7 +1558,7 @@ void replayAndFlip()
     // The same under an accelerator: at x4 the beam's clock advances one
     // cycle for four of the 6502's, so a NOP stepped from a cycle that is
     // 0 mod 4 ends on the beam cycle it started on. Undone, the beam stands
-    // where it stood, and judged on it the re-run counted the NOP twice.
+    // where it stood: judged on it, the re-run would count the NOP twice.
     // The landing is a real restore: the frame's anchors come back with it.
     {
         Memory m;
@@ -1596,10 +1595,10 @@ void replayAndFlip()
     }
 
     // A restore that moves the clock FORWARD (a session or a quick slot
-    // saved later in a run) starts another timeline too. Left alone, the
-    // loaded program's first $C066 closed the old program's section, a span
-    // of millions of cycles, and the old handler's open entry charged the
-    // new main loop as interrupt time. The abandon path of a Step Back
+    // saved later in a run) starts another timeline too: else the loaded
+    // program's first $C066 would close the old program's section, millions
+    // of cycles long, and the old handler's open entry would charge the new
+    // main loop as interrupt time. The abandon path of a Step Back
     // restores the present under the mute: that one clears nothing.
     {
         Memory m;

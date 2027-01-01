@@ -18,27 +18,22 @@
 //
 // decodeVolumeToFolder walks a volume image's directory entries and writes
 // each file back into a host folder. The image is GUEST-WRITABLE RAM, so a
-// directory-entry name is untrusted: a crafted name like "../PWNED" was
-// joined to the host folder unsanitized and escaped the jail when write-back
-// was enabled. The decoder now rejects any name that isn't a safe single
-// host component (isHostSafeProDOSName).
+// directory-entry name is untrusted: one like "../PWNED", joined unsanitized,
+// escapes the jail. The decoder rejects any name that isn't a safe single host
+// component (isHostSafeProDOSName).
 //
 // Part 1 unit-tests the validator. Part 2 crafts a minimal ProDOS volume
 // whose directory holds a malicious "../PWNED" file plus a benign "GOOD"
 // file, decodes it into base/jail/inner, and asserts the escape file is NOT
 // created in base/jail while the benign file IS written.
 //
-// Part 3 pins the OTHER untrusted-graph hazard: the same guest-writable
-// image describes the directory GRAPH, and a subdir entry's key_pointer was
-// only range-checked — nothing stopped it pointing at an ancestor block. The
-// walk was then a cyclic graph explored to depth 16 with a fan-out of 13
-// slots × 256 chained blocks per level, each visit doing a real
-// fs::create_directories: a single block of 12 self-referential subdir
-// entries is 12^17 visits, i.e. a permanent hang on the eject/save path that
-// fills the host filesystem while it runs (measured: fan-out 2 → 262 142
-// host directories in 7.2 s; fan-out 12 → still creating directories when
-// killed at 25 s). Termination now rests on a per-decode set of expanded
-// directory blocks plus a directory budget, not on the depth cap.
+// Part 3 pins the other hazard: the same image describes the directory GRAPH,
+// and a subdir entry's key_pointer may name an ancestor block. The depth cap
+// (16) alone does not bound that walk: one block of 12 self-referential subdir
+// entries is 12^17 visits, each a real fs::create_directories, on the
+// eject/save path (measured with the cap alone: fan-out 2 → 262 142 host
+// directories in 7.2 s). Termination rests on a per-decode set of expanded
+// directory blocks plus a directory budget.
 
 #include "TestTempPath.h"
 #include "ProDOSHostNameMap.h"
@@ -181,13 +176,12 @@ void testIncompleteDecodePreservesHostFiles(const fs::path& dir)
 }
 
 #ifndef _WIN32
-// A served text file replaced on the host by a LINK to a FIFO (bug hunt
-// 2026-12-22): `hostSpecialFile` read the link itself (symlink_status), saw
-// a symlink, and let the text-exchange probe open the FIFO — an open that
-// blocks until a writer comes, inside the commit every block image waits
-// behind. The link is now followed: refused before anything opens it, the
-// guest's file unsaved, the link and the FIFO left as they were. The decode
-// runs on a thread with a deadline; on a hang the FIFO is opened for
+// A served text file replaced on the host by a LINK to a FIFO.
+// `hostSpecialFile` must follow the link (symlink_status reads the link itself
+// and lets the text-exchange probe open the FIFO): opening a FIFO blocks until a writer
+// comes, inside the commit every block image waits behind. Refused before
+// anything opens it, the guest's file unsaved, link and FIFO left as they were.
+// The decode runs on a thread with a deadline; on a hang the FIFO is opened for
 // writing so the reader returns and the test fails instead of timing out.
 void testLinkToFifoIsNeverOpened(const fs::path& dir)
 {
@@ -286,10 +280,9 @@ int main()
     assert(r.filesSkipped >= 1);
 
     // ── Part 3a: subdir entry whose key_pointer is its own block ─────────
-    // One self-referential entry is the cheap, non-destructive shape of the
-    // bomb: against the unbounded walk it still recreates D1/D1/D1/… down to
-    // the depth cap. The decoder must create nothing at all — the target
-    // block is already being walked.
+    // The cheap, non-destructive shape of the bomb: an unbounded walk would
+    // recreate D1/D1/D1/… down to the depth cap. The decoder must create
+    // nothing at all — the target block is already being walked.
     {
         const fs::path root = base / "cycle_self";
         std::vector<std::uint8_t> bad(16 * kBlk, 0);
@@ -339,8 +332,8 @@ int main()
     }
 
     // ── Part 3c: directory block chain that loops back on itself ─────────
-    // The 256-iteration `guard` bounded this one, but it still replayed both
-    // blocks 128 times each. Revisiting a walked block now ends the chain.
+    // Revisiting a walked block ends the chain; the 256-iteration `guard`
+    // alone would replay both blocks 128 times each.
     {
         const fs::path root = base / "cycle_chain";
         std::vector<std::uint8_t> bad(16 * kBlk, 0);
@@ -360,8 +353,8 @@ int main()
     }
 
     // A host file the build HID from the volume (>24-bit ProDOS EOF) is not the
-    // guest's new file of the same name: the decode must not overwrite it
-    // (bug hunt 2026-09-29 — `BSAVE PHOTO` replaced a 200 KB photo.bin).
+    // guest's new file of the same name (`BSAVE PHOTO` beside a hidden
+    // photo.bin): the decode must not overwrite it.
     {
         const fs::path served = base / "hidden_served";
         const fs::path guest  = base / "hidden_guest";
@@ -400,7 +393,7 @@ int main()
     // D1/…/D17: the 17th level is deeper than the decode walks. Empty, it is
     // what the build serves for a too-deep host folder and nothing is lost —
     // the save succeeds with no error. Holding a file the guest wrote, the
-    // save FAILS and names it; it used to report ok with the file gone.
+    // save FAILS and names it.
     for (const bool withFile : { false, true }) {
         const fs::path root = base / (withFile ? "deep_file" : "deep_empty");
         std::vector<std::uint8_t> deep(32 * kBlk, 0);
@@ -425,13 +418,10 @@ int main()
         }
     }
 
-    // ── MED-4 (bug hunt 2026-11-01 round 2): the WRITE budget is charged for
-    // what is written, not for every file read. Forty 15 MiB sparse files the
-    // host already holds byte for byte (600 MiB, past the 512 MiB write
-    // budget) and one small new file: the decode used to charge all forty,
-    // run out, refuse the last few and the new one, and fail the whole
-    // write-back for good — naming files that were fine. Host files are
-    // sparse (resize_file), so the test costs no disk.
+    // ── MED-4: the WRITE budget is charged for what is written, not for every
+    // file read. Forty 15 MiB files the host already holds byte for byte
+    // (600 MiB, past the 512 MiB write budget) and one small new file must
+    // save. Host files are sparse (resize_file), so the test costs no disk.
     {
         const fs::path root = base / "budget_unchanged";
         fs::create_directories(root);

@@ -72,12 +72,8 @@ void testSignature()
     assert(card.slotRomRead(0x06) == 0x70);     // BVS
 
     if (card.romFromDump()) {
-        // Everything below describes POM2's SYNTHETIC ROM layout, which a
-        // real Thunderware EPROM has no reason to share: it puts its own
-        // firmware in those bytes. Asserting them unconditionally made this
-        // test fail the moment a user dropped the genuine dump into roms/ —
-        // a green suite that turns red because the emulator got *more*
-        // faithful is a broken test, not a broken card.
+        // Everything below describes POM2's SYNTHETIC ROM layout; a real
+        // Thunderware EPROM has its own firmware in those bytes.
         std::printf("clock_card_smoke: real dump present (%s) — synthetic "
                     "filler bytes not asserted\n", card.romSource().c_str());
         return;
@@ -330,7 +326,7 @@ void testDataOutMirrorOnAllDeviceSelectOffsets()
     assert(card.deviceSelectRead(15) == 0x00);
 }
 
-// MODE_TIME_SET round-trip: load 48 bits via DATA_IN + CLK in MODE_SHIFT,
+// MODE_TIME_SET round-trip: load 40 bits via DATA_IN + CLK in MODE_SHIFT,
 // commit via STB rising edge with mode=TIME_SET, then read back through
 // the normal TIME_READ path and confirm the bytes match. Pins both the
 // DATA_IN → MSB-of-shiftReg[4] injection on CLK and the shiftReg →
@@ -348,14 +344,7 @@ void testTimeSetRoundTrip()
     // the uPD1990A(C) register is 40 bits (MAME upd1990a.cpp `max_shift`
     // is 5 for a non-4990A part), and the shipped ThunderClock firmware
     // clocks exactly 40 pulses — 10 nibbles over sec/min/hour/day/
-    // month+dow. Driving 48 used to slide every field by one byte.
-    //
-    // The shift register's serial-out layout is byte0 → byte1 → ... →
-    // byte5 (each byte LSB-first). The corresponding serial-in order
-    // — what we need to drive on DATA_IN as we pulse CLK 48 times —
-    // is the *reverse*: send byte4's MSB first, ... down to byte0's
-    // LSB last. (Each CLK pulse injects DATA_IN into shiftReg[4]'s MSB
-    // and shifts everything one bit right.)
+    // month+dow. Driving 48 slides every field by one byte.
 
     const uint8_t target[5] = {
         0x59, 0x58, 0x23, 0x31, 0xC0
@@ -368,13 +357,9 @@ void testTimeSetRoundTrip()
     card->deviceSelectWrite(0, kModeShiftShifted | kBitStb);
     card->deviceSelectWrite(0, kModeShiftShifted);
 
-    // Clock 40 bits in. For position k in [0, 40), the bit value is
-    // bit (k % 8) of target[(k/8)] — i.e. byte 0's LSB first, then
-    // byte 0's bit 1, …, byte 5's MSB last. As each CLK pulse injects
-    // DATA_IN at shiftReg[4]'s MSB and shifts right by one bit, the
-    // bit that lands at shiftReg[0]'s LSB after 40 cycles is the one
-    // that was clocked in FIRST. So clock byte 0 bit 0 first, byte 0
-    // bit 1 next, …, byte 4 bit 7 last.
+    // Clock 40 bits in, byte 0's LSB first, byte 4's MSB last: each CLK
+    // pulse injects DATA_IN at shiftReg[4]'s MSB and shifts right by one
+    // bit, so the bit clocked in FIRST lands at shiftReg[0]'s LSB.
     for (int k = 0; k < 40; ++k) {
         const int byteIdx = k / 8;
         const int bitIdx  = k % 8;
@@ -430,11 +415,10 @@ void testTimeSetRoundTrip()
     // ProDOS 2.4.3's driver derives the year from it.
 }
 
-// CLK shifts the register in MODE_SHIFT only (MAME `upd1990a.cpp:393`).
-// POM2 used to shift in every mode; the card's firmware never relied on it
-// (it strobes SHIFT before its first CLK, $C951). Clocking in TIME_READ
-// must leave the latched time intact for the SHIFT that follows, and
-// DATA_OUT there is the chip's 0.5 Hz pulse, not the register's LSB.
+// CLK shifts the register in MODE_SHIFT only (MAME `upd1990a.cpp:393`); the
+// card's firmware strobes SHIFT before its first CLK ($C951). Clocking in
+// TIME_READ must leave the latched time intact for the SHIFT that follows,
+// and DATA_OUT there is the chip's 0.5 Hz pulse, not the register's LSB.
 void testShiftOnlyInShiftMode()
 {
     auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
@@ -467,9 +451,9 @@ void testShiftOnlyInShiftMode()
 // data sheet, 1983 NEC ICs for Consumer Use, p. 797: "DATA OUT terminal
 // outputs the data of [LSB] ([LSB]=0.5 Hz)"; application note p. 1117: "LSB
 // of the units of seconds (0.5 Hz) output is provided at DATA OUT terminal
-// through the 40 Bit Shift Register" — page images). POM2 used MAME's
-// toggle-on-entry ([D] upd1990a.cpp:296-304 @ mame0289), which put the
-// opposite of the previous level on the pin, whatever the seconds.
+// through the 40 Bit Shift Register" — page images). MAME toggles on entry
+// instead ([D] upd1990a.cpp:296-304 @ mame0289), which puts the opposite of
+// the previous level on the pin, whatever the seconds.
 std::tm fixedTime_2026_05_09_14_37_07()
 {
     std::tm t = fixedTime_2026_05_09_14_37_42();
@@ -559,14 +543,13 @@ void testTpRatesProduceExpectedPulseCounts()
 // ...and the SAME counts to within ONE pulse per emulated second, on both
 // video standards.
 //
-// The ±3 % tolerance above hid a systematic quantisation error. The TP
+// The ±3 % tolerance above hides a systematic quantisation error. The TP
 // half-period is `cpuClockHz / (2·rate)` — 249.69 cycles at 2048 Hz on an
-// NTSC machine — and it used to be rounded to a whole 250 and subtracted at
-// every toggle, so the residue was thrown away 4096 times a second instead of
-// carried: measured **2045 pulses** against a nominal 2048 (-0.12 %, 4.5
-// s/hour of drift). The chip's TP comes off its own 32.768 kHz crystal, so it
-// is a real-time reference and that is the same defect class as the 0.7 % PAL
-// error `setCpuClock` exists to fix. The accumulator is now Q8 (1/256 cycle).
+// NTSC machine: rounded to a whole 250, the residue is thrown away 4096 times
+// a second (measured 2045 pulses against 2048: -0.12 %, 4.5 s/hour of drift),
+// so the accumulator is Q8 (1/256 cycle). TP comes off the chip's own
+// 32.768 kHz crystal: it is a real-time reference, which is also why
+// `setCpuClock` exists (0.7 % error on PAL without it).
 void testTpRatesAreExactToOnePulse()
 {
     struct { uint8_t mode; int rateHz; } cases[] = {
@@ -657,27 +640,13 @@ void testMachineClockOwnsOscillators()
     }
 }
 
-// Mode code 7 on the PARALLEL C0/C1/C2 field is MODE_TEST, not TP 4096 Hz.
-//
-// MAME `upd1990a.cpp:198-205` `stb_w`: `if (is_serial_mode()) m_c =
-// m_shift_reg[6]; else { m_c = m_c_unlatched; if (m_c == 7) m_c =
-// MODE_TEST; }`, and `is_serial_mode()` (`:63-67`) needs a TYPE_4990A —
-// `a2thunderclock.cpp:94` fits a plain `UPD1990A(…, 32.768_kHz_XTAL)`.
-// MODE_TP_4096HZ is enum 7 but MODE_TEST is enum 15 (`upd1990a.h:76-91`),
-// so the ThunderClock+ can never select 4096 Hz. POM2 read code 7 as that
-// rate and handed a guest 4096 IRQs/s the real card cannot produce.
-//
-// MODE_TEST itself leaves TP alone (`:344-359` never touches `m_timer_tp`)
-// and makes a following SHIFT / TIME_READ latch put TP at XTAL/1024 = 32 Hz
-// (`:240-242`, `:307-309`).
-// 2026-11-30. TP comes off the uPD1990AC's own 32.768 kHz crystal ([B] NEC
-// 1983 p. 792): a 2048 Hz pulse is 2048 per second of machine time whatever
-// an accelerator does to the 6502, on either standard. The card counts it in
-// standard-clock cycles, so its record does not depend on the accelerator: a
-// detached card at the standard clock — a session's validator — writes it
-// back byte for byte (the record used to hold a half-period in accelerated
-// cycles, and the validator refused every such session), and a card rebuilt
-// at the saved clock with it runs on in step with the original.
+// TP comes off the uPD1990AC's own 32.768 kHz crystal ([B] NEC 1983 p. 792):
+// a 2048 Hz pulse is 2048 per second of machine time whatever an accelerator
+// does to the 6502, on either standard. The card counts it in standard-clock
+// cycles, so its record does not depend on the accelerator: a detached card
+// at the standard clock — a session's validator, which refuses a record it
+// cannot reproduce — writes it back byte for byte, and a card rebuilt at the
+// saved clock with it runs on in step with the original.
 void testTpUnderAnAccelerator()
 {
     for (const double stock : {1022727.0, 1015625.0}) {
@@ -727,6 +696,18 @@ void testTpUnderAnAccelerator()
     }
 }
 
+// Mode code 7 on the PARALLEL C0/C1/C2 field is MODE_TEST, not TP 4096 Hz.
+//
+// MAME `upd1990a.cpp:198-205` `stb_w`: `if (is_serial_mode()) m_c =
+// m_shift_reg[6]; else { m_c = m_c_unlatched; if (m_c == 7) m_c =
+// MODE_TEST; }`, and `is_serial_mode()` (`:63-67`) needs a TYPE_4990A —
+// `a2thunderclock.cpp:94` fits a plain `UPD1990A(…, 32.768_kHz_XTAL)`.
+// MODE_TP_4096HZ is enum 7 but MODE_TEST is enum 15 (`upd1990a.h:76-91`),
+// so the ThunderClock+ can never select 4096 Hz.
+//
+// MODE_TEST itself leaves TP alone (`:344-359` never touches `m_timer_tp`)
+// and makes a following SHIFT / TIME_READ latch put TP at XTAL/1024 = 32 Hz
+// (`:240-242`, `:307-309`).
 void testModeSevenIsTestNotTp4096()
 {
     auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
@@ -762,8 +743,8 @@ void testModeSevenIsTestNotTp4096()
     assert(card->tpRateHz() == 256);
 
     // A bus RESET does not: the uPD1990AC has no reset pin and runs from its
-    // own battery ([B] its data sheet, cited in ClockCard::onReset; POM2
-    // cleared it until 2026-11-29). The next mode latch leaves test mode.
+    // own battery ([B] its data sheet, cited in ClockCard::onReset). The
+    // next mode latch leaves test mode.
     card->deviceSelectWrite(0, seven);
     card->deviceSelectWrite(0, seven | kBitStb);
     assert(card->testModeActive());
@@ -864,9 +845,8 @@ void testInterruptAssertedFlagBit5()
 // is battery-backed (two 1.5 V N cells, manual App. B; the chip's time counter keeps ticking
 // across power-off — uPD1990AC datasheet V_BATT operation, and MAME
 // `upd1990a.cpp` device_reset never touches the time counter). Only the
-// interrupt hardware and TP timer react to a bus RESET (manual 5-2).
-// Regression: onReset used to zero userOffsetActive/userOffsetSeconds, so
-// every Ctrl-Reset forgot a TIME_SET.
+// interrupt hardware and TP timer react to a bus RESET (manual 5-2), so
+// onReset must not zero userOffsetActive/userOffsetSeconds.
 void testResetPreservesSetTime()
 {
     auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
@@ -1029,9 +1009,9 @@ void testRegisterHoldLeavesTp()
 }
 
 // [B] NEC p. 796: "Groups "0" and "1" hold their functions independently".
-// One latch for both (MAME's, POM2's until 2026-12-23) let a TP command
-// between SHIFT and the first CLK stop the register, and one after Register
-// Hold stop DATA OUT. p. 798: TIME SET under TEST gives TP = 32 Hz.
+// One latch for both (MAME's) lets a TP command between SHIFT and the first
+// CLK stop the register, and one after Register Hold stop DATA OUT. p. 798:
+// TIME SET under TEST gives TP = 32 Hz.
 void testCommandGroupsAreIndependent()
 {
     uint8_t want[5], got[5];
@@ -1141,11 +1121,10 @@ void testFreshCardTicksAt64HzOnEnable()
 }  // namespace
 
 // ── /IOSTB is claimed only with the 2 KB EPROM ────────────────────────────
-// (bug hunt #9.) `takesC800()` answered true unconditionally, but the
-// synthetic ROM and the 256-byte slot-ROM-only dump both leave the
-// expansion window empty ($FF), so a dump-less ThunderClock in a lower slot
-// latched $C800-$CFFF first-one-wins and starved the card that really
-// serves it. The window claim must follow the EPROM.
+// The synthetic ROM and the 256-byte slot-ROM-only dump both leave the
+// expansion window empty ($FF). If `takesC800()` answered true for them, a
+// dump-less ThunderClock in a lower slot would latch $C800-$CFFF
+// first-one-wins and starve the card that really serves it.
 void testC800ClaimFollowsTheEprom()
 {
     // In the tree, with the shipped dump: the claim matches what the window
@@ -1222,10 +1201,10 @@ void testHoldStrobeKeepsThePhase()
     assert(edges >= 5 && edges <= 7);
 }
 
-// DATA_OUT's free-running pulse travels with a snapshot (bug hunt
-// 2026-11-01 round 4). It used to restart at the restore: the 1 Hz square
-// wave of REGISTER_HOLD came back half a period out, so a guest polling it
-// across a rewind saw another timeline than the one recorded.
+// DATA_OUT's free-running pulse travels with a snapshot. Restarted at the
+// restore, the 1 Hz square wave of REGISTER_HOLD would come back half a
+// period out, and a guest polling it across a rewind would see another
+// timeline than the one recorded.
 void testDataOutPhaseSurvivesSnapshot()
 {
     ClockCard a(4);
@@ -1246,8 +1225,8 @@ void testDataOutPhaseSurvivesSnapshot()
 }
 
 // A crafted record's offset and held time are bounded before the signed
-// arithmetic that uses them (bug hunt 2026-12-17): the card comes back with
-// the host's time instead of overflowing.
+// arithmetic that uses them: the card comes back with the host's time
+// instead of overflowing.
 void testCraftedOffsetsAreDropped()
 {
     auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);

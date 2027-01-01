@@ -83,11 +83,10 @@ int main()
     }
     assert(reply[521] == blockXor);
 
-    // Back-pressure (bug hunt 2026-12-04). Forty requests sent at once, no
-    // answer read: the server stops taking requests while it still has more
-    // than one answer to send, so the rest wait in the transmit ring instead
-    // of 40 x 522 bytes piling up host-side. Before, the ring emptied in 200
-    // character times whatever the guest read.
+    // Back-pressure. Forty requests sent at once, no answer read: the server
+    // stops taking requests while it still has more than one answer to send,
+    // so the rest wait in the transmit ring instead of 40 x 522 bytes piling
+    // up host-side (unthrottled, the ring empties in 200 character times).
     for (int n = 0; n < 40; ++n)
         for (uint8_t b : request) card.deviceSelectWrite(0x8, b);
     // One long slice (the answers of one call count before they are queued),
@@ -104,13 +103,12 @@ int main()
     }
     assert(answered == 40 * 522 && card.txQueueDepth() == 0);
 
-    // Another program replaces the image while VSDrive serves it (bug hunt
-    // 2026-12-04). The guest's two writes are answered "written" on the CPU
-    // thread, at the line's rate, and committed later by the transport's
-    // writer — which finds the stranger. Its file must stay byte-identical,
-    // and the writes must not be lost: the drive is diverted to a copy
-    // beside the image holding the guest's whole volume. Until that day the
-    // queued writes were dropped.
+    // Another program replaces the image while VSDrive serves it. The guest's
+    // two writes are answered "written" on the CPU thread, at the line's
+    // rate, and committed later by the transport's writer — which finds the
+    // stranger. Its file must stay byte-identical, and the writes must not be
+    // lost: the drive is diverted to a copy beside the image holding the
+    // guest's whole volume.
     std::vector<uint8_t> stranger(1024);
     for (size_t i = 0; i < stranger.size(); ++i) stranger[i] = static_cast<uint8_t>(0x33 + i * 5);
     {

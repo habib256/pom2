@@ -14,13 +14,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// host_folder_one_bay — one folder, one bay (bug hunt 2026-11-01 round 2,
-// MED-1). Two bays serving one host tree each kept their own snapshot: every
-// flush saw the other's output as host-newer and copied it to
-// `.pom2-conflicts/` for ever, and two decodes interleaved their writes. The
-// refusal compares the DIRECTORY, not the bay's label: "/x/f" and "/x/f/" are
-// one folder, and a second card in another slot is a second bay. The
-// file-image sibling of this rule is pinned in `storage_coordinator`.
+// host_folder_one_bay — one folder, one bay. Two bays serving one host tree
+// would each keep their own snapshot: every flush sees the other's output as
+// host-newer and copies it to `.pom2-conflicts/` for ever, and two decodes
+// interleave their writes. The refusal compares the DIRECTORY, not the bay's
+// label: "/x/f" and "/x/f/" are one folder, and a second card in another slot is
+// a second bay. The file-image sibling is pinned in `storage_coordinator`.
 
 #include "TestTempPath.h"
 #include "EmulationController.h"
@@ -66,7 +65,7 @@ int main()
     }
     EmulationController ctl;
     // Read-only: the commands below persist, and Settings::save() would
-    // write the developer's real state.cfg (storage_coordinator, bug hunt #11).
+    // write the developer's real state.cfg (see storage_coordinator).
     pom2::Settings st;
     st.setReadOnly(true);
     pom2::StorageCoordinator sc;

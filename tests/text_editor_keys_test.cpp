@@ -18,7 +18,7 @@
 // a real ImGui context with NO backend (no GL, no window: the font atlas is
 // built in memory and the draw lists are dropped), a fake host whose RAM is
 // a vector, and the editor's own render(). What text_art cannot reach
-// because it lives in handleKeys / render (the review of 2026-12-05):
+// because it lives in handleKeys / render:
 //
 //   §1  a key typed while one of the editor's own modals has the focus (the
 //       built-in file browser, "Replace?") reaches neither the page nor the

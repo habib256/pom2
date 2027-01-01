@@ -188,8 +188,8 @@ void diskIIPreWrite() {
 }
 // A session saved inside a head step's cancel window (the //c firmware raises
 // PH1 and, four cycles later, PH3: the step never happens). The pending step
-// is in no card record, so the restored machine kept the head it had moved,
-// half a track off, until the D2STEP section (2026-12-24).
+// is in no card record, only in the core's D2STEP section: without it the
+// restored machine keeps the head it had moved, half a track off.
 void diskIIHeadStep() {
     auto ctrl = std::make_unique<EmulationController>();
     ctrl->setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIe));
@@ -264,9 +264,9 @@ void stepHalfTrack(DiskIICard& card, int dir) {
 }
 // A write with the head past the image's last track (a 40-track DOS, a
 // copier stepping beyond 34): the image has no such track, so no copy of it
-// is kept, and a state saved there loads — it was refused, under libretro's
-// run-ahead every frame. A step back onto track 34 with the write still on
-// keeps that track, which the next state carries.
+// is kept, and a state saved there loads (libretro's run-ahead does it every
+// frame). A step back onto track 34 with the write still on keeps that track,
+// which the next state carries.
 void diskIIPastTrack34() {
     for (const int halfTracks : {70, 90}) {
         const auto path = makeDisk("pom2-session-track35.dsk", DiskImage::kBytesPerImage);
@@ -541,7 +541,7 @@ void sonyWholeTurnWrite(int first) {
     std::filesystem::remove(path);
 }
 // A stamp earlier than the window it is in: no real IWM makes one, a damaged
-// session can. It lands nowhere (it wrote before the cells), and the loader
+// session can. It must land nowhere (not before the cells), and the loader
 // drops it; the ones a machine writes, the window's first tick included, stay.
 void fluxBeforeItsWindow() {
     const auto path = makeDisk("pom2-session-early-flux.po", pom2::Disk35Image::kBytesPerImage);

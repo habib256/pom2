@@ -14,13 +14,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// The debugger's view of a Mockingboard page (2026-12-16).
+// The debugger's view of a Mockingboard page.
 //
 // The Watch, the Memory Viewer and the read-breakpoint value column all ask
-// `Memory::peekCpuView`, which hands a slot page to the card's
-// `peekSlotRom`. The Mockingboard did not answer it, so $C404 showed the
-// flat mirror — a byte that has nothing to do with T1 — instead of the
-// 6522's registers. This pins:
+// `Memory::peekCpuView`, which hands a slot page to the card's `peekSlotRom`;
+// unanswered, $C404 shows the flat mirror, a byte that has nothing to do with
+// T1. This pins:
 //
 //   1. every address of the page, mirrors included, shows the register the
 //      CPU would read there, for each variant's decode (A/C: two 6522s at
@@ -235,11 +234,11 @@ void testNoAcknowledge()
 }
 
 // 4. The debugger's ROM patch (Assemble with "Allow ROM writes") takes a
-// slot page only where the card's peek is FIRMWARE. The 6522's page now
+// slot page only where the card's peek is FIRMWARE. The 6522's page
 // answers a peek, but it is I/O: a patch there would make the CPU's own
 // read of a register return the patched byte whenever the register held
 // the value it had when patched (Memory::patchedRomByte) — T1CL at $C404
-// would read $EA once per counter lap (bug hunt 2026-12-16).
+// would read $EA once per counter lap.
 void testRegistersAreNotPatchable()
 {
     Rig r(Variant::AC);

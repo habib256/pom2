@@ -58,10 +58,7 @@ void runProgram(Memory& mem, M6502& cpu, std::initializer_list<uint8_t> code,
     uint16_t a = addr;
     for (uint8_t b : code) mem.memWrite(a++, b);
     mem.memWrite(a, 0x00);     // BRK as sentinel
-    // Reset flat-RAM IRQ vector to point right back at where the BRK is —
-    // we just want the CPU to halt. Easiest: vector → BRK at end of code.
-    // Klaus harness doesn't care about flag init beyond what testMode lets
-    // us write directly.
+    // IRQ vector → the BRK at the end of the code, so the CPU parks there.
     mem.memWrite(0xFFFE, static_cast<uint8_t>(a & 0xFF));
     mem.memWrite(0xFFFF, static_cast<uint8_t>((a >> 8) & 0xFF));
     cpu.setProgramCounter(addr);
@@ -193,8 +190,8 @@ int main()
 
     // ── Rockwell RMBn ($07-$77) / SMBn ($87-$F7) ──────────────────────
     // Per the Rockwell datasheet: $07/$17/.../$77 = RMB0..RMB7 (RESET bit n
-    // of zp); $87/$97/.../$F7 = SMB0..SMB7 (SET bit n of zp). Pin both,
-    // because POM2 had them swapped at the dispatch level until 2026-05-08.
+    // of zp); $87/$97/.../$F7 = SMB0..SMB7 (SET bit n of zp). Pin both:
+    // they are easy to swap at the dispatch level.
     // Set bit 3 of $40 (starting at 0) via SMB3 ($B7); then clear via RMB3 ($37).
     mem.memWrite(0x0040, 0x00);
     runProgram(mem, cpu, {
@@ -248,12 +245,11 @@ int main()
     });
     assert(cpu.getAccumulator() == 0xCC);
 
-    // ── 65C02 decimal-mode SBC overflow (V) flag (round 10 #1) ───────────
+    // ── 65C02 decimal-mode SBC overflow (V) flag ─────────────────────────
     // On the 65C02 the V flag in decimal SBC is computed from the BINARY
-    // difference, identical to binary mode (6502.org). POM2 wrongly used the
-    // BCD-adjusted accumulator → V diverged from real hardware on 2400 inputs.
-    // Canonical divergent case: A=$00, M=$80, C=1 (no borrow) ⇒ hardware V=1;
-    // the buggy code produced V=0.
+    // difference, identical to binary mode (6502.org). Taking it from the
+    // BCD-adjusted accumulator diverges on 2400 inputs. Canonical divergent
+    // case: A=$00, M=$80, C=1 (no borrow) ⇒ hardware V=1, BCD-derived V=0.
     cpu.setCpuMode(M6502::CpuMode::CMOS);
     runProgram(mem, cpu, {
         0xF8,                  // SED  (decimal mode)

@@ -140,7 +140,7 @@ int main()
                "Super Serial Card: ssc_341-0065-a.bin is the firmware");
     }
 
-    // Videx Videoterm (its dumps are tracked since 2026-10-07).
+    // Videx Videoterm (its dumps: tools/test_media.sha256).
     {
         auto card = make("videoterm", 3, /*cmos=*/false);
         auto* v = dynamic_cast<VidexVideotermCard*>(card.get());

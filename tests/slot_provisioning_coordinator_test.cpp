@@ -54,9 +54,8 @@ int main()
     // the card or its empty medium. Its write-back is the process default
     // (MediaWritePolicy.h), never the `hdv_writeback` key: a `false` left by
     // a release up to v0.9.0 is not migrated while no HDV card is in the
-    // plan, and taken here it dropped every guest write (bug hunt
-    // 2026-12-19). The key is set to the OPPOSITE of the default, whatever
-    // ctest makes it.
+    // plan, and taken here it would drop every guest write. The key is set
+    // to the OPPOSITE of the default, whatever ctest makes it.
     pom2::StorageCoordinator storage;
     pom2::SlotProvisioningCoordinator provision(factory, storage);
     pom2::Settings settings;
@@ -162,9 +161,9 @@ int main()
 
     // The shipped default map fills 1,2,4,5,6,7 and leaves ONLY slot 3 free.
     // On a //e-class machine slot 3 is not a slot the guest can boot from —
-    // $C300 is the internal 80-column firmware with SLOTC3ROM off — so the
-    // auto-plug used to land there, fail the boot signature and blame the
-    // image. A II+ has a real slot 3 and may still use it.
+    // $C300 is the internal 80-column firmware with SLOTC3ROM off — so an
+    // auto-plug there would fail the boot signature and blame the image.
+    // A II+ has a real slot 3 and may use it.
     {
         pom2::StorageCoordinator s3Storage;
         pom2::SlotProvisioningCoordinator s3Provision(factory, s3Storage);

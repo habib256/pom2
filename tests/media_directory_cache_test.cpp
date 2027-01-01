@@ -58,8 +58,8 @@ int main()
     assert(sony.entries[3].path == pom2::utf8(second / "games" / "boot.po"));
     assert(cache.listing(0, "panel", roots, {".dsk"}, true).entries.empty());
     assert(cache.listing(0, "flat", {b.c_str()}, {".po"}, false).entries.size() == 1);
-    // An upper-case extension is listed like any other (the Disk Library
-    // already did; the panels' lists hid ADTPRO-2.1.0.PO until 2026-12-23).
+    // An upper-case extension (ADTPRO-2.1.0.PO) is listed like any other, as
+    // the Disk Library does.
     const auto caps = root / "caps";
     fs::create_directories(caps);
     image(caps / "A.DSK", 143360);

@@ -70,8 +70,6 @@ std::string scrape80Col(const uint8_t* main, const uint8_t* aux) {
     for (int row = 0; row < 24; ++row) {
         const int base = 0x0400 + 0x80 * (row % 8) + 0x28 * (row / 8);
         for (int col = 0; col < 40; ++col) {
-            // even col: aux byte; odd col: main byte. Re-ordered so the
-            // displayed sequence is aux[0] main[0] aux[1] main[1] ...
             const char ca = static_cast<char>(aux[base + col] & 0x7F);
             const char cm = static_cast<char>(main[base + col] & 0x7F);
             out.push_back((ca >= 0x20 && ca < 0x7F) ? ca : ' ');

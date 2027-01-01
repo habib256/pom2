@@ -17,13 +17,14 @@
 // DIX "press RETURN at the menu" crash probe — diagnostic, not a pinned
 // test.
 //
-// User report: boot DIX (disks_3.5/DIX.po, which the tree no longer tracks:
-// take it from upstream's v1.1 release, https://github.com/Fr3nchT0uch/DIX/releases) on //e PAL, press RETURN, and
-// the demo dies. This probe rebuilds the DIX target machine headlessly
-// (//e PAL + slot-4 Mockingboard + slot-5 Liron-class SmartPort holding
-// the 800K .po), boots it, injects a key sequence at a chosen emulated
-// time, and watches for the death signatures (video checksum frozen, PC
-// pinned, BRK executed = PC ran away into unwritten RAM).
+// Symptom: boot DIX on //e PAL, press RETURN at the menu before any arrow
+// key, and the demo dies. (disks_3.5/DIX.po is no longer tracked: take it from
+// upstream's v1.1 release, https://github.com/Fr3nchT0uch/DIX/releases.)
+// This probe rebuilds the DIX target machine headlessly (//e PAL + slot-4
+// Mockingboard + slot-5 Liron-class SmartPort holding the 800K .po), boots
+// it, injects a key sequence at a chosen emulated time, and watches for the
+// death signatures (video checksum frozen, PC pinned, BRK executed = PC ran
+// away into unwritten RAM).
 //
 // VERDICT (2026-08-08): **not a POM2 bug — a DIX off-by-one.** Confirmed
 // against DIX's own GPLv3 sources (Fr3nchT0uch/DIX): `MENU/main.a:178-222`
@@ -57,8 +58,8 @@
 // Mockingboard IRQ music engine keeps running — screen frozen, music on.
 // Pressing LEFT or RIGHT first makes RETURN load and run the part
 // normally (verified here: SmartPort reads at $C58B, part runs at $7xxx
-// with video moving). "Right after launch" is a red herring: the key
-// simply sits in the hardware latch until the menu polls $C000.
+// with video moving). When the key is pressed does not matter: it sits in
+// the hardware latch until the menu polls $C000.
 //
 // Usage:
 //   dix_return_crash_probe [--key-at <emulated seconds>] [--run <seconds>]

@@ -126,11 +126,10 @@ void testBackToBackFrames()
 void testSharedDelimiterBetweenFrames()
 {
     // RFC 1055 lets a sender end one packet and begin the next with a SINGLE
-    // END, and POM2 has to decode what a peer sends rather than only what its
-    // own encoder emits. The decoder used to drop back to "waiting for a
-    // delimiter" here, so `C0 a C0 b C0` delivered `a`, skipped `b` as
-    // inter-frame noise, and let b's closing delimiter merely OPEN a frame:
-    // one packet lost, and every answer after it read one request behind.
+    // END, and POM2 has to decode what a peer sends, not only what its own
+    // encoder emits. A decoder that goes back to "waiting for a delimiter"
+    // here loses `b` of `C0 a C0 b C0` as inter-frame noise, and every answer
+    // after it reads one request behind.
     const std::vector<uint8_t> a{ 0x10, 0x11 };
     const std::vector<uint8_t> b{ 0x20, 0xC0, 0x21 };   // and it still unescapes
     std::vector<uint8_t> wire{ 0xC0 };

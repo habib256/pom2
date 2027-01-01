@@ -48,11 +48,13 @@ constexpr uint16_t IIE_80COL_ON = 0xC00D;
 constexpr uint16_t DHIRES_ON    = 0xC05E;
 
 constexpr int W         = 560;
-// The 80COL split: hpos 45 → col 21 (`hpos - 24`, with PAGE2) since
-// 2026-11-08. [A] Logic analyser on a real PAL //e rev B (Accurapple
+// The 80COL split: hpos 45 → col 21 (`hpos - 24`, with PAGE2).
+// [A] Logic analyser on a real PAL //e rev B (Accurapple
 // logic_ana/ls166.csv @ 69f45f3): the first aux load after a mid-line STA
 // $C00D belongs to the byte a PAGE2 flip reaches (raster_switch_kind_offset).
-// Re-anchored 2026-11-08 with the $C019 one-cycle lead (arekkusu42 BEAMPOS; Apple2Display_Beam.cpp beamColForEvent): every switch kind moved one column right.
+// Anchored with the $C019 one-cycle lead (arekkusu42 BEAMPOS;
+// Apple2Display_Beam.cpp beamColForEvent), which moves every switch kind one
+// column right.
 constexpr int kSplitDot = 21 * 14;     // 294
 // The TEXT split at the same hpos lands on col 22: one column right of PAGE2 — AppleWin GH#656 / MAME PR #15247 photos
 // (Apple2Display_Beam.cpp beamColForEvent).
@@ -179,9 +181,9 @@ int main()
     }
 
     // ── 3. DISPLAY-005: 40-column text left, 80-column text right on the
-    //       SAME line. The frame lives in frame80; the 40-column cells were
-    //       painted into the 280-wide buffer and never doubled across, so
-    //       they showed the previous frame (black on a fresh display).
+    //       SAME line. The frame lives in frame80: 40-column cells painted
+    //       into the 280-wide buffer must be doubled across, or they show
+    //       the previous frame (black on a fresh display).
     {
         auto any = [](Memory& mem, int& w) {
             Apple2Display d;

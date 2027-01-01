@@ -16,13 +16,12 @@
 
 // OLDSKOOL FORT ET VERT raster probe — diagnostic, not a pinned test.
 //
-// User report (2026-09-02, screenshot): on the SHADOW-party intro screen
-// (big SHADOW letters, TV set, PRESENT), the blue/white raster bands beside
-// the TV sit "about 7 pixels" off — one HGR byte = one CPU cycle. The demo
-// is French Touch's 8KB intro (GPLv3, github.com/Fr3nchT0uch/
-// Oldskool_Fort_Et_Vert), REQUIRING a NON-enhanced IIe (NMOS 6502) + PAL;
-// its bands are mid-scanline soft-switch windows, so their pixel edges test
-// frameCycleToPos's hpos->byteCol mapping AND the CPU's cycle timing.
+// The demo is French Touch's 8KB intro (GPLv3, github.com/Fr3nchT0uch/
+// Oldskool_Fort_Et_Vert), REQUIRING a NON-enhanced IIe (NMOS 6502) + PAL.
+// The blue/white raster bands beside the TV set of its SHADOW-party screen
+// are mid-scanline soft-switch windows, so their pixel edges test
+// frameCycleToPos's hpos->byteCol mapping AND the CPU's cycle timing: an
+// edge 7 pixels off is one HGR byte = one CPU cycle.
 //
 // This probe boots disks_5.4/demo/oldskool/oldskool.dsk on a //e PAL
 // (Disk II slot 6, Mockingboard slot 4), types "BRUN OLDSKOOL", then scans

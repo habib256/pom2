@@ -17,19 +17,18 @@
 // CliRunner — the Phase-C deferred-action runner against a live machine.
 //
 // The sibling cli_kiosk_test.cpp pins the PARSER. This one pins what the
-// parsed plan then does, which is where two hunt-#4 defects lived:
+// parsed plan then does; the two bug classes it guards first:
 //
-//   #9  `--load` stored every byte through memWrite() — the CPU BUS. A span
-//       crossing $C000-$CFFF therefore EXECUTED soft switches on its way
-//       past instead of storing bytes: RAMRD/RAMWRT/80STORE/ALTZP flipped,
-//       the Disk II motor spun up, and the remainder of the file was then
-//       written through whatever memory map the file's own bytes had just
-//       built. Below $C000 it also routed to AUX whenever the guest happened
-//       to have RAMWRT set.
+//   #9  `--load` must not store through memWrite() — the CPU BUS. A span
+//       crossing $C000-$CFFF would EXECUTE soft switches instead of storing
+//       bytes (RAMRD/RAMWRT/80STORE/ALTZP flip, the Disk II motor spins up)
+//       and write the rest of the file through the memory map its own bytes
+//       had just built. Below $C000 it would route to AUX whenever the guest
+//       has RAMWRT set.
 //
-//   #23 `runDeferredActions` never short-circuited, though CliDispatcher.h
-//       promises it does. A failed `--load` followed by `--run` jumped the
-//       CPU into zero RAM and left the window showing a "running" Apple II.
+//   #23 `runDeferredActions` short-circuits, as CliDispatcher.h promises: a
+//       failed `--load` followed by `--run` must not jump the CPU into zero
+//       RAM and show a "running" Apple II.
 
 #include "CliDispatcher.h"
 #include "CpuClock.h"
@@ -175,10 +174,10 @@ void testFirstFailureShortCircuits()
           "and the machine is not started into zero RAM");
 }
 
-// `--load D000:` on a language card that powers up reading ROM and write
-// protected stored nothing, logged "wrote N bytes", and let `--run D000`
-// jump into whatever is there. It must refuse (and short-circuit) unless
-// the bytes read back; with the LC banked in read/write it succeeds.
+// A language card powers up reading ROM and write protected, so `--load
+// D000:` stores nothing there. It must refuse (and short-circuit, or `--run
+// D000` jumps into whatever is there) unless the bytes read back; with the
+// LC banked in read/write it succeeds.
 void testLoadAboveCfffMustReadBack()
 {
     const fs::path blob = pom2test::tempDir() / "pom2_cli_lc.bin";
@@ -280,8 +279,8 @@ void testSessionActions()
     fs::remove(path, ec);
 }
 
-// --trace-brk used to be parsed and then dropped ("not yet wired in M6502")
-// although M6502 had the trace all along: the runner must switch it on.
+// --trace-brk must not be parsed and then dropped: the trace lives in M6502
+// and the runner switches it on.
 void testTraceBrkEnablesTheCpuTrace()
 {
     EmulationController ctrl;
@@ -294,11 +293,10 @@ void testTraceBrkEnablesTheCpuTrace()
 }
 
 // ── The cross-development gesture: restore, overwrite, jump — held ──────
-// `--session-load part4 --load 6000:part5.bin --run 6000`. The worker used to
-// run between the three: the restored part kept executing until the new
-// bytes landed (measured with --cpu-max: hundreds of iterations, 3 runs out
-// of 3). Pinned deterministically by saving a SECOND session inside the held
-// sequence: it must be the first one to the instruction — same PC, same
+// `--session-load part4 --load 6000:part5.bin --run 6000`. The worker must
+// not run between the three, or the restored part executes until the new
+// bytes land. Pinned deterministically by saving a SECOND session inside the
+// held sequence: it must be the first one to the instruction — same PC, same
 // counter — with only the new program's bytes changed.
 void poke(EmulationController& ctrl, uint16_t at, const std::vector<uint8_t>& bytes)
 {
@@ -421,10 +419,9 @@ void testHoldGivesTheMachineBack()
     fs::remove(blob, ec);
 }
 
-// ── --stop, and a session's run state (Grouik, 2026-11-30) ─────────────
-// "If I stop at a PC and save the session, does the load resume at that PC?"
-// It does now, STOPPED: a session saved stopped comes back stopped, one saved
-// running comes back running (the RUNSTATE section, SessionDebugger.h). And
+// ── --stop, and a session's run state ──────────────────────────────────
+// A session saved stopped comes back stopped at its PC, one saved running
+// comes back running (the RUNSTATE section, SessionDebugger.h). And
 // `--stop` ends any sequence stopped, wherever it is written: with --run, at
 // the address before its first instruction, nothing run, no breakpoint left.
 void testStopEndsTheSequenceStopped()
@@ -442,9 +439,8 @@ void testStopEndsTheSequenceStopped()
     const uint64_t stopsBefore = ctrl.debuggerStops();
     pom2::runDeferredActions({stop, loadAction(0x0300, blob), run}, ctrl);
     check(ctrl.getMode() == EmulationController::Mode::Stopped, "--stop leaves the machine stopped");
-    // Bug hunt pass 5 (2026-12-17): the Debugger was opened but stayed
-    // behind the Disk Library tab; a --stop now counts as a debugger stop,
-    // which is what brings the window forward on the PC.
+    // A --stop counts as a debugger stop: that is what brings the window
+    // forward on the PC, not left behind the Disk Library tab.
     check(ctrl.debuggerStops() == stopsBefore + 1, "--stop brings the Debugger forward (a counted stop)");
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     {
@@ -612,9 +608,9 @@ void testLoadIntoANamedBank()
 }
 
 // ── `--session-load s --mount s6d1:new.dsk --load … --run …` ──────────────
-// The disk a session embeds is the one it was saved with; the megademo's
-// author has rebuilt his since. A --mount after the --session-load swaps the
-// new image into the RESTORED drive, in order: restore, swap, load, run.
+// The disk a session embeds is the one it was saved with; it may have been
+// rebuilt since. A --mount after the --session-load swaps the new image into
+// the RESTORED drive, in order: restore, swap, load, run.
 // Proven by the guest itself: its program counts consecutive $96 nibbles off
 // the track under the head. A sector of zeros 6-and-2 encodes to 343 of them
 // in a row; the rebuilt disk holds no such run. So the program finds the run
@@ -867,7 +863,7 @@ void testRunRefusedByARebuildSaysWhatIsLoaded()
 }
 
 // `--rewind --play`: no machine time passes between the two, and PLAY releases
-// REW, so the tape used to play on from where it stood (bug hunt 2026-12-23).
+// REW, so a tape that is not rewound at once plays on from where it stood.
 void testRewindThenPlayStartsAtTheBeginning()
 {
     EmulationController ctrl;

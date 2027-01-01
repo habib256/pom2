@@ -173,9 +173,8 @@ int main()
         expect(!fs::exists(dest / "disk2.rom"), "already-present dump was not copied");
     }
 
-    // ── A card's own dump: the
-    //    CCS 7710 PROM, renamed as MAME-style, is identified by content and
-    //    named as the card probes it — it used to be "No known ROM dump".
+    // ── A card's own dump: the CCS 7710 PROM, renamed as MAME-style, is
+    //    identified by content and named as the card probes it.
     if (fs::exists("roms/ccs7710_03h.u5") && fs::exists("roms/dan2_eprom.bin")) {
         const fs::path a = scratch / "7710-03H.U5", b = scratch / "dan2.bin";
         writeFile(a, readFile("roms/ccs7710_03h.u5"));
@@ -329,8 +328,8 @@ int main()
     }
 
     // ── gunzip (ZipMember.h): RFC 1952 § 2.2, a file is a series of members.
-    // Only the first was read, against the last one's trailer, until
-    // 2026-12-23: two equal members gave half the file and no error.
+    // Reading only the first against the last one's trailer gives, for two
+    // equal members, half the file and no error.
     {
         using Bytes = std::vector<std::uint8_t>;
         const auto member = [](const Bytes& deflated, const Bytes& plain) {

@@ -172,11 +172,10 @@ void testFluxOverridesTmap()
     std::error_code ec; fs::remove(path, ec);
 }
 
-// One flux record of a million 1-tick deltas, every FLUX slot aliased to
-// it. The budget charged five bytes a bit CELL (62 500 here) and nothing for
-// the transition list, which got one entry a byte: 4 MB a slot, about
-// 640 MB for 160 slots pinned for the mount's life (bug hunt 2026-12-09).
-// The charge is now what the slot keeps.
+// One flux record of a million 1-tick deltas, every FLUX slot aliased to it.
+// The budget must charge what a slot keeps, its transition list included (one
+// entry a byte, 4 MB a slot, about 640 MB for 160), not only the bit CELLS
+// (five bytes each, 62 500 here).
 void testFluxBudgetCountsTransitions()
 {
     std::vector<std::vector<uint8_t>> tracks(160);
@@ -567,9 +566,8 @@ void testWrongHeadIsIgnored()
     drive.notifyMediaChange();
     assert(drive.debugCellStream() == tracks[0]);
     drive.ssW(true);
-    // Head 1 has no track: nothing to read. Since 2026-11-07 the drive caches
-    // a blank (no transition) surface there rather than nothing, so a write
-    // can format it (Sony35Drive::ensureCacheFor).
+    // Head 1 has no track: the drive caches a blank (no transition) surface
+    // there, so that a write can format it (Sony35Drive::ensureCacheFor).
     {
         const auto cells = drive.debugCellStream();
         assert(std::all_of(cells.begin(), cells.end(), [](uint8_t c) { return c == 0; }));

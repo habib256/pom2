@@ -17,10 +17,9 @@
 // DROL (Brøderbund 1983) page-flip probe — diagnostic, not a pinned test.
 //
 // DROL is the canonical floating-bus game: it vapor-locks on the video
-// scanner, then page-flips $C054/$C055 for flicker-free animation. The user
-// reports flicker in POM2 (IIe, NTSC and PAL alike, every render mode except
-// Chat Mauve — which masks page flips by re-reading the end-of-frame display
-// state). This probe boots the real Drol.dsk and answers, with data:
+// scanner, then page-flips $C054/$C055 for flicker-free animation. When it
+// flickers, this probe boots the real Drol.dsk and answers, with data (the
+// rendering side is pinned by drol_pageflip_render):
 //   1. does DROL page-flip at all (PAGE2 events present)?
 //   2. WHERE in the video frame do the flips land (true line from emuCycle,
 //      not the clamped event scanline) — VBL (192..261) or visible (0..191)?

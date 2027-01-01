@@ -25,7 +25,8 @@
 //   u5_woz_save_probe <image.woz> [bootSecs] [key tokens...]
 //
 // Key tokens: esc cr down up left right space sleepN (N emulated seconds)
-// or any literal text. Defaults reproduce the GUI sequence that froze.
+// or any literal text; dumpXXXX and shotNAME are described at their code.
+// The defaults reproduce a GUI sequence that froze.
 
 #include "DiskIICard.h"
 #include "M6502.h"
@@ -129,9 +130,8 @@ int main(int argc, char** argv)
             // Dump both HGR pages raw (8 KB each) + which one is displayed;
             // a host-side script renders them. Lets the key script be
             // steered by what the game actually shows.
-            // Under pom2test::probeOutDir(), not the cwd — which this probe
-            // requires to be the repo root (CLI-3, bug hunt 2026-11-01 round
-            // 3); a failed open is said, not swallowed.
+            // Under pom2test::probeOutDir(), not the cwd, which this probe
+            // requires to be the repo root (CLI-3).
             const std::string base = pom2test::probeOutDir() + "/" + k.substr(4);
             const uint8_t* ram = mem.data();
             for (int pg = 1; pg <= 2; ++pg) {

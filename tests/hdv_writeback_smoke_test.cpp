@@ -26,9 +26,8 @@
 //   - write-back-OFF: writes still land in RAM (image becomes dirty and
 //     reads back the new bytes — the running session sees a read/write
 //     volume) but are NOT flushed to the host file on eject; the file stays
-//     byte-for-byte unchanged. This is the fix for games that write state on
-//     the fly (e.g. Nox Archaist entering a city) crashing on a default-
-//     mounted HDV that used to surface as write-protected to ProDOS.
+//     byte-for-byte unchanged. Games that write state on the fly (e.g. Nox
+//     Archaist entering a city) crash on a volume ProDOS sees write-protected.
 
 #include "TestTempPath.h"
 #include "ProDOSHardDiskCard.h"
@@ -243,9 +242,7 @@ int main()
     }
 
     // ── Case D: write-back OFF — writes land in RAM, host file stays clean ─
-    // New contract: a hard disk with no medium WP flag is read/write to the
-    // running session even with write-back off; only PERSISTING those RAM
-    // changes to the host file is gated by the opt-in.
+    // Only PERSISTING the RAM changes to the host file is gated by write-back.
     {
         const fs::path p = tmpFile("d", ".hdv");
         std::vector<uint8_t> file(2 * kBlock, 0);
@@ -300,8 +297,7 @@ int main()
 
         // Deterministic flush failure on every platform: the image is gone
         // (an unplugged stick). A file REPLACED by another program is not a
-        // failure any more: the disk is diverted to a copy
-        // (block512_notch_flush).
+        // failure: the disk is diverted to a copy (block512_notch_flush).
         fs::remove(oldPath);
         assert(!card.loadImage(newPath.string()));
         assert(card.getImagePath() == oldPath.string());
@@ -318,16 +314,13 @@ int main()
 
     // ── Case F: the temp name is UNIQUE, so nothing at the old fixed one
     //    can capture the write ────────────────────────────────────────────
-    // The sibling temp used to be `<image>.pom2tmp` — a name derived from the
-    // target alone, i.e. the name EVERY POM2 on the machine picks. Two
-    // instances saving one image opened it with trunc, interleaved, and the
-    // last rename published a disk made of both. It is also guessable by
-    // anything else on the box. It is now `<image>.<pid>-<n>.pom2tmp`
-    // (pom2::tempSiblingPath), and `prepareTempPath` still runs on it — the
-    // symlink/hard-link/directory refusals it enforces are pinned directly in
-    // atomic_file_replace_test. What this case pins is the collision half: a
-    // symlink planted at the LEGACY name neither redirects the write nor
-    // stops it. (Bug hunt 2026-09-06 #H7, formerly #3.)
+    // The sibling temp is `<image>.<pid>-<n>.pom2tmp` (pom2::tempSiblingPath).
+    // A name derived from the target alone (the legacy `<image>.pom2tmp`) is
+    // guessable, and two POM2s saving one image would interleave in it and
+    // publish a disk made of both. This case pins that a symlink planted at
+    // the legacy name neither redirects nor stops the write; prepareTempPath's
+    // symlink/hard-link/directory refusals are pinned in
+    // atomic_file_replace_test. (Bug hunt 2026-09-06 #H7, formerly #3.)
     {
         const fs::path p      = tmpFile("tmppath", ".hdv");
         const fs::path victim = tmpFile("tmppath_victim", ".bin");
@@ -361,10 +354,9 @@ int main()
         std::printf("hdv_writeback: legacy .pom2tmp name no longer used OK\n");
     }
 
-    // ...and a DIRECTORY at the legacy name no longer blocks the save either
-    // (it used to, by making prepareTempPath refuse). The unique name also
-    // has to be cleaned up: a per-call temp that survived a failure would
-    // leave one orphan per attempt beside the user's image.
+    // ...and a DIRECTORY at the legacy name does not block the save either. The
+    // unique name also has to be cleaned up: a per-call temp that survived
+    // would leave one orphan per attempt beside the user's image.
     {
         const fs::path p   = tmpFile("tmppath_dir", ".hdv");
         const fs::path tmp = fs::path(p.string() + ".pom2tmp");
@@ -404,12 +396,10 @@ int main()
     }
 
     // ── Case H: a host folder can be flushed MORE THAN ONCE ────────────
-    // `mountTime_` was stamped at load and never again, while the write-back
-    // rewrites host files with a fresh mtime. From the second flush on, every
-    // file POM2 itself had just written looked "edited on the host after the
-    // mount" and was PRESERVED — so the guest's first save landed and every
-    // save after it was silently dropped, reported as a successful
-    // write-back. (Bug hunt 2026-09-06 #H2.)
+    // The write-back gives host files a fresh mtime. Unless the mount time
+    // follows, a file POM2 itself wrote looks "edited on the host after the
+    // mount" and is PRESERVED: every save after the first is silently dropped
+    // and reported as a success. (Bug hunt 2026-09-06 #H2.)
     {
         const fs::path folder = pom2test::tempDir() / "pom2_hdv_wb_folder";
         std::error_code ec;

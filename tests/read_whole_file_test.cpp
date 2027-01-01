@@ -1,11 +1,11 @@
 // POM2 — GPL-3.0-or-later
 //
 // A file whose read FAILS half-way is an error, never its first part
-// (ReadWholeFile.h). Bug hunt 2026-12-23: on a Mac an std::ifstream reports a
-// failed read as the end of the file, so state.cfg came back as its first
-// 4 KB and the next save wrote those over the whole file, the print history
-// deleted the sheets the missing rows named, and `pom2_dos33 put` stored a
-// quarter of a program and exited 0.
+// (ReadWholeFile.h). On a Mac an std::ifstream reports a failed read as the
+// end of the file: state.cfg would come back as its first 4 KB and the next
+// save write those over the whole file, the print history delete the sheets
+// the missing rows named, and `pom2_dos33 put` store a quarter of a program
+// and exit 0.
 //
 // The failure: this executable's own fopen(), which every caller linked into
 // it reaches, hands the file named by `faulty` back as a stream that gives

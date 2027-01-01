@@ -4,18 +4,15 @@
 // (AudioBufferPolicy.h) and the device's hot re-open (AudioDevice::
 // reconfigurePeriod).
 //
-// Why it exists (2026-11-01): the Raspberry Pi build crackled unless the
-// user raised scheduler priorities by hand, and the WASM build crackled on
-// a phone. Both are the same defect seen from the device side: POM2 opened
-// the host device with 3 × 256 frames (16 ms) everywhere, and a host whose
-// audio thread — or, in the browser, whose main thread — is not scheduled
-// within 16 ms lets the device run dry. The sources' own jitter buffers
-// (100 ms on the speaker, two frames on the Mockingboard) cannot help with
-// that; only the device buffer can. The policy is a ladder of period sizes
-// with a platform first rung, climbed on LATE CALLBACKS the device measures
-// itself. Pure functions here, so the rules are pinned without a sound
-// card; the re-open runs on whatever backend the host has (CI: miniaudio's
-// null device, which still drives the callback).
+// Why it exists: a host whose audio thread — or, in the browser, whose main
+// thread — is not scheduled within 3 × 256 frames (16 ms) lets the device run
+// dry (seen on a Raspberry Pi and on a phone's WASM build). The sources' own
+// jitter buffers (100 ms on the speaker, two frames on the Mockingboard)
+// cannot help with that; only the device buffer can. The policy is a ladder of
+// period sizes with a platform first rung, climbed on LATE CALLBACKS the
+// device measures itself. Pure functions here, so the rules are pinned without
+// a sound card; the re-open runs on whatever backend the host has (CI:
+// miniaudio's null device, which still drives the callback).
 //
 //   1. The rungs: platform defaults, the top of each ladder, doubling.
 //   2. A late callback is a gap longer than the whole buffer, and not a
@@ -192,9 +189,9 @@ void testReopenKeepsSources()
 
 int main()
 {
-    // The audio thread never allocates (bug hunt 2026-11-07): the mixer's
-    // scratch covers the largest rung, and an EventRing hands back a popped
-    // tail with push_front whatever the producer added in between.
+    // The audio thread never allocates: the mixer's scratch covers the largest
+    // rung, and an EventRing hands back a popped tail with push_front whatever
+    // the producer added in between.
     {
         pom2::MixBusState mix;
         assert(mix.tmpL.size() >= pom2::AudioBufferPolicy::kMaxBrowserPeriodFrames);
@@ -211,8 +208,8 @@ int main()
         }
         assert(ring.empty());
     }
-    // WASM-5 (bug hunt 2026-11-01 round 3): a PINNED rung below the browser
-    // default is kept at the next load; a LEARNED one below it is stale.
+    // WASM-5: a PINNED rung below the browser default is kept at the next
+    // load; a LEARNED one below it is stale.
     {
         const auto B = P::Platform::Browser;
         assert(P::startRung(B, 512, true) == 512);

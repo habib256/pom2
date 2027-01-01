@@ -14,20 +14,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// SmartPort $Cn0A real-hardware driver entry regression test.
-//
 // The Apple Disk 3.5 / Liron ("Unidisk") firmware exposes its block driver at
-// a FIXED $Cn0A. Software that talks to the card directly — rather than via the
-// ProDOS $CnFF indirection — hardcodes `JSR $Cn0A` with the ProDOS-style ZP
-// param block at $42-$47. French Touch's DIX anthology (`boot_unidisk.a`:
-// `modread JSR $C50A`) is the motivating case: before this entry existed,
-// `$Cn0A` was an unimplemented $00 = BRK, so DIX's block load hit a BRK storm
-// (and, with LC RAM read enabled, stormed the BRK vector out of cold Language-
-// Card RAM) — it showed the "FRENCH TOUCH" banner then froze.
+// a FIXED $Cn0A. Software that bypasses the ProDOS $CnFF indirection hardcodes
+// `JSR $Cn0A` with the ProDOS-style ZP param block at $42-$47: French Touch's
+// DIX (`boot_unidisk.a`: `modread JSR $C50A`) does. Without the entry, $Cn0A is
+// $00 = BRK and DIX freezes after its "FRENCH TOUCH" banner.
 //
-// This drives the REAL firmware through a 6502: it JSRs $Cn0A with cmd=1 (read)
-// and verifies the caller's buffer now holds the requested block — i.e. the
-// $Cn0A → $Cn50 redirect reaches the dispatch and the read happened.
+// Runs the card's slot ROM through a 6502: JSR $Cn0A with cmd=1 (read) must
+// reach the $Cn50 dispatch and fill the caller's buffer with the block.
 
 #include "TestTempPath.h"
 #include "M6502.h"

@@ -14,31 +14,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// The printer grain scheduler must THIN a burst, not STACK it — bug hunt #13.
+// The printer grain scheduler must THIN a burst, not STACK it.
 //
-// `PrinterSoundDevice::schedule` places each grain on an audio-frame cursor
-// that may lead the clock by at most kMaxAheadSeconds (0.2 s). Past that the
-// grain is dropped: that early return is the documented thinning. It did not
-// thin, because the cursor was CLAMPED to the cap
-// (`nextGrainFrame_ = min(start + spacing, maxAhead)`) while the gate that
-// drops was strictly greater (`if (start > maxAhead) return;`). Once a burst
-// pushed the cursor onto the cap the gate never fired again and every later
-// grain was scheduled on the IDENTICAL frame.
+// `PrinterSoundDevice::schedule` clamps its cursor to kMaxAheadSeconds (0.2 s)
+// ahead of the clock, so the gate that drops a grain must be `>=` the cap: with
+// `>`, a cursor parked on the cap puts every later grain on the IDENTICAL frame.
 //
-// One `carriageReturn(8.0)` was enough on its own: its spacing is the sweep's
-// own length (8 in / 15 in·s⁻¹ = 0.53 s), far past the 0.2 s cap, so it parked
-// the cursor there. `ImageWriter::tick` then drains a whole line of characters
-// in ONE UI frame — `Speed::Instant` and the catch-up path both do — and the
-// audio frame counter does not move between those `strike()` calls, so all of
-// them landed on that one frame and attacked together.
+// One `carriageReturn(8.0)` parks it there (8 in / 15 in·s⁻¹ = 0.53 s), and
+// `ImageWriter::tick` then drains a whole line in ONE UI frame (`Speed::Instant`
+// and the catch-up path), during which the audio frame counter does not move.
 //
-// The observable is a single-frame step in the rendered stream. Measured at
-// the shipped default volume (0.35): 0.44 full-scale before the fix, which is
-// 4x `AudioSource::kClickThreshold`, the bar the Audio panel's own crackle
-// detector uses. After: 0.01.
-//
-// The fix is the gate: `>=` instead of `>`. With it the cursor is strictly
-// increasing, so no two grains can share a start frame.
+// The observable is a single-frame step in the rendered stream. Measured at the
+// shipped default volume (0.35): 0.44 full scale stacked, 4x
+// `AudioSource::kClickThreshold` (the Audio panel's own crackle bar); 0.01 thinned.
 
 #include "AudioSource.h"          // kClickThreshold — the app's own bar
 #include "PrinterSoundDevice.h"
@@ -103,13 +91,10 @@ void check(const char* what, const Render& r)
     if (r.peak > 0.5f)
         fail(std::string(what) + ": peak " + std::to_string(r.peak) +
              " — grains are summing, not thinning");
-    // A FLOOR as well as a ceiling. `drain()` answers {0, 0} for silence, so a
-    // printer that makes no sound at all certified as crackle-free — and the
-    // regression that sits next to the one this file pins is exactly the
-    // opposite error: dropping too aggressively in PrinterSoundDevice's grain
-    // scheduler. One-sided bounds cannot tell the two apart. 0.01 is two
-    // orders of magnitude under the 0.5 ceiling, so it only catches silence
-    // and near-silence, not a quieter-but-working mix.
+    // A FLOOR as well as a ceiling: `drain()` answers {0, 0} for silence, and
+    // the opposite error (the scheduler dropping too much) would otherwise pass
+    // as crackle-free. 0.01 is far enough under the 0.5 ceiling to catch only
+    // silence and near-silence, not a quieter-but-working mix.
     if (!(r.peak > 0.01f))
         fail(std::string(what) + ": peak " + std::to_string(r.peak) +
              " — the head is silent, so 'no crackle' proves nothing");

@@ -16,15 +16,10 @@
 
 // Pins the CNib2 (6384-byte/track NIB variant) detection + load path.
 //
-// CNib2 is a rarer NIB encoding where each track is 6384 nibbles on disk
-// instead of the standard 6656. AppleWin recognises it as a distinct
-// class; we accept the 223 440-byte total size and pad each track up to
-// the 6656-wide runtime buffer with $FF (sync gap). After load:
-//   - tracks[t][0 .. 6383]    = source bytes
-//   - tracks[t][6384 .. 6655] = $FF (the inserted sync pad)
-// The padding lets the LSS see a normal sync run at the wrap-around
-// point so existing controller code (which assumes 6656-wide tracks)
-// stays oblivious.
+// A track is 6384 nibbles on disk instead of 6656 (a distinct class in
+// AppleWin too). POM2 detects it by its 223 440-byte size and pads each
+// track to the 6656-wide runtime buffer: 0..6383 = source bytes,
+// 6384..6655 = $FF, so the LSS sees a normal sync run at the wrap-around.
 
 #include "TestTempPath.h"
 #include "DiskImage.h"
@@ -45,8 +40,8 @@ constexpr int kCNib2TotalBytes  = DiskImage::kTracks * kSrcBytesPerTrack;
 
 bool runSyntheticLoad()
 {
-    // Pattern: byte = (track ^ position) so an off-by-one in track
-    // indexing OR a padding/offset bug both surface immediately.
+    // A pattern of track and position: an off-by-one in track indexing and a
+    // padding/offset bug both show.
     std::vector<uint8_t> buf(static_cast<std::size_t>(kCNib2TotalBytes));
     for (int t = 0; t < DiskImage::kTracks; ++t) {
         for (int i = 0; i < kSrcBytesPerTrack; ++i) {
@@ -74,9 +69,6 @@ bool runSyntheticLoad()
         return false;
     }
 
-    // The runtime track buffer width is kNibblesPerTrack=6656. Spot-check
-    // the first byte of every track and the last source byte (index 6383)
-    // plus the first padding byte (index 6384, must be $FF).
     for (int t = 0; t < DiskImage::kTracks; ++t) {
         const uint8_t firstExpected = static_cast<uint8_t>((t * 13 + 0) & 0xFF);
         const uint8_t lastSrcExpected =
@@ -109,9 +101,8 @@ bool runSyntheticLoad()
     return true;
 }
 
-// Sanity: a 223 440-byte file with bytes not matching anything special
-// is recognised by SIZE alone — no extension required. This catches the
-// "rename .nib → .x" case where the extension lies but the content is OK.
+// A 223 440-byte file is recognised by SIZE alone, whatever its extension
+// (a renamed .nib).
 bool runSizeOnlyDetection()
 {
     std::vector<uint8_t> buf(static_cast<std::size_t>(kCNib2TotalBytes), 0xAA);
@@ -142,8 +133,7 @@ bool runSizeOnlyDetection()
 // Write-back. The load path pads each 6384-nibble source track up to the
 // 6656 runtime width; saveDirty has to truncate back, or the round trip
 // grows the user's file by 9 520 bytes and the next load — which detects
-// CNib2 BY SIZE — no longer recognises it. So the size assertion below is
-// not cosmetic: getting it wrong converts the image to an unreadable one.
+// CNib2 BY SIZE — no longer recognises it: an unreadable image.
 bool runWriteBackRoundTrip()
 {
     std::vector<uint8_t> buf(static_cast<std::size_t>(kCNib2TotalBytes));
@@ -218,8 +208,7 @@ bool runWriteBackRoundTrip()
 
 // STORAGE-010: a .nib's self-sync bytes are inferred by MAME's rule
 // (ap2_dsk.cpp a2_nib_format): only "FF … FF D5" is sync, 10 cells per $FF;
-// other $FF stay 8; a bit-7-clear byte neither ends nor joins a run. Every
-// .nib byte used to be 8 cells.
+// other $FF stay 8; a bit-7-clear byte neither ends nor joins a run.
 bool runNibSyncWidths()
 {
     std::vector<uint8_t> nib(static_cast<size_t>(DiskImage::kTracks) * DiskImage::kNibblesPerTrack, 0x96);
@@ -248,8 +237,8 @@ bool runNibSyncWidths()
 }
 
 // A .nib a guest has written a whole turn of, without stopping, holds that
-// turn: 6281 slots, the rest $00 (DiskImage::cutToOneTurn). ProDOS's formatter
-// found the drive too slow on the file's 6656 (AppleWin GH#125). A sector
+// turn: 6281 slots, the rest $00 (DiskImage::cutToOneTurn). On the file's 6656
+// ProDOS's formatter finds the drive too slow (AppleWin GH#125). A sector
 // write leaves the track alone.
 bool runFormattedTrack()
 {
@@ -298,8 +287,8 @@ bool runFormattedTrack()
           "the file keeps it");
     std::remove(path.c_str());
     // The same on a file of $00, the blank disk of older tools: the run of $00
-    // left ahead of the head was taken for the track's end, and the formatter
-    // wrote over its own beginning (2026-12-14).
+    // ahead of the head is not the track's end, or the formatter writes over
+    // its own beginning.
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         f << std::string(static_cast<std::size_t>(DiskImage::kTracks) * DiskImage::kNibblesPerTrack, '\0');

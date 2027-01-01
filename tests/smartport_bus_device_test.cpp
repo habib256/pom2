@@ -19,16 +19,16 @@
 // hand, and what comes back — no ROM, no IWM. The boot tests prove the wire
 // against real firmware; this pins the parts a boot never exercises:
 //   * chain numbers come from the host (a //c+ starts at 2) — a device that
-//     assumed 1 refused every //c+ READ with $2F;
-//   * a frame whose checksum does not match gets NO reply (bug hunt 3: a
-//     frame spliced from two transactions could otherwise write garbage);
+//     assumes 1 refuses every //c+ READ with $2F;
+//   * a frame whose checksum does not match gets NO reply (a frame spliced
+//     from two transactions could otherwise write garbage);
 //   * WRITE is two packets, command then data, and the block lands;
 //   * a command packet that arrives INSTEAD of the promised data packet wins
-//     (bug hunt 5: the abandoned WRITE latched `active()` for ever, and the
-//     //c external port then owned $C0E0-$C0EF with the Disk II dead behind
-//     it — and its stale block could still take a later data packet);
+//     (an abandoned WRITE that latches `active()` leaves the //c external
+//     port owning $C0E0-$C0EF with the Disk II dead behind it, and its stale
+//     block could still take a later data packet);
 //   * FORMAT is gated like a write: offline with no media, $2B when
-//     protected (bug hunt 6: it answered $00 to both);
+//     protected;
 //   * STATUS answers four bytes with the block count.
 
 #include "SmartPortBusDevice.h"
@@ -280,11 +280,11 @@ int main()
 
     // A header claiming more than six odd bytes is not a packet this bus can
     // carry (the odd section is the remainder of a 7-byte grouping, and the
-    // high-bits marker holds six bits). Decoding it shifted the marker by up
-    // to 127 places — undefined behaviour reachable from any guest that
-    // writes its own header byte to $C0nD (bug hunt #9). The frame must be
-    // refused outright: not parsed, not answered, and the device still
-    // serves the next well-formed transaction.
+    // high-bits marker holds six bits). Decoding it would shift the marker by
+    // up to 127 places — undefined behaviour reachable from any guest that
+    // writes its own header byte to $C0nD. The frame must be refused outright:
+    // not parsed, not answered, and the device still serves the next
+    // well-formed transaction.
     {
         const bool parsedBefore = d.progress().packetParsed;
         std::vector<uint8_t> bad = { 0xFF, 0xFF, 0xC3,
@@ -318,7 +318,7 @@ int main()
     // A garbled frame: same READ, checksum off by one bit → NO ack and NO
     // reply ([C] UniDisk 3.5 ROM $EAC9 -> $EAFD -> $EA69: the ACK at $EAD5 is
     // on the success path only), so the host's sender times out and sends
-    // the packet again. POM2 used to ack it (bug hunt 2026-12-19).
+    // the packet again.
     d.reqChanged(true);
     for (uint8_t b : frame(2, 0x00, {0x01, 0x03, 0x00, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00}, true))
         d.hostWrote(b);
@@ -335,7 +335,7 @@ int main()
     // …and the host is not left staring at $00. The firmware's receive loop
     // (`$CA02: LDA $C08C,X / BPL`) only counts bytes with bit 7 set against
     // its 30-byte timeout; a data register stuck at $00 never reaches it and
-    // the //c hung for good (bug hunt 2026-09-16). An idle bus reads $FF.
+    // the //c hangs for good. An idle bus reads $FF.
     assert(d.readDataRegister() == 0xFF && "no reply must read as an idle bus");
     d.reqChanged(false);
     assert(d.progress().badChecksums == 1);
@@ -390,8 +390,7 @@ int main()
         assert(e.progress().blocksWritten == 1);
 
         // A disk SWAPPED for another, never empty in between: the presence
-        // mask cannot see it, the medium's identity does (bug hunt
-        // 2026-10-16).
+        // mask cannot see it, the medium's identity does.
         b.id = 7;
         const uint8_t blk1 = b.blocks[1 * 512];
         transact(e, frame(3, 0x00, {0x02, 0x03, 0x00, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00}),
@@ -446,9 +445,9 @@ int main()
     // A command packet ends whatever came before it. A WRITE whose data
     // packet never arrives (a guest driving the bus by hand: the Liron firmware
     // itself, [C] $CA67-$CA72, resends a data packet five times and then resets
-    // the bus and rescans, $CDED) used to latch `pendingWrite_` for
-    // ever: `active()` stayed true and the //c external port went on claiming
-    // every $C0E0-$C0EF access, with the Disk II dead behind it.
+    // the bus and rescans, $CDED) must not latch `pendingWrite_`: `active()`
+    // would stay true and the //c external port go on claiming every
+    // $C0E0-$C0EF access, with the Disk II dead behind it.
     {
         uint8_t before[512];
         std::memcpy(before, &u1.blocks[3 * 512], 512);
@@ -553,7 +552,7 @@ int main()
         // "DISK 3.5" — the UniDisk 3.5's own DIB name (TN SmartPort #7).
         assert(emptyFloppy[4] == 8 && emptyFloppy[5] == 'D' && emptyFloppy[12] == '5');
         // Padded with spaces to all sixteen bytes, the last one included
-        // (a 15-character literal used to leave its NUL there).
+        // (a 15-character literal would leave its NUL there).
         for (int i = 13; i < 21; ++i) assert(emptyFloppy[i] == ' ');
         for (int i = 18; i < 21; ++i) assert(emptyHd[i] == ' ');
         u0.unidisk = false;

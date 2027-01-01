@@ -103,8 +103,8 @@ void table(const char* what, const std::vector<uint8_t>& program, uint8_t p, int
 
 // Two /NMI edges around an IRQ's entry, wherever they fall: the machine must be
 // the same with the debugger's path as without it. What each entry pushed stays
-// in page 1. The second edge used to wait one instruction too many when it fell
-// in the first one's own entry (2026-12-14).
+// in page 1. The trap: a second edge in the first one's own entry must not wait
+// one instruction too many.
 void twoEdges()
 {
     struct Pair : SlotPeripheral {

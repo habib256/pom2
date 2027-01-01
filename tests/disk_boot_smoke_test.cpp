@@ -14,18 +14,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Disk II end-to-end boot smoke test.
+// Disk II end-to-end boot: Memory + M6502 + SlotBus + DiskIICard run from
+// $C600 until the boot PROM has spun the motor, recalibrated, decoded T0S0
+// into $0800 and jumped to $0801; $0800-$08FF is then compared with the
+// first 256 bytes of the image.
 //
-// Wires the same components MainWindow does (Memory + M6502 + SlotBus +
-// DiskIICard) and runs the CPU from $C600 for long enough that the boot
-// PROM can: spin the motor, recalibrate the head, find D5 AA 96 / D5 AA AD,
-// decode 256 bytes into $0800, and JMP $0801. The test then compares
-// $0800-$08FF against the first 256 bytes of the .dsk image.
-//
-// Skips silently if the host hasn't placed apple2.rom + disk2.rom +
-// dos33_master.dsk in the conventional locations. This isn't a CI gate —
-// it's a debug aid for the boot pipeline that the project maintainer can
-// re-run after touching DiskIICard or DiskImage.
+// Skips when apple2.rom, disk2.rom or dos33_master.dsk is absent: a debug
+// aid to re-run after touching DiskIICard or DiskImage, not a CI gate.
 
 #include "DiskIICard.h"
 #include "DiskImage.h"
@@ -103,22 +98,15 @@ int bootAndVerify(const std::string& romPath, const std::string& promPath,
     // Latch the page at the ONE instruction where the boot PROM hands over —
     // the `JMP $0801` that ends it, after $C600-$C6FF has deposited T0S0 at
     // $0800. That is the only instant at which page $08 is exactly what the
-    // PROM read and nothing else has touched it.
+    // PROM read: both loaders clear or rewrite it early (DOS 3.3's HELLO
+    // zeroes $0800-$0802).
     //
-    // Two earlier conditions were both wrong, and both silently. Requiring PC
-    // INSIDE $0800-$08FF sampled at 1024-cycle boundaries never fired (boot0
-    // spends too few cycles there), so the loop burned the whole 5 M-cycle
-    // budget and compared the page after DOS 3.3 had run HELLO, which zeroes
-    // $0800-$0802. Adding `ram[$0800] != 0` did not fix it: both loaders
-    // clear the page early, so the test still ran to ~2.16 M cycles
-    // (PC=$3E7D) before the byte happened to be non-zero again — a pass by
-    // luck, on whatever the emulator had scribbled there by then.
-    //
-    // Instruction stepping is what makes the handover exact; a 1024-cycle
-    // slice steps straight over it, and it costs nothing measurable (the
-    // PROM's boot is ~200 k cycles, not five million). "PC simply leaves
-    // $C6xx" is NOT the test: the PROM's slot-detect does `JSR $FF58` into
-    // the monitor's RTS after 5 387 cycles, long before it has read anything.
+    // Step by instruction: a 1024-cycle slice steps straight over the
+    // handover, and the PROM's boot is only ~200 k cycles. "PC leaves $C6xx"
+    // is NOT the test: the PROM's slot-detect does `JSR $FF58` into the
+    // monitor's RTS after 5 387 cycles, before it has read anything. Nor is
+    // `ram[$0800] != 0`: the loaders clear the page and refill it later, so a
+    // late sample can pass by luck.
     constexpr int kMaxCycles = 5'000'000;
     int  totalCycles = 0;
     bool enteredProm = false;
@@ -153,11 +141,9 @@ int bootAndVerify(const std::string& romPath, const std::string& promPath,
                 label, totalCycles, cpu.getProgramCounter(),
                 cardRaw->getHalfTrack());
 
-    // Compare the WHOLE page. The three bytes this used to exclude ($0800,
-    // the block-count register the ProDOS loader rewrites, and $08FE/$08FF,
-    // DOS 3.3 boot1's page-shift state) are only mutated by boot0's
-    // successor — and the snapshot above is taken before boot0 has executed
-    // its first instruction, so at that instant page $08 IS the sector.
+    // Compare the WHOLE page. $0800 (the block-count register the ProDOS
+    // loader rewrites) and $08FE/$08FF (DOS 3.3 boot1's page-shift state)
+    // need no exclusion: the snapshot precedes boot0's first instruction.
     int diffs = 0;
     int firstDiff = -1;
     for (int i = 0; i < 256; ++i) {
@@ -176,14 +162,12 @@ int bootAndVerify(const std::string& romPath, const std::string& promPath,
 
 int main()
 {
-    // Probe the standard locations (relative to the build dir, which is
-    // where ctest cd's into).
+    // Relative to the build dir, where ctest cd's into.
     const std::string romPath  = findFirst({
         "../roms/apple2.rom", "roms/apple2.rom", "../../roms/apple2.rom" });
     const std::string promPath = findFirst({
         "../roms/disk2.rom", "roms/disk2.rom", "../../roms/disk2.rom" });
-    // Sector images moved to disks_5.4/dsk/ in 2026; the bare roots stay as
-    // a fallback for older trees.
+    // The bare roots are for older trees.
     const std::string dskPath  = findFirst({
         "../disks_5.4/dsk/dos33_master.dsk", "disks_5.4/dsk/dos33_master.dsk",
         "../../disks_5.4/dsk/dos33_master.dsk",
@@ -199,10 +183,8 @@ int main()
     if (const int r = bootAndVerify(romPath, promPath, dskPath, "DOS 3.3");
         r != 0) return r;
 
-    // ProDOS image — only run if the user has placed it. The skew is
-    // already pinned by disk_image_smoke; this is a full PROM-driven boot
-    // check that the .po path round-trips through DiskIICard / GCR / the
-    // boot loader.
+    // ProDOS image, when present: the .po path under a PROM-driven boot. The
+    // skew itself is pinned by disk_image_smoke.
     const std::string poPath = findFirst({
         "../disks_5.4/dsk/ProDOS_2_4_3.po", "disks_5.4/dsk/ProDOS_2_4_3.po",
         "../../disks_5.4/dsk/ProDOS_2_4_3.po",

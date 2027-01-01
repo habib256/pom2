@@ -126,10 +126,9 @@ void testBlank()
         CHECK(!d.writeFile(0, bad, {}, err));
 }
 
-// MED-3 (bug hunt 2026-11-01 round 2): a file carrying CP/M's R/O attribute
-// (t1', bit 7 of directory byte 9) is refused by ERA and by a write in CP/M,
-// and the tool removed and replaced it. Set the bit in the image the way CP/M's
-// STAT does, reopen, and both must be refused with the image untouched.
+// MED-3: a file carrying CP/M's R/O attribute (t1', bit 7 of directory byte 9)
+// is refused by ERA and by a write in CP/M. Set the bit in the image the way
+// CP/M's STAT does, reopen, and both must be refused with the image untouched.
 void testReadOnlyAttribute()
 {
     CpmDisk d;
@@ -158,9 +157,9 @@ void testReadOnlyAttribute()
     CHECK(ro.writeFile(1, "KEEP.TXT", pattern(10, 1), err));
 }
 
-// A name differing only in case is another file (bug hunt 2026-12-09): a
-// lower-case entry alone is found by its upper-case request, but FOO.BAS
-// and foo.BAS side by side are two files, never merged.
+// A name differing only in case is another file: a lower-case entry alone is
+// found by its upper-case request, but FOO.BAS and foo.BAS side by side are
+// two files, never merged.
 void testCaseOfNames()
 {
     CpmDisk d;
@@ -382,9 +381,8 @@ void testZeroFilledDirectorySector()
 
 // An all-zero track 3 reads as an all-free CP/M directory, and it is also
 // what a lightly used DOS 3.3 disk and a fresh 140 KB ProDOS volume hold
-// there: `pom2_cpm put` used to accept both and write a CP/M directory over
-// them. Their own structure now refuses the open; a disk CP/M formatted
-// ($E5 directory) still opens empty.
+// there: their own structure must refuse the open, or `pom2_cpm put` writes a
+// CP/M directory over them. A disk CP/M formatted ($E5 directory) opens empty.
 void testForeignDiskRefused()
 {
     // DOS 3.3 after INIT: the VTOC on track 17 sector 0, track 3 untouched.
@@ -434,7 +432,7 @@ void testForeignDiskRefused()
 // CP/M 3 (the ALS card's CP/M Plus) writes two entries that are not files:
 // the directory label (user $20: SET [NAME=...], INITDIR) and, after INITDIR,
 // an SFCB (user $21) every fourth entry, whose bytes 1-31 are date stamps,
-// not block numbers. open() used to refuse such a disk outright.
+// not block numbers. Neither is a reason to refuse the disk.
 void testCpm3LabelAndStamps()
 {
     auto img = blankImage();
@@ -497,8 +495,7 @@ void testProdosOrder()
     CHECK(p.readFile(0, "PO.TXT", back, err));
     CHECK(roundTrips(data, back));
     // Named in the wrong order (a `.dsk` holding a ProDOS-order CP/M disk),
-    // the directory is found in the right one (bug hunt 2026-11-07); it was
-    // refused, or read as empty.
+    // the directory is found in the right one, not refused nor read as empty.
     CpmDisk wrong;
     CHECK(wrong.open(po, SectorOrder::Dos, err));
     CHECK(wrong.orderOverridden() && wrong.order() == SectorOrder::Prodos);
@@ -528,10 +525,10 @@ void testProdosOrder()
 }
 
 // A nearly empty disk reads as a CP/M directory in more than one order
-// (sectors 0 and 15 are fixed points of every skew; the rest hold $E5), so
-// the extension's order used to win: a DOS-order disk named .po took a
-// `put` in ProDOS order, over the one sector of its only file (bug hunt
-// 2026-12-22, repro: one 128-byte file in block 2, $E5 everywhere else).
+// (sectors 0 and 15 are fixed points of every skew; the rest hold $E5). The
+// extension's order must not simply win: a DOS-order disk named .po would take
+// a `put` in ProDOS order, over the one sector of its only file (here one
+// 128-byte file in block 2, $E5 everywhere else).
 void testOrderAmbiguity()
 {
     // CP/M logical sector n of track t, written into a DOS-order image.
@@ -564,10 +561,10 @@ void testOrderAmbiguity()
     CHECK(misnamed.readFile(0, "HELLO.TXT", back, err));
     CHECK(back.size() == 128 && std::memcmp(back.data(), rec, 128) == 0);
 
-    // A file that begins with zeros does not rule out the order the name gives
-    // (bug hunt 2026-12-30): one 1 KB file, 512 zeros, 256 bytes of data, 256
-    // zeros, in a DOS-order .dsk. Read in CP/M order its first record is data;
-    // that order was taken without a word, and a write destroyed the file.
+    // A file that begins with zeros does not rule out the order the name
+    // gives: one 1 KB file, 512 zeros, 256 bytes of data, 256 zeros, in a
+    // DOS-order .dsk. Read in CP/M order its first record is data; taking that
+    // order silently would let a write destroy the file.
     std::vector<uint8_t> zero(kImageBytes, 0xE5);
     entry[15] = 8;                    // eight records
     std::memcpy(at(zero, 3, 0), entry, 32);
@@ -664,10 +661,9 @@ void testTracked()
 }
 
 
-// ---- Text exchange (2026-11-01). CP/M text is CR LF, ends at a ^Z and is
-// stored in whole 128-byte records; pom2_cpm used to copy bytes both ways,
-// so a `get` of a source file handed the host CR LF, a ^Z and the record
-// padding, and a `put` left CP/M bare LF with no end marker.
+// ---- Text exchange. CP/M text is CR LF, ends at a ^Z and is stored in whole
+// 128-byte records: a plain byte copy would hand the host CR LF, a ^Z and the
+// record padding, and leave CP/M bare LF with no end marker.
 void testTextExchange()
 {
     const std::string host = "LDA 1\nSTA 2\nEND\n";

@@ -14,13 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// TnfsClient against a stub TNFS server, in-process.
-//
-// No network dependency: the stub binds 127.0.0.1 on an ephemeral port and
-// speaks just enough of the protocol (MOUNT, OPENDIR/READDIR/CLOSEDIR, OPEN,
-// STAT, LSEEK, READ, CLOSE) for a real mount-and-read. That keeps this
-// runnable in CI, and it lets the test do the one thing a live server never
-// does on demand: split a response across TCP segments.
+// TnfsClient against a stub TNFS server, in-process: no network dependency
+// (127.0.0.1, ephemeral port), and it can split a response across TCP
+// segments on demand.
 //
 // What it pins:
 //   * MOUNT adopts the session id the server assigns IN THE RESPONSE HEADER.
@@ -28,12 +24,10 @@
 //     against a strict one, because every later request echoes it back.
 //   * a read larger than the 525-byte payload cap is reassembled from several
 //     round trips;
-//   * a READ response deliberately split across two TCP segments is still
-//     read whole. The reference client reads one bufferful and trusts the
-//     packet arrived intact; that assumption is what this guards against.
-//   * TCP is preferred, and a server that refuses TCP is reached over UDP.
-//     That fallback is not academic — a host firewall that drops outbound UDP
-//     while allowing TCP is exactly why the preference order exists.
+//   * a READ response split across two TCP segments is still read whole (the
+//     reference client reads one bufferful and trusts it arrived intact);
+//   * TCP is preferred (some host firewalls drop outbound UDP while allowing
+//     TCP), and a server that refuses TCP is reached over UDP.
 
 #include "TestTempPath.h"
 #include "TestTimeScale.h"
@@ -99,9 +93,8 @@ bool pathIsOurs(const uint8_t* p, std::size_t n)
     std::string s;
     for (std::size_t i = 0; i < n && p[i]; ++i) s.push_back(static_cast<char>(p[i]));
     while (!s.empty() && s.front() == '/') s.erase(s.begin());
-    // The two extra names exist for the cache-collision case below: they
-    // FOLD to the same flat filename ('/' → '_'), which is exactly what the
-    // old cache key could not tell apart.
+    // The two extra names are for the cache-collision case below: they FOLD
+    // to the same flat filename ('/' → '_').
     return s == kFileName || s == "SUB/GAME.PO" || s == "SUB_GAME.PO" ||
            s == "SUBDIR" || s.empty();
 }
@@ -142,10 +135,8 @@ struct Stub {
         }
         case pom2::kTnfsCloseDir:
             return {0x00};
-        // OPEN and STAT name a PATH, and a real server answers ENOENT for
-        // one it does not have. The stub used to answer for anything, which
-        // made "a missing file must fail the fetch rather than produce an
-        // empty disk" untestable.
+        // OPEN and STAT name a PATH: ENOENT for one the server does not have,
+        // as a real one answers (the missing-file case below needs it).
         case pom2::kTnfsOpen:
             if (!pathIsOurs(body + 4, bodyLen > 4 ? bodyLen - 4 : 0))
                 return {0x02};                       // TNFS_ENOENT
@@ -236,9 +227,8 @@ struct TcpStub {
                 } else if (s.splitNextStat.load() &&
                            buf[3] == pom2::kTnfsStat) {
                     // Split INSIDE the fixed STAT payload (header + status
-                    // + 1 byte): only READ used to be reassembled, so this
-                    // runt failed fileSize AND stranded its 9-byte tail in
-                    // the socket buffer — session desync.
+                    // + 1 byte): a runt not reassembled fails fileSize AND
+                    // strands its 9-byte tail in the socket — session desync.
                     s.splitNextStat.store(false);
                     cut = 6;
                 }
@@ -388,9 +378,8 @@ int main()
         stub.s.splitNextRead.store(true);
         exercise(c, expect, "tcp");
 
-        // A non-READ reply split across segments must be reassembled too —
-        // and must not leave its tail behind (the next requests below would
-        // then parse garbage headers: session desync until remount).
+        // A non-READ reply split across segments must be reassembled too, and
+        // leave no tail for the next requests to parse as a header.
         stub.s.splitNextStat.store(true);
         uint32_t statSz = 0;
         check(c.fileSize(std::string("/") + kFileName, statSz, err) &&
@@ -545,11 +534,9 @@ int main()
     }
 
     // ── Two URLs that FOLD to one filename must not share a cache file ──
-    // The key hashed only above 120 characters; below that the folding
-    // ('/' → '_') made `SUB/GAME.PO` and `SUB_GAME.PO` the same name, and the
-    // cache check is existence-only and opens no socket — so the second URL
-    // was silently served the FIRST one's bytes, offline and repeatably.
-    // (Bug hunt 2026-09-06 #H5.)
+    // Folding ('/' → '_') makes `SUB/GAME.PO` and `SUB_GAME.PO` one name, and
+    // the cache check is existence-only and opens no socket: without a hash
+    // in the key the second URL is silently served the FIRST one's bytes.
     {
         TcpStub stub;
         if (!stub.start()) { std::printf("FAIL: cannot start fetch stub\n"); return 1; }
@@ -563,10 +550,7 @@ int main()
         check(a.ok && !a.fromCache, "the first colliding path fetches");
 
         // The stub serves ONE connection, so this second call cannot reach a
-        // server — which is the point. Before the fix it did not need to: the
-        // folded key was already on disk, the existence-only check hit it, and
-        // the caller was handed the OTHER URL's bytes with no socket opened
-        // at all. What must not happen is a cache HIT.
+        // server; what must not happen is a cache HIT.
         const auto b = pom2::tnfsFetchImage(base + "/SUB_GAME.PO", cache.string());
         check(!b.fromCache,
               "a different URL must not be served from this one's cache file");
@@ -578,10 +562,9 @@ int main()
     }
 
     // ── The cache is BOUNDED, and evicts least-recently-used first ─────
-    // The key is a hash of host+port+path, so a server that renames or
-    // re-publishes an image orphans the old file forever — nothing collected
-    // them and there was no ceiling, which makes a cache a slow leak into the
-    // user's home directory. (Bug hunt 3 R12.)
+    // The key is a hash of host+port+path, so a server that renames an image
+    // orphans the old file: without a ceiling the cache is a slow leak into
+    // the user's home directory.
     {
         const auto cache = pom2test::tempDir() / "pom2_tnfs_prune_cache";
         std::error_code ec;
@@ -612,7 +595,6 @@ int main()
         check(fs::exists(middle) && fs::exists(newest),
               "the prune stops as soon as it is inside the budget");
 
-        // Under budget → nothing happens at all.
         check(pom2::pruneTnfsCache(cache.string(), 1024 * 1024) == 0,
               "a cache inside its budget is left alone");
 
@@ -624,8 +606,8 @@ int main()
         check(fs::exists(newest), "the file just fetched is never evicted");
         check(freed2 == 4096, "and only the evictable file was counted");
 
-        // An image the guest saved into is the user's disk, not a download
-        // (bug hunt 2026-10-23): the autosave writes into the cached file.
+        // An image the guest saved into is the user's disk, not a download:
+        // the autosave writes into the cached file.
         const auto saved = put("ddd_saved.po", 4096, 96);
         {
             std::fstream f(saved, std::ios::binary | std::ios::in | std::ios::out);
@@ -639,8 +621,8 @@ int main()
         check(fs::exists(saved), "and the guest's saves are still there");
 
         // An image a drive holds is never evicted either, even unwritten and
-        // still "pristine" (bug hunt 2026-12-17): the prune pulled the file
-        // out from under the mount.
+        // still "pristine": the prune must not pull the file out from under
+        // the mount.
         const auto held = put("eee_held.po", 4096, 120);
         {
             pom2::MountedMediaFileHold hold;
@@ -673,16 +655,13 @@ int main()
     }
 
     // ── The DEADLINE bounds the CONNECT phase, not just the transfer ────
-    // Hunt #4 item #2. `giveUp` was consulted for the first time only after
-    // mount + stat, and both of those live entirely inside TnfsClient: a TCP
-    // connect, then a UDP ladder of retries × per-request timeout. Against a
-    // server that accepts and then says nothing, that is 5 s + 5 × 5 s = ~30 s
-    // of wall clock that no deadline and no Ctrl+C could shorten — with the
-    // window already up, because this fetch IS what the main thread is doing.
+    // Mount + stat live inside TnfsClient: a TCP connect, then a UDP ladder of
+    // retries × per-request timeout. Against a server that accepts and says
+    // nothing that is 5 s + 5 × 5 s = ~30 s, on the main thread with the window
+    // up, so the deadline and Ctrl+C must reach inside it.
     //
-    // The stub below is exactly that server: TCP accepts and never answers,
-    // and a UDP socket sits on the same port so the fallback pass gets silence
-    // rather than an ICMP refusal. A 2 s deadline must be honoured.
+    // The stub: TCP accepts and never answers, and a UDP socket sits on the
+    // same port so the fallback gets silence rather than an ICMP refusal.
     {
         struct SilentStub {
             int listenFd = -1, udpFd = -1;
@@ -707,8 +686,6 @@ int main()
                     while (!stop.load()) {
                         const int c = ::accept(listenFd, nullptr, nullptr);
                         if (c < 0) return;
-                        // Accepted and then ignored: exactly the half-dead
-                        // server the deadline exists for.
                         while (!stop.load())
                             std::this_thread::sleep_for(std::chrono::milliseconds(20));
                         ::close(c);
@@ -733,8 +710,6 @@ int main()
                     return false;
                 port = ntohs(a.sin_port);
                 if (::listen(listenFd, 4) != 0) return false;
-                // Same port on UDP: a bound-but-mute socket, so the UDP pass
-                // times out instead of being refused.
                 udpFd = ::socket(AF_INET, SOCK_DGRAM, 0);
                 if (udpFd < 0) return false;
                 ::setsockopt(udpFd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
@@ -765,7 +740,7 @@ int main()
         std::printf("      silent-server fetch returned in %lld ms: %s\n",
                     static_cast<long long>(elapsedMs), got.error.c_str());
         check(!got.ok, "a silent server fails the fetch");
-        // Unbounded, the connect ladder took ~30 s: the scaled bound stays under.
+        // Unbounded, the connect ladder takes ~30 s: the scaled bound stays under.
         check(elapsedMs < std::min<long long>(5000 * pom2test::timeScale(), 20000),
               "and the whole-fetch deadline bounds the CONNECT phase too");
 
@@ -774,10 +749,8 @@ int main()
     }
 
     // ── The deadline is honoured INSIDE a 64 KiB chunk ──────────────────
-    // A server that answers every READ, each just inside the per-request
-    // timeout, used to hold the fetch until the chunk ended: `giveUp` ran
-    // only between chunks (bug hunt 2026-10-23). 125 READs x 120 ms is 15 s
-    // inside one chunk; an 8 s deadline must still be honoured. The per-request
+    // `giveUp` must run per READ, not only between chunks: 125 READs x 120 ms
+    // is 15 s inside one chunk, against an 8 s deadline. The per-request
     // timeout that deadline yields is 1 s (8 s / 8): the margin over the
     // stub's 120 ms must absorb a loaded runner (80 ms against 375 ms did not).
     {
@@ -812,8 +785,8 @@ int main()
     }
 
     // ── The abort flag reaches inside the client ────────────────────────
-    // Same stub shape: a flag already set before the call must be answered
-    // during mount(), not only between transfer chunks.
+    // A flag already set before the call must be answered during mount(), not
+    // only between transfer chunks.
     {
         std::atomic<bool> abort{true};
         pom2::TnfsFetchLimits limits;

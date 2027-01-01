@@ -149,9 +149,8 @@ int main()
 
     // (5) A frame inside a step's cancel window. The //c firmware raises PH1
     // and, four cycles later, PH3: opposing magnets, the step never happened
-    // (DiskIICard::seekPhaseW). The pending step is not in the blob; a frame
-    // taken between the two used to replay with the head moved (bug hunt
-    // 2026-12-23).
+    // (DiskIICard::seekPhaseW). The pending step is not in the card's blob:
+    // without PACE6, a frame taken between the two replays with the head moved.
     {
         Memory m;
         M6502  c(&m);

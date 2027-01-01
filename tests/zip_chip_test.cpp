@@ -321,7 +321,7 @@ bool phxPushes(Memory& m, M6502& cpu)
 // The chip in a ][+ on the live machine (ZipChip.h § Machines): [B] ZIP CHIP
 // Instruction Manual (1987) p. 5, "Installing the ZIP CHIP in an Apple //
 // Plus". Registers, speed, the $C05E byte, the language card, the slot
-// window, and both resets, which a ][+ path used not to pass to the chip.
+// window, and both resets, which must reach the chip on a ][+ too.
 void appleIIPlus()
 {
     const long cpf = POM2_TIMING_NTSC.cyclesPerFrame;
@@ -673,8 +673,8 @@ int main()
     {
         // ── $C05B bit 7 is PH0/1024: the crystal's clock, not the 6502's ──
         // MAME apple2e.cpp:2266 `machine().time().as_ticks(1M_CLOCK / 512)`.
-        // POM2 tapped the CPU cycle counter, so at 4 MHz the bit toggled
-        // 3.9x too often and a loop timed against it measured 1 MHz.
+        // Tapped from the CPU cycle counter, at 4 MHz the bit would toggle 3.9x
+        // too often and a loop timed against it would measure 1 MHz.
         auto st = c.lockState();
         Memory& m = st.memory();
         expect(zip.fast() && m.cpuSpeedMultiplier() > 3.0, "bit-7 probe: running fast");
@@ -687,7 +687,7 @@ int main()
             last = b;
         }
         // 8192 CPU cycles at 3.91x = ~2095 stock cycles = ~4 edges of 512;
-        // the CPU-clock tap gave 16.
+        // a CPU-clock tap gives 16.
         std::printf("$C05B bit 7: %d edges over 8192 fast CPU cycles\n", edges);
         expect(edges >= 3 && edges <= 5, "$C05B bit 7 toggles every 512 STOCK cycles");
     }
@@ -707,7 +707,7 @@ int main()
         {
             // A window opened while the chip is DISABLED still has an end
             // the slice must stop at: a $C05B inside it brings 4 MHz back
-            // there, not where the host's tick falls (bug hunt 2026-12-17).
+            // there, not where the host's tick falls.
             unlock(m);
             m.memWrite(0xC05A, 0x00);                // disable
             expect(!zip.fast(), "disabled");
@@ -720,7 +720,7 @@ int main()
             m.advanceCycles(static_cast<int>(0.053 * 1022727));
         }
         // PTRIG opens the paddle delay on a WRITE too: MAME c000_w calls
-        // do_io for $C070, where the delay lives (bug hunt 2026-10-23).
+        // do_io for $C070, where the delay lives.
         m.memWrite(0xC070, 0x00);
         expect(m.cpuSpeedMultiplier() == 1.0, "STA $C070 slows down for the paddles");
         m.advanceCycles(static_cast<int>(0.006 * 1022727));
@@ -764,9 +764,9 @@ int main()
             m.slotBus().plug(3, nullptr);
         }
         // A real TransWarp holds the socket CPU from reset to $C074 = 3 —
-        // SLOW included. The Zip used to take over at ~3.9x the moment the
-        // card dropped to 1 MHz, and with both fast the stock-time mapping
-        // (paddles, IWM) was divided by the two speeds.
+        // SLOW included: the Zip does not take over at ~3.9x when the card
+        // drops to 1 MHz, and with both fast the stock-time mapping (paddles,
+        // IWM) is divided by the card's speed only.
         {
             auto tw = std::make_unique<pom2::TranswarpCard>(3);
             tw->setMemory(&m);
@@ -826,7 +826,6 @@ int main()
     {
         // The same chip once the machine is a ][+ (setIIEMode(false), as a
         // profile switch does): decoded there too (ZipChip.h § Machines).
-        // Until 2026-12-22 a ][+ never saw it.
         auto st = c.lockState();
         st.memory().setIIEMode(false);
         expect(std::fabs(st.memory().cpuSpeedMultiplier() - fastMul) < 1e-9, "][+: still 4 MHz");
@@ -840,8 +839,8 @@ int main()
     cpuInTheSocket();
 
     // A restored slow-down deadline lies at most a second past the restored
-    // counter: a hand-made state with a huge one held the machine near
-    // 1 MHz until RESET (bug hunt 2026-12-09).
+    // counter: a hand-made state with a huge one would hold the machine near
+    // 1 MHz until RESET.
     {
         pom2::ZipChip chip;
         chip.onReset(0);

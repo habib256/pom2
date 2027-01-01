@@ -16,12 +16,10 @@
 
 // Host-socket compatibility layer test — pins src/SocketCompat.h.
 //
-// This file exists because the POSIX-vs-Winsock differences are SILENT:
-// code that compiles clean against Winsock can still be wrong (see the
-// five traps documented in the header). The test runs on the POSIX side
-// in CI, but its value is that the SAME source is what the Windows build
-// compiles, so the contract each helper promises is asserted once and
-// holds for both.
+// The POSIX-vs-Winsock differences are SILENT: code that compiles clean
+// against Winsock can still be wrong (see the five traps documented in the
+// header). CI runs this on the POSIX side, but the SAME source is what the
+// Windows build compiles, so each helper's contract holds for both.
 //
 // What is pinned, in order of how expensive the mistake would be:
 //
@@ -45,9 +43,8 @@
 //      hands the address to whoever binds it LAST, even while the first
 //      socket is listening. Setting it the POSIX way on Windows lets any
 //      local process take over 127.0.0.1:6503 and serve the agent's
-//      requests — token included. `setListenerBindPolicy()` is the split,
-//      and the property asserted here is the one that must hold on both:
-//      a second LIVE bind to a listening address always fails.
+//      requests — token included. `setListenerBindPolicy()` is the split;
+//      on both, a second LIVE bind to a listening address must fail.
 //   7. The graceful close (`finishSendingAndDrain`, SocketUtil.h) is
 //      bounded: the peer sees end-of-stream, the drain ends at the peer's
 //      FIN, and within its bound when no FIN ever comes.
@@ -144,10 +141,9 @@ void testHandleValidity()
 
 // ─── 2: a refused connect is reported ─────────────────────────────────
 //
-// The failure mode this guards against is a readiness wait that only
-// signals success. Port 1 (tcpmux) is outside every ephemeral range, so
-// nothing listens there and the connect is refused; a port bound and closed
-// first could be another process's by then.
+// Port 1 (tcpmux) is outside every ephemeral range, so nothing listens there
+// and the connect is refused; a port bound and closed first could be another
+// process's by then.
 void testConnectRefused()
 {
     bool inFlight = false;
@@ -189,7 +185,7 @@ void testConnectSucceeds()
     std::printf("  accepted from: %s\n", peerAddressText(peer).c_str());
 #ifndef _WIN32
     // A reset between poll() and accept() leaves nothing queued on BSD: a
-    // blocking listener then hung in accept() and its owner's stop() with
+    // blocking listener would hang in accept(), and its owner's stop() with
     // it. The listener is non-blocking after the call; the client, which
     // would inherit that on macOS, is handed back blocking.
     assert((::fcntl(listener, F_GETFL, 0) & O_NONBLOCK) != 0);
@@ -277,10 +273,8 @@ void testWouldBlockClassification()
 //
 // AiControlServer and SuperSerialCard both bind a loopback port that a
 // local agent (or the user's telnet client) connects to. The bind policy
-// has to allow a restart of THIS process to re-take its own port while
-// refusing to let a second live socket steal it. On POSIX both halves
-// come from SO_REUSEADDR; on Winsock that option grants exactly the
-// hijack, so the platform split lives in setListenerBindPolicy().
+// has to let a restart of THIS process re-take its own port while refusing
+// to let a second live socket steal it. See point 6 above.
 void testListenerBindPolicy()
 {
     // The option the policy actually applies, per platform.

@@ -16,11 +16,10 @@
 
 // A 3.5" platter turns at a real-time RPM — TODO.md G5-3.
 //
-// `Sony35Drive` converted its five RPMs to CPU cycles with the compile-time
-// NTSC clock, so on both PAL profiles every revolution was 0.7 % too long.
-// `EmulationController::setVideoStandard` now hands the drives the STANDARD's
+// `EmulationController::setVideoStandard` hands the drives the STANDARD's
 // clock (`setStandardClock`), on-board and on a Liron card alike, and a Slot
-// Config re-plug does the same. Pinned here:
+// Config re-plug does the same; the NTSC clock on a PAL profile would make
+// every revolution 0.7 % too long. Pinned here:
 //   1. NTSC reproduces the historical per-zone constants exactly;
 //   2. PAL gives `1 015 625 × 60 / RPM` in every zone, on both on-board drives
 //      and on a Liron's mechanisms;
@@ -157,9 +156,9 @@ int main()
         }
     }
 
-    // These are the non-slot consumers that the former suite could not
-    // inspect. Test BOTH directions at stock and paced rates, with distinct
-    // poison clocks so removing a single fan-out cannot inherit a good value.
+    // The non-slot consumers, in BOTH directions, at stock and paced rates,
+    // with distinct poison clocks so a removed fan-out cannot inherit a good
+    // value.
     for (auto standard : {VideoStandard::NTSC, VideoStandard::PAL, VideoStandard::NTSC}) {
         const auto& timing = pom2VideoTiming(standard);
         for (int multiplier : {1, 2, 4}) {
@@ -180,7 +179,7 @@ int main()
                    controller.floppySound35().hostPacing() == multiplier,
                    "drive sounds handed the pacing k");
             // The audio-file deck too: a peripheral of the machine
-            // (CassetteDevice::setHostPacing, 2026-11-30).
+            // (CassetteDevice::setHostPacing).
             expect(controller.cassette().hostPacing() == multiplier,
                    "cassette deck handed the pacing k");
             for (auto* probe : witnesses) {

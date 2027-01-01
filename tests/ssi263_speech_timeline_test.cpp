@@ -14,19 +14,16 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Speech runs on the emuCycles timeline, like everything else — hunt #19.
+// Speech runs on the emuCycles timeline, like everything else.
 //
-// The SSI263's register writes took effect on the audio side the moment the
-// CPU made them, while the card's PSG writes travel to the audio thread as
-// cycle-stamped events replayed through a ~40 ms jitter buffer. On a Sound
-// II — one card, one speaker, speech and music together — that put the
-// speech a whole buffer AHEAD of the music it is synchronised with, and
-// quantised every phoneme boundary to the CPU worker's chunk rather than
-// the cycle the driver wrote it on.
+// The SSI263's writes must travel to the audio thread as the card's PSG
+// writes do: cycle-stamped events replayed through a ~40 ms jitter buffer.
+// Applied at once, a Sound II's speech runs a whole buffer AHEAD of its
+// music, and phoneme boundaries snap to the CPU worker's chunk.
 //
-// This pins the fix at chip level: a phoneme queued for a cycle in the
-// middle of a buffer starts in the middle of that buffer. The control run
-// is the old path (`fillAudio`), which voices the buffer from sample 0 —
+// Pinned at chip level: a phoneme queued for a cycle in the middle of a
+// buffer starts in the middle of that buffer. The control run is the
+// untimed path (`fillAudio`), which voices the buffer from sample 0 —
 // without it this test would pass on any implementation that makes noise.
 
 #include "Ssi263.h"
@@ -354,9 +351,9 @@ void checkSoundIIWarmRequest()
 }
 
 // The cycle counter rolls back under a Sound II with no blob for it (a bare
-// setCycleCounter, a card plugged after the snapshot). The AY queue was
-// dropped there, but the SSI263's was not: the old timeline's stamps sat at
-// the front and in-order playback held every new phoneme behind them.
+// setCycleCounter, a card plugged after the snapshot). The SSI263 queue must
+// be dropped with the AY's: playback is in order, so old-timeline stamps at
+// the front would hold every new phoneme behind them.
 void checkSoundIIRollbackDropsStaleSpeech()
 {
     Memory memory;
@@ -394,21 +391,17 @@ void checkSoundIIRollbackDropsStaleSpeech()
 // Speech must stay audible under an ACCELERATOR — a property test, not a
 // regression pin.
 //
-// The playback queue used to be stamped in CPU cycles (`lastSyncCycle_`)
-// while the render cursor is anchored to `busNow_` and paced at
-// `ayClockHz()`; the comment over `cyclesPerSample` states the rule ("the
-// stamps are slot-bus ticks"), and the PSG queue beside it has always
-// honoured it. Under an accelerator `SlotBusClock::ratio()` drops below 1, so
-// the two counters really do diverge, and the stamps were in the wrong one.
-// That inconsistency is what the fix corrects.
+// The playback queue is stamped in slot-bus ticks, like the PSG queue: the
+// render cursor is anchored to `busNow_` and paced at `ayClockHz()`. CPU
+// cycles (`lastSyncCycle_`) diverge from those under an accelerator, where
+// `SlotBusClock::ratio()` drops below 1.
 //
-// HONEST LIMIT: this case does NOT discriminate the fix. Reverting the stamp
-// to `lastSyncCycle_` leaves the suite green and the measured energy here
-// unchanged (468.47 at both 3.5x and 4x), so the "speech goes mute" symptom
-// reported with the finding is NOT reproduced by this harness and should be
-// treated as unverified. What the case does hold is the property itself: a
-// Sound II under a 1x / 3.5x / 4x CPU must still voice a phoneme. If someone
-// later builds a reproduction, it belongs here.
+// HONEST LIMIT: this case does NOT discriminate the stamp's clock. Stamping
+// with `lastSyncCycle_` leaves the suite green and the measured energy here
+// unchanged (468.47 at both 3.5x and 4x), so the reported "speech goes mute"
+// symptom is NOT reproduced by this harness and stays unverified. What the
+// case holds is the property itself: a Sound II under a 1x / 3.5x / 4x CPU
+// must still voice a phoneme. A later reproduction belongs here.
 void checkSpeechSurvivesAnAccelerator(uint32_t sr)
 {
     constexpr double kStockHz = 1022727.0;
@@ -436,7 +429,7 @@ void checkSpeechSurvivesAnAccelerator(uint32_t sr)
         uint64_t previous = 0;
         double audible = 0.0;
         // ~0.4 s of emulated time. The CPU counter advances at the
-        // ACCELERATED rate, which is what pulled the two domains apart.
+        // ACCELERATED rate, which is what pulls the two domains apart.
         for (int block = 0; block < 64; ++block) {
             const auto now = static_cast<uint64_t>(
                 (block + 1) * frames * mult * kStockHz / sr);
@@ -484,7 +477,7 @@ int main()
         }
     }
 
-    // ── The fix: the phoneme starts where the driver put it ──────────────
+    // ── The phoneme starts where the driver put it ───────────────────────
     {
         pom2::Ssi263 chip;
         chip.reset();
@@ -513,9 +506,8 @@ int main()
 
     // ── The control: the untimed path voices the whole buffer ────────────
     //
-    // Same chip, same writes, rendered the old way. If this were also
-    // silent up to sample 500, the assertion above would be measuring
-    // nothing.
+    // Same chip, same writes. If this were also silent up to sample 500, the
+    // assertion above would be measuring nothing.
     {
         pom2::Ssi263 chip;
         chip.reset();

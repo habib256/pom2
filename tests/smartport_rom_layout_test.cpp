@@ -14,45 +14,23 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// The SmartPort slot ROM is 256 hand-assembled bytes, and it ran out of room.
+// The SmartPort slot ROM is 256 hand-assembled bytes: a routine that outgrows
+// its budget overwrites its neighbour. The bug class guarded: the write-block
+// routine ran over STATUS, the dispatch's JMP landed mid-instruction and every
+// ProDOS STATUS answered $27 "I/O error" on a healthy bay.
 //
-// `emit()` did `rom[pc++]` on a uint8_t with no bound, so a routine that grew
-// past its budget silently overwrote its neighbour. That is what happened: the
-// write-block routine ran from $Cn9C to $CnD5, straight THROUGH the ProDOS
-// STATUS pre-flight that was supposed to live at $CnC0. The dispatch's
-// `JMP $CnC0` landed mid-instruction inside the write loop —
-//
-//     C0: D3 C0 C8 D0 F8 C6 45 AD D4 C0 29 01 D0 04 ...
-//
-// — executed an illegal opcode, fell into the write routine's I/O-error
-// branch and returned $27. So every ProDOS STATUS call answered "I/O error"
-// on a perfectly healthy bay, and the only surviving fragment of STATUS was
-// its tail at $CnD6. The whole routine was dead code, and nothing failed.
-//
-// Two things are pinned here, because the layout is only half the fix:
-//
-//   1. The page assembles at all (`romLayoutError`). It is written with
-//      SlotRomAsm now, so a region over budget, two regions overlapping, a
-//      branch that cannot reach its target and a reference to an undefined
-//      label are all errors rather than bytes.
-//   2. The three ProDOS entry points BEHAVE, which is what actually says the
-//      routines are where the dispatch thinks they are. A relocation that
-//      compiles and fits but points somewhere wrong still fails here.
+//   1. The page assembles (`romLayoutError`): with SlotRomAsm a region over
+//      budget, an overlap, a branch out of reach and an undefined label are
+//      errors rather than bytes.
+//   2. The three ProDOS entry points BEHAVE, empty-bay error codes included: a
+//      relocation that fits but points somewhere wrong still fails here.
 //
 // Both passes matter. With roms/liron.rom loaded the slot page is re-based on
-// the real dump and only $Cn20-$CnE2 is overlaid with POM2's routines —
-// $Cn13-$Cn1F and $CnE3-$CnFF are deliberately left as the real controller's
-// identity bytes. A routine parked in one of those gaps works perfectly on the
-// synthetic base and executes real Liron firmware on the authentic one, which
-// is why the pre-flight and STATUS live in the $C800 bank instead. Running the
-// whole test twice is what says so.
-//
-// Empty-bay error codes are part of (2). READ used to fall through to the
-// transfer and come back $27 "I/O error"; WRITE checked write-protect BEFORE
-// media and came back $2B "write protected". Neither is true of an empty bay:
-// the honest answer in the ProDOS driver error set the dispatch already
-// speaks ($27/$28/$2B) is $28, "no device connected". Both now pre-flight the
-// bay through the shared subroutine at $Cn13.
+// the real dump and only $Cn20-$CnE2 is overlaid with POM2's routines;
+// $Cn13-$Cn1F and $CnE3-$CnFF keep the real controller's identity bytes. A
+// routine parked in one of those gaps works on the synthetic base and executes
+// real Liron firmware on the authentic one, which is why the pre-flight and
+// STATUS live in the $C800 bank.
 
 #include "TestTempPath.h"
 #include "M6502.h"
@@ -125,7 +103,7 @@ int main()
     M6502  cpu(&mem);
     cpu.hardReset();
 
-    // Bay 0 holds a writable disk, bay 1 is EMPTY — the case that was wrong.
+    // Bay 0 holds a writable disk, bay 1 is EMPTY.
     auto loaded = std::make_unique<pom2::SmartPort35Unit>();
     expect(loaded->loadImage(po), tag + "load the synthetic .po");
     loaded->setWriteBackEnabled(true);            // clears the WP gate
@@ -148,9 +126,8 @@ int main()
     }
 
     // $CnFC-$CnFD: the device size in blocks, $0000 = "ask STATUS", as the
-    // real Liron page has it. The synthetic page left NOP fill there, and
-    // A2osX — which reads it for a $Cn07 != 0 device — sized every bay at
-    // $EAEA = 60 138 blocks (2026-10-23).
+    // real Liron page has it. A2osX reads it for a $Cn07 != 0 device: NOP
+    // fill there sizes every bay at $EAEA = 60 138 blocks.
     {
         const uint16_t base = static_cast<uint16_t>(0xC000 + kSlot * 0x100);
         expect(mem.memRead(static_cast<uint16_t>(base + 0xFC)) == 0x00 &&
@@ -198,9 +175,6 @@ int main()
     constexpr uint8_t kMirror2 = 0xA0;
 
     // ── 2. STATUS on a healthy bay: the routine is REACHABLE ─────────────
-    // This is the case the old layout could not pass. It answered $27
-    // because `JMP $CnC0` ran into the write loop; there was no way to reach
-    // the real routine at all, so the block count never came back.
     {
         Result r = call(0x00, kDrive1, 0);
         expect(r.carry == 0, tag + "STATUS on a loaded bay must return CLC");
@@ -215,7 +189,7 @@ int main()
     // ── 3. A drive with no disk is "offline", not "I/O error" or "protected"
     // [C] Liron ROM $CD93-$CD9A (roms/liron.rom): LDA $45 / AND #$10 / BNE /
     // LDA #$2F — the ProDOS entry answers $2F when the drive reports no disk;
-    // $28 is for no device at all (bug hunt 2026-12-09; POM2 said $28).
+    // $28 is for no device at all.
     {
         Result r = call(0x00, kDrive2, 0);
         expect(r.carry == 1, tag + "STATUS on an empty drive must return SEC");
@@ -236,9 +210,8 @@ int main()
     }
 
     // ── 4. Write-protect reports $2B on WRITE only ───────────────────────
-    // The empty-bay fix works by testing media first; this is the half that
-    // proves it did not simply stop reporting write-protect at all. STATUS
-    // must still succeed: ON_LINE names a locked disk.
+    // Media is tested before write-protect (§ 3); a LOADED locked disk must
+    // still report it. STATUS must succeed: ON_LINE names a locked disk.
     {
         auto wp = std::make_unique<pom2::SmartPort35Unit>();
         expect(wp->loadImage(po), tag + "reload for the WP case");
@@ -252,9 +225,9 @@ int main()
         Result s = call(0x01, kDrive2, 0);
         expect(s.carry == 0, tag + "READ from a write-protected bay must succeed");
 
-        // STATUS used to answer $2B here. ON_LINE treats that as "no
-        // volume", so a locked 3.5" (a WOZ, a notched .2mg) vanished from
-        // every ProDOS scanner. WP is WRITE's error, not STATUS's.
+        // WP is WRITE's error, not STATUS's: ON_LINE treats a $2B here as "no
+        // volume", and a locked 3.5" (a WOZ, a notched .2mg) vanishes from
+        // every ProDOS scanner.
         Result t = call(0x00, kDrive2, 0);
         expect(t.carry == 0, tag + "STATUS on a write-protected bay must return CLC");
         expect(t.a == 0x00, tag + "STATUS on a write-protected bay must return A = 0, not $2B");
@@ -265,10 +238,9 @@ int main()
     }
 
     // ── 5. Slot 2 is units 3/4, not units 1/2 again ──────────────────────
-    // The driver used to keep only bit 7 of $43, so ProDOS's mirrored S2,D1
-    // read bay 0 and one image was listed twice, as S5,D1 and S2,D1
-    // (A2FileCmd, 2026-10-25). The Liron's decode ($CC1E): bay = D + 2 when
-    // the unit byte's slot differs from the card's in bit 2.
+    // The Liron's decode ($CC1E): bay = D + 2 when the unit byte's slot
+    // differs from the card's in bit 2. A driver that keeps only bit 7 of $43
+    // lists one image twice, as S5,D1 and S2,D1 (seen in A2FileCmd).
     {
         Result r = call(0x00, kMirror1, 0);
         expect(r.carry == 1 && r.a == 0x28,
@@ -286,8 +258,8 @@ int main()
         expect(r.carry == 1 && r.a == 0x28,
                tag + "a drive plugged after INIT stays unnumbered until a reset");
         // The Apple's RESET line does not reach the drives: a resident ProDOS
-        // keeps the numbers it mapped (2026-11-29; renumbering here sent its
-        // writes to another disk). The machine restarting does.
+        // keeps the numbers it mapped, and renumbering here would send its
+        // writes to another disk. The machine restarting does renumber.
         craw->onReset();
         r = call(0x00, kMirror1, 0);
         expect(r.carry == 1 && r.a == 0x28,
@@ -307,8 +279,7 @@ int main()
     // ── 6. No IRQ inside the driver; the caller's I and D come back ─────
     // [C] roms/liron.rom $CBFF (PHP / SEI) and $CBE6 (CLD): the Liron runs
     // its calls with interrupts masked and gives the caller's P back. POM2's
-    // ProDOS entry did not until the bracket moved to $CF20 (bug hunt
-    // 2026-12-09, round 5: the slot page had no room for it). Stepped one
+    // bracket is at $CF20 (the slot page has no room for it). Stepped one
     // instruction at a time: I must be set at every step of the 512-byte
     // stream, and on return P must hold the caller's I (clear) and D (set)
     // with the carry still the driver's answer.

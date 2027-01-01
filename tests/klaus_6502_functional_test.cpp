@@ -93,10 +93,9 @@ int main(int argc, char** argv)
     uint16_t lastPc = cpu.getProgramCounter();
     int stuckFor = 0;
 
-    // Step instruction-by-instruction so JMP-to-self traps show up the
-    // moment they happen. Klaus's traps are all `JMP *` — one step and
-    // PC stays put. Two consecutive identical PCs confirm the trap; a
-    // legitimate tight branch loop wouldn't repeat byte-for-byte.
+    // Klaus's traps are all `JMP *`: one step and PC stays put. Two
+    // consecutive identical PCs confirm the trap; a legitimate tight branch
+    // loop wouldn't repeat byte-for-byte.
     while (steps < kMaxSteps) {
         cpu.step();
         ++steps;

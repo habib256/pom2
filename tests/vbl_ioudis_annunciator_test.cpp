@@ -18,15 +18,14 @@
 // NOT the VBL interrupt.
 //
 // POM2 keeps a deliberate non-MAME overlay on IIe where $C05A/$C05B double
-// as the VBL IRQ mask (`vbl_smoke_test.cpp` pins it). That overlay used to
-// be gated on `iieMode` alone, which is also true for //c / //c+ / //c PAL —
-// so on a //c the MAME-faithful IOU decode (gated `iicProfile_ && !ioudis`)
-// was bypassed at the reset default (`ioudis == true`) and a plain
-// `LDA $C05B` fell through into the overlay and armed the mask. Unlike IIe,
-// the //c-class edge in `advanceCycles` really does drive the CPU IRQ line,
-// so the guest then took an unhandled 50/60 Hz IRQ storm through $FFFE.
-// The mirror case: `LDA $C05A` silently acknowledged a VBL interrupt the
-// guest had legitimately armed with IOUDIS clear.
+// as the VBL IRQ mask (`vbl_smoke_test.cpp` pins it). The overlay must not be
+// gated on `iieMode` alone, which is also true for //c / //c+ / //c PAL: at
+// the reset default (`ioudis == true`) the IOU decode (gated `iicProfile_ &&
+// !ioudis`) does not apply, and a plain `LDA $C05B` would fall through and arm
+// the mask. Unlike IIe, the //c-class edge in `advanceCycles` drives the CPU
+// IRQ line, so the guest would take an unhandled 50/60 Hz IRQ storm through
+// $FFFE. The mirror case: `LDA $C05A` must not acknowledge a VBL interrupt
+// the guest armed with IOUDIS clear.
 //
 // MAME `apple2e.cpp do_io` (:1802-1876) splits exactly this way — the
 // `(m_isiic || m_isace500) && !m_ioudis` branch (:1811) owns DisVBL/EnVBL
@@ -35,12 +34,10 @@
 // through to the plain AN0/AN1/AN2 cases (:1975-1983) which touch `m_an1`
 // and the gameio pin and nothing else. `m_ioudis = true` at reset (:1234).
 //
-// Observation channel: `Memory::appendSnapshotState` ends with a
-// length-prefixed IOU section — intC8Rom, ioudis, vblIrqMask, vblIrqPending,
-// then AN0/AN1/AN2 (added 2026-09-06) — so two fixed offsets from the end of
-// the blob expose the mask and the latch directly, on IIe as well as on //c.
-// Indexed from the section's own size below rather than from `blob.back()`,
-// which is what silently re-aimed these probes at the annunciators.
+// Observation channel: the length-prefixed IOU section near the end of
+// `Memory::appendSnapshotState` exposes the mask and the latch directly, on
+// IIe as well as on //c. Index it from the section's own size, never from
+// `blob.back()`: a later field silently re-aims the probe.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -77,19 +74,16 @@ void advance(Memory& mem, uint64_t cycles)
 }
 
 // The paging/IOU section of appendSnapshotState:
-//   [len=10][intC8Rom][ioudis][vblIrqMask][vblIrqPending][AN0][AN1][AN2]
-//           [vblWasActive][iicCardWindow_][c800Owner]
-// The payload has grown twice already, so its length is READ rather than
-// assumed. It is also no longer the tail: six more optional length-prefixed
-// sections follow it (the No-Slot Clock, the two original on-board Sony 3.5"
-// mechanisms, the native //c mouse, the second external Sony added on
-// 2026-09-27, the Zip Chip added on 2026-10-16, the beam clock added on
-// 2026-10-27), each empty on a bare
-// Memory.
-constexpr size_t kIouSectionLen  = 85;   // the 4c wake latch joined on 2026-09-17, the 558 timers 2026-10-28, their beam clocks 2026-12-12, the open interrupts 2026-12-24
-constexpr size_t kEmptyTailCount = 7;   // + the beam clock (2026-10-27)
-// …then the Joyport trailer (2026-11-06), the LAST section and never empty:
-// version, mode, the two contact bytes, the game port's connected flag.
+//   [len][intC8Rom][ioudis][vblIrqMask][vblIrqPending][AN0][AN1][AN2]
+//        [vblWasActive][iicCardWindow_][c800Owner]…
+// The payload grows, so its length is READ and checked. Optional
+// length-prefixed sections follow it (the No-Slot Clock, the two original
+// on-board Sony 3.5" mechanisms, the native //c mouse, the second external
+// Sony, the Zip Chip, the beam clock), each empty on a bare Memory.
+constexpr size_t kIouSectionLen  = 85;   // with the 4c wake latch, the 558 timers, their beam clocks, the open interrupts
+constexpr size_t kEmptyTailCount = 7;
+// …then the Joyport trailer, the LAST section and never empty: version,
+// mode, the two contact bytes, the game port's connected flag.
 constexpr size_t kJoyportLen     = 5;
 
 uint8_t iouByte(Memory& mem, size_t index)
@@ -238,12 +232,10 @@ int main()
     //    silicon the LDA whose read cycle lands on or after the edge sees
     //    VBLINT set — the 6502 sampled /IRQ one cycle earlier and still
     //    completes the read — so N survives the interrupt and the BPL falls
-    //    through. POM2 set the latch (and the IRQ line) only at the end of
-    //    the instruction, so the handler always cleared it before the next
-    //    read and the loop never ended: the demo froze on the //c, which is
-    //    the browser's default machine (2026-11-07). The loop's phase walks
-    //    across the edge one cycle a frame (17030 mod 7 = 6, 20280 mod 7 = 1),
-    //    so it must exit within a handful of frames, never more.
+    //    through. A latch set only at the end of the instruction is always
+    //    cleared by the handler before the next read, and the loop never ends.
+    //    The loop's phase walks across the edge one cycle a frame (17030 mod
+    //    7 = 6, 20280 mod 7 = 1), so it must exit within a handful of frames.
     for (const auto& candidate : iicRoms) {
         const std::string rom = firstExisting({candidate});
         if (rom.empty()) continue;
@@ -292,8 +284,8 @@ int main()
 
     // ── IIe: the POM2 overlay is UNCHANGED. $C05A/$C05B still drive the
     // mask (what `vbl_smoke_test.cpp` relies on), and the CPU IRQ line is
-    // still deliberately never driven there — asserting it would resurrect
-    // the original "ProDOS crashes on an annunciator poke" bug. ──
+    // deliberately never driven there — asserting it would crash ProDOS on an
+    // annunciator poke. ──
     {
         Memory mem;
         M6502  cpu(&mem);

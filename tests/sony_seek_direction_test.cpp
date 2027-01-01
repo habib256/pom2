@@ -14,14 +14,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Sony 3.5" head step-direction regression test.
+// Sony 3.5" head step direction. Map it wrong and data tracks 1-79 are
+// unreachable.
 //
 // MAME `mac_floppy_device::seek_phase_w`: register 0x0 "DirNext" sets the
 // step direction INWARD (cyl+1), register 0x4 "DirPrev" sets it OUTWARD
-// (toward track 0), register 0x1 issues a step pulse. POM2 previously
-// mapped 0x0→track 0 and 0x4→eject with NO path to cyl+1, so `directionIn_`
-// could never become false and the head could only ever step toward track
-// 0 (the cyl+1 branch was dead code) — 3.5" data tracks 1-79 unreachable.
+// (toward track 0), register 0x1 issues a step pulse.
 //
 // [B] Apple 800K ERS 699-0452-A sheet 18 (page image) § 3.2.4.1: a zero sets
 // the direction "toward the center" of the disk (cyl+1), a one towards the
@@ -90,7 +88,7 @@ public:
 
 /// The firmware-issued eject runs on the CPU worker with `stateMutex` held,
 /// so it must not touch the filesystem: it captures the payload and lets the
-/// host commit it off the lock. (Bug hunt 2026-09-06 #13.)
+/// host commit it off the lock.
 bool testFirmwareEjectDefersItsWriteBack()
 {
     namespace fs = std::filesystem;
@@ -129,8 +127,6 @@ bool testFirmwareEjectDefersItsWriteBack()
         return false;
     }
     // Queued is NOT saved: the disk stays in the bay until the sink reports.
-    // It used to leave on the spot, so a commit that failed logged a line
-    // about a disk that no longer existed. (Bug hunt #2 R1.)
     if (!image.isLoaded()) {
         std::printf("FAIL: the medium left the bay before the commit\n");
         return false;
@@ -175,10 +171,8 @@ bool testFirmwareEjectDefersItsWriteBack()
     }
 
     // ── A commit that FAILS must not cost the user the disk ──────────────
-    // The sinkless branch has always refused the eject on a failed save; the
-    // sink path ejected unconditionally and only logged. Now the medium stays
-    // in the bay AND stays dirty, so the next eject (or the shutdown flush)
-    // tries again.
+    // As on the sinkless branch, the medium stays in the bay AND stays dirty,
+    // so the next eject (or the shutdown flush) tries again.
     if (!image.loadFile(img.string())) {
         std::printf("FAIL: could not re-load the fixture\n"); return false;
     }

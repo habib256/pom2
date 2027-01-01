@@ -16,22 +16,18 @@
 
 // Insert-path stack-depth smoke test.
 //
-// Pins the 2026-08-23 arm64-macOS SIGBUS: sizeof(DiskImage) is ~242 KB
-// (the track buffers live in the object), and the insert path used to stack
-// one temporary per frame — insertDisk → prepareDisk → loadFile — for ~725 KB
-// of frames. Linux gives a std::thread 8 MB of stack and never noticed;
-// macOS gives it 512 KB and ___chkstk_darwin's probe walked off the guard
-// page. The AI control server's HTTP thread reaches insertDisk exactly like
-// this, so the crash was a real app crash, not a test artefact. The fix
-// heap-allocated the temporaries. STORAGE-003 now moves the track storage
-// itself off the stack; direct value copies below cover the whole class.
+// The insert path holds one DiskImage temporary per frame (insertDisk →
+// prepareDisk → loadFile). With the track buffers inside the object (~242 KB
+// each) that is ~725 KB: fine on Linux's 8 MB std::thread stack, a SIGBUS on
+// macOS's 512 KB (___chkstk_darwin's probe walks off the guard page). The AI
+// control server's HTTP thread reaches insertDisk this way. Track storage
+// therefore stays off the stack (STORAGE-003); the direct value copies below
+// cover the whole class.
 //
-// To make the regression fail on EVERY platform rather than only where the
-// default thread stack happens to be small, the insert runs here on a pthread
-// whose stack is explicitly 512 KB — the macOS default, requested portably.
-// On Windows there is no pthread; the std::thread fallback still pins the
-// path on that platform's 1 MB default, which the pre-fix code also exceeded
-// once the caller's own frames are counted.
+// The insert runs on a pthread whose stack is explicitly 512 KB, the macOS
+// default, so a regression fails on EVERY platform. Windows has no pthread;
+// the std::thread fallback pins the path on that platform's 1 MB default,
+// which ~725 KB plus the caller's own frames exceeds too.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"
@@ -79,8 +75,7 @@ struct InsertJob {
 // same-file-still-dirty re-read (installDisk → prepareDisk → loadFile).
 void runInserts(InsertJob& job)
 {
-    // Three values alone exceeded 512 KiB before STORAGE-003. Check actual
-    // nibble content, copy independence, move and reuse through the loader.
+    // Nibble content, copy independence, move and reuse through the loader.
     static_assert(sizeof(DiskImage) < 32 * 1024, "track buffers returned to the stack");
     DiskImage first;
     first.setWriteBackEnabled(false);
@@ -128,9 +123,8 @@ int main()
     InsertJob job{&card, &a, &b};
 
 #ifndef _WIN32
-    // 512 KB — the macOS secondary-thread default, forced everywhere so the
-    // pin bites on Linux CI too. PTHREAD_STACK_MIN is far below this on every
-    // supported platform, so no clamp is needed.
+    // PTHREAD_STACK_MIN is far below this on every supported platform, so no
+    // clamp is needed.
     constexpr size_t kStackBytes = 512 * 1024;
     pthread_attr_t attr;
     assert(pthread_attr_init(&attr) == 0);

@@ -257,8 +257,7 @@ void testAyCards()
            "Mockingboard: x2 on top of an accelerator doubles the pitch");
 }
 
-// At x1 both clocks given = one clock given, bit for bit (the path every
-// hand-built card and every machine at x1 took before the law).
+// At x1 both clocks given = one clock given (a hand-built card), bit for bit.
 void testAyX1Identical()
 {
     std::vector<float> a(4096), b(4096);
@@ -398,10 +397,10 @@ void testStockTimelineCards()
 }
 
 // An accelerator change moves both clocks by its factor in two calls
-// (setCpuClock, then setMachineCpuClock). Between them k must not move: it
-// paired the new paced clock with the old machine one, and the audio thread
-// rendered a buffer at k = 4 (bug hunt 2026-12-09). k now moves only with
-// the machine clock's call, which completes the pair.
+// (setCpuClock, then setMachineCpuClock). Between them k must not move: pairing
+// the new paced clock with the old machine one would let the audio thread
+// render a buffer at k = 4. k moves only with the machine clock's call, which
+// completes the pair.
 void testPacingMovesWithThePair()
 {
     pom2::StockTimeline t;
@@ -622,10 +621,10 @@ void testEchoPlusTms()
     std::printf("  E+  AY tone: x1 %.1f Hz, x2 %.1f Hz\n", fa, fb);
     expect(near(fb, 2.0 * fa), "Echo+: the AY pitch doubles at x2, as its tempo does");
 
-    // Slow motion at 1 % (2026-12-01): the paced clock, 10 227 Hz, was under
-    // the card's 100 kHz floor and refused, k stayed 1, and the card made
-    // x1-pitch fragments. Tone period 1 (63.9 kHz at x1) must come out at
-    // 1 % of it: 64 times the x1 tone above (period 64) times 0.01.
+    // Slow motion at 1 %: the card must accept a paced clock of 10 227 Hz (a
+    // floor such as 100 kHz refuses it, k stays 1 and the card makes x1-pitch
+    // fragments). Tone period 1 (63.9 kHz at x1) must come out at 1 % of it:
+    // 64 times the x1 tone above (period 64) times 0.01.
     EchoPlusTMS5220Card slow;
     slow.setStandardClock(kNtsc); slow.setCpuClock(0.01 * kNtsc); slow.setMachineCpuClock(kNtsc);
     slow.slotRomWrite(3, 0xFF); slow.slotRomWrite(2, 0xFF);
@@ -648,7 +647,7 @@ void testEchoPlusTms()
     // Slow motion at 0.1 % under the disk turbo: a million cycles a tick, at
     // ~43 host samples a cycle, and nothing drains in between. A full queue
     // takes nothing more, so two cards that both filled it hold the same
-    // samples however far one of them runs on (rendering on pushed the
+    // samples however far one of them runs on (rendering on would push the
     // oldest out: tens of millions of samples a tick under the machine lock).
     EchoPlusTMS5220Card full, more;
     for (EchoPlusTMS5220Card* c : {&full, &more}) {
@@ -673,9 +672,9 @@ void testEchoPlusTms()
 
 // A budget near one frame is host pacing like any other: the machine clock
 // the cards are handed stays the crystal's (times the accelerator), so a
-// 6522 or the platter never drifts off the beam. Until 2026-12-02 a budget
-// within 1 % of a frame (an AI /speed of 17 100, a headless run's short last
-// slice) handed them the PACED clock instead, 0.4 % off at 17 100.
+// 6522 or the platter never drifts off the beam. The trap is a budget within
+// 1 % of a frame (an AI /speed of 17 100, a headless run's short last slice):
+// the PACED clock there is 0.4 % off at 17 100.
 void testBudgetNearX1KeepsTheMachineClock()
 {
     EmulationController c(AudioDevice::OutputMode::Offline);
@@ -708,7 +707,7 @@ void testSscIdleInterruptKeepsTheGuestBaud()
     expect(ssc.irqState() != 0, "SSC: at x2 a character still lasts ~1065 machine cycles");
 }
 
-// The mechanism runs on the MACHINE's time (PrinterMechanism.h, 2026-11-30),
+// The mechanism runs on the MACHINE's time (PrinterMechanism.h),
 // advanced by beam cycles from wherever the host's pacing cut the CPU's
 // slices — and the guest polls the BUSY line it drives. So advancing must be
 // associative: by a then b is by a+b, exactly, whatever the cut. And
@@ -762,7 +761,7 @@ void testPrinterMechanismIsAssociative()
     expect(idle.cyclesUntilNextUnit() == pom2::ImageWriter::kNoUnit, "printer: the mechanism's time is associative");
 }
 
-// The printer's noise (PrinterSoundDevice, 2026-11-30): its mechanism runs
+// The printer's noise (PrinterSoundDevice): its mechanism runs
 // on the machine's time (PrinterMechanism.h), and what one hears at x2 is the
 // x1 printer played twice as fast — a strike's grain lasts half as long.
 std::size_t grainLength(double k)

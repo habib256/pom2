@@ -17,26 +17,9 @@
 // Smoke test for AppleWinNtsc — the CPU-side IIR-LUT NTSC simulator
 // underpinning HiResMode::ColorAppleWin.
 //
-// We don't compare pixel-for-pixel against AppleWin (no bytestream
-// oracle available offline). What we pin instead are POM2-internal
-// invariants that catch regressions in the algorithm:
-//
-//   - ensureInitialized() is idempotent and produces a populated LUT.
-//   - All-black signal → all-black output (RGB == 0) for the Monitor
-//     sub-mode.
-//   - All-white signal → uniform near-white output (R, G, B all > 230)
-//     in Monitor mode.
-//   - A solid run of $7F bytes (the canonical "white" HGR pattern,
-//     popcount-rich window) decodes through the Monitor sub-mode to
-//     near-white pixels in the middle of the line — i.e. the artifact
-//     pipeline doesn't accidentally introduce a colour cast on neutral
-//     gray.
-//   - The Idealized sub-mode produces saturated artifact colours for
-//     the canonical purple ($01) and orange ($02) patterns, matching
-//     the dot-position parity that any NTSC artifact decoder should.
-//   - The Tv sub-mode of a steady signal converges to the Monitor
-//     output (50% blend with previous frame; after two iterations the
-//     difference is below half a code).
+// Not a pixel-for-pixel comparison with AppleWin (no bytestream oracle
+// available offline; applewin_ntsc_tables pins the tables): these are
+// POM2-internal invariants, each described at its numbered section below.
 
 #include "AppleWinNtsc.h"
 
@@ -130,8 +113,7 @@ int main()
     // ── 5. Tv sub-mode: AppleWin's in-between line, inside one frame ────
     //    NTSC.cpp updateFramebufferTVDoubleScanline: the line between two
     //    Apple scanlines is 50 % each. Folded into one row per line, a row
-    //    is 3/4 itself + 1/4 the line above — the frame before plays no part
-    //    (POM2 used to blend 50 % with the previous FRAME).
+    //    is 3/4 itself + 1/4 the line above — the frame before plays no part.
     {
         std::vector<uint8_t> sig(static_cast<size_t>(kW) * 3, 0x00);
         std::fill(sig.begin(), sig.begin() + kW, uint8_t{0xFF});   // line 0 white, 1-2 black
@@ -165,12 +147,11 @@ int main()
     }
 
     // ── 7. Solid artifact pattern ($2A) decodes to SATURATED colour ──────
-    //    Regression guard for the "almost no colour" bug. The previous
-    //    gaussian decoder let the luma estimate absorb the subcarrier and
-    //    then subtracted it back out, cancelling chroma inside steady colour
-    //    fills (avgSat ~ 0, only edge fringes). The faithful AppleWin IIR
-    //    pipeline band-passes the chroma separately, so a solid $2A fill must
-    //    show strong chroma right across the line, not just at transitions.
+    //    Guards against "almost no colour": a luma estimate that absorbs the
+    //    subcarrier and is then subtracted back out cancels the chroma inside
+    //    steady fills (avgSat ~ 0, only edge fringes). AppleWin's IIR pipeline
+    //    band-passes the chroma separately, so a solid $2A fill must show
+    //    strong chroma right across the line.
     fillSignalFromByte(signal.data(), kW, 0x2A);
     AppleWinNtsc::renderLine(signal.data(), out.data(), kW,
                              AppleWinNtsc::SubMode::Monitor);

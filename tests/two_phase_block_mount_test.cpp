@@ -17,25 +17,19 @@
 // Two-phase block mount — pins Block512Backing::readImageFile / adoptImage.
 //
 // This is the storage WRITE-BACK path, where a mistake costs somebody their
-// disk, so the cases here are not about the speed the split was done for. They
-// are about the three ways splitting a 130-line loadImage() into two halves
-// could have quietly changed what gets mounted:
+// disk. The main traps of splitting loadImage() in two:
 //
-//   1. The 2IMG header must still be parsed. This is the trap the whole change
-//      was designed around: `loadImageFromBytes` already existed and looked
-//      like a ready-made phase 2, and it is for SYNTHESISED volumes — it skips
-//      the 2IMG parse, forces synth_, and ties write-back to it. Routing a real
-//      .2mg through it would mount 64 bytes of header as block data and turn
-//      write-protect and write-back into lies. Case 2 is what would catch a
-//      future "simplification" back onto it.
-//   2. The host-writability probe must still happen. It moved from the adopt
-//      half to the read half (it is a syscall, and the adopt half runs under
-//      the lock), so a chmod-read-only image must still come up WP rather
-//      than accept a session of writes and fail at flush time.
+//   1. The 2IMG header must be parsed. `loadImageFromBytes` looks like a
+//      ready-made phase 2 but is for SYNTHESISED volumes: it skips the 2IMG
+//      parse, forces synth_ and ties write-back to it. A real .2mg through it
+//      would mount its 64-byte header as block data, with false write-protect
+//      and write-back. Case 2 catches a "simplification" onto it.
+//   2. The host-writability probe lives in the read half (it is a syscall; the
+//      adopt half runs under the lock): a chmod-read-only image must come up
+//      WP, not accept a session of writes and fail at flush time.
 //   3. Re-mounting the SAME file while the guest has unsaved writes must not
-//      roll them back. Phase 1 reads before phase 2 flushes, which inverts the
-//      order loadImage() had — the same hazard as the Disk II two-phase mount,
-//      and the same fix.
+//      roll them back: phase 1 reads before phase 2 flushes. Same hazard and
+//      same remedy as the Disk II mount (two_phase_mount_test.cpp).
 
 #include "TestTempPath.h"
 #include "Block512Backing.h"
@@ -267,8 +261,8 @@ void testSameFileWithUnsavedWritesIsNotRolledBack()
 }
 
 // ── 4b. …even when the remount spells the path differently ───────────────
-// The collision test compared path STRINGS, so the same file reached as
-// `dir/./name` (or through a symlink) adopted the pre-write bytes.
+// The collision test may not compare path STRINGS: the same file reached as
+// `dir/./name` (or through a symlink) would adopt the pre-write bytes.
 void testSameFileUnderAnotherSpellingIsNotRolledBack()
 {
     const fs::path p = tmpPath("pom2_2pb_spelling.hdv");
@@ -417,9 +411,8 @@ void testFailurePaths()
 // takeWriteBack() MOVES the dirty set out: flags retired at capture, so a
 // block the guest writes while commitWriteBack runs unlocked (the medium is
 // still mounted, the CPU worker still running) keeps its flag and reaches
-// the file through the eject's own inline flush. The pre-fix blanket
-// clearDirty() in phase 3 wiped exactly those flags — guest writes racing
-// the commit were silently dropped from the user's only host copy.
+// the file through the eject's own inline flush. A blanket clearDirty() in
+// phase 3 would wipe exactly those flags and silently drop the writes.
 void testWritesDuringPendingWriteBackSurvive()
 {
     const fs::path p = tmpPath("pom2_2pb_eject_race.2mg");
@@ -441,7 +434,7 @@ void testWritesDuringPendingWriteBackSurvive()
 
     // …and the guest keeps writing against the still-mounted medium: a NEW
     // block, and a REWRITE of the captured one (the overlap case an
-    // index-based phase-3 clear would also have lost).
+    // index-based phase-3 clear would also lose).
     std::fill(blk.begin(), blk.end(), 0xBB);
     assert(b.writeBlock(2, blk.data()));
     std::fill(blk.begin(), blk.end(), 0xCC);
@@ -483,8 +476,7 @@ void testRestoreDirtyAfterFailedCommit()
     assert(pending.valid && !b.hasUnsavedChanges());
 
     // The failure path's undo: the medium is dirty again, and the next save
-    // re-captures and writes the block (pre-split behaviour: a failed save
-    // loses nothing).
+    // re-captures and writes the block (a failed save loses nothing).
     b.restoreDirty(pending.dirtyIndices);
     assert(b.hasUnsavedChanges());
     assert(b.saveDirty());
@@ -499,13 +491,12 @@ void testRestoreDirtyAfterFailedCommit()
 
 // ── 7. The capture lands in the buffer phase 0 handed in ─────────────────
 // A flush or an eject captures the dirty blocks under `stateMutex`. The cost
-// of that capture was never the memcpy: it was the page faults of the fresh
-// vector it landed in — 30 MiB of them after a volume copy, 33 ms of the lock
-// on a CI runner (storage_lock_budget D, 2026-11-01). The unlocked phase 0
-// (`pom2::prefaultCaptureBuffer`) sizes and touches that buffer from
+// is not the memcpy but the page faults of a fresh vector: 33 ms of the lock
+// for 30 MiB on a CI runner (storage_lock_budget D, 2026-11-01). The unlocked
+// phase 0 (`pom2::prefaultCaptureBuffer`) sizes and touches the buffer from
 // `dirtyBlockCount()` and hands it through `PendingWriteBack::dirtyBytes`;
-// this pins that the capture USES it — same storage, no allocation — when it
-// is large enough, and still captures correctly when it is not.
+// the capture must USE it (same storage, no allocation) when it is large
+// enough, and still capture correctly when it is not.
 void testCaptureReusesPrefaultedBuffer()
 {
     const fs::path p = tmpPath("pom2_2pb_prefault.hdv");
@@ -551,8 +542,8 @@ void testCaptureReusesPrefaultedBuffer()
         checkPayload(pending);
         b.restoreDirty(pending.dirtyIndices);
     }
-    // None (the autosave, the inline save): the old behaviour, and the file
-    // round-trips through the normal commit.
+    // None (the autosave, the inline save): the capture allocates, and the
+    // file round-trips through the normal commit.
     {
         auto pending = b.takeWriteBack();
         checkPayload(pending);
@@ -572,9 +563,9 @@ void testCaptureReusesPrefaultedBuffer()
 
 // The image file's claim (MediaAutosave.h) is taken in phase 1, with no lock
 // held, and phase 2 only MOVES it in: its lock is a file opened on the
-// temporary folder (MediaFileLock.h), no business of `stateMutex`
-// (2026-12-02). The claim of the medium it replaces comes back in the
-// PreparedImage, whose owner drops it after the lock.
+// temporary folder (MediaFileLock.h), no business of `stateMutex`. The claim
+// of the medium it replaces comes back in the PreparedImage, whose owner
+// drops it after the lock.
 void testClaimTakenInPhaseOne()
 {
     const fs::path a = tmpPath("pom2_twophase_claim_a.hdv");

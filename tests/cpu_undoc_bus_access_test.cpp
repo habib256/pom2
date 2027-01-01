@@ -14,29 +14,24 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Undocumented opcodes that READ still touch the bus — bug hunt #14.
+// Undocumented opcodes make their real bus cycles (docs/dev/cpu-6502.md § 6502 / 65C02 core).
 //
-// POM2 models the undocumented NMOS opcodes as length- and cycle-correct
-// NOPs (no SLO/LAX/... results — see DEV.md § CPU). The BUS CYCLE is a
-// separate matter: on silicon every one of the read forms performs a real
-// read at its effective address, and on an Apple II that address can be a
-// soft switch. `NOP $C030` ($0C) clicks the speaker on a ][ / ][+ /
-// unenhanced //e; `LAX $C0EC` ($AF) advances the Disk II data latch;
-// `NOP $C083,X` ($1C/$3C/$7C/$DC/$FC) touches the Language Card. POM2 emitted
-// NOTHING, which is the same defect class as the missing indexed dummy read
-// (bug hunt #8, pinned by cpu_nmos_index_dummy_read) only bigger: that one
-// lost a second access, this one lost the only one.
-//
-// The witness is the speaker toggle counter, exactly as in
-// cpu_nmos_index_dummy_read_test, and every case also asserts its cycle
-// count so the pin guards the timing the fix must NOT move.
+// On silicon every read form, NOPs included, performs a real read at its
+// effective address, and on an Apple II that address can be a soft switch:
+// `NOP $C030` ($0C) clicks the speaker on a ][ / ][+ / unenhanced //e;
+// `LAX $C0EC` ($AF) advances the Disk II data latch; `NOP $C083,X`
+// ($1C/$3C/$7C/$DC/$FC) touches the Language Card. A handler that only gets
+// length and cycles right loses the one access the opcode makes, where a
+// missing indexed dummy read (cpu_nmos_index_dummy_read) loses a second one.
 //
 // The store forms ($8F/$83/$93 SAX/SHA, $9B/$9C/$9E/$9F TAS/SHY/SHX/SHA) and
-// the RMW forms ($x3/$x7/$xB/$xF SLO/RLA/SRE/RRA/DCP/ISC) stayed silent while
-// their results were not modelled. Since 2026-10-21 they compute them
-// (M6502_Undoc.cpp, Tom Harte 6502/v1 exact) and so make the same bus cycles
-// as their documented siblings: a store writes once (plus the indexed dummy
-// read), an RMW reads, writes the original back (NMOS) and writes the result.
+// the RMW forms ($x3/$x7/$xB/$xF SLO/RLA/SRE/RRA/DCP/ISC) compute their
+// results (M6502_Undoc.cpp, Tom Harte 6502/v1 exact) and make the same bus
+// cycles as their documented siblings: a store writes once (plus the indexed dummy read), an RMW reads,
+// writes the original back (NMOS) and writes the result.
+//
+// The witness is the speaker toggle counter, as in
+// cpu_nmos_index_dummy_read_test; every case also asserts its cycle count.
 
 #include "M6502.h"
 #include "Memory.h"

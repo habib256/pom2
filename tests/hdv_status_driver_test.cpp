@@ -21,10 +21,9 @@
 //
 //   1. STATUS (cmd $00) must return the device's total block count in
 //      X (low) / Y (high) — ProDOS volume scanners (BITSY, ONLINE) size
-//      the device from these registers, and a driver that left X/Y
-//      unset returned garbage (the exact crash SmartPortCard::buildRom
-//      already fixed; the HDV card now mirrors that ROM arrangement,
-//      reading the count from $C0n4/$C0n5).
+//      the device from these registers, and a driver that leaves them
+//      unset hands it garbage (a crash). The ROM reads the count from
+//      $C0n4/$C0n5, the same arrangement as SmartPortCard::buildRom.
 //
 //   2. Counts above $FFFF clamp: an exactly-65536-block 32 MiB image
 //      (Block512Backing::kMaxBlocks deliberately admits it) must report
@@ -34,8 +33,7 @@
 //      carry set, A = $28 (NO DEVICE CONNECTED) — instead of streaming
 //      $FF with CLC "success", per real ProDOS driver conventions.
 //
-// Plus a guard that a normal READ still works (the no-media probe grew
-// the read routine by 9 bytes and moved the write-block branch target).
+// Plus guards that a normal READ and WRITE still work.
 
 #include "TestTempPath.h"
 #include "M6502.h"
@@ -61,11 +59,8 @@ constexpr uint16_t kDevBase = 0xC080 + kSlot * 16;  // $C0D0
 // JSR <the card's own ProDOS driver entry> with the given parameter block,
 // run to the park loop, return the CPU for register inspection.
 //
-// The entry offset is READ from $CnFF rather than typed: the ROM is assembled
-// from labels (SlotRomAsm.h) and $CnFF is `byteOf("driver")`, so a routine
-// moving inside the page — which is exactly what the out-of-range and STATUS
-// pre-flights did — must not need this harness edited to keep testing the
-// same thing. ProDOS itself finds the driver the same way.
+// The entry offset is READ from $CnFF, as ProDOS does, rather than typed: the
+// ROM is assembled from labels (SlotRomAsm.h) and routines may move.
 void callDriver(M6502& cpu, Memory& mem, uint8_t cmd, uint16_t block,
                 uint16_t buffer)
 {
@@ -136,11 +131,9 @@ int main()
     mem.slotBus().plug(kSlot, std::move(card));
 
     // ── 0. The hand-assembled page fits its declared layout ─────────────
-    // The write routine below has ZERO slack: it ends at $CnBF and STATUS
-    // starts at $CnC0. One extra byte and it eats STATUS — which is exactly
-    // what happened to SmartPortCard (see SlotRomAsm.h). The flag catches a
-    // region growing OR shrinking; the calls below say the routines are also
-    // still where the dispatch table's hand-computed BEQ offsets point.
+    // A write routine that outgrows its region eats STATUS, the next one
+    // (see SlotRomAsm.h). The flag catches a region growing OR shrinking; the
+    // calls below say the dispatch still reaches each routine.
     if (raw->romLayoutError()) {
         std::printf("FAIL: the slot ROM did not fit its declared layout\n");
         return 1;
@@ -166,7 +159,7 @@ int main()
         return 1;
     }
 
-    // ── Guard: READ still works after the routine grew ──────────────────
+    // ── Guard: READ of a mounted block ──────────────────────────────────
     callDriver(cpu, mem, /*cmd=*/0x01, /*block=*/1, /*buffer=*/0x0800);
     if (carrySet(cpu)) {
         std::printf("FAIL: READ of mounted block 1 returned carry set\n");
@@ -182,14 +175,10 @@ int main()
         }
     }
 
-    // ── Guard: WRITE through the ROM driver ($Cn91) ─────────────────────
-    // The write routine is the one with no room left, and until now nothing
-    // executed it: the HDV tests all drove the backing store directly. So a
-    // write routine that had been overrun — the SmartPort failure exactly —
-    // would have gone unnoticed here too. Writing a block and reading it back
-    // through the same ROM says the dispatch's `BEQ +55` still lands on the
-    // first byte of the routine and that the routine still ends in its RTS
-    // rather than falling into STATUS.
+    // ── Guard: WRITE through the ROM driver ─────────────────────────────
+    // Executes the ROM's own write routine, which a test on the backing store
+    // alone does not. The round trip says the dispatch lands on its first byte
+    // and that it ends in its RTS, not by falling into STATUS.
     {
         for (uint16_t i = 0; i < 512; ++i)
             mem.memWrite(static_cast<uint16_t>(0x0900 + i),
@@ -261,16 +250,10 @@ int main()
         return 1;
     }
     // ── 4. WRITE with no media → carry set, A = $28 (not $2B) ──────────
-    // WRITE used to test the write-protect bit and never test media at all,
-    // so an empty bay answered $2B "write protected" — which is not true of a
-    // bay with nothing in it, and is a code a ProDOS caller may reasonably
-    // act on by telling the user to unlock the disk. $28 "no device
-    // connected" is the honest answer, and it is the one READ already gave.
-    //
-    // Fixing it meant the write routine had to get SHORTER: it ran
-    // $Cn91-$CnBF against a STATUS routine at $CnC0, so there was no room to
-    // add a probe. One `BIT $C0n3` now answers both questions and both
-    // routines branch to a shared error tail in the gap after boot.
+    // $2B "write protected" is not true of an empty bay, and a ProDOS caller
+    // may act on it by telling the user to unlock the disk. So WRITE asks for
+    // media before the write-protect bit; READ and WRITE branch to a shared
+    // error tail in the gap after boot.
     mem.memWrite(0x0900, 0x5A);
     callDriver(cpu, mem, /*cmd=*/0x02, /*block=*/0, /*buffer=*/0x0900);
     if (!carrySet(cpu) || cpu.getAccumulator() != 0x28) {
@@ -282,9 +265,8 @@ int main()
     }
 
     // ── 5. Write-protect still reports $2B, and only when media IS there ──
-    // The empty-bay fix works by testing media FIRST. This is the half that
-    // says it did not simply stop reporting write-protect at all — the same
-    // pair smartport_rom_layout checks, for the same reason.
+    // The other half of case 4: testing media first must not stop the card
+    // reporting write-protect. smartport_rom_layout checks the same pair.
     {
         const std::string locked = writeLocked2mg("pom2_hdv_locked.2mg");
         assert(raw->loadImage(locked));
@@ -311,13 +293,10 @@ int main()
     }
 
     // ── 6. STATUS on an empty bay → carry set, A = $28 ─────────────────
-    // It used to answer CLC with X = Y = 0: "there IS a device here and it
-    // has zero blocks". That is a different claim from "no device", and a
-    // ProDOS volume scanner records it as a live unit — the one thing an
-    // empty bay must not look like. READ and WRITE already said $28; STATUS
-    // was the third caller of the same wire and never asked (bug hunt 4 #14).
-    // Only bit 7 is consulted, so a stale out-of-range block selection left
-    // over from an earlier transfer cannot make STATUS fail.
+    // CLC with X = Y = 0 would say "a device with zero blocks", which a ProDOS
+    // volume scanner records as a live unit (bug hunt 4 #14). STATUS ignores
+    // the out-of-range bit (5) of $C0n3, so a stale block selection left over
+    // from an earlier transfer cannot make it fail.
     assert(!raw->isImageLoaded());
     callDriver(cpu, mem, /*cmd=*/0x00, /*block=*/0, /*buffer=*/0x0800);
     if (!carrySet(cpu) || cpu.getAccumulator() != 0x28) {
@@ -330,13 +309,10 @@ int main()
     // ── 7. Out-of-range READ/WRITE → carry set, A = $27 ────────────────
     // A truncated .hdv, or a 2MG whose header claims more blocks than the
     // file carries, presents ProDOS with a volume bitmap that names blocks
-    // the medium does not have. READ streamed 512 × $FF and WRITE dropped
-    // its bytes, and BOTH returned CLC "success" — so the guest read an
-    // all-$FF block as real data and believed a save that went nowhere. The
-    // ATA/CFFA path has refused since it existed
-    // (AtaBlockDevice::startCommand); this is the synthetic card catching up
-    // (bug hunt 4 #5). $27 is ProDOS's I/O ERROR, which is what a block that
-    // is not on the medium is — $28 stays reserved for an empty bay.
+    // the medium does not have. A CLC "success" there makes the guest take an
+    // all-$FF block as real data and believe a save that went nowhere (bug
+    // hunt 4 #5); AtaBlockDevice::startCommand refuses it too. $27 is ProDOS's
+    // I/O ERROR; $28 stays reserved for an empty bay.
     {
         std::vector<uint8_t> five(5 * kBlk, 0x11);
         assert(raw->loadImageFromBytes(std::move(five), "oor-test-5blk"));
@@ -365,9 +341,8 @@ int main()
             std::printf("FAIL: an out-of-range WRITE dirtied the image\n");
             return 1;
         }
-        // The last block IS in range and must still work — the check is
-        // `>=`, not `>`, and getting that backwards would break the last
-        // block of every volume.
+        // The last block IS in range: an off-by-one in the check would break
+        // the last block of every volume.
         callDriver(cpu, mem, /*cmd=*/0x01, /*block=*/4, /*buffer=*/0x0800);
         if (carrySet(cpu) || mem.memRead(0x0800) != 0x11) {
             std::printf("FAIL: the LAST in-range block (4 of 5) was refused "

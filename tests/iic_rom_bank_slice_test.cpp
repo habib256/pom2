@@ -1,11 +1,10 @@
-// //c-class 32 KB ROM slicing is a property of the PROFILE — bug hunt #10.
+// //c-class 32 KB ROM slicing is a property of the PROFILE.
 //
 // A //c-class dump is two firmware banks with bank 0 (the cold-reset entry)
 // in the LOWER half; a //e "system + video" dump keeps its 16 KB firmware in
 // the UPPER half. Same file size, opposite slicing, and nothing in the bytes
-// says which. `profileUsesLowerRomHalf` is the one spelling; File > Reload
-// ROM and the Welcome panel's reload used the //e slicing unconditionally, so
-// on a //c they mapped bank 1, killed the $C028 toggle and reset into it.
+// says which. `profileUsesLowerRomHalf` is the one spelling: the //e slicing
+// on a //c maps bank 1, kills the $C028 toggle and resets into it.
 // Three things pinned: the truth table, what the right flag does to the real
 // dump, and that no MainWindow call site is left with the defaulted flag.
 

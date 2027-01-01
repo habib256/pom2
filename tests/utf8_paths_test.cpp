@@ -159,10 +159,10 @@ void helpers(const fs::path& dir)
 
 // Bytes that are not UTF-8, where a file name comes from another program's
 // file: cc65 and ACME copy a name as the C runtime handed it to them, the
-// ANSI code page on Windows ("D\xE9mo.s"). u8path threw on it there, from the
-// Debugger's Source pane on the UI thread: the process ended. fsPath and
-// utf8 throw on nothing; the three readers make such a name UTF-8 where it
-// enters (Windows-1252), so the row opens "Démo.s" on every system.
+// ANSI code page on Windows ("D\xE9mo.s"). u8path throws on it there: from the
+// Debugger's Source pane, on the UI thread, that ends the process. fsPath and utf8 throw on nothing; the
+// three readers make such a name UTF-8 where it enters (Windows-1252), so the
+// row opens "Démo.s" on every system.
 void foreignBytes(const fs::path& dir)
 {
     std::puts("names that are not UTF-8");
@@ -226,9 +226,9 @@ void foreignBytes(const fs::path& dir)
 
     // The libretro core's .m3u (libretro/disk_playlist.cpp), saved by a
     // Windows editor in the ANSI code page. On Windows fsPath reads "\xED\xA0
-    // \x80" as a lone surrogate (utf8()'s spelling of one), and the reader's
-    // u8string() of that path threw out of retro_load_game: the line now
-    // fails with a message, like any missing disk (bug hunt 2026-12-03).
+    // \x80" as a lone surrogate (utf8()'s spelling of one), and a u8string()
+    // of that path would throw out of retro_load_game: the line must fail
+    // with a message, like any missing disk.
     const std::string demo = "D" + kE + "mo.dsk";
     {
         std::vector<char> zeros(143360, 0);
@@ -255,11 +255,10 @@ void foreignBytes(const fs::path& dir)
     fs::remove(dir / pom2::fsPath(demo));
 }
 
-// The callers that spelled std::filesystem::u8path themselves (2026-12-22):
-// on Windows u8path THROWS on text that is not UTF-8, and a hand-edited
-// setting or a name another program wrote reached it from the UI thread with
-// nothing to catch it (std::terminate). They go through fsPath now, which
-// reads such a byte as Windows-1252 and never throws; the guard
+// Callers handed a hand-edited setting or a name another program wrote. On
+// Windows std::filesystem::u8path THROWS on text that is not UTF-8, with
+// nothing to catch it on the UI thread (std::terminate); they go through
+// fsPath, which reads such a byte as Windows-1252 and never throws. The guard
 // tools/check_utf8_paths.sh refuses a new u8path / u8string in src/.
 void latinCallers(const fs::path& dir)
 {

@@ -17,20 +17,19 @@
 // abstraction_catalog — the LLE/HLE catalog against the cards the Slot
 // Configuration picker offers (CARDS-001).
 //
-// 1. Every card key in `kCardTypes` resolves to a catalog row. Ten did not
-//    until 2026-11-07 (workstation, 4play, transwarp, slinky, sam, videoterm,
-//    vidhd, grappler1, pic, snesmax): the picker showed them with no
-//    [LLE]/[HLE] tag, and the Abstraction Levels panel did not list them.
+// 1. Every card key in `kCardTypes` resolves to a catalog row: without one the
+//    picker shows the card with no [LLE]/[HLE] tag, and the Abstraction
+//    Levels panel does not list it.
 // 2. Ids are unique — a duplicate would shadow the second row's live state.
-// 3. Each group is ONE contiguous run. The panel prints a heading whenever
-//    the group changes, and four groups used to appear twice.
+// 3. Each group is ONE contiguous run: the panel prints a heading whenever
+//    the group changes.
 // 4. Every row carries a non-empty description, reason and file list.
 // 5. The panel's plug rule: a slot counts only when the plan names the card
 //    AND the live bus holds one there. A refused ROM-gated card (its dump
-//    missing) leaves the slot empty with the plan unchanged, and was shown
-//    Active. slot_card_factory pins the refusal itself.
+//    missing) leaves the slot empty with the plan unchanged, and must not
+//    show as Active. slot_card_factory pins the refusal itself.
 // 6. The panel reports a live state for every card's row: a row it never
-//    names prints as always present (the SCSI Rev C did, 2026-12-12).
+//    names prints as always present.
 
 #include "AbstractionCatalog.h"
 #include "SlotCardCatalog.h"

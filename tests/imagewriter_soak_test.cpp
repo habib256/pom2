@@ -1,7 +1,7 @@
 // POM2 Apple II Emulator — GPL-3.0-or-later
 // Copyright (C) 2026 VERHILLE Arnaud
 //
-// imagewriter_soak — the ImageWriter's stability check (2026-12-09). One long
+// imagewriter_soak — the ImageWriter's stability check. One long
 // generated job — tens of pages of numbered lines mixed with every command
 // class: fonts (draft / correspondence / NLQ), pitches, bold, scripts,
 // MouseText, colour bit images, reverse feeds, CTRL-X, DC1 / DC3 with switch
@@ -24,7 +24,7 @@
 // pressing SELECT whenever the Error light comes on. Every numbered line must
 // come back once, in order, and every path must print the same sheets.
 // The address sanitizer pass is the SOAK_DIRECT_ONLY build of this file (see
-// DEV.md § ImageWriter II printer): the card paths need the whole core.
+// docs/dev/printer-imagewriter.md § ImageWriter printer: where it sits and who feeds it): the card paths need the whole core.
 
 #include "ImageWriter.h"
 #ifndef SOAK_DIRECT_ONLY

@@ -16,13 +16,10 @@
 
 // II+ : $C00C/$C00D reach the RGB card and NOTHING else.
 //
-// The 2026-07-12 Chat Mauve review flagged an asymmetry for awareness: on a
-// IIe only WRITES to $C00C/$C00D do anything (the IIe's 80COL switch is
+// A deliberate asymmetry, pinned so nobody "tidies" it into a bug: on a IIe
+// only WRITES to $C00C/$C00D do anything (the IIe's 80COL switch is
 // write-only — a read of $C000-$C00F returns the keyboard latch and never
 // touches the IOU), while on a II+ POM2 acts on ANY access.
-//
-// Checked 2026-08-27: the asymmetry is deliberate and harmless, and this test
-// exists so it stays that way rather than being "tidied" into a bug.
 //
 // A real II+ has no IOU and no 80COL signal at all. The Le Chat Mauve /
 // Video-7 class of RGB card sniffs $C00C/$C00D as the DATA line of its 2-bit

@@ -14,26 +14,18 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// SlotPeripheral IRQ-line smoke test. Pins the contract added when we
-// exposed `assertIrq()` on SlotPeripheral:
+// SlotPeripheral IRQ-line smoke test. Pins the `assertIrq()` contract:
 //
-//   1. A card plugged into a SlotBus with an installed IrqRouter
-//      forwards `assertIrq(true/false)` to the router with the slot
-//      number the bus assigned at plug-time. Cards no longer need to
-//      hold an M6502* or know which slot they live in.
-//   2. `assertIrq()` is idempotent: repeated true→true / false→false
-//      are no-ops on the router (debounced by the base class).
-//   3. `SlotBus::plug()` and `SlotBus::unplug()` auto-release any
-//      pending IRQ contribution before letting the card go, so a
-//      profile switch or hot-swap never leaves a "stuck" wire-OR bit
-//      stuck on the aggregator side. This was the bug Mockingboard /
-//      SSC / Mouse `onUnplug` handlers used to fix manually — the
-//      auto-release moves that into the base class.
-//   4. With no router installed, `assertIrq()` is a no-op (cards
-//      still update their `slotIrqAsserted()` cache so test
-//      introspection works in headless harnesses).
-//   5. Before plug, `assertIrq()` is silent — the bus pointer is
-//      null so a stray assertion during construction can't crash.
+//   1. With an IrqRouter installed, a plugged card's `assertIrq()` reaches
+//      the router with the slot number the bus assigned at plug time: a card
+//      needs neither an M6502* nor its slot number.
+//   2. Repeated true→true / false→false are no-ops on the router.
+//   3. `SlotBus::plug()` / `unplug()` release a pending IRQ before letting
+//      the card go (in the base class, not in each card's `onUnplug`), so a
+//      profile switch or hot-swap leaves no stuck wire-OR bit.
+//   4. With no router, or before plug (null bus pointer), `assertIrq()` only
+//      updates the `slotIrqAsserted()` cache, which keeps the card observable
+//      in headless tests; a stray assertion in a constructor cannot crash.
 //
 // No Memory / M6502 dependency: we install a recording closure as the
 // router so the test pins the SlotBus → router contract in isolation.
@@ -134,23 +126,18 @@ int main()
         assert(events.size() == 1);
         assert(events.back().slot == 6 && events.back().asserted == true);
 
-        // Unplug returns the card and releases the wire-OR bit. This is
-        // the bug fix for "stuck IRQ across profile switch" — cards no
-        // longer have to remember to clear in their own onUnplug.
+        // Unplug returns the card and releases the wire-OR bit.
         auto out = bus.unplug(6);
         assert(out.get() == ptr);
         assert(events.size() == 2);
         assert(events.back().slot == 6 && events.back().asserted == false);
 
-        // Right after unplug the cache is reset and the bus pointer is
-        // null — the card looks "idle" again so it's safe to re-plug.
+        // Cache reset, bus pointer null: the card is safe to re-plug.
         assert(!ptr->slotIrqAsserted());
         assert(ptr->busSlot() == -1);
 
-        // Stray assertions after unplug update the local cache (so the
-        // card stays observable in headless tests) but DO NOT reach the
-        // router — the wire-OR aggregator must not learn about a card
-        // that no longer exists from its perspective.
+        // Stray assertions after unplug update the local cache but DO NOT
+        // reach the router: for the aggregator this card no longer exists.
         ptr->assertIrq(true);
         assert(events.size() == 2);
         assert(ptr->slotIrqAsserted());     // cache-only update
@@ -174,10 +161,8 @@ int main()
         firstPtr->assertIrq(true);
         assert(events.size() == 1);
 
-        // Plug a different card into the same slot — the previous card
-        // is destroyed; its still-asserted bit must release before it
-        // goes, or the wire-OR aggregator sees a phantom IRQ pulled by
-        // a dead card.
+        // The previous card is destroyed: its bit must release first, or the
+        // wire-OR aggregator sees a phantom IRQ from a dead card.
         bus.plug(3, std::make_unique<StubCard>());
         assert(events.size() == 2);
         assert(events.back().slot == 3 && events.back().asserted == false);

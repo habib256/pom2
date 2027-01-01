@@ -1,17 +1,15 @@
-// Three beam-raced display regressions from bug hunt #5 (2026-09-08), each
-// found by a probe against a mode combination the static-frame tests never
-// reach. All three are "the picture shows the PREVIOUS frame" failures:
+// Beam-raced mode combinations the static-frame tests never reach. The bug
+// class: part of the picture shows the PREVIOUS frame, or another segment.
 //
-//   1. Composite OE: a guest that clears MIXED during VBL (the tear-free
-//      idiom) left rows 160-191 written by nobody — render() folded the
-//      VBL-stamped event into the frame state, so `mixedGfx` was true but
-//      the frame no longer ENDED in mixed graphics, and patchMixedTextBand
-//      painted nothing while the demod stopped at row 160.
-//   2. A beam-raced 80-col ⇄ 40-col switch painted half the frame into
-//      `frame` and half into `frame80`; pixels() followed the last segment.
-//   3. The 280-wide phosphor history was shared by every beam segment on a
-//      line, so a MonoAmber per-line page split ghosted the left segment's
-//      dots through the right one.
+//   1. Composite OE, MIXED cleared during VBL (the tear-free idiom): a
+//      VBL-stamped event folded into the frame state leaves rows 160-191
+//      written by nobody (the demod stops at 160, patchMixedTextBand skips).
+//   2. 80-col ⇄ 40-col in one frame: both halves must land in ONE buffer
+//      (`frame` or `frame80`), since pixels() publishes only one.
+//   3. The 280-wide phosphor history is per beam segment, or a per-line page
+//      split ghosts the left segment's dots through the right one.
+//   4. A page split inside the mixed text band, under the composite demod.
+//   5. Moving lo-res bars over HGR on the //c RGB adapter.
 
 #include "Apple2Display.h"
 #include "Memory.h"
@@ -161,8 +159,7 @@ void testEightyToFortyColumnSplitIsOneFrame()
 // ── 3. Per-segment phosphor history on the 280-wide path ─────────────────
 // The same frame three ways: page 1 only, page 2 only, and a per-line
 // PAGE1 (cycle 5) / PAGE2 (cycle 44) split — the DIX raster shape. Each
-// half of the split must equal its whole-page reference; the shared
-// phosphor history let the left segment's page-1 dots ghost into the right.
+// half of the split must equal its whole-page reference.
 void testPerLinePageSplitDoesNotGhostAcrossSegments()
 {
     auto populate = [](Memory& mem) {
@@ -193,8 +190,7 @@ void testPerLinePageSplitDoesNotGhostAcrossSegments()
             for (int y = 0; y < 192; ++y) {
                 mem.setCycleCounter(base + static_cast<uint64_t>(y) * kCyclesPerLine + 5);
                 mem.memRead(SET_PAGE1);
-                // hpos 44 → column 20 (PAGE2 maps to hpos - 24 since the
-                // 2026-11-08 re-anchoring), mid-line.
+                // hpos 44 → column 20 (PAGE2 maps to hpos - 24), mid-line.
                 mem.setCycleCounter(base + static_cast<uint64_t>(y) * kCyclesPerLine + 44);
                 mem.memRead(SET_PAGE2);
             }
@@ -224,12 +220,10 @@ void testPerLinePageSplitDoesNotGhostAcrossSegments()
 }
 
 // ── 4. A page split INSIDE the mixed text band, under the composite demod ─
-// The band used to be painted once from the end-of-frame state, so a
-// per-line PAGE1 (cycle 5) / PAGE2 (cycle 45, hpos - 25 = column 20, the
-// middle of the line) split in rows 160-191 drew
-// both halves from one page — under the three composite pipelines only.
-// References are frames with the same event SHAPE but one page throughout,
-// so all three go through the per-segment painter.
+// A per-line PAGE1 / PAGE2 split in rows 160-191 must draw each half from its
+// own page, not the whole band from the end-of-frame state (a trap of the
+// three composite pipelines only). References are frames with the same event
+// SHAPE but one page throughout, so all three go through the per-segment painter.
 void testPageSplitInsideMixedTextBand()
 {
     auto shot = [](uint16_t leftPage, uint16_t rightPage) {
@@ -249,8 +243,7 @@ void testPageSplitInsideMixedTextBand()
         for (int y = 160; y < 192; ++y) {
             mem.setCycleCounter(base + static_cast<uint64_t>(y) * kCyclesPerLine + 5);
             mem.memRead(leftPage);
-            // hpos 44 → column 20 (PAGE2 at `hpos - 24` since the 2026-11-08
-            // re-anchoring; it was hpos 45 at `hpos - 25`): the band splits
+            // hpos 44 → column 20 (PAGE2 at `hpos - 24`): the band splits
             // at x 280 of 560.
             mem.setCycleCounter(base + static_cast<uint64_t>(y) * kCyclesPerLine + 44);
             mem.memRead(rightPage);
@@ -268,9 +261,8 @@ void testPageSplitInsideMixedTextBand()
         for (int x = 0; x < 560; ++x) {
             const size_t k = static_cast<size_t>(y) * 560 + x;
             // Under the NTSC rules the band is demodulated with the picture
-            // (2026-12-05), and the demod's 17-tap filter reads across the
-            // split: the columns beside it are a mix of the two pages by
-            // construction, and are left out.
+            // and the demod's 17-tap filter reads across the split: the columns
+            // beside it mix the two pages by construction, and are left out.
             if (x >= 280 - 12 && x < 280 + 12) continue;
             const uint32_t want = (x < 280) ? p1[k] : p2[k];
             if (split[k] != want) { if (x < 280) ++dl; else ++dr; }
@@ -319,8 +311,7 @@ void testMovingCheckerboardBarsOnIIcAdapter()
             mem.setCycleCounter(base + y * 65 + 5);
             mem.memRead(inBar(y) ? CLR_HIRES : SET_HIRES);
             // Source's partial bars show HGR through the TV in the middle.
-            // Columns 8 and 34: HIRES maps to hpos - 24 since the 2026-11-08
-            // re-anchoring (it was 25 + col at hpos - 25).
+            // Columns 8 and 34: HIRES maps to hpos - 24.
             if (inBar(y) && (f & 1)) {
                 mem.setCycleCounter(base + y * 65 + 24 + 8);
                 mem.memRead(SET_HIRES);

@@ -187,8 +187,8 @@ int main()
     check(read(openDiskStorage(saves, played, played).path) == "choplifter, 64 hostages saved" &&
               freshCopy.path == disks / "Choplifter" / "Choplifter.dsk", "played progress beats a fresh copy");
 
-    // Bug hunt 2026-11-25, pass 2 of round 5. Three same-named disks, one of
-    // other bytes opened first: the two identical ones each keep a copy.
+    // Three same-named disks, one of other bytes opened first: the two
+    // identical ones each keep a copy.
     {
         const auto list = work / "h" / "Heroes.m3u";
         const auto master = work / "h" / "Master" / "SLOT.DSK";

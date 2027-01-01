@@ -1,11 +1,10 @@
-// Eight SmartPort units, enumerated by ProDOS — 2026-09-08.
+// Eight SmartPort units, enumerated by ProDOS.
 //
 // A modern SmartPort controller (A2retroNET on an A2Pico) presents up to
 // eight 32 MB volumes; ProDOS 8 2.4+ enumerates units 3+ through the
-// SmartPort STATUS call and remaps them onto empty slots. POM2's SmartPort
-// card grew from two bays to eight with a configurable unit count. This
-// boots ProDOS from unit 0 (A2DeskTop's 800K image) with seven synthesised
-// volumes behind it and reads DEVLST off ProDOS's global page: every unit
+// SmartPort STATUS call and remaps them onto empty slots. This boots ProDOS
+// from unit 0 (A2DeskTop's 800K image) with seven synthesised volumes behind
+// it and reads DEVLST off ProDOS's global page: every unit
 // the card answers for must be a device, and none beyond the count.
 //
 // Needs roms/apple2e.rom, roms/liron.rom (the card presents $Cn07=$00 —

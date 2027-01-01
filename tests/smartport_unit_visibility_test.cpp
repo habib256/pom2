@@ -1,17 +1,13 @@
 // A SmartPort bay past `unitCount()` is invisible to the guest.
 //
-// The card has had eight bays since 2026-09-08, but how many it ANSWERS FOR
-// is the separate, user-set `unitCount()` (2, 4, 6 or 8; default 2). Bays
-// past it "keep their media but are invisible to the guest"
-// (SmartPortCard.h), and the SmartPort call engine enforces that: unit 3 with
-// a count of 2 is $28 "no device connected".
+// The card has eight bays, but how many it ANSWERS FOR is the separate,
+// user-set `unitCount()` (2, 4, 6 or 8; default 2). Bays past it "keep their
+// media but are invisible to the guest" (SmartPortCard.h).
 //
-// The legacy streaming registers did not. `$C0n0` unit-select folded the
-// written value with `% kMaxUnits` — modulo EIGHT since the bay count grew,
-// modulo TWO before — so `LDA #3 / STA $C0n0` reached bay 3 and `$C0n3` then
-// read AND COMMITTED 512-byte blocks on a disk the card is hiding: past
-// `unitCount()`, past `bayCount()`, so not even the Slot Manager could show
-// it. The two paths must agree.
+// Two paths must agree on that: the SmartPort call engine (unit 3 with a count
+// of 2 is $28 "no device connected") and the legacy streaming registers. A
+// `$C0n0` unit-select folded with `% kMaxUnits` would let `$C0n3` read AND
+// COMMIT 512-byte blocks on a hidden disk.
 
 #include "TestTempPath.h"
 #include "Cffa3000Card.h"
@@ -103,7 +99,7 @@ int main()
               "a 512-byte stream does not commit into the hidden bay "
               "(byte[0] = $" + std::to_string(int(back[0])) + ")");
 
-        // 4. The call engine's answer, unchanged — the two must agree.
+        // 4. The call engine's answer: the two must agree.
         card.deviceSelectWrite(0xE, 0);             // BEGIN
         const uint8_t call[] = { 0x00, 0x03, 0x03, 0x00, 0x00, 0x00 };
         for (uint8_t b : call) card.deviceSelectWrite(0x7, b);
@@ -113,7 +109,7 @@ int main()
         // 5. Raise the count and the same bay becomes reachable — the gate
         //    is the count, not the bay index. Bays 0-2 hold no drive, so on
         //    the cable the drive in bay 3 is the FIRST one: chain position 0
-        //    (SmartPortCard::chainLength, 2026-11-07).
+        //    (SmartPortCard::chainLength).
         card.setUnitCount(4);
         check(card.chainLength() == 1 && card.bayForChainNumber(1) == 3,
               "one drive on the chain, the one in bay 3");
@@ -131,7 +127,7 @@ int main()
         card.setBayWriteBack(3, false);
     }
 
-    // ── The chain, as the silicon has it (2026-11-07) ────────────────────
+    // ── The chain, as the silicon has it ─────────────────────────────────
     // [B] Apple IIc Technical Reference, SmartPort; [C] the Liron INIT scan
     // ($CE00): only the drives on the cable are numbered, 1, 2, 3… in cable
     // order, and the numbers hold until the next bus reset. A bay with no
@@ -163,8 +159,8 @@ int main()
         card.setBayType(0, std::string());
         check(status(1) == 0x28, "an unplugged drive no longer answers");
         check(card.bayForChainNumber(2) == 2, "unit 2 is still bay 2 until the reset");
-        // The Apple's RESET line does not renumber the cable (2026-11-29: a
-        // resident ProDOS kept its unit numbers and wrote to another disk)…
+        // The Apple's RESET line does not renumber the cable (a resident
+        // ProDOS keeps its unit numbers and would write to another disk)…
         card.onReset();
         check(card.bayForChainNumber(2) == 2, "Ctrl-Reset keeps unit 2 on bay 2");
         // …a restart does: the firmware's bus reset and INIT.
@@ -174,14 +170,12 @@ int main()
         check(status(1) == 0x00, "…and answers as unit 1");
     }
 
-    // ── The chain travels with a snapshot (v5, bug hunt 2026-12-03) ───────
+    // ── The chain travels with a snapshot (since blob v5) ─────────────────
     // Numbered on bays 0 and 2, captured; a drive added in bay 1 afterwards;
     // the capture restored. The rolled-back guest numbered "unit 2" on bay
-    // 2, and unit 2 must still be bay 2 — before v5 the restore renumbered
-    // from the bays as they stood, and unit 2 became the NEW drive in bay 1.
+    // 2, and unit 2 must still be bay 2, not the NEW drive in bay 1.
     // A chain not numbered yet at the capture stays not numbered: the next
-    // guest access numbers the bays as they are then, the drive added
-    // included (the first v5 froze it at the capture's bays).
+    // guest access numbers the bays as they are then, the added drive included.
     {
         const std::string a = makeImage(dir, "SNAP-A00");
         const std::string b = makeImage(dir, "SNAP-B00");
@@ -216,9 +210,8 @@ int main()
 
         pom2::SmartPortCard card(5);
         build(card);
-        // A host's questions number nothing: the blob is the same before and
-        // after them (a session saved after a panel looked at the chain used
-        // to differ from its twin's).
+        // A host's questions (a panel looking at the chain) number nothing:
+        // the blob is the same before and after them.
         std::vector<uint8_t> quiet, asked;
         card.appendSnapshotState(quiet);
         check(card.chainLength() == 2 && card.bayForChainNumber(2) == 2,
@@ -252,7 +245,7 @@ int main()
         check(tagAtUnit2(fresh) == "SNAP-B00", "…on the rear port's bus too");
     }
 
-    // ── A unit whose drive left: $06 on a cable chain only (2026-12-22) ──
+    // ── A unit whose drive left: $06 on a cable chain only ───────────────
     // [C] Liron $CA76 / $CDED / $CD5C (run in smartport_liron_parity): with
     // NO drive left on the cable, a number inside the count is $06 BUSERR and
     // the count drops to 0. A CFFA3000 is not a cable: its eight SmartPort

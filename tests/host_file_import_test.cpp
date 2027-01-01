@@ -61,8 +61,7 @@ int main()
     std::string error;
 
     // An editor's BOM does not make a listing "not a listing", and a byte the
-    // Apple II cannot store is an ERROR naming it — both used to land as raw
-    // text typed BAS, without a word (bug hunt 2026-11-18 round 2).
+    // Apple II cannot store is an ERROR naming it — never raw text typed BAS.
     CHECK(looksLikeBasicListing(bytesOf("\xEF\xBB\xBF" + listing)));
     CHECK(importHostFile("/tmp/x/BOM.bas", bytesOf("\xEF\xBB\xBF" + listing), f, error));
     CHECK(f.type == 0xFC && f.data == program);
@@ -148,7 +147,7 @@ int main()
     CHECK(f.type == 0xFC && f.data == program);
 
     // A resource fork is half of a GS/OS extended file: dropping it is the
-    // user's call, never a silent one (bug hunt 2026-11-07).
+    // user's call, never a silent one.
     applesingle::File forked;
     forked.data = { 1, 2, 3 };
     forked.resource = { 9, 9, 9, 9 };
@@ -176,19 +175,18 @@ int main()
     CHECK(f.name == "%2eNOTES" && f.type == 0x04);
 
     // An untagged Applesoft file nothing gave an aux is at $0801 — the aux
-    // `.bas` carries out (HostFileTag.cpp) and the host folder assigns. A
-    // `pom2_prodos get` + `put` of a BAS file turned $0801 into $0000. A tag
-    // still says what it says.
+    // `.bas` carries out (HostFileTag.cpp) and the host folder assigns — so a
+    // `pom2_prodos get` + `put` of a BAS file keeps $0801. A tag still says
+    // what it says.
     CHECK(importHostFile("HELLO.bas", program, f, error));
     CHECK(f.aux == 0x0801 && !f.auxStated);
     CHECK(importHostFile("HELLO#FC0000", program, f, error));
     CHECK(f.aux == 0x0000 && f.auxStated);
     CHECK(importHostFile("PIC.bin", { 9 }, f, error) && f.aux == 0);   // only Applesoft
 
-    // The EFFECTIVE type decides the tokenizing, -t included: `-t T` on a
-    // `.bas` listing stored the tokenized program as text, `-t A` on a `.txt`
-    // listing stored ASCII as an A program, and `pom2_prodos -t BAS` left the
-    // ASCII and aux $0000.
+    // The EFFECTIVE type decides the tokenizing, -t included: `-t T` keeps a
+    // `.bas` listing as text, `-t A` (`pom2_prodos -t BAS`) tokenizes a `.txt`
+    // listing and gives it aux $0801.
     {
         ImportOptions asText;
         asText.type = 0x04;

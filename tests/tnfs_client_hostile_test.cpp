@@ -14,30 +14,21 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// TnfsClient against a HOSTILE stub server, in-process.
+// TnfsClient against a HOSTILE stub server, in-process (tnfs_client_test.cpp
+// has the one that behaves). The client talks to public servers on the
+// internet (tnfs.fujinet.online and friends) that POM2 neither owns nor
+// audits: every loop and every buffer is driven by bytes that server chose.
 //
-// The sibling tnfs_client_test.cpp checks that the client works against a
-// server that behaves. This one checks what happens when it does not — which
-// is the case that actually matters, because TnfsClient's whole job is to
-// talk to a public server on the internet (tnfs.fujinet.online and friends)
-// that POM2 neither owns nor audits. Every loop and every buffer here is
-// driven by bytes that server chose.
-//
-// Each case below was a live defect, found 2026-08-21 and reproduced against
-// this stub before being fixed:
-//
-//   * READ declaring more bytes than were asked for. `memcpy(dst + done,
-//     ..., got)` used to trust the server's count: a 525-byte answer to an
-//     8-byte request wrote 517 attacker-chosen bytes past the caller's heap
-//     block (confirmed under ASan).
-//   * A UDP reply with the wrong sequence byte. The straggler drop did
-//     `--attempt; continue;`, which `++attempt` undid — an endless loop that
-//     re-sent on every pass: 446 000 requests in 6 s against a 0.6 s budget.
-//   * A short STAT reply. The guard asked for 9 bytes to protect a field that
-//     ends at byte 11, so a 9-byte reply read past the vector and returned a
-//     size built from adjacent heap.
-//   * A directory that never ends, and a directory listing cut short by the
-//     transport being reported as complete.
+// The bug classes guarded:
+//   * READ declaring more bytes than were asked for: trusting the count in the
+//     memcpy writes attacker-chosen bytes past the caller's heap block (517
+//     for a 525-byte answer to an 8-byte request, seen under ASan).
+//   * A UDP reply with the wrong sequence byte: dropping a straggler must not
+//     give the attempt back, or the client re-sends for ever.
+//   * A short STAT reply: the size field ends at byte 11, so a 9-byte reply
+//     must not be read as a size (adjacent heap).
+//   * A directory that never ends, and a listing cut short by the transport
+//     being reported as complete.
 //   * A reply answering a different command than the one sent, which over TCP
 //     desynchronises the stream for good.
 
@@ -137,15 +128,15 @@ struct Hostile {
             if (evil == Evil::DirError && index > 0) return {0x03};
             if (evil == Evil::DirEmptyReply) return {};
             if (evil == Evil::DirMissingNul) return {0x00, 'B', 'A', 'D'};
-            // A name, every time, for ever.
-            // Spelled out: GCC 15's -Warray-bounds misreads an insert of a
-            // string literal's range here (ubuntu-26.04 runner, 2026-11-15).
+            // A name, for ever. Spelled out: GCC 15's -Warray-bounds misreads
+            // an insert of a string literal's range here (ubuntu-26.04 runner,
+            // 2026-11-15).
             return {0x00, 'A', 'A', 'A', 'A', 'A', 'A', 'A', 0x00};
         }
 
         case pom2::kTnfsStat: {
             // status + mode(2) + uid(2) + gid(2) = 7 bytes, then only TWO of
-            // the four size bytes: exactly the length the old guard let past.
+            // the four size bytes: the length a 9-byte minimum lets past.
             return {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF};
         }
 
@@ -468,7 +459,8 @@ int main()
 
         check(!ok, "gives up when every reply carries the wrong sequence");
         check(ms < 15000 * pom2test::timeScale(), "within its retry budget rather than for ever");
-        // The old code re-sent on every straggler: 446 000 requests in 6 s.
+        // A re-send on every straggler makes 446 000 requests in 6 s, against
+        // a 0.6 s budget.
         std::printf("       (%d requests in %lld ms)\n", sent, (long long)ms);
         check(sent < 200, "sends a bounded number of requests, not a storm");
         stub.shutdownStub();
@@ -541,8 +533,8 @@ int main()
     }
 
     // ── An LSEEK position split from its status is still LSEEK's ──────────
-    // Bug hunt 2026-12-22: the 4 bytes arrived after the READ's pre-send
-    // drain and were parsed as the READ reply's header.
+    // Its 4 bytes may arrive after the READ's pre-send drain: they must not be
+    // parsed as the READ reply's header.
     {
         TcpStub stub(Evil::SplitLseek);
         if (!stub.start()) { std::printf("FAIL: stub\n"); return 1; }

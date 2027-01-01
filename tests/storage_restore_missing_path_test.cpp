@@ -14,22 +14,20 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// A persisted media path that no longer resolves must SAY SO (hunt #15).
+// A persisted media path that no longer resolves must SAY SO.
 //
 // `StorageCoordinator::restoreMediaFromSettings` gates every mount on
 // `is_regular_file`. When the file is gone the mount simply does not happen —
 // and `persistSessionSettings` then writes "" over that key at quit, because
-// it persists what is LIVE. So the path is not just unmounted, it is erased,
-// and the user is told nothing.
+// it persists what is LIVE. So the path is not just unmounted, it is erased.
 //
 // The commonest way to get there is a RELATIVE path: `POM2 disks_5.4/x.dsk`
 // launched from the repo root persists "disks_5.4/x.dsk" verbatim (nothing on
 // the mount path calls fs::absolute), and the next launch from a desktop
 // launcher — a different working directory — resolves nothing.
 //
-// The SmartPort-unit and generic-bay loops have always pushed
-// "persisted path not found: <path>"; the Disk II, HDV and CFFA branches did
-// not. Four unresolvable paths produced ONE warning. This pins four.
+// Every card kind pushes "persisted path not found: <path>": four
+// unresolvable paths (Disk II, HDV, CFFA, SmartPort unit) give four warnings.
 
 #include "TestTempPath.h"
 #include "StorageCoordinator.h"
@@ -146,8 +144,8 @@ int main()
     }
 
     // The CFFA's S)AVE menu writes its EEPROM, $C800-$C81F, non-volatile on the card.
-    // It must survive a rebuilt card (bug hunt 2026-12-30), and a damaged key must not
-    // reach it. A made-up firmware: only the area and the signature after it matter.
+    // It must survive a rebuilt card, and a damaged key must not reach it.
+    // A made-up firmware: only the area and the signature after it matter.
     {
         const fs::path rom = home / "cffa_eec02.bin";
         std::vector<unsigned char> dump(4096, 0xEA);

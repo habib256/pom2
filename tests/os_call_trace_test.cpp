@@ -210,10 +210,9 @@ void testMliOnLine()
     if (l.size() != 4 || g_fail) dump(dbg.osCalls());
 }
 
-// DBG-2 (bug hunt 2026-11-01 round 2): an entry offered twice — a debugger
-// stop on $BF00 (offered again on Run), an IRQ taken there (offered again
-// after the RTI) — decoded the call twice, and abandon()'s `<=` closed the
-// first copy with a bogus "-> (no return)". One call, one line.
+// DBG-2: an entry can be offered twice — a debugger stop on $BF00 (offered
+// again on Run), an IRQ taken there (offered again after the RTI). One call,
+// one line: no second decode, no bogus "-> (no return)" from abandon()'s `<=`.
 void testMliEntryOfferedTwice()
 {
     Memory mem;
@@ -466,11 +465,11 @@ void testMonitor()
     if (l.size() != 2) dump(dbg.osCalls());
 }
 
-// COUT offered twice (bug hunt 2026-11-07): a breakpoint on $FDED parks the
-// CPU on it and Run offers it again; an IRQ taken at its boundary offers it
-// again after the RTI. COUT appends A to the line on every offer, so "OK"
-// came out "OOKK". The Debugger drops a re-offer of the same (pc, SP) once
-// for every decoder; the handler's own COUT, deeper in the stack, is new.
+// COUT offered twice: a breakpoint on $FDED parks the CPU on it and Run
+// offers it again; an IRQ taken at its boundary offers it again after the
+// RTI. COUT appends A on every offer ("OK" would come out "OOKK"), so the
+// Debugger drops a re-offer of the same (pc, SP) once for every decoder; the
+// handler's own COUT, deeper in the stack, is new.
 void testCoutOfferedTwice()
 {
     for (const bool irq : { false, true }) {
@@ -606,9 +605,8 @@ void testApplecorn()
 }
 
 // Applecorn's BRK names its error from the address BRK pushed: PCL at S+2,
-// PCH at S+3, each in page 1. With S+2 = $FF the high byte was read from
-// $0200 (bug hunt 2026-12-04), so the error number and text came from
-// another page. BRK run at SP=$00 pushes PCH at $0100 and PCL at $01FF.
+// PCH at S+3, each wrapping inside page 1: with S+2 = $FF the high byte is at
+// $0100, not $0200. BRK run at SP=$00 pushes PCH at $0100 and PCL at $01FF.
 void testApplecornBrkStackWrap()
 {
     for (uint8_t sp : { uint8_t(0x00), uint8_t(0xFF) }) {
@@ -733,8 +731,7 @@ void testBdos()
 // [B] CP/M 2.2 manual ch. 5 (transcription gaby.de): function 8 "Set I/O
 // Byte" takes the IOBYTE in E, 7 "Get I/O Byte" returns it in A, 37 "Reset
 // Drive" takes a drive vector in DE. CP/M 3 calls 7/8 A_STATIN/A_STATOUT;
-// every card but the ALS runs 2.2. Until 2026-12-22 the trace printed only
-// CP/M 3's names and dropped E and DE.
+// every card but the ALS runs 2.2, so the trace prints both names, and E / DE.
 void testBdosIoByteAndResetDrive()
 {
     auto bus = std::make_unique<FlatBus>();
@@ -766,7 +763,7 @@ void testBdosIoByteAndResetDrive()
 // stepped in turn so that each enters the BDOS while the other's call is
 // open, with the same stack level and the same BDOS: every call is paired
 // with its own return. With one stack for all of them the second entry
-// closed the first as "(no return)" (bug hunt 2026-12-04).
+// would close the first as "(no return)".
 void testBdosTwoZ80s()
 {
     auto busA = std::make_unique<FlatBus>();
@@ -817,12 +814,10 @@ void testSlotBusObserver()
 // ── The trace survives a stack that has wrapped, and Clear is not inert ──
 void testStackWrapAndClear()
 {
-    // The decoders read the two bytes JSR pushed. `0x0101 + uint8_t(s + 1)`
-    // puts the wrap OUTSIDE the 8-bit add: at SP=$FE the high byte came from
-    // $0200 instead of $0100 (and the low byte from $0200 at SP=$FF), so the
-    // caller address, the command byte and the parameter-list pointer were all
-    // read from an unrelated page — a garbage call name that never paired with
-    // its result.
+    // The decoders read the two bytes JSR pushed, wrapping INSIDE page 1.
+    // Trap: `0x0101 + uint8_t(s + 1)` puts the wrap outside the 8-bit add: at
+    // SP=$FE the high byte comes from $0200, not $0100 (the low byte at
+    // SP=$FF), and the caller, command and parameter pointer are garbage.
     for (uint8_t sp : { uint8_t(0xFF), uint8_t(0xFE), uint8_t(0x01) }) {
         Memory mem;
         M6502 cpu(&mem);
@@ -857,10 +852,9 @@ void testStackWrapAndClear()
             dump(dbg.osCalls());
         }
 
-        // Clear must MOVE the change counter. The Debugger panel re-copies the
-        // list only when `emitted()` differs from what it last saw, so a clear
-        // that left it alone drew the emptied lines for ever — the button read
-        // as dead until the guest made another traced call.
+        // Clear must MOVE the change counter: the Debugger panel re-copies the
+        // list only when `emitted()` differs from what it last saw, and would
+        // go on drawing the cleared lines.
         const uint64_t before = dbg.osCalls().emitted();
         dbg.osCalls().clear();
         CHECK(dbg.osCalls().lines().empty());

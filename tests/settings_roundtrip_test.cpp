@@ -14,27 +14,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Settings round-trip regression test (round 10 #4/#5).
+// Settings round-trip regression test.
 //
 // The line-oriented key=value store must round-trip ARBITRARY string values:
-//   #4 a value containing '#' was truncated on reload (load stripped after
-//      the first '#' anywhere) — silently breaking disk paths like
-//      "/home/u/My#Disks/game.dsk".
-//   #5 a value containing a newline split into two lines, the second dropped.
-// Both are fixed: '#' is a comment only at line start, and values are
-// escaped (\\, \n, \r) on save / unescaped on load.
-//
-// Extended 2026-07-30 with the TYPED accessors, which this file previously only
-// spot-checked as raw strings — and floats did not in fact round-trip:
-// `ostringstream` defaults to 6 significant digits, so 1.0f/3.0f wrote as
-// "0.333333" and read back as a DIFFERENT float. Every persisted float (all
-// five volumes, ui_scale, and the ~15 NTSC/CRT + voxel shader parameters) thus
-// shifted on the first save/load cycle. setFloat now emits the shortest width
+//   - '#' is a comment only at line start, so "/home/u/My#Disks/game.dsk" is
+//     not truncated;
+//   - values are escaped (\\, \n, \r) on save / unescaped on load, so a newline
+//     does not split the record;
+//   - BOUNDARY whitespace: load() trims each line (to drop a CRLF '\r'), so a
+//     leading/trailing space or tab survives only because escapeValue encodes
+//     those positions specially.
+// Floats too: `ostringstream` defaults to 6 significant digits, which reads
+// 1.0f/3.0f back as a DIFFERENT float, so setFloat emits the shortest width
 // that round-trips, capped at max_digits10.
-//
-// Also pins BOUNDARY whitespace: load() trims each line (to drop a CRLF '\r'
-// artifact), so a value with leading/trailing space or tab only survives
-// because escapeValue encodes those positions specially.
 //
 // Drives save()→load() through a real file by pointing HOME at a temp dir.
 
@@ -66,11 +58,9 @@ int main()
     ::setenv("HOME", home.string().c_str(), 1);
     // HOME alone does not pin the config directory on Linux/BSD:
     // userConfigDir() prefers XDG_CONFIG_HOME whenever it is set, and a
-    // GitHub runner sets it. Left alone, this test resolved to the machine's
-    // REAL ~/.config/POM2 — which it then truncates with a 4 MB junk file to
-    // exercise the oversize guard — and the "does not cache" check below
-    // compared a sandbox path against a machine path and aborted. Both
-    // variables point into the sandbox for the whole run.
+    // GitHub runner sets it. Without this line the test would overwrite the
+    // machine's REAL ~/.config/POM2 (the oversize guard below writes a 4 MB
+    // junk file there).
 #if !defined(_WIN32) && !defined(__APPLE__)
     ::setenv("XDG_CONFIG_HOME", (home / "config").string().c_str(), 1);
 #endif
@@ -135,7 +125,7 @@ int main()
     {
         const std::vector<int> ints = { 0, 1, -1, 127, -128, 32767, -32768,
                                         2147483647, -2147483647 };
-        // 1/3 and 2/3 are the cases the 6-digit default got wrong; the rest
+        // 1/3 and 2/3 are the cases 6 significant digits get wrong; the rest
         // cover the exponent forms and everyday slider values.
         const std::vector<float> floats = { 0.0f, 1.0f, -1.0f, 0.5f, 0.75f,
                                             1.0f / 3.0f, 2.0f / 3.0f,
@@ -175,11 +165,11 @@ int main()
         if (bad) { fs::remove_all(home); return 1; }
     }
 
-    // ── A Windows path typed by hand (bug hunt 2026-11-17) ───────────────
-    // `\n` / `\t` are escapes, so `C:\new\test` came back as "C:" + newline
-    // + "ew" + tab. POM2's own writer doubles backslashes, so a value with a
-    // drive letter and ONE backslash is a hand edit, taken literally; what
-    // POM2 writes still round-trips, newlines included.
+    // ── A Windows path typed by hand ─────────────────────────────────────
+    // `\n` / `\t` are escapes, but `C:\new\test` must not be unescaped.
+    // POM2's own writer doubles backslashes, so a value with a drive letter
+    // and ONE backslash is a hand edit, taken literally; what POM2 writes
+    // still round-trips, newlines included.
     {
         pom2::Settings w;
         w.setString("own_path", "C:\\new\\x.dsk");
@@ -203,11 +193,11 @@ int main()
         assert(r.getString("own_space") == "F: ");
     }
 
-    // ── A UNC path typed by hand (bug hunt 2026-12-22) ───────────────────
-    // `\\nas\new\disk.dsk` came back as `\nas` + newline + `ew…`. The `\d`
-    // in it is no escape POM2's writer emits, so the value is a hand edit and
-    // is kept verbatim; a POM2-written value with a real newline (and one
-    // with a leading backslash pair) still round-trips.
+    // ── A UNC path typed by hand ─────────────────────────────────────────
+    // The `\d` in `\\nas\new\disk.dsk` is no escape POM2's writer emits, so
+    // the value is a hand edit and is kept verbatim; a POM2-written value
+    // with a real newline (and one with a leading backslash pair) still
+    // round-trips.
     {
         pom2::Settings w;
         w.setString("own_unc", "\\\\nas\\share\nnext");      // real newline
@@ -223,13 +213,11 @@ int main()
         assert(r.getString("own_unc", "") == "\\\\nas\\share\nnext");
     }
 
-    // ── Partial parses are NOT values (round 11 #39) ─────────────────────
+    // ── Partial parses are NOT values ────────────────────────────────────
     // state.cfg's header invites hand-editing, and `std::stoi`/`std::stof`
-    // stop at the first character they cannot use and report success on what
-    // they got: "6503 # typo" was read as the CPU clock 6503, "4M" as 4, and
-    // "1.5x" as 1.5f. A value that is not entirely a number must fall back to
-    // the caller's default — the rule CliDispatcher::parseIntPositive already
-    // applies to command-line numbers.
+    // report success on a numeric prefix ("4M" → 4). A value that is not
+    // entirely a number must fall back to the caller's default — the rule
+    // CliDispatcher::parseIntPositive applies to command-line numbers.
     {
         pom2::Settings s;
         s.setString("bad_int_comment", "6503 # was 1022727");
@@ -283,13 +271,10 @@ int main()
         if (bad) { fs::remove_all(home); return 1; }
     }
 
-    // ── The Joystick panel's binding survives a restart (round 11 #40) ────
-    // Only `joystick_square_gate` was ever written, so the pad the user
-    // picked, the deadzone they dialled and the two invert flags came back
-    // as defaults every launch. `joystick_host` also doubles as the
-    // "the user decided" marker: -1 means "(none)" and must not be
-    // auto-re-bound, which is why MainWindow reads it with a -2 sentinel
-    // rather than a plain -1 default.
+    // ── The Joystick panel's binding survives a restart ──────────────────
+    // `joystick_host` doubles as the "the user decided" marker: -1 means
+    // "(none)" and must not be auto-re-bound, which is why MainWindow reads
+    // it with a -2 sentinel rather than a plain -1 default.
     {
         pom2::Settings s;
         s.setInt  ("joystick_host",       -1);
@@ -382,11 +367,9 @@ int main()
     }
 
     // ── Where the file goes is ONE decision ──────────────────────────────
-    // Settings and the ImGui layout used to resolve their directory with two
-    // hand-copied platform dances, and under Emscripten they had drifted:
-    // neither knew about the IDBFS mount, so the browser build wrote both to
-    // a filesystem that does not survive a reload. Both now call
-    // pom2::userConfigDir(); this pins that the store still lands under it.
+    // Settings and the ImGui layout both call pom2::userConfigDir(), which
+    // knows the Emscripten IDBFS mount (any other directory does not survive
+    // a browser reload); this pins that the store lands under it.
     {
         pom2::Settings probe;
         const fs::path dir  = pom2::userConfigDir();
@@ -444,9 +427,9 @@ int main()
         assert(fs::exists(file) && "a new key counts as a change");
     }
 
-    // ── The list encoding, now that two translation units share it ───────
-    // MainWindow_StartupSettings.cpp reads these values and MainWindow_Session.cpp writes
-    // them; before SettingsList.h they were two copies of one separator.
+    // ── The list encoding (SettingsList.h), shared by two translation units ──
+    // MainWindow_StartupSettings.cpp reads these values and MainWindow_Session.cpp
+    // writes them.
     {
         const std::vector<std::string> paths = {
             "/home/u/My Disks/game one.dsk",     // spaces
@@ -475,14 +458,12 @@ int main()
                == (std::vector<std::string>{"/a.dsk", "/b.dsk"}));
     }
 
-    // ── KEYS, which were never escaped ──────────────────────────────────
+    // ── KEYS are escaped too ────────────────────────────────────────────
     // load() decides where a record starts and where it splits BEFORE it
-    // unescapes anything, so two characters in a KEY corrupted the store
-    // while the same characters in a VALUE were fine:
-    //   '='   the split is on the first '=', so "a=b" landed as key "a",
-    //         value "b=v" — a different setting, silently.
-    //   '#'   at position 0 made the whole line a comment; the key vanished.
-    // (Bug hunt 2026-09-06 #H24.)
+    // unescapes anything, so two characters that are harmless in a VALUE
+    // would corrupt the store in a KEY:
+    //   '='   the split is on the first '=': "a=b" would land as key "a".
+    //   '#'   at position 0 makes the whole line a comment.
     {
         const std::string kEqKey   = "weird=key";
         const std::string kHashKey = "#hashkey";
@@ -502,9 +483,8 @@ int main()
     }
 
     // ── A UTF-8 BOM must not eat the first key ──────────────────────────
-    // What a Windows editor leaves behind when a user hand-edits the file
-    // the header invites them to edit. Three bytes glued to the first key,
-    // one setting lost, no message.
+    // A Windows editor leaves one behind when a user hand-edits the file, as
+    // its header invites them to.
     {
         pom2::Settings seed;
         seed.setString("aaa_first", "one");
@@ -530,7 +510,7 @@ int main()
 
     // ── The store holds the AI control token: 0600, not 0644 ────────────
     // And a failed save must not leave its temp file behind: the name is
-    // unique per call now, so debris would accumulate one file per attempt.
+    // unique per call, so debris would accumulate one file per attempt.
     {
         pom2::Settings s;
         s.setString("ai_control_token", "s3cret");
@@ -563,10 +543,9 @@ int main()
     // ── An undo must restore ABSENT as absent, not as "" ────────────────
     // `getString(key, "")` collapses the two cases `has()` exists to tell
     // apart: a missing `slot_N_card` means "use the default card map", an
-    // empty one means "no card in that slot". Both Slot Config undo paths
-    // wrote the collapsed form back, so a refused Apply on a fresh install
-    // (nothing saved yet) turned all seven slots into explicit blanks and the
-    // next launch came up with no Disk II, no mouse and no sound card.
+    // empty one means "no card in that slot". An undo that writes the
+    // collapsed form turns a refused Apply on a fresh install into seven
+    // explicit blanks: no Disk II, mouse or sound card at the next launch.
     {
         pom2::Settings s;
         const pom2::Settings::Saved absent = s.capture("slot_6_card");
@@ -625,9 +604,9 @@ int main()
     }
 
     // ── A setting the MACHINE has to take leaves nothing behind on refusal ──
-    // The Abstraction Levels panel's CCS 7710 / DAN ][ firmware toggles saved
-    // the key before the rebuild and never undid it: a refused rebuild kept
-    // the old firmware live while the next launch ran the new one.
+    // E.g. the Abstraction Levels panel's CCS 7710 / DAN ][ firmware toggles:
+    // a key left behind by a refused rebuild would keep the old firmware live
+    // while the next launch ran the new one.
     {
         pom2::Settings s;
         // Refused, key absent beforehand: nothing is left.
@@ -653,9 +632,8 @@ int main()
     }
 
     // ── A path-list side file keeps folders that are not mounted right now ──
-    // The kiosk's ROM-folder list dropped every line that was not a directory
-    // on load and saved the result, so a cabinet started once without its USB
-    // stick forgot the stick's folder for good.
+    // The kiosk's ROM-folder list must not prune on load: a cabinet started
+    // once without its USB stick would forget the stick's folder for good.
     {
         const fs::path list = home / "kiosk_romdirs.txt";
         const fs::path stick = home / "stick_games";
@@ -691,8 +669,8 @@ int main()
     }
 
     // ── Two POM2 windows on one state.cfg ──
-    // Each save put its whole store over the file: the last window closed
-    // undid every setting changed in the other.
+    // A save merges its own changes into the file: the last window closed must
+    // not undo the settings changed in the other.
     {
         const auto need = [](bool ok, const char* what) {   // holds in Release too
             if (ok) return;

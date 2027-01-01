@@ -18,12 +18,9 @@
 // the paddles and the push-buttons THROUGH memRead/memWrite, deliberately
 // without reaching into Memory's internals.
 //
-// This is the safety net the Memory god-object split (TODO P2: extract
-// Keyboard + PaddleInputs) has to pass unchanged. The split moves this state
-// out of Memory into its own classes; if the extraction is behaviour-
-// preserving, every assertion here still holds against the same
-// memRead/memWrite calls a 6502 driver makes. Written BEFORE the split, on
-// purpose — a net woven after the fall catches nothing.
+// It is the safety net for moving this state between Memory and its own
+// classes (Keyboard, PaddleInputs): every assertion must hold unchanged
+// against the same memRead/memWrite calls a 6502 driver makes.
 //
 // References for the numbers, all already cited in Memory.cpp:
 //   * $C000 keyboard latch: low 7 = key, bit 7 = strobe/ready.
@@ -124,7 +121,7 @@ void testButtons()
     assert((mem.memRead(kBtn0) & 0x80) == 0);
 
     // A ][ / ][+ (this Memory's default) has no Apple keys: host Alt must not
-    // press its fire buttons (bug hunt 2026-11-07).
+    // press its fire buttons.
     mem.setOpenAppleKey(true);
     mem.setSolidAppleKey(true);
     assert((mem.memRead(kBtn0) & 0x80) == 0 && "no Open-Apple on a ][+");
@@ -152,7 +149,7 @@ void testButtons()
 // MAME `apple2e.cpp` c000_r $C063: with `kbd_shift_mod` the bit is the
 // Shift key, active LOW (the wire grounds PB2 while Shift is held), and the
 // game port's button 2 is out of the circuit. Without the mod, Shift is not
-// on $C063 at all. The old dead code OR'd Shift in HIGH.
+// on $C063 at all.
 void testShiftKeyMod()
 {
     Memory mem;
@@ -431,12 +428,11 @@ void testPaddleTiming()
 // the paddles are 150,000 ohm pots, the timer outputs can be varied from
 // 2 (100 X .022) to 3300 (150100 X .022) microseconds."
 //
-// POM2 (and MAME, `apple2e.cpp:1007`, 10 800 ns a count with no offset)
-// dropped the `+ 100` term, so a paddle at 0 emitted a ZERO-length pulse.
-// The real network still gives ~2.2 us — about two cycles — with the pot at
-// its stop. PREAD cannot tell the difference (its first sample is 10 cycles
-// after the strobe), which is why this went unnoticed and why the fix must
-// not move PDL(n): both halves are asserted here.
+// MAME (`apple2e.cpp:1007`, 10 800 ns a count with no offset) drops the
+// `+ 100` term, so its paddle at 0 emits a ZERO-length pulse. The real
+// network still gives ~2.2 us — about two cycles — with the pot at its stop.
+// PREAD cannot tell the difference (its first sample is 10 cycles after the
+// strobe), so the floor must not move PDL(n): both halves are asserted here.
 void testPaddlePulseFloor()
 {
     Memory mem;
@@ -522,7 +518,7 @@ void testPaddleNoRetrigger()
 // PREAD saturates at 255, so a program with a longer loop of its own is what
 // sees where the pot ends (Sather: 3300 us). This one counts both axes, 33
 // cycles a pass, as Learning with Leeper does: right and down need 96 passes
-// (AppleWin GH#1128). It read 85 until 2026-12-12.
+// (AppleWin GH#1128); a pulse cut at 255 * 11 cycles gives 85.
 void testPaddleStop()
 {
     static constexpr uint8_t kLoop[] = {

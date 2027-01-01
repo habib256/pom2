@@ -1,14 +1,13 @@
-// Six — and eight — SmartPort units behind the //c's rear port — 2026-09-08.
+// Six — and eight — SmartPort units behind the //c's rear port.
 //
 // On a //c there is no slot: the built-in slot-5 SmartPort card's units are
 // served to the machine's own firmware over the disk port, as intelligent
 // UniDisks on the SmartPort BUS (IIcExternalSmartPort / SmartPortBusDevice).
-// The bus responder took four units; the card answers for eight since this
-// morning. This boots ProDOS 8 2.4.3 from the internal 5.25" with the card
-// set to six units (two 3.5", four HDV) and reads DEVLST off the global
-// page: the //c firmware's INIT scan numbers the chain, ProDOS enumerates it
-// through SmartPort STATUS and remaps units 3+ onto empty slots. How many
-// the //c ROM's own device table takes is what this measures — the
+// This boots ProDOS 8 2.4.3 from the internal 5.25" with the card set to
+// eight, six and two units and reads DEVLST off the global page: the //c
+// firmware's INIT scan numbers the chain, ProDOS enumerates it through
+// SmartPort STATUS and remaps units 3+ onto empty slots. How many the //c
+// ROM's own device table takes is what this measures (2026-09-08) — the
 // assertion is the count the firmware proved it can hold.
 //
 // Needs roms/apple2c-32Kv0.rom, disks_5.4/dsk/ProDOS_2_4_3.po and

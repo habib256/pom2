@@ -212,7 +212,6 @@ void testPt3VersionTables()
     // ([D] zxtune vortex.cpp:415-416 @ 736bf600; [C] Vortex Tracker II
     // trfuncs.pas:566-575 @ 5be961f6: note 0 = 2880); a number past 4 is no
     // table and plays as table 0 (zxtune protracker3_compiled.cpp:337-344).
-    // Until 2026-12-22 table 4 played as table 0 too.
     for (uint8_t table : { uint8_t{4}, uint8_t{5} }) {
         Pt3Parts p;
         p.table = table;
@@ -1056,7 +1055,7 @@ void testTuneImportAndEndPosition()
         // YM2! (Mad Max): R11, R12 and R13 are written only when R13 != $FF
         // ([B] ST-Sound YmMusic.cpp:404-430 @ a27c2933); in a frame without
         // an R13 write, R12 is a digi-drum's timer divisor and must not reach
-        // the envelope period (bug hunt 2026-12-17).
+        // the envelope period.
         std::vector<uint8_t> file = {'Y', 'M', '2', '!'};
         uint8_t regs[14][2] = {};                   // [register][frame], interleaved
         regs[11][0] = 0x10; regs[12][0] = 0x34; regs[13][0] = 0x08;
@@ -1163,11 +1162,10 @@ void testClockSources()
     std::printf("  clocks: YM5 / VGM from the header, YM3 / PT3 by convention\n");
 }
 
-// Hostile tunes (bug hunt 2026-12-09). A header clock of 4.29 GHz made the
-// audio thread step every chip tick per sample on the "As written" target,
-// thirty times slower than real time; and N writes on one tick with a
-// one-sample loop made it apply all N on every sample. Both are refused or
-// folded at load, where the audio thread never sees them.
+// Hostile tunes, refused or folded at load so the audio thread never sees
+// them: a 4.29 GHz header clock would have it step every chip tick per sample
+// on the "As written" target (thirty times slower than real time), and N
+// writes on one tick with a one-sample loop would apply all N on every sample.
 void testHostileTunes()
 {
     AyTimeline t;
@@ -1210,8 +1208,7 @@ void testHostileTunes()
         // A header total ($18) past the stream's own waits: the stream's sum
         // is the length, so the loop is reached at the $66 as VGMPlay reaches
         // it ([D] vgmplay-legacy VGMPlay.c:4873-4905 @ 8262c685). Trusting
-        // the header gave 27 h of silence before the loop (bug hunt
-        // 2026-12-22).
+        // the header would give 27 h of silence before the loop.
         std::vector<uint8_t> h(0x100, 0);
         h[0] = 'V'; h[1] = 'g'; h[2] = 'm'; h[3] = ' ';
         putLe32At(h, 0x08, 0x171);
@@ -1791,7 +1788,7 @@ void testLhaArchive()
 }
 
 // The position the window shows: tenths are rounded before the minutes are
-// split off (59.96 s was "0:60.0").
+// split off (59.96 s must not read "0:60.0").
 void testTimeText()
 {
     assert(timeText(0.0) == "0:00.0");

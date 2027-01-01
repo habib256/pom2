@@ -13,7 +13,8 @@
 // ROM, no native voice, the recordings speak. The second half runs the real
 // parameter ROM (roms/ssi263a.bin, or $POM2_SSI263_ROM) when it is present
 // and SKIPs that half otherwise: the dump is not in the repository, and not
-// yet in POM2's firmware archive either (DEV § SSI263, the voices).
+// yet in POM2's firmware archive either
+// (docs/dev/audio-ssi263.md § SSI 263 speech chip: registers, requests, timing, evidence, "The three voices").
 
 #include "Ssi263.h"
 #include "Ssi263Native.h"
@@ -145,11 +146,10 @@ void testPitchFollowsTheDataSheet()
 void testGlideRunsInEveryFunction()
 {
     // [D] AppleWin SSI263Synth.cpp @ 3f2fe6612d: the glide counters "run in
-    // all function modes", power-down included. The dormancy test that lets
-    // POM2 stop clocking a silent chip asked for a settled glide only in
-    // function 3, so a slide left running in function 1 or 2 froze where it
-    // was, and the next transitioned phone started from there (bug hunt
-    // 2026-11-29). Fails before the fix: glideSettled() was true at once.
+    // all function modes", power-down included. So the dormancy test that lets
+    // POM2 stop clocking a silent chip (glideSettled()) must ask for a settled
+    // glide in every function: a slide left running in function 1 or 2 would
+    // freeze where it is, and the next transitioned phone would start there.
     const auto table = makeTable();
     Ssi263NativeVoice v(table.data());
     v.write(Ssi263::REG_CTTRAMP, 0x80);
@@ -308,10 +308,9 @@ void testRealRom()
     // The untimed path (EchoPlusCard) hands the model every store, in order.
     // A driver leaves transitioned inflection (function 11) for immediate
     // (10) with a CTL pulse and raises the pitch, all inside one buffer: the
-    // new pitch must sound at once. Until 2026-11-29 the path forwarded only
-    // the registers that had CHANGED by the render — CTTRAMP, back to its
-    // old value, never reached the model, function 11 stayed latched, and
-    // the pitch crawled up the glide instead (bug hunt 2026-11-29).
+    // new pitch must sound at once. Forwarding only the registers that have
+    // CHANGED by the render would lose the pulse (CTTRAMP is back to its old
+    // value): function 11 stays latched and the pitch crawls up the glide.
     {
         Ssi263::setVoice(Ssi263::Voice::Native);
         Ssi263 chip; chip.reset();

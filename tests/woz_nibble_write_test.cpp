@@ -14,17 +14,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// A nibble write must not destroy a WOZ quarter-track (bug hunt 12).
+// A nibble write must not destroy a WOZ quarter-track.
 //
 // A WOZ's surface is `bitStream[qt]` (backed by `wozRaw`), not the 6656-byte
-// nibble buffer — writes to it go through writeFlux. `writeNibbleAt` took
-// the non-WOZ branch anyway: it dirtied a buffer saveDirty's WOZ branch
-// never reads, and its `invalidateWholeTrack` cleared `bitStream[track*4]`
-// — which `expandTrackBits` refuses to rebuild for a WOZ (it is the
-// authoritative store, there is nothing to rebuild it from). The
-// quarter-track was left with ZERO bit cells and zero flux events: the track
-// vanished from the medium for the rest of the session, and the LSS fell
-// through to read-amplifier noise on it.
+// nibble buffer — writes to it go through writeFlux. On the non-WOZ branch
+// `writeNibbleAt` would dirty a buffer saveDirty's WOZ branch never reads, and
+// `invalidateWholeTrack` would clear `bitStream[track*4]`, which
+// `expandTrackBits` refuses to rebuild for a WOZ (it is the authoritative
+// store): the track would vanish for the session, leaving the LSS on
+// read-amplifier noise.
 //
 // Reachable through the legacy 32-cycle nibble gate (`legacyAdvance`) and
 // through the public API. Pure DiskImage unit test, synthetic WOZ1.

@@ -118,8 +118,8 @@ bool waitFor(const std::function<bool()>& what)
 
 /// The loop's call that a VSDrive write's first datagram arrives in stands
 /// still for 3 s (the host was busy). AdtServer::serveOn reports that time at
-/// the NEXT call: it was taken for the client's silence, the half request was
-/// dropped, and the block that followed was not answered.
+/// the NEXT call: it must not be taken for the client's silence, which would
+/// drop the half request and leave the block that follows unanswered.
 void stalledPump(const fs::path& dir)
 {
     put(dir / "stall.po", pattern(16 * 512, 9));
@@ -254,7 +254,7 @@ void socketServer(const fs::path& dir)
             const Bytes original = pattern(143360, 77);
             const Bytes po = diskbuild::dosOrderToProdosOrder(original);
             // The disk just sent is no longer in hand: nothing to show a bar
-            // for (bug hunt 2026-12-09: a full bar stayed under "Waiting").
+            // for.
             CHECK(host.status().unit == AdtEngine::Status::Unit::None && host.status().total == 0);
             CHECK(host.status().lastCopied.rfind("Sent ", 0) == 0);   // and its name, with the count
             CHECK((c.talk(request(0xD0, "NEWDISK", {0x18, 0x01})) == Bytes{0x00}));

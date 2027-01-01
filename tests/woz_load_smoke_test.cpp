@@ -168,23 +168,13 @@ std::vector<uint8_t> buildMinimalWoz2(const std::vector<uint8_t>& bitData,
     // Headers for trks 1..159: zero (= unused).
     while (trks.size() < 160 * 8) trks.push_back(0);
 
-    // Now pad TRKS payload so the chunk's data aligns: the WOZ2 spec
-    // says track bit data lives at file-absolute block boundaries. With
-    // the 12-byte header + 8-byte INFO chunk header + 60 bytes INFO
-    // payload + 8-byte TMAP chunk header + 160 bytes TMAP payload + 8
-    // bytes TRKS chunk header = 256 bytes consumed before TRKS payload.
-    // We want the bit data at file offset 1536, so pad TRKS payload to
-    // 1536 - 256 = 1280 bytes (just our header table — already exactly
-    // 1280) and then append 512 bytes of bit data after a chunk-aware
-    // boundary. Since the parser locates bit data via starting_block =
-    // 3 (file offset 1536), we extend the TRKS chunk to include the
-    // 512-byte block at offset 1536.
+    // The WOZ2 spec puts track bit data at file-absolute block boundaries.
+    // 12 (header) + 8 + 60 (INFO) + 8 + 160 (TMAP) + 8 (TRKS header) = 256
+    // bytes precede the TRKS payload, so the 1280-byte header table ends
+    // exactly at 1536 = block 3, where the 512-byte data block goes.
     while (trks.size() < (1536 - 12 - 8 - 60 - 8 - 160 - 8)) {
         trks.push_back(0);
     }
-    // trks.size() now == 1280; the chunk payload after this block has
-    // 512 bytes of bit data starting at chunk-payload offset 1280, which
-    // maps to file offset 12 + 8 + 60 + 8 + 160 + 8 + 1280 = 1536. ✓
     std::vector<uint8_t> blockData(512, 0);
     const size_t copy = std::min<size_t>(bitData.size(), 512);
     std::memcpy(blockData.data(), bitData.data(), copy);
@@ -226,10 +216,8 @@ bool testWoz1Parse() {
     if (!img.isWoz()) {
         std::printf("FAIL: isWoz() false after .woz load\n"); return false;
     }
-    // A WOZ honours the user's write-protect (media are writable by default
-    // since 2026-09-08, so protect it explicitly here). Buildable WOZ1
-    // fixtures don't set INFO.write_protected, so flipping the gate back
-    // must lift WP.
+    // A WOZ honours the user's write-protect (media are writable by default,
+    // so protect it explicitly here).
     img.setWriteBackEnabled(false);
     if (!img.isWriteProtected()) {
         std::printf("FAIL: WOZ should be WP when writeBackEnabled=false\n"); return false;
@@ -252,10 +240,8 @@ bool testWoz1Parse() {
             return false;
         }
     }
-    // WOZ write-back: opt-in via setWriteBackEnabled(true) must lift
-    // the WP gate as long as INFO.write_protected is clear. (The
-    // buildMinimalWoz1 fixture leaves byte +2 of INFO at 0, so the
-    // file-level WP is not set — flipping the toggle alone is enough.)
+    // setWriteBackEnabled(true) must lift the WP gate as long as
+    // INFO.write_protected (byte +2) is clear, as buildMinimalWoz1 leaves it.
     img.setWriteBackEnabled(true);
     if (img.isWriteProtected()) {
         std::printf("FAIL: WOZ should be writable when writeBackEnabled=true "
@@ -366,10 +352,9 @@ bool testWozLssEndToEnd() {
 }
 
 // [B] WOZ 2.1 reference, TRKS: the chunk opens with exactly 160 TRK records.
-// A TMAP entry of 200 points 1600 bytes in, i.e. into the bit DATA; the
-// loader used to read those 8 bytes as a TRK header (bug hunt 2026-11-01
-// round 4). Here the data at that spot is a plausible header, so the old
-// loader mounted a track that does not exist; it must be damage instead.
+// A TMAP entry of 200 points 1600 bytes in, i.e. into the bit DATA. Here the
+// data at that spot is a plausible TRK header, so a loader that reads it
+// mounts a track that does not exist; it must be damage instead.
 bool testWoz2TmapIndexOutOfRange() {
     std::vector<uint8_t> bitData(512, 0xFF);
     // Chunk offset 1600 = the block's byte 320: a header naming block 3,
@@ -405,10 +390,9 @@ bool testWoz2TmapIndexOutOfRange() {
 // The same image with `block_count` 2: its one data block is the last 512
 // bytes of the file, so the record's second block lies past the end. [B] WOZ
 // 2.1 reference: track data is stored in whole 512-byte blocks, so the file
-// does not conform, but every bit of the track is there. The bit-cell path
-// used to call it damage — the only track unreadable, the image refused —
-// where a FLUX record in the same shape was read (bug hunt 2026-11-01
-// round 4). Both now read it and cap the write capacity at the file's end.
+// does not conform, but every bit of the track is there: it is not damage.
+// The bit-cell and FLUX paths both read it and cap the write capacity at the
+// file's end.
 bool testWoz2BlockCountPastEof() {
     std::vector<uint8_t> bitData(512, 0xFF);
     bitData[0] = 0xD5;
@@ -432,9 +416,9 @@ bool testWoz2BlockCountPastEof() {
 }
 
 // [B] WOZ 2 reference, INFO +38 boot_sector_format: 0 = unknown, 1 = 16-sector,
-// 2 = 13-sector, 3 = both. Only 0 is sniffed now; 1 and 3 used to be sniffed
-// like 0, so a 5-and-3 prologue on track 0 sent a disk that says "16-sector"
-// to the 13-sector PROM (bug hunt 2026-11-01 round 4).
+// 2 = 13-sector, 3 = both. 0 (or an undefined value) is sniffed, 1 and 3 are
+// not: sniffing them, a 5-and-3 prologue on track 0 would send a disk that says
+// "16-sector" to the 13-sector PROM.
 bool testWoz2BootSectorFormat() {
     std::vector<uint8_t> bitData(512, 0xFF);
     bitData[0] = 0xD5; bitData[1] = 0xAA; bitData[2] = 0xB5;   // 5-and-3 prologue
@@ -463,8 +447,8 @@ bool testWoz2BootSectorFormat() {
 // [B] WOZ 2.1 reference § INFO Chunk — "use >= when checking the INFO Version
 // field. The INFO chunk will always be upgraded in a safe way for older
 // consumers." A version-4 INFO loads and its v2 fields are read (here
-// boot_sector_format = 2 routes to 13 sectors); version 0 is still refused.
-// POM2 refused anything above 3 until 2026-12-10, as MAME does.
+// boot_sector_format = 2 routes to 13 sectors); version 0 is refused.
+// POM2 diverges here from MAME, which refuses anything above 3.
 bool testWozInfoVersionAboveThree() {
     std::vector<uint8_t> bitData(512, 0xFF);
     for (const uint8_t ver : {uint8_t{4}, uint8_t{9}}) {

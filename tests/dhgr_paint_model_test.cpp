@@ -46,11 +46,8 @@ namespace {
 // One emulated video frame's worth of cycles. Phosphor persistence is paced
 // by ELAPSED EMULATED FRAMES (`Apple2Display::emuFrameDelta_`), not by render
 // calls — a paused machine must not fade, and a 144 Hz host panel must not
-// fade 2.4x too fast. A harness that swaps the frame buffer's contents
-// without letting the machine run is asking for the impossible: on real
-// silicon the picture only changes because the CPU ran. So every content
-// change below advances the cycle counter by a frame first, exactly as the
-// worker would, and the afterglow of the previous fill decays away.
+// fade 2.4x too fast. So every content change below advances the cycle
+// counter by a frame first, or the previous fill's afterglow remains.
 void advanceOneEmulatedFrame(Memory& mem)
 {
     const auto& vt = pom2VideoTiming(mem.videoStandard());
@@ -133,12 +130,10 @@ int main()
                 for (int y = 0; y < 192; ++y)
                     for (int d = 8; d < 552; ++d)
                         assert(px[y * 560 + d] == ref);
-                // And it must be the plotted colour: pin against a fresh
-                // lo-res render of the same index? Simpler: pin the exact
-                // mapping via ColorComp4Bit for the two anchors that have
-                // unambiguous RGB, black and white, and require every colour
-                // to differ from black unless c==0 (greys 5/10 share RGB,
-                // so a full 16-way RGB uniqueness check would be wrong).
+                // And it must be the plotted colour: pin the two unambiguous
+                // anchors, black and white, and require every other colour to
+                // differ from black (greys 5/10 share RGB, so a 16-way
+                // uniqueness check would be wrong). Full mapping: next block.
                 if (c == 0)  assert((ref & 0x00FFFFFF) == 0);
                 if (c == 15) assert((ref & 0x00FFFFFF) == 0x00FFFFFF);
                 if (c != 0)  assert((ref & 0x00FFFFFF) != 0);
@@ -181,8 +176,8 @@ int main()
     // compares the canvas against the block colours the host reports
     // (Pom2HgrPaintHost::canvasBlockColours: palenc::palette() for the three
     // LUT pipelines). Pinned here: those pipelines paint a solid colour c as
-    // exactly palette()[c] — against kGrPalette, which the overlay used until
-    // bug hunt round 6, every chroma colour read as a fringe.
+    // exactly palette()[c] — compared against kGrPalette, every chroma colour
+    // would read as a fringe.
     {
         Memory mem;
         mem.setIIEMode(true);
@@ -274,7 +269,7 @@ int main()
         }
     }
 
-    // ── 5. Monochrome lo-res rendering (2026-07-12) ──────────────────────────
+    // ── 5. Monochrome lo-res rendering ───────────────────────────────────────
     // On a mono monitor a lo-res nibble displays as its repeating 4-bit dot
     // pattern (the colour generator keeps cycling at 14.318 MHz). Pins:
     // GR white/black solid, GR grey 5 at native 560 dots, and DLGR grey 5 at
@@ -320,7 +315,7 @@ int main()
         disp.render(mem);
         assert(disp.width() == Apple2Display::kWidth80);
         // The mono bit stream is MAME lores_update<Double>'s word builder
-        // (bug hunt #15, `dlgr_mame_phase`): an aux half emits the STORED
+        // (pinned by `dlgr_mame_phase`): an aux half emits the STORED
         // nibble — rotr4(5) = $A — at the absolute phase, a main half emits
         // its nibble one sample later. Both give the same 0101 train here,
         // which is grey 5's LGR train shifted by one dot: the rotation the
@@ -339,12 +334,10 @@ int main()
     // ── The paint host's write batcher must always come back to depth 0 ──
     //
     // Every poke the editors make goes through this. A bracket left open
-    // strands every later poke in the pending vector — the canvas silently
-    // stops reaching the machine and the vector grows without bound for the
-    // rest of the session — which is exactly what an editor operation nested
-    // inside an open stroke used to do (HgrPaintEditor::beginStroke held a
-    // plain bool, so the inner end() flipped it off and the outer commit
-    // never called endBatch()). The batcher's own contract:
+    // strands every later poke in the pending vector: the canvas silently
+    // stops reaching the machine and the vector grows without bound. The trap
+    // is an editor operation nested inside an open stroke (a plain bool in
+    // HgrPaintEditor::beginStroke cannot express it). The batcher's contract:
     //   * nesting coalesces into ONE commit, at the outermost end();
     //   * a stray end() with nothing open is a no-op, not an underflow;
     //   * balanced brackets always return depth() to 0.
@@ -430,9 +423,9 @@ int main()
         // Out of range clamps to the last cell; the cell holds the point.
         c = monitorCellAt(1, false, false, 1.0, 500);
         assert(c.x == 39 && c.y == 47 && c.address == 0x07F7);
-        // Agrees with the arithmetic of the Paint editor's old single-view
-        // tooltip (the Page Monitor's hover now IS monitorCellAt) at every
-        // canvas pixel: 280-wide lx, the 80-cell grid of a wide mode.
+        // Agrees with an independent computation of the address at every
+        // canvas pixel: 280-wide lx, the 80-cell grid of a wide mode. (The
+        // Page Monitor's hover IS monitorCellAt.)
         for (int mode = 0; mode <= 4; ++mode)
             for (int col80 = 0; col80 < 2; ++col80)
                 for (int ly = 0; ly < 192; ly += 7)

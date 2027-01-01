@@ -16,8 +16,6 @@
 
 // $C019 (RDVBLBAR) intra-line phase — the edge is NOT on a line boundary.
 //
-// Why this test exists
-// --------------------
 // French Touch's "MAD EFFECT" (Apple IIe PAL 128K + Mockingboard, 2019)
 // derives its whole frame sync from the VBL'→DISPLAY edge of $C019, then
 // counts a fixed number of cycles to land on cycle 0 of the first display
@@ -44,9 +42,8 @@
 // column, and it breaks pal_timing/vbl_smoke, which require line 192 to
 // read VBL from its very first cycle.
 //
-// POM2 used to derive the flag from the scanline number alone
-// (`scanline = now / 65; active = scanline < 192`), which puts the edge at
-// hpos 0 with no intra-line phase at all. This test pins the phase.
+// Deriving the flag from the scanline number alone (`now / 65 < 192`) puts
+// the edge at hpos 0 with no intra-line phase at all. This test pins the phase.
 //
 // The same horizontal offset governs BOTH edges (VBL'→display and
 // display→VBL'): it is a property of when the vertical counter advances
@@ -129,16 +126,14 @@ void check(VideoStandard std, const char* name, int lastVblLine)
     for (const auto& e : edges) (e.toDisplay ? toDisplay : toVbl) = &e;
     assert(toVbl && toDisplay);
 
-    // A READ of $C019 sees each edge ONE cycle before the line boundary
-    // (2026-11-08): the CPU reads in PHASE 0, after the scanner's counters
-    // advanced, while the floating bus of the same cycle was fetched before.
+    // A READ of $C019 sees each edge ONE cycle before the line boundary: the
+    // CPU reads in PHASE 0, after the scanner's counters advanced, while the
+    // floating bus of the same cycle was fetched before.
     // [A] arekkusu42's BEAMPOS (VidModes disk, 2026-04-21) checks exactly
-    // this against the floating bus and failed by one cycle without it, on
-    // every //e and on the //c. That one cycle is the whole lead: the larger
-    // intra-line phases tried against MAD EFFECT (note at the top) stay
-    // rejected, and the display's switch columns moved with it so MAD
-    // EFFECT's placements do not change. In beam coordinates the reads below
-    // change on the last cycle of the line BEFORE the boundary.
+    // this against the floating bus, on every //e and on the //c. That one
+    // cycle is the whole lead: the larger intra-line phases tried against MAD
+    // EFFECT (note at the top) stay rejected, and the display's switch columns
+    // move with it, so MAD EFFECT's placements do not depend on it.
     assert(toDisplay->line == lastVblLine &&
            "VBL'→DISPLAY must read on the last cycle of the last VBL line");
     assert(toDisplay->hpos == 64 &&

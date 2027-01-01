@@ -16,16 +16,12 @@
 
 // POM2 — Super Serial panel boundary.
 //
-// The SSC panel used to read eight fields and perform four mutations straight
-// through a card pointer, unlocked, from a tab body. Two SSCs can be plugged
-// at once (the //c's printer and modem ports), so "which card did that
-// checkbox belong to" is a real question, and a slot rebuild between the tab
-// rendering and the click landing is a real window.
-//
-// These cases pin the two guarantees the snapshot/command boundary buys:
-// a command carries the slot it was raised for, and a command for a card that
-// is no longer there is DROPPED rather than applied to whatever now occupies
-// that slot.
+// Two SSCs can be plugged at once (the //c's printer and modem ports), and a
+// slot rebuild can fall between a tab rendering and the click landing. These
+// cases pin the two guarantees the snapshot/command boundary buys: a command
+// carries the slot it was raised for, and a command for a card that is no
+// longer there is DROPPED rather than applied to whatever now occupies that
+// slot.
 
 #include "DevicePanelCoordinator.h"
 
@@ -80,8 +76,8 @@ private:
     {
         // try_lock on a free mutex succeeds; on one this thread already
         // holds it is undefined for std::mutex in theory and returns false
-        // on every libc++/libstdc++ in practice — either way the assert is
-        // the red-before pin for "Apply held the lock across the join".
+        // on every libc++/libstdc++ in practice — either way the assert pins
+        // "Apply never holds the lock across the join".
         const bool free = controller_.stateMutex().try_lock();
         assert(free);
         if (free) controller_.stateMutex().unlock();
@@ -171,11 +167,10 @@ void testCommandTargetsItsOwnSlot()
 
 // ── A command for a card that went away is dropped ───────────────────────
 //
-// This is the window the boundary exists to close: the tab rendered from a
-// snapshot, the user clicked, and between those two moments a profile switch
-// or a Slot Config Apply replaced the bus. Applying through a retained
-// pointer would write to freed memory; applying by slot without checking
-// would configure whatever card is there now.
+// A profile switch or a Slot Config Apply can replace the bus between the
+// tab's snapshot and the click. Applying through a retained pointer would
+// write to freed memory; applying by slot without checking would configure
+// whatever card is there now.
 void testCommandForRemovedCardIsDropped()
 {
     EmulationController controller;
@@ -207,8 +202,8 @@ void testCommandForRemovedCardIsDropped()
 // ── Start / Stop run with the machine lock released ──────────────────────
 //
 // The production transport binds a socket on start() and joins its worker
-// on stop() (which polls accept on a 200 ms budget). Apply used to do both
-// under stateMutex. The probe transport asserts the lock is free at each.
+// on stop() (which polls accept on a 200 ms budget), so neither may run under
+// stateMutex. The probe transport asserts the lock is free at each.
 void testStartStopRunOffTheLock()
 {
     EmulationController controller;

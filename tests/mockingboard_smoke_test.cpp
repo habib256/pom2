@@ -14,25 +14,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Mockingboard smoke test — pins the four behaviours that any music
-// driver running on a real Apple II Mockingboard A/C depends on:
-//
-//   1. Slot ROM address decode: writes to $Cn0X reach VIA #1, writes to
-//      $Cn8X reach VIA #2.
-//   2. VIA → AY register addressing. The canonical command sequence
-//      LATCH ($Cn00 ← addr ; $Cn02 ← 0x07) → WRITE ($Cn00 ← data ;
-//      $Cn02 ← 0x06) → INACTIVE deposits `data` in the addressed AY
-//      register. We assert this end-to-end through `slotRomWrite`.
-//   3. VIA Timer 1 IRQ generation. Continuous mode plus IER = $C0
-//      (T1 enabled) must drive `isIrqAsserted()` true after the first
-//      timer underflow, and the IRQ stays asserted until $Cn04 (T1CL)
-//      read clears IFR.T1.
-//   4. AY synthesis produces a non-silent waveform when a tone period
-//      is set and the channel + amplitude are enabled.
-//
-// Self-contained: doesn't touch Memory or M6502, drives the card's
-// SlotPeripheral interface directly. Mirrors the structure of
-// `clock_card_smoke_test.cpp`.
+// Mockingboard smoke test: what a music driver on a Mockingboard A/C needs,
+// driven through the card's SlotPeripheral interface, with no Memory or M6502:
+//   1. slot-page decode: $Cn0X is VIA #1, $Cn8X is VIA #2;
+//   2. the VIA -> AY sequence LATCH ($07), WRITE ($06), INACTIVE on ORB;
+//   3. VIA T1 IRQ: with IER = $C0 the line stays asserted from the underflow
+//      until a T1CL ($Cn04) read clears IFR.T1;
+//   4. AY synthesis, plus the Sound II (SSI263) and Sound/Speech I (SC-01A)
+//      variants.
 
 #include "ResourcePaths.h"
 #include "Mockingboard.h"
@@ -48,10 +37,7 @@
 
 namespace {
 
-// Convenience wrappers — the card's slot-ROM API is byte-indexed within
-// a 256-byte window, but writers think in $CnXX addresses. The card
-// doesn't care which slot it's in (it only sees the low byte), so we
-// just feed the offset directly.
+// The card only sees the low byte of $CnXX, so the offset is fed directly.
 
 void writeVia(MockingboardCard& card, int chip, uint8_t reg, uint8_t v)
 {
@@ -75,13 +61,10 @@ constexpr uint8_t kPbInactive = 0x04;        // {BC1=0, BDIR=0, /RESET=1}
 constexpr uint8_t kPbWrite    = 0x06;        // {BC1=0, BDIR=1, /RESET=1}
 constexpr uint8_t kPbLatch    = 0x07;        // {BC1=1, BDIR=1, /RESET=1}
 
-// Drive the canonical 6522→AY bus sequence to set AY register `reg` to
-// `value` on chip 0 or 1. Mirrors the AppleWin / WozTracker idiom.
+// The canonical 6522→AY bus sequence (AppleWin / WozTracker idiom).
 void ayWrite(MockingboardCard& card, int chip, uint8_t reg, uint8_t v)
 {
-    // Configure DDRs once: PA all output, PB lower 3 bits output. (A
-    // real driver does this once at init; we do it on every call here
-    // so the test functions are self-contained.)
+    // A real driver sets the DDRs once, at init.
     writeVia(card, chip, 0x03, 0xFF);   // DDRA = $FF
     writeVia(card, chip, 0x02, 0x07);   // DDRB = $07 (PB0..PB2 output)
 
@@ -89,7 +72,6 @@ void ayWrite(MockingboardCard& card, int chip, uint8_t reg, uint8_t v)
     writeVia(card, chip, 0x01, reg);          // ORA = reg
     writeVia(card, chip, 0x00, kPbLatch);     // ORB = LATCH
     writeVia(card, chip, 0x00, kPbInactive);  // ORB = INACTIVE
-    // Write data.
     writeVia(card, chip, 0x01, v);            // ORA = v
     writeVia(card, chip, 0x00, kPbWrite);     // ORB = WRITE
     writeVia(card, chip, 0x00, kPbInactive);  // ORB = INACTIVE
@@ -99,20 +81,16 @@ void ayWrite(MockingboardCard& card, int chip, uint8_t reg, uint8_t v)
 void testAddressDecode()
 {
     MockingboardCard card(4);
-    // Set DDRA = $FF on both VIAs so reads of ORA reflect the latch
-    // (with DDR=0, input lines float high and the read is always $FF).
+    // DDRA = $FF, or ORA reads the floating input lines: always $FF.
     card.slotRomWrite(0x03, 0xFF);     // VIA1 DDRA = $FF
     card.slotRomWrite(0x83, 0xFF);     // VIA2 DDRA = $FF
-    // Write a sentinel to VIA1 ORA; VIA2 ORA must be unaffected.
     card.slotRomWrite(0x01, 0xAA);     // VIA1 ORA
     card.slotRomWrite(0x81, 0x55);     // VIA2 ORA
     assert(card.peekViaRegister(0, 0x01) == 0xAA);
     assert(card.peekViaRegister(1, 0x01) == 0x55);
-    // Mirror behaviour: $Cn10 should also decode to VIA1 (low 4 bits =
-    // reg, high bit alone selects chip).
+    // Mirrors: the low 4 bits are the register, bit 7 alone selects the chip.
     card.slotRomWrite(0x11, 0x33);
     assert(card.peekViaRegister(0, 0x01) == 0x33);
-    // $Cn90 mirrors VIA2.
     card.slotRomWrite(0x91, 0x44);
     assert(card.peekViaRegister(1, 0x01) == 0x44);
 }
@@ -121,11 +99,9 @@ void testAddressDecode()
 void testAyRegisterWrite()
 {
     MockingboardCard card(4);
-    // Drive the standard sequence: AY chip 0, R0 (ch A tone period low) ← $5A.
     ayWrite(card, 0, /*reg=*/0, /*v=*/0x5A);
     assert(card.getAyRegister(0, 0) == 0x5A);
 
-    // R7 (mixer) ← $38 (tone enabled on all 3 chans, noise off).
     ayWrite(card, 0, /*reg=*/7, /*v=*/0x38);
     const auto view = card.inspectAy(0);
     assert(view.seen[7] && view.cpu[7]==0x38 && view.count>=2);
@@ -137,19 +113,16 @@ void testAyRegisterWrite()
     assert(before==after);
     assert(card.getAyRegister(0, 7) == 0x38);
 
-    // Different chip / different register.
     ayWrite(card, 1, /*reg=*/8, /*v=*/0x0F);     // chan A amplitude max
     assert(card.getAyRegister(1, 8) == 0x0F);
 
-    // Verify the /RESET line zeros the AY: write ORB with PB2=0
-    // (/RESET asserted) — a real driver typically pulses PB=$00
-    // during init.
+    // PB2 = 0 asserts /RESET and zeros the AY; drivers pulse PB=$00 at init.
     writeVia(card, 0, 0x00, 0x00);    // ORB = 0 → PB2=0 → /RESET asserted
     assert(card.getAyRegister(0, 0) == 0);
     assert(card.getAyRegister(0, 7) == 0);
 }
 
-// ─── Test 2b: the AY's mask-programmed chip select (2026-09-17) ──────────
+// ─── Test 2b: the AY's mask-programmed chip select ───────────────────────
 // The 8910's upper address nibble must be 0000: a $1x latch deselects the
 // chip, the next data strobe is dropped, and the register latch is kept.
 void testAyChipSelectNibble()
@@ -184,19 +157,18 @@ void testT1IrqContinuous()
     assert(card.isIrqAsserted());
     assert((card.peekViaRegister(0, 0x0D) & 0x40) != 0);  // IFR.T1 set
 
-    // Reading T1CL must clear IFR.T1 and drop the IRQ line.
+    // Reading T1CL clears IFR.T1 and drops the IRQ line.
     (void)readVia(card, 0, 0x04);
     assert((card.peekViaRegister(0, 0x0D) & 0x40) == 0);
     assert(!card.isIrqAsserted());
 
-    // In continuous mode the timer should fire again after another period.
     card.advanceCycles(200);
     assert(card.isIrqAsserted());
 }
 
 // A saved VIA timer outside what a 6522 can hold is refused before anything
-// changes (bug hunt 2026-12-09): an SDK / libretro state with T1 = 0x80000000
-// passed the byte round trip and made the next T1 read overflow.
+// changes: T1 = 0x80000000 in an SDK / libretro state survives a byte round
+// trip, and the next T1 read would overflow.
 void testSnapshotTimerBounds()
 {
     MockingboardCard a(4);
@@ -235,10 +207,8 @@ void testT1IrqOneShot()
 
     card.advanceCycles(80);
     assert(card.isIrqAsserted());
-    // Clear the flag.
     (void)readVia(card, 0, 0x04);
     assert(!card.isIrqAsserted());
-    // One-shot: even after another full period, no fire.
     card.advanceCycles(500);
     assert(!card.isIrqAsserted());
 }
@@ -259,14 +229,12 @@ void testAyAudioSynthesis()
     ayWrite(card, 0, 7,  0x3E);    // R7 mixer
     ayWrite(card, 0, 8,  0x0F);    // R8 channel A amplitude = 15
 
-    // Pull a buffer of audio. Expect a non-silent square-ish waveform.
     constexpr int N = 4096;
     std::vector<float> buf(N);
     AudioSource* src = card.audioSource();
     assert(src);
     src->fillAudioBuffer(buf.data(), N);
 
-    // RMS energy must be appreciably above zero. Silence would give 0.
     double sumSq = 0.0;
     float  vmin = +1e9f, vmax = -1e9f;
     for (float s : buf) {
@@ -277,18 +245,13 @@ void testAyAudioSynthesis()
     const double rms = std::sqrt(sumSq / N);
     std::printf("  AY ch-A tone @ period $0100: rms=%.4f vmin=%.4f vmax=%.4f\n",
                 rms, vmin, vmax);
-    // Expect non-trivial energy. The exact value depends on the volume
-    // table + the per-sample increment; at amp 15 with one channel
-    // active the divide-by-6 in fillAudioBuffer normalises this to
-    // ~0.16 mean amplitude.
+    // ~0.16 mean amplitude expected: amp 15, one channel active, after the
+    // divide-by-6 in fillAudioBuffer.
     assert(rms > 0.05);
-    // Mute silences the card — through a 5 ms FADE, not a cut (bug hunt
-    // #19). Muting mid-note used to drop the output to zero between two
-    // samples: a click at whatever amplitude the note was holding, and one
-    // no per-source click counter could attribute. The cost is measured in
-    // block RMS, which is blind to the square wave's own edges (they are
-    // larger than kClickThreshold by design): the first 64 samples still
-    // carry most of the note's energy, and the tail is exact silence.
+    // Mute is a 5 ms FADE, not a cut, which would click at whatever amplitude
+    // the note was holding. Measured in block RMS, blind to the square wave's
+    // own edges (larger than kClickThreshold by design): the first 64 samples
+    // still carry most of the note's energy, the tail is exact silence.
     card.setMuted(true);
     src->fillAudioBuffer(buf.data(), N);
     double headSq = 0.0;
@@ -308,12 +271,10 @@ void testEnvelopeRetriggerOnSameShape()
     card.setVolume(1.0f);
     card.setMuted(false);
 
-    // Channel A amplitude = envelope mode (R8 bit4); disable tone+noise so
-    // the channel emits only the envelope level. The Mockingboard output is
-    // AC-coupled (DC blocked, like the real card's output cap), so a steady
-    // level is inaudible — what shows up is the ramp TRANSIENT. Shape 0
-    // (\___): ramp 15→0 once, then HOLD at 0. Fast period so the ramp
-    // completes well inside one 4096-sample buffer.
+    // Channel A emits only the envelope level (tone + noise off). The output
+    // is AC-coupled, like the real card's output cap, so a steady level is
+    // inaudible and only the ramp TRANSIENT shows. Shape 0 (\___): ramp 15→0
+    // once, then HOLD at 0; fast enough to end well inside one buffer.
     ayWrite(card, 0, 7,  0x3F);    // R7: all tone + noise disabled
     ayWrite(card, 0, 8,  0x10);    // R8: chan A use-envelope
     ayWrite(card, 0, 11, 0x01);    // R11: envelope period low
@@ -329,21 +290,18 @@ void testEnvelopeRetriggerOnSameShape()
         return std::sqrt(s / (to - from));
     };
 
-    // Buffer 1: envelope ramps down (a transient) then holds at 0 (silence).
     src->fillAudioBuffer(buf.data(), N);
     const double buf1Head = rms(0, N / 4);
     assert(buf1Head > 0.002);            // initial ramp produced a transient
     assert(rms(3 * N / 4, N) < 0.0005);  // then held at 0 (DC → silence)
 
-    // Re-write R13 with the SAME shape value. A real AY-3-8910 restarts the
-    // envelope on ANY R13 write; the bug only restarted on a changed value
-    // (so buffer 2 would stay held at 0).
+    // A real AY-3-8910 restarts the envelope on ANY R13 write, the same value
+    // included.
     ayWrite(card, 0, 13, 0x00);
 
-    // Buffer 2: the retrigger must reproduce the initial ramp transient.
     src->fillAudioBuffer(buf.data(), N);
     const double buf2Head = rms(0, N / 4);
-    assert(buf2Head > 0.5 * buf1Head);   // retriggered (bug → ~0)
+    assert(buf2Head > 0.5 * buf1Head);   // retriggered (else ~0)
 
     std::printf("  ok: envelope retriggers on same-value R13 write\n");
 }
@@ -374,13 +332,10 @@ void testReset()
 // ─── Test 5c: AY tone counter produces the correct fundamental ──────────
 void testAyToneFrequency()
 {
-    // Pins the AY tone COUNTER math touched by the float→integer refactor
-    // (3f42efc; MAME parity ay8910.cpp:998-1015). A tone toggles every
-    // `period` tone-ticks, the tick rate is CPU_CLOCK/8
-    // (≈127.84 kHz), so the square-wave fundamental is
-    // (CPU_CLOCK/8) / (2*period). Render an audible period and measure the
-    // fundamental by counting upward mean-crossings — a broken counter (wrong
-    // divisor, drift, off-by-one) shifts the frequency well outside tolerance.
+    // Pins the AY tone COUNTER math (MAME parity ay8910.cpp:998-1015): a tone
+    // toggles every `period` tone-ticks at CPU_CLOCK/8 (≈127.84 kHz), so the
+    // fundamental is (CPU_CLOCK/8) / (2*period), measured here by counting
+    // upward mean-crossings.
     MockingboardCard card(4);
     card.setSampleRate(44100);
     card.setVolume(1.0f);
@@ -414,22 +369,12 @@ void testAyToneFrequency()
     assert(measured > expected * 0.94 && measured < expected * 1.06);
 }
 
-// Sound II variant — SSI263 at $Cn40..$Cn4F, A/!R wired to VIA1.CA1.
-//
-// Pins:
-//   (1) AC variant has no SSI263 (snapshotSsi263 → false).
-//   (2) SoundII variant has SSI263 + snapshotSsi263 succeeds.
-//   (3) Writes to $40..$44 reach the SSI263 (verify via the snapshot
-//       after a phoneme write).
-//   (4) Writes to $50+ still hit VIA1 (mirror-decode unchanged for
-//       the rest of the slot ROM page).
-//   (5) After a phoneme runs to completion via advanceCycles, VIA1's
-//       IFR.CA1 latches (PCR.0 = 0 default = negative-edge active,
-//       matching the SSI263 A/!R-inverted-into-CA1 wiring).
-//   (6) Slot IRQ asserts once the host enables IER.CA1.
+// Sound II variant — SSI263 at $Cn4x-$Cn7x and $CnCx-$CnFx, A/!R wired to
+// VIA2.CA1. Pins its presence (absent on AC), the register decode shared with
+// the VIAs, IFR.CA1 at the end of a phoneme (PCR.0 = 0 = negative edge, the
+// A/!R-inverted-into-CA1 wiring), and the slot IRQ once IER.CA1 is set.
 void testSoundIIVariantSSI263()
 {
-    // AC variant: no SSI263.
     {
         MockingboardCard ac(4);
         assert(ac.getVariant() == MockingboardCard::Variant::AC);
@@ -438,13 +383,11 @@ void testSoundIIVariantSSI263()
         assert(!ac.snapshotSsi263(&snap));
     }
 
-    // Sound II variant: SSI263 present at $40..$44.
     MockingboardCard mb(4, MockingboardCard::Variant::SoundII);
     assert(mb.getVariant() == MockingboardCard::Variant::SoundII);
     assert(mb.hasSsi263());
 
-    // SSI263 register decode: write $03 (CTTRAMP) with CTL=0, amp=15,
-    // then $00 (DURPHON) to start a phoneme. The snapshot must reflect.
+    // CTTRAMP with CTL=0 then DURPHON starts a phoneme.
     mb.slotRomWrite(0x43, 0x0F);          // CTTRAMP: CTL=0, amp=15
     mb.slotRomWrite(0x42, 0xF0);          // RATEINF: rate=15 (fast)
     mb.slotRomWrite(0x40, 0xC1);          // DURPHON: mode=11, phon=1
@@ -462,7 +405,6 @@ void testSoundIIVariantSSI263()
     // ORB). Anything with A6 set is also the speech chip — see below.
     mb.slotRomWrite(0x12, 0xFF);          // VIA1 DDRB = $FF
     mb.slotRomWrite(0x10, 0xA5);          // VIA1 ORB = $A5 (via mirror)
-    // ORB readback observes the latched output.
     assert(mb.peekViaRegister(0, 0x00) == 0xA5);
 
     // The speech chip select is ONE ADDRESS BIT, A6 (AppleWin: "SSI263 at
@@ -472,14 +414,12 @@ void testSoundIIVariantSSI263()
     assert(mb.snapshotSsi263(&snap) && snap.regs[3] == 0x0E);
     assert(mb.peekViaRegister(1, 0x03) == 0x0E && "…and VIA2's DDRA too");
 
-    // After advanceCycles past the phoneme duration, A/!R fires and
-    // latches IFR.CA1 in the SECOND 6522 — AppleWin: "SSI263's IRQ (A/!R)
-    // is routed via the 2nd 6522's CA1 input (at $Cn80)", its code handing
-    // the primary chip to sub-unit 1 ("2nd 6522 is used for 1st speech
-    // chip"). POM2 latched it in VIA1 until 2026-09-12, so a stock driver
-    // enabling IER.CA1 at $Cn8E and servicing $Cn8D never saw the
-    // phoneme-done interrupt. (PCR.0 = 0 at reset = negative-edge active.)
-    // IER.CA1 stays disabled so the slot IRQ is still released.
+    // Past the phoneme duration, A/!R fires and latches IFR.CA1 in the SECOND
+    // 6522 — AppleWin: "SSI263's IRQ (A/!R) is routed via the 2nd 6522's CA1
+    // input (at $Cn80)", its code handing the primary chip to sub-unit 1 ("2nd
+    // 6522 is used for 1st speech chip"). A stock driver enables IER.CA1 at
+    // $Cn8E and services $Cn8D. (PCR.0 = 0 at reset = negative-edge active.)
+    // IER.CA1 stays disabled, so the slot IRQ is still released.
     mb.slotRomWrite(0x40, 0xC1);                           // restart the phoneme
     mb.snapshotSsi263(&snap);
     mb.advanceCycles(snap.phonemeRemainingCycles + 100);
@@ -488,9 +428,8 @@ void testSoundIIVariantSSI263()
            "the phoneme-done edge must not land in VIA1");
     assert(!mb.isIrqAsserted());
 
-    // Enable IER.CA1 on VIA2 (write $82 = "set" bit 7 + CA1 bit 1). Drive
-    // another phoneme so a fresh A/!R edge fires and the slot IRQ
-    // line goes high.
+    // Enable IER.CA1 on VIA2 ($82 = "set" bit 7 + CA1 bit 1); a fresh A/!R
+    // edge then raises the slot IRQ.
     mb.slotRomWrite(0x8D, 0xFF);                           // clear all IFR bits
     mb.slotRomWrite(0x8E, 0x82);                           // IER set CA1
     mb.slotRomWrite(0x40, 0xC2);                           // restart phoneme
@@ -501,11 +440,8 @@ void testSoundIIVariantSSI263()
     std::printf("Sound II variant ...... OK\n");
 }
 
-// Sound II SSI263 audio render — the card's AudioSrc must mix
-// Ssi263::fillAudio() into its output (same pattern as
-// EchoPlusCard::AudioSrc). Pre-fix, fillAudioBuffer synthesised only the
-// two AYs and Sound II speech was silent despite the register/IRQ
-// emulation being complete and the phoneme PCM blob being linked in.
+// The Sound II card's AudioSrc must mix Ssi263::fillAudio() into its output
+// (as EchoPlusCard::AudioSrc does), not only the two AYs.
 void testSoundIISpeechAudio()
 {
     MockingboardCard mb(4, MockingboardCard::Variant::SoundII);
@@ -514,7 +450,6 @@ void testSoundIISpeechAudio()
     mb.setMuted(false);
     mb.slotRomWrite(0x44, 0x80);          // leave power-on filter silence
 
-    // Trigger a phoneme: power up with amp=15, slow rate, phoneme $05.
     mb.slotRomWrite(0x43, 0x0F);          // CTTRAMP: CTL=0, amp=15
     mb.slotRomWrite(0x42, 0x00);          // RATEINF: rate=0 (slow)
     mb.slotRomWrite(0x40, 0x80 | 0x05);   // DURPHON: mode=10, phoneme $05
@@ -533,9 +468,7 @@ void testSoundIISpeechAudio()
     assert(rms > 0.005 &&
            "Sound II AudioSrc must mix SSI263 speech into its output");
 
-    // Mute still silences everything, speech included — through the same
-    // 5 ms fade as the PSG side (bug hunt #19), so the tail is exact
-    // silence and the head still carries the utterance.
+    // Mute covers speech too, through the same 5 ms fade as the PSG side.
     mb.setMuted(true);
     src->fillAudioBuffer(buf.data(), N);
     double headSq = 0.0;
@@ -566,14 +499,12 @@ void testSoundIISpeechAudio()
 //
 // A port-A bit whose DDRA says "input" is undriven; the pull-ups take it
 // HIGH. MAME's `via6522_device::output_pa()` hands its PA handler
-// `(m_out_a & m_ddr_a) | ~m_ddr_a`, and `a2bus_ayboard_device` gives the
-// chip exactly that byte. POM2 built the bus as `portAOut & ddrA`, so every
-// undriven bit reached the AY as 0.
+// `(m_out_a & m_ddr_a) | ~m_ddr_a`, and `a2bus_ayboard_device` gives the chip
+// exactly that byte.
 //
-// The sequence below is the one that makes the difference visible: latch a
-// register address with DDRA = $FF, then RELEASE port A (DDRA = $00 — what a
-// driver does to read the chip back) and strobe. Pre-fix the card delivered
-// $00; a 6522 delivers $FF.
+// To see it: latch a register address with DDRA = $FF, then RELEASE port A
+// (DDRA = $00, what a driver does to read the chip back) and strobe. A 6522
+// delivers $FF.
 void testAyBusUndrivenBitsFloatHigh()
 {
     MockingboardCard card(4);
@@ -596,9 +527,7 @@ void testAyBusUndrivenBitsFloatHigh()
         std::abort();
     }
 
-    // Partially-driven port A: DDRA = $0F drives the low nibble from the
-    // ORA latch and floats the high nibble high, so the byte on the bus is
-    // $F_ where the latch says $0_.
+    // DDRA = $0F: the low nibble comes from the ORA latch, the high one floats.
     MockingboardCard mixed(4);
     writeVia(mixed, 0, 0x02, 0x07);
     writeVia(mixed, 0, 0x03, 0xFF);           // DDRA = all output
@@ -607,18 +536,16 @@ void testAyBusUndrivenBitsFloatHigh()
     writeVia(mixed, 0, 0x00, kPbInactive);
     writeVia(mixed, 0, 0x03, 0x0F);           // DDRA = low nibble only
     writeVia(mixed, 0, 0x01, 0x0A);           // latch holds $0A
-    writeVia(mixed, 0, 0x00, kPbWrite);       // bus = $FA (pre-fix: $0A)
+    writeVia(mixed, 0, 0x00, kPbWrite);       // bus = $FA, not $0A
     writeVia(mixed, 0, 0x00, kPbInactive);
     assert(mixed.getAyRegister(0, 7) == 0xFA);
 }
 
 // ─── Undriven PB2 (/RESET) floats HIGH ───────────────────────────────────
 //
-// The port-A twin of this lives in testAyBusUndrivenBitsFloatHigh; port B
-// was still composed as `portBOut & ddrB`, and PB2 is the AY's /RESET. A
-// driver that drives only BC1+BDIR (DDRB = $03) and leaves /RESET to the
-// board's pull-up therefore reset the chip on EVERY strobe: no register
-// store ever landed and the card was silent for the session. MAME's
+// Port B's twin of the test above; PB2 is the AY's /RESET. A driver that drives
+// only BC1+BDIR (DDRB = $03) leaves /RESET to the board's pull-up: read as 0,
+// every strobe would reset the chip and the card would stay silent. MAME's
 // `output_pb()` = `(m_out_b & m_ddr_b) | ~m_ddr_b`.
 void testUndrivenResetPinFloatsHigh()
 {
@@ -675,14 +602,12 @@ void testSsiModeGatesCa1()
     assert(mb.isIrqAsserted());
 }
 
-// An accelerator speeds the 6502, not the slot bus's phase 0. The AYs'
-// pin-22 CLOCK and the two 6522s run from phase 0 (MAME clocks both from
-// the a2bus), so a TransWarp at 3.5x must leave the pitch and the VIA
-// timer's REAL-TIME period alone. Before the fix `applyAcceleratorClock`'s
-// `setCpuClock(3.5x)` re-clocked both: every note 3.5x sharp, T1-paced
-// music 3.5x fast. `setStandardClock` is the phase-0 clock the controller
-// hands every card; `setCpuClock` still drives the replay cursor and the
-// SSI263's phoneme countdown (a real-time length, counted in CPU cycles).
+// An accelerator speeds the 6502, not the slot bus's phase 0. The AYs' pin-22
+// CLOCK and the two 6522s run from phase 0 (MAME clocks both from the a2bus),
+// so a TransWarp at 3.5x must leave the pitch and the VIA timer's REAL-TIME
+// period alone. `setStandardClock` is the phase-0 clock the controller hands
+// every card; `setCpuClock` drives the replay cursor and the SSI263's phoneme
+// countdown (a real-time length, counted in CPU cycles).
 double measureAyToneHz(double cpuHz, double standardHz)
 {
     MockingboardCard card(4);
@@ -744,7 +669,6 @@ void testAcceleratorKeepsBusClock()
     std::printf("  VIA T1 under 3.5x: %d ticks over 3500 CPU cycles\n", elapsed);
     assert(elapsed == 1000);
 
-    // Without an accelerator the VIA stays one tick per CPU cycle.
     MockingboardCard plain(4);
     plain.setStandardClock(base);
     plain.setCpuClock(base);

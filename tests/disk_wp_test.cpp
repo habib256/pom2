@@ -18,11 +18,8 @@
 //
 // A physically write-protected 5.25" image (2IMG flags bit0 / WOZ INFO+2)
 // must never be mutated, even with write-back enabled and even if software
-// ignores the $C0nD WP-sense line and writes anyway. The controller used to
-// gate writes only on the write-back TOGGLE, so a WP disk's in-memory buffer
-// was corrupted and saveDirty() then overwrote the user's source file.
-// DiskImage now honours the physical WP flag in writeNibbleAt/writeFlux and
-// saveDirty().
+// ignores the $C0nD WP-sense line and writes anyway: writeNibbleAt, writeFlux
+// and saveDirty() honour the physical WP flag, not only the write-back toggle.
 //
 // Self-contained: wraps an all-zero 143360-byte DOS payload in a 2IMG with
 // the write-protect flag set — no disk fixture required.

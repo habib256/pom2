@@ -14,8 +14,8 @@
 // both sheets; fanfold vs cut sheets; the paper-out sensor, ESC O / ESC o,
 // the held buffer and SELECT's one line (TR p. 74, OM pp. 41-42); a cut
 // sheet's 1/6-inch top of form (OM p. 44); SELECT's stop keeps the buffer
-// (Technical Procedures, Basics 1.2); the
-// front-panel FORM FEED only while deselected (OM p. 42); ESC > costs a
+// (Technical Procedures, Basics 1.2); the front-panel FORM FEED only while
+// deselected (OM p. 42); ESC > costs a
 // return pass (TR pp. 63-64); round dots of the 0.30 mm wire (Apple,
 // Technical Procedures ImageWriter II, Basics 13).
 
@@ -81,9 +81,9 @@ void testLabels()
     assert(near(iw->status().headY, 0.0) && "the next label's top is the new sheet's top");
 }
 
-// ESC H 0000 is outside the range: ignored. It once set a zero-length page
-// and every line feed ejected a blank sheet. ESC H 0001 (the shortest form
-// the TR allows) cannot do it either: sheets leave by paper length.
+// ESC H 0000 is outside the range: ignored, or a zero-length page would eject
+// a blank sheet on every line feed. ESC H 0001 (the shortest form the TR
+// allows) cannot do it either: sheets leave by paper length.
 void testNoFormLengthEjectsTheStack()
 {
     {
@@ -392,10 +392,9 @@ double secondsForLine(bool unidirectional)
 }
 
 // A command whose LAST parameter byte moves the paper is charged for the
-// motion it made (bug hunt 2026-12-09): ESC A 85 ESC f 1 255 feeds 255 lines
-// of 85/72 in — 301 in, 75 s at the ImageWriter's 4 in/s (Owner's Manual
-// Table C-1) — and was priced as one free parameter byte, so three of them
-// drained in a seventh of a second and pushed the printed sheet off the
+// motion it made: ESC A 85 ESC f 1 255 feeds 255 lines of 85/72 in — 301 in,
+// 75 s at the ImageWriter's 4 in/s (Owner's Manual Table C-1). Priced as one
+// free parameter byte, three of them would push the printed sheet off the
 // page stack before the history saw it.
 void testParameterMotionIsCharged()
 {
@@ -410,7 +409,7 @@ void testParameterMotionIsCharged()
     assert(!iw->busy() && !iw->paperMoving());
     assert(t > 200.0 && t < 260.0);           // 903 in at 4 in/s: about 226 s
     // The debt of the last unit outlives the empty queue: a byte sent right
-    // after waits for the paper (round 2 found it forgiven).
+    // after waits for the paper.
     auto lone = fresh();
     lone->setModel(pom2::IwModel::EpsonRX80);
     lone->setSpeed(ImageWriter::Speed::Draft);
@@ -425,9 +424,9 @@ void testParameterMotionIsCharged()
 }
 
 // One form feed crossing more perforations than the stack holds sheets: a
-// 69-inch form (ESC H 9999) on one-inch paper. Oldest-first eviction pushed
-// the printed sheet off the 32-sheet stack inside that one unit, before the
-// history could see it (bug hunt 2026-12-09). Blank sheets go first.
+// 69-inch form (ESC H 9999) on one-inch paper. Oldest-first eviction would
+// push the printed sheet off the 32-sheet stack inside that one unit, before
+// the history could see it. Blank sheets go first.
 void testLongFormKeepsThePrintedSheet()
 {
     auto iw = fresh();
@@ -672,7 +671,7 @@ void testRoundDotPassesMatchTheDots()
     assert(lastInk[0] == lastInk[1] && "passes and dots end at the same column at the edge");
 }
 
-// Bug hunt 2026-12-09. Changing the paper, loading it, or a host reset on a
+// Changing the paper, loading it, or a host reset on a
 // blank platen never leaves the printer deselected nor uses a sheet up; with
 // the perforation skip on, a forward line feed never runs the paper back, and
 // the first line feed after ESC v is one line, not half an inch.
@@ -727,7 +726,7 @@ void testPaperChangesAndSkip()
 }
 
 // CTRL-X goes back to where the line began, never to where the paper was
-// before the user moved it: the next job's title was printed above the
+// before the user moved it: the next job's title would print above the
 // fresh sheet, so nowhere.
 void testCancelAfterThePaperMoved()
 {

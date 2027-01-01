@@ -29,7 +29,7 @@
 ; the cycle of the bus access (the 4th cycle of LDA abs). HBL hpos 0-24, colour
 ; burst hpos 13-16, the first visible byte fetched at hpos 25. A read of $C019
 ; at hpos 64 of line 191 is the first one to see VBL (POM2's [A]-anchored edge,
-; DEV.md § Beam-racing).
+; docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes).
 
         .setcpu "6502"
 

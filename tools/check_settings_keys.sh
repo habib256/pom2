@@ -2,19 +2,17 @@
 # check_settings_keys.sh — every settings key POM2 reads is written by
 # something, and every key it writes is read by something (TODO G5-7).
 #
-# `settings_roundtrip` pins the storage engine; nothing pinned the KEYS. A
-# key read with a default and written by nobody is a preference the user
-# can set only by editing state.cfg; a key written and read by nobody is
-# dead weight that looks like persistence. Both shapes were in the tree
-# (`applewin_submode` was written on every quit and ignored on load).
+# `settings_roundtrip` pins the storage engine; this pins the KEYS. A key
+# read with a default and written by nobody is a preference the user can set
+# only by editing state.cfg; a key written and read by nobody is dead weight
+# that looks like persistence.
 #
 # Scans `get|set{String,Bool,Int,Float,Double}("literal"` under src/. A key
 # built at run time is seen by its literal prefix only, so the prefixes
 # below are declared on both sides. The slot-card keys (`slot_<N>_card`,
 # `iic_expansion_card`, `iic_rgb_adapter`) come from `pom2::slotCardSettingKey` and are read
 # and written only through it, so no literal of theirs is left to scan.
-# Anything else that is deliberately
-# one-sided goes in ALLOW with its reason.
+# Anything else that is deliberately one-sided goes in ALLOW with its reason.
 #
 # Usage: tools/check_settings_keys.sh [--self-test]
 # POM2_SETTINGS_ROOT overrides the tree to scan (the self-test uses it).
@@ -108,9 +106,8 @@ if [ -z "$READ" ] && [ -z "$WRITE" ]; then
 fi
 # Membership tests read here-strings, never `printf "$LIST" | grep -q`: under
 # `pipefail`, grep -q exits at its first match, the printf still writing gets
-# SIGPIPE, the pipeline fails and a key that IS written read as READ-ONLY. A
-# race, so it showed now and then (fujinet_port, memory_viewer_state) and on
-# every run once 16 ran at once (2026-12-08).
+# SIGPIPE, the pipeline fails and a key that IS written reads as READ-ONLY. A
+# race: rare alone, on every run with 16 at once.
 ALLOW_KEYS=$(awk '{print $1}' <<< "$ALLOW")
 has() { grep -qxF "$1" <<< "$2"; }
 allowed() { has "$1" "$ALLOW_KEYS"; }

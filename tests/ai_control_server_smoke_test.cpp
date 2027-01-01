@@ -14,25 +14,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// AI Control HTTP server smoke test — pins the request/response cycle for
-// the AiControlServer that lets external agents drive POM2.
-//
-// What this gates:
-//   * The TCP listener accepts a loopback connection and answers a basic
-//     `GET /status` with HTTP 200 + JSON containing `"ok":true`, `"cpu"`,
-//     and `"profile"` keys.
-//   * Auth: when a token is set, an unauthenticated request gets 401 and
-//     a request carrying the right `X-POM2-Token` header gets 200.
-//   * Memory bridge round-trip: `POST /mem` writes a byte at $0300 and
-//     `GET /mem` reads it back.
-//   * Reset: `POST /reset {"kind":"hard"}` clears the PC's high byte to a
-//     plausible reset-vector destination ($F800 fallback when no ROM).
-//   * 404 on unknown endpoints; 405 on wrong methods.
-//
-// Why this matters: the AI control endpoint is the single integration
-// point an external agent (an MCP bridge, a curl-driven CI step,
-// etc.) leans on. Regressions in the HTTP shape break every agent at
-// once, so the contract gets pinned line-by-line.
+// AI Control HTTP server smoke test — pins the HTTP contract of
+// AiControlServer, endpoint by endpoint: it is the single integration point
+// of every external agent (MCP bridge, curl-driven CI step), so a change in
+// the HTTP shape breaks them all at once.
 
 #include "TestTempPath.h"
 #include "AiControlServer.h"
@@ -76,8 +61,8 @@
 namespace {
 
 // The server binds port 0 and says which port the kernel gave it: a fixed
-// 36502 collided with the second ctest job on a shared runner, and a number
-// picked, closed and handed over could be taken in between.
+// one collides with a second ctest job on a shared runner, and a number
+// picked, closed and handed over can be taken in between.
 uint16_t kTestPort = 0;
 
 // Bind [::1]:port (0: any) on a throwaway socket, V6ONLY as the server's.
@@ -141,9 +126,8 @@ int connectLoopback(uint16_t port)
     addr.sin_family      = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port        = htons(port);
-    // Retry the connect a handful of times — the server's worker thread
-    // may not have called listen() yet on a fast first request after
-    // start().
+    // Retry: the server's worker thread may not have called listen() yet on
+    // a fast first request after start().
     for (int attempt = 0; attempt < 20; ++attempt) {
         if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
             return fd;
@@ -239,10 +223,8 @@ void testStatusEndpoint(EmulationController& ctrl, pom2::AiControlServer& srv)
     // dialling `localhost` tries it first, and it must reach THIS server
     // (same Host fence, same token) rather than a process squatting it.
     {
-        // Whether the host HAS an IPv6 loopback is probed on its own (a
-        // throwaway bind on [::1]:0): with one, the server's port MUST
-        // answer there — a refused connect is then a broken v6 listener,
-        // not a reason to skip.
+        // Probed apart from the server: when the host has [::1], a refused
+        // connect is a broken v6 listener, not a reason to skip.
         const bool hostHasV6 = bindLoopback6(0);
         const int fd6 = connectLoopback6(kTestPort);
         assert((fd6 >= 0 || !hostHasV6) && "the host has [::1], the server must listen there");
@@ -365,8 +347,8 @@ void testPrinterEndpoints(EmulationController& ctrl, pom2::AiControlServer& srv)
     assert(contains(r.body, "\"mode\":\"printer\""));
 
     // [B] Epson FX manual Table K-1: BUSY "goes HIGH ... 3) When Off-Line".
-    // An off-line printer therefore reads $08 (BUSY), not $00 — this line
-    // pinned the old value. `docs/audits/parite-grappler-2026-11-01.md`.
+    // An off-line printer therefore reads $08 (BUSY), not $00.
+    // `docs/archive/parite-grappler-2026-11-01.md`.
     r = post("/printer-port", "{\"slot\":1,\"set\":\"online=off\"}");
     assert(r.status == 200 && contains(r.body, "\"line_bits\":\"$08\""));
     r = post("/printer-port", "{\"slot\":1,\"set\":\"online=on,paper=out\"}");
@@ -392,8 +374,7 @@ void testPrinterEndpoints(EmulationController& ctrl, pom2::AiControlServer& srv)
     r = get("/slot-log?slot=2");
     assert(contains(r.body, "\"entries\":[]"));          // drained
     // Paged: `max` entries a call, the rest kept for the next — in order,
-    // none lost — and "more" says so. A log may hold millions of entries;
-    // one reply used to carry them all.
+    // none lost — and "more" says so. A log may hold millions of entries.
     {
         auto st = ctrl.lockState();
         for (uint16_t a : {0xC0A1, 0xC0A2, 0xC0A3})
@@ -408,12 +389,11 @@ void testPrinterEndpoints(EmulationController& ctrl, pom2::AiControlServer& srv)
            contains(r.body, "$C0A3"));
     assert(get("/slot-log?slot=2&max=0").status == 400);
     assert(get("/slot-log?slot=2&max=262145").status == 400);
-    // A detach/attach (a re-plug, a profile switch, a restored session, or
-    // just the panel's Start) does not lose a half-read backlog: the bus's
-    // own ring runs on across it, so throwing away only the drained half
-    // lost entries a reply had just promised as "remaining", with no count.
-    // (main attached no Disk II and no HDV, so detach() leaves the same
-    // pointers.)
+    // A detach/attach (a re-plug, a profile switch, a restored session, the
+    // panel's Start) keeps a half-read backlog: the bus's own ring runs on
+    // across it, so dropping the drained half would lose entries a reply
+    // promised as "remaining". (main attached no Disk II and no HDV, so
+    // detach() leaves the same pointers.)
     {
         auto st = ctrl.lockState();
         for (uint16_t a : {0xC0A1, 0xC0A2})
@@ -456,8 +436,8 @@ void testAuth(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         "Origin: https://attacker.invalid\r\n\r\n");
     assert(r.status == 401);
-    // A cross-site `<img src>` GET carries NO Origin, only Fetch metadata
-    // (bug hunt 2026-10-23): it passed for a native client.
+    // A cross-site `<img src>` GET carries NO Origin, only Fetch metadata:
+    // it must not pass for a native client.
     r = oneShot(kTestPort,
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1:6503\r\n"
         "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: no-cors\r\n\r\n");
@@ -482,19 +462,16 @@ void testAuth(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
     assert(r.status == 200);
     assert(contains(r.body, "\"ok\":true"));
 
-    // Right token with trailing optional whitespace → still 200. RFC 7230
-    // § 3.2 allows OWS on both sides of a field value; only the leading half
-    // used to be stripped, so `$TOKEN` with a stray space was a 401 — and
-    // one that fed the five-failures brake.
+    // Right token with trailing optional whitespace → still 200: RFC 7230
+    // § 3.2 allows OWS on both sides of a field value, and a 401 here would
+    // feed the five-failures brake.
     r = oneShot(kTestPort,
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nX-POM2-Token: s3cret \r\n\r\n");
     assert(r.status == 200);
 
     // `Host: localhost` is loopback by specification (RFC 6761 § 6.3: never
-    // sent to DNS, so it cannot be rebound) and is what a user types. It
-    // used to be refused like any other name, and five refusals armed the
-    // 429 brake against the CORRECT client too. Case-insensitive, with or
-    // without the port.
+    // sent to DNS, so it cannot be rebound) and is what a user types.
+    // Accepted case-insensitively, with or without the port.
     r = oneShot(kTestPort,
         "GET /status HTTP/1.1\r\nHost: LocalHost:" + std::to_string(kTestPort) +
         "\r\nX-POM2-Token: s3cret\r\n\r\n");
@@ -503,7 +480,7 @@ void testAuth(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
     r = oneShot(kTestPort,
         "GET /status HTTP/1.1\r\nHost: evil.invalid\r\nX-POM2-Token: s3cret\r\n\r\n");
     assert(r.status == 401);
-    // ...and "localhost." (2026-12-22), right token or not: Safari sends no Sec-Fetch-* there.
+    // ...and "localhost.", right token or not: Safari sends no Sec-Fetch-* there.
     r = oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: localhost.\r\nX-POM2-Token: s3cret\r\n\r\n");
     assert(r.status == 401 && "Host: localhost. is not a loopback Host");
     // ...and six localhost requests in a row must not lock 127.0.0.1 out.
@@ -514,9 +491,9 @@ void testAuth(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nX-POM2-Token: s3cret\r\n\r\n");
     assert(r.status == 200 && "localhost requests must not arm the brake");
 
-    // The configured token is trimmed as the presented header is: a token
-    // typed with a stray space or pasted with a newline used to be a
-    // permanent 401 (then the 429 brake), however right the client was.
+    // The configured token is trimmed as the presented header is, or one
+    // typed with a stray space or pasted with a newline is a permanent 401
+    // (then the 429 brake).
     srv.setAuthToken("  s3cret\n");
     r = oneShot(kTestPort,
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nX-POM2-Token: s3cret\r\n\r\n");
@@ -528,7 +505,7 @@ void testAuth(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
 
     // ...and it is SAID even when the enforced token was already empty: the
     // start-up sets the settings token ("") before the CLI hands over "   ",
-    // and the warning used to hang on the trimmed value changing.
+    // so the warning may not hang on the trimmed value changing.
     srv.setAuthToken("");
     int whitespaceWarnings = 0;
     pom2::log().setSink([](void* user, pom2::LogLevel level, const char* tag,
@@ -550,7 +527,6 @@ void testAuth(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
 
 void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv*/)
 {
-    // POST /mem?addr=0x0300 {"data":"AB"} → /mem?addr=0x0300&len=1 reads "AB".
     const std::string writeBody = "{\"data\":\"AB\"}";
     char writeReq[512];
     std::snprintf(writeReq, sizeof(writeReq),
@@ -563,8 +539,7 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
     assert(r.status == 200);
     assert(contains(r.body, "\"written\":1"));
 
-    // Confirm via direct memory inspection that the byte actually landed
-    // through Memory::memWrite (RAM at $0300 is unprotected user space).
+    // The byte really landed (RAM at $0300 is unprotected user space).
     {
         std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         assert(ctrl.memory().data()[0x0300] == 0xAB);
@@ -575,9 +550,8 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
     assert(r.status == 200);
     assert(contains(r.body, "\"data\":\"AB\""));
 
-    // Numbers are decimal or 0x-hex, whole tokens (2026-09-17): a leading
-    // zero read as OCTAL, so 0768 failed to parse past its 7 and 0300 meant
-    // $C0; trailing garbage was dropped.
+    // Numbers are decimal or 0x-hex, whole tokens: a leading zero is not
+    // octal (0300 would mean $C0) and trailing garbage is not dropped.
     r = oneShot(kTestPort,
         "GET /mem?addr=0768&len=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     assert(r.status == 200 && contains(r.body, "\"data\":\"AB\"") &&
@@ -606,14 +580,12 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
     assert(r.status == 400 && contains(r.body, "line folding"));
     r = oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: 127.0.0.1\r\n\r\n");
     assert(r.status == 400 && contains(r.body, "more than one Host"));
-    // Methods the endpoints do not implement are a 405: HEAD used to get a
-    // full body and DELETE a 200.
+    // Methods the endpoints do not implement are a 405, HEAD without a body.
     r = oneShot(kTestPort, "HEAD /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     assert(r.status == 405 && r.body.empty() && contains(r.head, "Allow: GET, POST, OPTIONS"));
     r = oneShot(kTestPort, "DELETE /screen.ppm HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     assert(r.status == 405);
-    // The two reads are GET-only like every other read (UI-003): a POST
-    // used to be answered with the frame / the status body.
+    // The two reads are GET-only like every other read (UI-003).
     r = oneShot(kTestPort, "POST /screen.ppm HTTP/1.1\r\nHost: 127.0.0.1\r\n"
                            "Content-Length: 0\r\n\r\n");
     assert(r.status == 405 && contains(r.head, "\r\nAllow: GET, OPTIONS\r\n"));
@@ -621,8 +593,8 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
                            "Content-Length: 0\r\n\r\n");
     assert(r.status == 405 && contains(r.head, "\r\nAllow: GET, OPTIONS\r\n"));
     // [B] RFC 9112 § 5.1 / § 6.3 item 5: whitespace before the colon, and
-    // repeated framing headers, are 400s — `Transfer-Encoding : chunked` used to
-    // slip past the refusal above and read the body as empty.
+    // repeated framing headers, are 400s — else `Transfer-Encoding : chunked`
+    // slips past the refusal above and the body reads as empty.
     r = oneShot(kTestPort,
         "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         "Transfer-Encoding : chunked\r\n\r\n10\r\n{\"kind\":\"soft\"}\r\n0\r\n\r\n");
@@ -645,10 +617,9 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
         assert(r.status == 400 && "a malformed drive is refused, not read as 1");
     }
 
-    // The two halves of the endpoint must agree on where a byte goes. The
-    // POST used to go through the CPU bus, which under RAMWRT lands in AUX,
-    // while the GET reads the raw main array: a 200 that had written nothing
-    // the guest's main-bank code could see. `bank=aux` names the other one.
+    // The two halves of the endpoint must agree on where a byte goes: a POST
+    // through the CPU bus lands in AUX under RAMWRT, while the GET reads the
+    // raw main array. `bank=aux` names the other one.
     {
         {
             std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
@@ -702,8 +673,8 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
 }
 
 // `\uXXXX` is the ONLY legal JSON spelling of a control character (RFC 8259
-// § 7) and what `json.dumps` emits for every non-ASCII byte; it used to be
-// left undecoded, so `{"raw":"\u0003"}` typed u,0,0,0,3 at the machine.
+// § 7) and what `json.dumps` emits for every non-ASCII byte; undecoded,
+// `{"raw":"\u0003"}` types u,0,0,0,3 at the machine.
 void testJsonUnicodeEscapes(EmulationController& /*ctrl*/, pom2::AiControlServer& /*srv*/)
 {
     auto post = [](const char* path, const std::string& body) {
@@ -726,9 +697,9 @@ void testJsonUnicodeEscapes(EmulationController& /*ctrl*/, pom2::AiControlServer
     std::puts("  JSON \\uXXXX escapes: OK");
 }
 
-// A bay with nothing in it is not an eject: it used to answer 200 and then
-// clear the rewind ring — a request that moved no medium destroyed the
-// user's whole time-travel history.
+// A bay with nothing in it is not an eject: a 200 would clear the rewind
+// ring, the user's whole time-travel history, for a request that moved no
+// medium.
 void testEjectEmptyBay(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Display& display)
 {
     DiskIICard card(6);
@@ -744,10 +715,10 @@ void testEjectEmptyBay(EmulationController& ctrl, pom2::AiControlServer& srv, Ap
     std::puts("  eject of an empty bay is refused: OK");
 }
 
-// One image, one drive (bug hunt 2026-09-16). The handler drives the two
-// mount phases itself, so it did not get pom2::mountDiskII's refusal: an agent
-// inserting the disk already in drive 1 into drive 2 made two copies that
-// each wrote their own view of the disk back into one file.
+// One image, one drive. The handler drives the two mount phases itself, so
+// it does not inherit pom2::mountDiskII's refusal: the disk of drive 1
+// inserted in drive 2 too makes two copies that each write their own view of
+// the disk back into one file.
 void testDuplicateDiskInsertRefused(EmulationController& ctrl, pom2::AiControlServer& srv,
                                     Apple2Display& display)
 {
@@ -810,8 +781,7 @@ void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
     const HttpResponse r = oneShot(kTestPort, req);
     assert(r.status == 200);
     assert(contains(r.body, "\"kind\":\"hard\""));
-    // A body with no readable "kind" is refused, not read as "hard" (bug
-    // hunt 2026-10-23: single-quoted JSON hard-reset and answered 200).
+    // A body with no readable "kind" is refused, not read as "hard".
     for (const std::string bad : {"{'kind':'soft'}", "kind=soft"}) {
         std::snprintf(req, sizeof(req),
             "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n"
@@ -822,18 +792,17 @@ void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
     assert(oneShot(kTestPort,
         "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         "Content-Length: 0\r\n\r\n").status == 200);
-    // A body sent WITHOUT Content-Length used to be read as empty: a soft
-    // reset ran as the default HARD one and answered 200. Refused now.
+    // A body sent WITHOUT Content-Length is refused: read as empty, a soft
+    // reset would run as the default HARD one and answer 200.
     {
         const HttpResponse noLength = oneShot(kTestPort,
             "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n{\"kind\":\"soft\"}");
         assert(noLength.status == 411 && contains(noLength.body, "Content-Length"));
         // ...and when the body comes in a second write, after the headers
-        // have been read: that one used to pass as the default HARD reset.
-        // The server tells the test when it has consumed the headers and
-        // begun waiting, and the window is long enough for any runner, so
-        // the body is a second read every time — never one read with the
-        // headers (which passed against the old code too) nor too late.
+        // have been read. The server tells the test when it has consumed the
+        // headers and begun waiting, and the window is long enough for any
+        // runner, so the body is a second read every time — never read with
+        // the headers (the case above) nor too late.
         std::mutex waitMtx;
         std::condition_variable waitCv;
         int waits = 0;
@@ -863,7 +832,7 @@ void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
     assert(oneShot(kTestPort,
         "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n\r\n").status == 200);
     // Nor is a second, PIPELINED request in the same packet: the first still
-    // gets its own answer (the check used to make a GET's reply a 400).
+    // gets its own answer.
     {
         const HttpResponse piped = oneShot(kTestPort,
             "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
@@ -880,15 +849,11 @@ void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
     std::puts("  reset: OK");
 }
 
-// ─── /snapshot path-safety regression gate ───────────────────────────────
-// AiControlServer canonicalises caller-supplied paths and requires them
-// to stay under the emulator's working directory before opening / writing
-// the file. This pins the rejection branch: a compromised agent (or a
-// browser hijacked via DNS rebinding into the localhost listener) must
-// not be able to read or overwrite arbitrary host files via /snapshot.
-// The /disk path uses the same helper but requires a plugged DiskIICard,
-// which the test fixture intentionally leaves out — exercising the
-// snapshot path covers the shared code.
+// /snapshot path safety: caller-supplied paths are canonicalised and must
+// stay under the emulator's working directory. A compromised agent (or a
+// browser hijacked via DNS rebinding) must not read or overwrite arbitrary
+// host files. /disk uses the same helper but needs a plugged DiskIICard,
+// which this fixture leaves out.
 void testSnapshotPathSafety(EmulationController& /*ctrl*/, pom2::AiControlServer& /*srv*/)
 {
     auto post = [](const std::string& target, const std::string& body) {
@@ -902,9 +867,9 @@ void testSnapshotPathSafety(EmulationController& /*ctrl*/, pom2::AiControlServer
         return oneShot(kTestPort, req);
     };
 
-    // /snapshot/save now requires a `.pom2snap` extension so an agent can't
-    // overwrite unrelated files (ROMs, configs, disk images) inside cwd. A
-    // path with a wrong extension → 400 before path-safety even runs.
+    // /snapshot/save requires a `.pom2snap` extension so an agent can't
+    // overwrite unrelated files (ROMs, configs, disk images) inside cwd:
+    // 400 before path-safety even runs.
     HttpResponse rExt = post("/snapshot/save",
         "{\"path\":\"roms/apple2e.rom\"}");
     assert(rExt.status == 400);
@@ -930,10 +895,8 @@ void testSnapshotPathSafety(EmulationController& /*ctrl*/, pom2::AiControlServer
         "{\"path\":\"this_file_does_not_exist_pom2.pom2snap\"}");
     assert(r.status == 403);
 
-    // Happy path: a relative `.pom2snap` path under cwd is accepted. Save,
-    // observe the file landed, clean up. Verifies the path-safety guard
-    // isn't over-rejecting and that the canonical path is what the
-    // response reports.
+    // A relative `.pom2snap` path under cwd is accepted, and the response
+    // reports the canonical path.
     namespace fs = std::filesystem;
     const std::string relName = "test_path_safety_snapshot.pom2snap";
     const fs::path expected = fs::weakly_canonical(fs::current_path() / relName);
@@ -970,9 +933,8 @@ void testSnapshotPathSafety(EmulationController& /*ctrl*/, pom2::AiControlServer
     // An embedded NUL splits the check from the write: every guard here runs
     // on a std::string (which holds the NUL) while the write underneath goes
     // through c_str() (which stops at it). So
-    // `"roms/apple2e.rom\0.pom2snap"` passed the ".pom2snap" extension gate
-    // and the file that got the snapshot bytes was the ROM.
-    // (Bug hunt 2026-09-06 #H3.)
+    // `"roms/apple2e.rom\0.pom2snap"` would pass the ".pom2snap" extension
+    // gate and the snapshot bytes would land in the ROM file.
     {
         std::string body = "{\"path\":\"roms/apple2e.rom";
         body.push_back('\0');
@@ -988,7 +950,7 @@ void testSnapshotPathSafety(EmulationController& /*ctrl*/, pom2::AiControlServer
 #ifndef _WIN32
     // A launch directory at or above the user's home is no jail: a Finder
     // launch runs from `/`, an AppImage desktop launch from $HOME, and
-    // "under cwd" then let /snapshot/save write anywhere the user can.
+    // "under cwd" would let /snapshot/save write anywhere the user can.
     {
         const char* oldHome = std::getenv("HOME");
         const std::string saved = oldHome ? oldHome : "";
@@ -1031,8 +993,7 @@ void testSpeed(EmulationController& ctrl, pom2::AiControlServer& /*srv*/)
     assert(r.status == 200);
     assert(ctrl.getCyclesPerFrame() == 2 * POM2_TIMING_NTSC.cyclesPerFrame);
 
-    // `payload`, not `body`: the enclosing scope already has a `body` and
-    // shadowing it here made the lambda read as if it reused that one.
+    // `payload`, not `body`, which the enclosing scope already has.
     auto postSpeed = [](const std::string& payload) {
         char rq[512];
         std::snprintf(rq, sizeof(rq),
@@ -1104,15 +1065,6 @@ void testScreenText(EmulationController& ctrl, pom2::AiControlServer& srv,
     std::puts("  screen text: OK");
 }
 
-// Regression: applyProfile() / restartEmulationFromSettings() rebuild the
-// machine with stop()…tear down cards…start() while the CPU worker thread
-// is ALREADY running. start() then can't re-spawn the thread, so it must
-// re-arm the run mode itself — otherwise the machine stays Stopped after a
-// profile or slot-config switch and freezes on an uncleared ("@"-tile
-// garbage) text page. Because a saved non-default profile auto-applies on
-// startup, that surfaced as "the emulator doesn't boot on launch". Pin that
-// start() resumes Running on BOTH the cold path (no worker yet) and the hot
-// path (worker already live) that the profile switch actually hits.
 void testMcp(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Display& display)
 {
     auto post=[](std::string body,std::string extra="") {
@@ -1177,8 +1129,7 @@ void testMcp(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Displa
     assert(contains(call("step"),"\"pc\\\":771"));
     assert(contains(call("step_over"),"\"pc\\\":772"));
     assert(contains(call("run_until",R"({"addr":773,"bank":"main"})"),"\"pc\\\":773"));
-    // slot_log names its slot: its schema had only "max", so the route
-    // always answered "slot must be 1-7" (bug hunt 2026-12-17).
+    // slot_log's schema names the slot, which the route requires.
     call("slot_trace",R"({"slot":6,"enable":1})");
     assert(contains(call("slot_log",R"({"slot":6,"max":4})"),"entries"));
     call("slot_trace",R"({"slot":6,"enable":0})");
@@ -1186,8 +1137,8 @@ void testMcp(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Displa
     call("breakpoint",R"({"addr":770,"bank":"main","remove":true})");
     call("write_memory",R"({"addr":1024,"data":"CFCB"})");
     assert(contains(call("wait_text",R"({"text":"OK","timeout_ms":100})"),"OK"));
-    // program_load takes the HTTP route's "bank" (bug hunt 2026-12-16: the
-    // schema refused it, so an agent could only load into the CPU mapping).
+    // program_load takes the HTTP route's "bank"; without it an agent can
+    // only load into the CPU mapping.
     {
         const std::string bin="pom2_mcp_"+std::to_string(kTestPort)+".bin";
         std::ofstream(bin,std::ios::binary)<<"\xA5\x5A";
@@ -1238,6 +1189,11 @@ void testMcp(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Displa
     std::puts("  MCP debugger: OK");
 }
 
+// applyProfile() / restartEmulationFromSettings() rebuild the machine with
+// stop()…tear down cards…start() while the CPU worker thread is ALREADY
+// running. start() can't re-spawn it, so it must re-arm the run mode itself,
+// or the machine stays Stopped on an uncleared ("@"-tile garbage) text page
+// — at launch too, where a saved non-default profile auto-applies.
 void testStartResumesMode(EmulationController& ctrl)
 {
     ctrl.stop();
@@ -1296,11 +1252,10 @@ void testRestartAfterServedConnection(pom2::AiControlServer& srv)
     std::puts("  restart after a served connection: OK");
 }
 
-// Round 10 #3: the CPU section is a fixed 16 bytes (PC2 + 6 regs + cycles8).
-// The reader consumes 16 unconditionally, so a CPU section declaring fewer
-// bytes must be REJECTED — the old `len>=9` gate processed a short section,
-// reading up to 7 bytes past it (garbage cycle counter / CPU mode) from a
-// crafted/truncated snapshot reachable over the localhost API.
+// The CPU section is a fixed 16 bytes (PC2 + 6 regs + cycles8). The reader
+// consumes 16 unconditionally, so a section declaring fewer must be REJECTED:
+// a crafted/truncated snapshot, reachable over the localhost API, would be
+// read past its end (garbage cycle counter / CPU mode).
 void testSnapshotCpuSectionGate(EmulationController& /*ctrl*/, pom2::AiControlServer& /*srv*/)
 {
     namespace fs = std::filesystem;
@@ -1336,13 +1291,11 @@ void testSnapshotCpuSectionGate(EmulationController& /*ctrl*/, pom2::AiControlSe
     assert(r.status == 200);
     r = post("/snapshot/load", "{\"path\":\"" + relName + "\"}");
     // 400, not 200: the short CPU section is skipped, which leaves this
-    // file with NOTHING restorable — reporting success there was the
-    // silent-half-restore bug (fixed 2026-07-30). The endpoint now says
-    // so; the important part is still that the machine is untouched.
+    // file with NOTHING restorable, and the endpoint must say so.
     assert(r.status == 400);
 
-    // The short CPU section must be SKIPPED → PC stays $0300 (768), NOT the
-    // sentinel $1234 (4660). The old gate set PC from the under-length section.
+    // The machine is untouched: PC stays $0300 (768), NOT the sentinel
+    // $1234 (4660).
     r = getReq("/cpu");
     assert(r.status == 200);
     assert(contains(r.body, "\"pc\":768") &&
@@ -1354,9 +1307,7 @@ void testSnapshotCpuSectionGate(EmulationController& /*ctrl*/, pom2::AiControlSe
     std::puts("  snapshot CPU-section gate: OK");
 }
 
-// POST /cpu must honour a/x/y/p/sp as well as pc — the M6502 setters exist
-// (M6502.h:133-137, added for snapshot restore) but the endpoint used to
-// silently ignore everything except pc.
+// POST /cpu must honour a/x/y/p/sp as well as pc.
 void testCpuRegisterSet(EmulationController& /*ctrl*/, pom2::AiControlServer& /*srv*/)
 {
     auto post = [](const std::string& target, const std::string& body) {
@@ -1405,8 +1356,7 @@ void testCpuRegisterSet(EmulationController& /*ctrl*/, pom2::AiControlServer& /*
     assert(contains(r.body, "\"x\":34"));
     assert(contains(r.body, "\"sp\":253"));
 
-    // LONG_MIN was the "absent" sentinel: it skipped the range check and
-    // answered 200 (bug hunt 2026-12-08).
+    // LONG_MIN must not pass for an "absent" sentinel and skip the range check.
     r = post("/cpu", R"({"a":-9223372036854775808})");
     assert(r.status == 400);
 
@@ -1414,10 +1364,10 @@ void testCpuRegisterSet(EmulationController& /*ctrl*/, pom2::AiControlServer& /*
 }
 
 // A profile switch or slot rebuild takes the state lock several times with
-// the rebuild gate up. A write landing between two of them was wiped by the
-// rebuild's reset behind a 200, and a snapshot was restored onto a
-// half-switched machine after an identity check against the OLD machine
-// (bug hunt 2026-12-08). All three writes now answer 409 and change nothing.
+// the rebuild gate up. A write landing between two of them would be wiped by
+// the rebuild's reset behind a 200, and a snapshot restored onto a
+// half-switched machine after an identity check against the OLD machine. All
+// three writes answer 409 and change nothing.
 void testRebuildGateRefusesWrites(EmulationController& ctrl)
 {
     namespace fs = std::filesystem;
@@ -1474,8 +1424,8 @@ void testRebuildGateRefusesWrites(EmulationController& ctrl)
 
 // Pins the POST /mouse endpoint: card lookup via the SlotBus, the 8-bit
 // running counter (mirrors MainWindow::onMouseMove), ±127 per-call clamp,
-// absolute set, reset, the GUI's shared counter, and the 503/405 shapes. This is the headless
-// driver used to verify mouse apps end-to-end (it closed the "X stuck" item).
+// absolute set, reset, the GUI's shared counter, and the 503/405 shapes. This
+// is the headless driver used to verify mouse apps end-to-end.
 void testMouseEndpoint(EmulationController& ctrl, pom2::AiControlServer& /*srv*/)
 {
     auto postMouse = [](const std::string& body) {
@@ -1491,8 +1441,8 @@ void testMouseEndpoint(EmulationController& ctrl, pom2::AiControlServer& /*srv*/
     HttpResponse r = postMouse("{\"dx\":1}");
     assert(r.status == 503 && contains(r.body, "no Mouse Card"));
 
-    // Plug a Mouse Card in slot 4. No ROMs needed: the endpoint finds it via
-    // the SlotBus and calls setHostMouse, which just stores the host position.
+    // No ROMs needed: the endpoint finds the card via the SlotBus and calls
+    // setHostMouse, which just stores the host position.
     {
         std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ctrl.memory().slotBus().plug(4, std::make_unique<MouseCard>(4));
@@ -1520,8 +1470,8 @@ void testMouseEndpoint(EmulationController& ctrl, pom2::AiControlServer& /*srv*/
     assert(contains(r.body, "\"x\":12") && contains(r.body, "\"y\":34"));
     assert(contains(r.body, "\"btn\":1"));
 
-    // reset pushes nothing: it used to zero a private counter and push it,
-    // moving the cursor by -counter (bug hunt 2026-11-07).
+    // reset pushes nothing: pushing a zeroed counter would move the cursor
+    // by -counter.
     r = postMouse("{\"reset\":1}");
     assert(contains(r.body, "\"x\":12") && contains(r.body, "\"y\":34"));
 
@@ -1539,19 +1489,15 @@ void testMouseEndpoint(EmulationController& ctrl, pom2::AiControlServer& /*srv*/
 }
 
 
-// ─── S4: the token was a secret, not a fence ─────────────────────────────
-//
-// Three separate holes, all in `checkAuth` and its response headers:
-//
-//   * The Host check (the DNS-rebinding fence) applied ONLY to the
-//     token-less branch. Configuring a token therefore made the server LESS
-//     safe: a page that had the secret was let straight in from
-//     attacker.invalid.
-//   * Every response carried `Access-Control-Allow-Origin: *` and the
-//     preflight advertised `X-POM2-Token`, so any page could read every
-//     answer cross-origin — which is what turns a guess into an oracle.
-//   * `operator==` on the token, no rate limit, no length floor: a
-//     human-typed secret was grindable at connection speed.
+// S4: the token is a secret, not a fence. Three properties of `checkAuth`
+// and its response headers:
+//   * The Host check (the DNS-rebinding fence) applies with a token too, or
+//     configuring one would let in a page at attacker.invalid that has it.
+//   * No `Access-Control-Allow-Origin` and no `X-POM2-Token` in a preflight:
+//     a page that can read answers cross-origin turns a guess into an oracle.
+//   * Guesses are rate-limited, compared in constant time (not `operator==`;
+//     not tested here), and generated tokens have a length floor: a
+//     human-typed secret is otherwise grindable at connection speed.
 void testAuthHardening(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
 {
     srv.setAuthToken("correct-horse-battery");
@@ -1564,8 +1510,8 @@ void testAuthHardening(EmulationController& /*ctrl*/, pom2::AiControlServer& srv
         "X-POM2-Token: correct-horse-battery\r\n\r\n");
     assert(r.status == 401);
 
-    // Same token, loopback Host → 200. (Belt and braces: this is what proves
-    // the assertion above is about the Host and not about the token.)
+    // Same token, loopback Host → 200: the refusal above is about the Host,
+    // not the token.
     r = oneShot(kTestPort,
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1:1\r\n"
         "X-POM2-Token: correct-horse-battery\r\n\r\n");
@@ -1580,8 +1526,8 @@ void testAuthHardening(EmulationController& /*ctrl*/, pom2::AiControlServer& srv
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nX-POM2-Token: no\r\n\r\n");
     assert(!contains(raw, "Access-Control-Allow-Origin"));
 
-    // OPTIONS still answers 204 (a client may probe the method set) but no
-    // longer hands a browser permission to send the token header.
+    // OPTIONS answers 204 (a client may probe the method set) but hands a
+    // browser no permission to send the token header.
     raw = oneShotRaw(kTestPort,
         "OPTIONS /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     assert(contains(raw, "204 No Content"));
@@ -1623,9 +1569,9 @@ void testAuthHardening(EmulationController& /*ctrl*/, pom2::AiControlServer& srv
         "X-POM2-Token: correct-horse-battery\r\n\r\n");
     assert(r.status == 200);
 
-    // A web page cannot arm the box (2026-09-17). Browser requests carry
-    // Origin, and a rebound one carries a foreign Host: both are refused by
-    // policy, and counting them let any open page keep the agent at 429.
+    // A web page cannot arm the box. Browser requests carry Origin, and a
+    // rebound one carries a foreign Host: both are refused by policy, and
+    // counting them would let any open page keep the agent at 429.
     for (int i = 0; i < 12; ++i) {
         const HttpResponse rr = oneShot(kTestPort, (i % 3 == 1)
             ? "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n"
@@ -1642,7 +1588,7 @@ void testAuthHardening(EmulationController& /*ctrl*/, pom2::AiControlServer& srv
         "X-POM2-Token: correct-horse-battery\r\n\r\n");
     assert(r.status == 200 && "a web page's refused requests armed the brake");
     // Safari's `<img src="http://localhost.:PORT/status">`: no Origin, no Sec-Fetch-*,
-    // no token, a Host refused (2026-12-22). Only a token on a loopback Host is a guess.
+    // no token, a Host refused. Only a token on a loopback Host is a guess.
     for (int i = 0; i < 6; ++i)
         assert(oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: localhost.:" +
                        std::to_string(kTestPort) + "\r\n\r\n").status == 401);
@@ -1652,8 +1598,8 @@ void testAuthHardening(EmulationController& /*ctrl*/, pom2::AiControlServer& srv
     assert(r.status == 200 && "token-less refusals armed the brake");
 
     // ...and a browser-marked request cannot SUCCEED either. It is not
-    // counted (above), so if the right token still got a 200 a native caller
-    // adding `Sec-Fetch-Site: none` had an unbraked guessing oracle.
+    // counted (above), so a 200 for the right token would give a native
+    // caller adding `Sec-Fetch-Site: none` an unbraked guessing oracle.
     r = oneShot(kTestPort,
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nSec-Fetch-Site: none\r\n"
         "X-POM2-Token: correct-horse-battery\r\n\r\n");

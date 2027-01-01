@@ -50,13 +50,14 @@
 //   * Snapshot round-trip, including the rule that a live TCP socket must
 //     come back CLOSED rather than pretending to still be connected.
 //
-// setAllowLoopback(true) EVERYWHERE BELOW, and it is not incidental. The chip
-// refuses 127.0.0.0/8 by default: TCP/UDP run on host sockets, so a guest that
-// could name loopback could reach the host's own private services — POM2's AI
+// The W5100 does not build its own host sockets: whoever plugs the card
+// injects them (setSocketFactory), as MainWindow does at plug time.
+//
+// setAllowLoopback(true) is needed because every peer here is on loopback. The
+// chip refuses 127.0.0.0/8 by default: TCP/UDP run on host sockets, so a guest
+// that could name loopback could reach the host's private services — POM2's AI
 // control server among them, which answers a loopback client with no Origin as
-// if it were native. Every peer in this file IS on loopback, which is exactly
-// the case a user who deliberately runs a local server opts into with the
-// `uthernet_allow_loopback` setting, so the tests opt into it too.
+// if it were native. The user's opt-in is `uthernet_allow_loopback`.
 
 #include "NetworkBackend.h"
 #include "SlotBus.h"
@@ -297,8 +298,6 @@ void pumpCard(UthernetIICard& card, int tries = 200)
 void testPowerOnDefaults()
 {
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     // Retry time 0x07D0 (200 ms) and retry count 8 — datasheet defaults.
@@ -330,8 +329,6 @@ void testPowerOnDefaults()
 void testIndirectWindowDecode()
 {
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     // Only A0/A1 are decoded: $C0n0 aliases MODE, $C0n1 aliases ADDR_HI,
@@ -354,8 +351,8 @@ void testIndirectWindowDecode()
     (void)card.deviceSelectRead(kData);
     assert(card.chip().dataAddress() == pom2::kW5100TxBase);
 
-    // The same wraps in the $8000-$FFFF mirror: $DFFF used to run into the
-    // RX buffer at $E000, and $FFFF into the common registers.
+    // The same wraps in the $8000-$FFFF mirror: $DFFF does not run into the
+    // RX buffer at $E000, nor $FFFF into the common registers.
     setAddress(card, static_cast<uint16_t>(0x8000 + pom2::kW5100RxBase - 1));
     (void)card.deviceSelectRead(kData);
     assert(card.chip().dataAddress() == 0x8000 + pom2::kW5100TxBase);
@@ -373,9 +370,9 @@ void testIndirectWindowDecode()
     // reaches the W5100's /RESET pin, so Ctrl-Reset is a HARDWARE reset of
     // the chip — and p. 10: "After a hardware reset the address pointer is
     // initialized to 0". (It is the SOFTWARE reset, MR bit 7, that leaves
-    // the pointer alone.) This test asserted the opposite between
-    // 2026-10-27 and 2026-11-01, pinning AppleWin's behaviour against the
-    // manual. `docs/audits/parite-uthernet2-2026-11-01.md`.
+    // the pointer alone.) AppleWin keeps it across Ctrl-Reset; the manual
+    // wins.
+    // `docs/archive/parite-uthernet2-2026-11-01.md`.
     card.onReset();
     assert(card.chip().dataAddress() == 0 &&
            "Ctrl-Reset is a hardware reset: the address pointer returns to 0");
@@ -414,8 +411,6 @@ void testDirectBusWithoutInd()
 void testSoftResetPreservesAddress()
 {
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     writeAt(card, pom2::kW5100Sipr0, 192);
@@ -427,8 +422,6 @@ void testSoftResetPreservesAddress()
     // ...but the indirect data address survives, per the manual. (readAt
     // above moved it, so check the chip directly after a fresh set.)
     UthernetIICard card2(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card2.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card2.chip().setAllowLoopback(true);
     setAddress(card2, 0x4321);
@@ -441,8 +434,6 @@ void testSoftResetPreservesAddress()
 void testBufferCarve()
 {
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     // 0x00 = 1 KB to every socket; the top 4 KB of each region is unused.
@@ -468,8 +459,6 @@ void testTcpSession()
 {
     LocalListener listener;
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     // Deliberately no NetworkBackend: TCP must work without one.
@@ -573,8 +562,6 @@ void testTcpSession()
 void testMacRaw()
 {
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
@@ -621,9 +608,8 @@ void testMacRaw()
         assert(readAt(card, static_cast<uint16_t>(rxBase + 2 + i)) == frame[i]);
     }
 
-    // RECV is mode-independent (datasheet §5.2.3): the raw paths never raised
-    // it, so the common IR stayed 0 and a guest IP stack that gates on the
-    // bit discarded the frame it had just staged.
+    // RECV is mode-independent (datasheet §5.2.3): the raw paths must raise it
+    // too, or a guest IP stack that gates on the common IR discards the frame.
     assert((readAt(card, static_cast<uint16_t>(base + pom2::kW5100SnIr)) &
             pom2::kW5100SnIrRecv) != 0 && "MACRAW receive must raise Sn_IR RECV");
     assert((readAt(card, pom2::kW5100Ir) & 0x01) != 0 &&
@@ -632,8 +618,7 @@ void testMacRaw()
     std::printf("  MACRAW OK (%zu-byte frame round-tripped)\n", frame.size());
 
     // NET-2: a frame arrives and the guest does NOT read Sn_RX_RSR — it waits
-    // on the interrupt. The chip's own service must stage it and raise RECV;
-    // only the RSR read used to.
+    // on the interrupt. The chip's own service must stage it and raise RECV.
     writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnIr), 0xFF);   // ack
     writeWordAt(card, static_cast<uint16_t>(base + pom2::kW5100SnRxRd0),
                 static_cast<uint16_t>(frame.size() + 2));                   // consume
@@ -721,10 +706,9 @@ void testIpRawUsesBroadcastMacForSubnetBroadcast()
     std::printf("  IPRAW subnet broadcast uses Ethernet broadcast\n");
 }
 
-// The chip answers ARP for SIPR in hardware. The model never did, so a peer
-// that learns the guest's MAC from ARP — libslirp, the only way it learns
-// one — dropped every reply: an IPRAW ping saw 100 % loss (bug hunt
-// 2026-10-23).
+// The chip answers ARP for SIPR in hardware. Without it a peer that learns the
+// guest's MAC from ARP (libslirp's only way) drops every reply: an IPRAW ping
+// sees 100 % loss.
 void testIpRawAnswersArpForSipr()
 {
     UthernetIICard card(3);
@@ -761,11 +745,8 @@ void testIpRawAnswersArpForSipr()
     std::printf("  IPRAW: ARP for SIPR is answered\n");
 }
 
-// [B] W5100 data sheet v1.2.8 p. 5: no IP fragmentation. A fragment, first,
-// middle or last, is not handed over as a whole datagram (dropping it is
-// inferred); Don't Fragment alone is an ordinary datagram.
-// A 1 KB ring cannot hold the largest Ethernet frame, and poll() asked for that
-// room: the chip's own RECV never rose on such a socket (bug hunt 2026-12-30).
+// A 1 KB ring cannot hold the largest Ethernet frame: poll() must not ask for
+// that room, or the chip's own RECV never rises on such a socket.
 void testRawSocketWithASmallRingRaisesRecv()
 {
     UthernetIICard card(3);
@@ -784,6 +765,9 @@ void testRawSocketWithASmallRingRaisesRecv()
     std::printf("  MACRAW with a 1 KB ring raises RECV by itself\n");
 }
 
+// [B] W5100 data sheet v1.2.8 p. 5: no IP fragmentation. A fragment, first,
+// middle or last, is not handed over as a whole datagram (dropping it is
+// inferred); Don't Fragment alone is an ordinary datagram.
 void testIpRawTakesNoFragment()
 {
     UthernetIICard card(3);
@@ -818,8 +802,6 @@ void testSnapshotRoundTrip()
 {
     LocalListener listener;
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     constexpr size_t kSock = 1;
@@ -849,11 +831,6 @@ void testSnapshotRoundTrip()
     assert(!blob.empty());
 
     UthernetIICard restored(3);
-
-    // The W5100 no longer builds its own host sockets — whoever plugs
-
-    // the card injects them, as MainWindow does at plug time.
-
     restored.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     restored.chip().setAllowLoopback(true);
     restored.loadSnapshotState(blob.data(), blob.size());
@@ -871,8 +848,6 @@ void testSnapshotRoundTrip()
     // A foreign blob in this slot must be ignored, not misparsed.
     std::vector<uint8_t> foreign(blob.size(), 0xAB);
     UthernetIICard untouched(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     untouched.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     untouched.chip().setAllowLoopback(true);
     untouched.loadSnapshotState(foreign.data(), foreign.size());
@@ -881,7 +856,7 @@ void testSnapshotRoundTrip()
     std::printf("  snapshot round-trip OK (%zu bytes)\n", blob.size());
 }
 
-// ── Bug-hunt pins (2026-07-28) ────────────────────────────────────────
+// ── Hardening ─────────────────────────────────────────────────────────
 
 /// Open a TCP socket 0 and connect it to `listener`. Returns the socket
 /// register base. Shared plumbing for the hardening tests below.
@@ -903,16 +878,11 @@ uint16_t connectSocket0(UthernetIICard& card, LocalListener& listener)
     return base;
 }
 
-// Writing to a peer that has RESET the connection must not take POM2 down
-// with it.
-//
-// SIGPIPE's default disposition is FATAL, and this is the ordinary shape of
-// the retro web: the server answers, the server goes away, the guest writes
-// again. The chip deliberately keeps sending in CLOSE_WAIT (our direction is
-// still open, datasheet 5.2.1), so the second write lands on a socket the
-// peer has already reset. Every other socket owner in POM2 arms SO_NOSIGPIPE
-// / MSG_NOSIGNAL; this one did not, and the whole process died — no log line,
-// no dialog, the emulated machine and any un-written-back disk simply gone.
+// Writing to a peer that has RESET the connection must not take POM2 down:
+// SIGPIPE's default disposition is FATAL, and the chip deliberately keeps
+// sending in CLOSE_WAIT (our direction is still open, datasheet 5.2.1), so the
+// second write lands on a socket the peer has already reset. Every socket owner
+// in POM2 must arm SO_NOSIGPIPE / MSG_NOSIGNAL.
 //
 // The assertion here is really "we are still running", which is why the test
 // keeps writing after the peer is gone rather than checking a status byte.
@@ -920,8 +890,6 @@ void testSendAfterPeerResetSurvives()
 {
     LocalListener listener;
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     const uint16_t base = connectSocket0(card, listener);
@@ -929,7 +897,7 @@ void testSendAfterPeerResetSurvives()
     listener.closeAbruptly();
 
     // Two rounds: the first write is often absorbed by the local send buffer
-    // and only draws the RST; it is the second that used to kill us.
+    // and only draws the RST; it is the second that raises SIGPIPE.
     const std::string msg = "GET / HTTP/1.0\r\n\r\n";
     for (int round = 0; round < 4; ++round) {
         const uint16_t txRd = readWordAt(card,
@@ -945,22 +913,19 @@ void testSendAfterPeerResetSurvives()
         ::usleep(2000);
     }
 
-    // Reaching here at all is the point. The socket may be CLOSED or still
-    // report CLOSE_WAIT depending on when the RST is observed — either is
-    // fine, being alive is not optional.
+    // The socket may be CLOSED or still report CLOSE_WAIT depending on when
+    // the RST is observed: either is fine.
     (void)readAt(card, static_cast<uint16_t>(base + pom2::kW5100SnSr));
     std::printf("  ok: a write to a reset peer does not kill the process\n");
 }
 
 // A peer FIN is a half-close: the real chip parks in SOCK_CLOSE_WAIT
 // ($1C) and still lets the guest SEND before DISCON (datasheet §5.2.1).
-// Collapsing straight to CLOSED broke every drain-then-disconnect driver.
+// Collapsing straight to CLOSED breaks every drain-then-disconnect driver.
 void testHalfCloseWait()
 {
     LocalListener listener;
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     const uint16_t base = connectSocket0(card, listener);
@@ -1003,15 +968,13 @@ void testHalfCloseWait()
     std::printf("  half-close OK (CLOSE_WAIT, SEND after FIN, DISCON)\n");
 }
 
-// Shrinking RMSR under staged data used to underflow the free-room
-// arithmetic to ~64 K and corrupt the neighbouring sockets' rings; the
-// ring state must be re-fitted to the new geometry instead.
+// Shrinking RMSR under staged data must re-fit the ring state to the new
+// geometry, or the free-room arithmetic underflows to ~64 K and corrupts the
+// neighbouring sockets' rings.
 void testRmsrShrinkUnderStagedData()
 {
     LocalListener listener;
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     const uint16_t base = connectSocket0(card, listener);
@@ -1033,14 +996,12 @@ void testRmsrShrinkUnderStagedData()
     std::printf("  RMSR shrink under staged data OK (RSR %u <= 1024)\n", after);
 }
 
-// CONNECT outside TCP-INIT is ignored by the real chip. Accepting it on
-// a UDP socket used to connect() the datagram fd, report ESTABLISHED and
-// drop the 8-byte UDP RX header.
+// CONNECT outside TCP-INIT is ignored by the real chip. Accepted on a UDP
+// socket it would connect() the datagram fd, report ESTABLISHED and drop the
+// 8-byte UDP RX header.
 void testConnectGating()
 {
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     const uint16_t base = socketBase(0);
@@ -1074,13 +1035,10 @@ void testConnectGating()
     std::printf("  CONNECT gating OK (UDP ignored, 0.0.0.0 closes)\n");
 }
 
-// The >= $8000 mirror (Uthernet II manual p.13) must be read/write
-// symmetric: writes through the mirror used to be silently dropped.
+// The >= $8000 mirror (Uthernet II manual p.13) must be read/write symmetric.
 void testMirrorWriteSymmetry()
 {
     UthernetIICard card(3);
-    // The W5100 no longer builds its own host sockets — whoever plugs
-    // the card injects them, as MainWindow does at plug time.
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     writeAt(card, static_cast<uint16_t>(0x8000 + pom2::kW5100TxBase + 0x123), 0xAB);
@@ -1090,17 +1048,14 @@ void testMirrorWriteSymmetry()
 
 } // namespace
 
-// ── Bug-hunt pins (2026-09-06) ────────────────────────────────────────
-
 // A SEND of EXACTLY Sn_TX_FSR bytes must transmit all of them.
 //
 // Sn_TX_RD / Sn_TX_WR are free-running 16-bit counters and the ring size is
 // the MASK used to turn one into an offset (datasheet §5.2.4). Masking before
-// DIFFERENCING them collapses a completely full ring onto rd == wr — which
-// reads as EMPTY — so this exact case transmitted nothing while still
-// advancing Sn_TX_RD and reporting the ring free again. It is not an edge
-// case: it is the stock WIZnet driver's maximum-throughput path, which polls
-// Sn_TX_FSR and writes whatever it is told is available.
+// DIFFERENCING them collapses a full ring onto rd == wr, which reads as EMPTY:
+// nothing is sent, yet Sn_TX_RD advances and the ring is reported free. Not an
+// edge case: this is the stock WIZnet driver's maximum-throughput path,
+// which polls Sn_TX_FSR and writes whatever it is told is available.
 void testSendOfExactlyTheWholeRing()
 {
     LocalListener listener;
@@ -1135,13 +1090,10 @@ void testSendOfExactlyTheWholeRing()
     std::printf("  full-ring SEND OK (%u bytes)\n", ring);
 }
 
-// A SEND the socket cannot dispatch must not consume the TX ring.
-//
-// SOCK_INIT is a TCP socket that is open but not connected — the state a
-// driver is in between OPEN and the CONNECT completing. A SEND there used to
-// fall through to `default: break` with Sn_TX_RD ALREADY advanced to
-// Sn_TX_WR, so the staged bytes were freed and never went anywhere: the first
-// request of every driver that fires CONNECT and SEND back to back, deleted.
+// A SEND the socket cannot dispatch must not consume the TX ring. SOCK_INIT is
+// a TCP socket that is open but not connected: advancing Sn_TX_RD there frees
+// the staged bytes unsent, losing the first request of every driver that fires
+// CONNECT and SEND back to back.
 void testSendInSockInitKeepsTheRing()
 {
     LocalListener listener;
@@ -1182,11 +1134,9 @@ void testSendInSockInitKeepsTheRing()
     std::printf("  SEND in SOCK_INIT keeps the ring OK\n");
 }
 
-// Sn_IR exists, carries the datasheet's bits, and is write-1-to-clear.
-//
-// The register did not exist at all: reads returned 0 out of the register
-// file and writes were dropped. WIZnet's own `send()` polls Sn_IR for SEND_OK
-// and its `connect()` waits on CON or TIMEOUT, so both spun forever.
+// Sn_IR carries the datasheet's bits and is write-1-to-clear. WIZnet's own
+// `send()` polls it for SEND_OK and its `connect()` waits on CON or TIMEOUT:
+// without them both spin forever.
 void testSocketInterruptRegister()
 {
     LocalListener listener;
@@ -1228,9 +1178,9 @@ void testSocketInterruptRegister()
     // whenever W5100 receives data. And it is also set as '1' if received
     // data remains after execute CMD_RECV command." Consume ONE of the two
     // bytes and issue RECV: the bit must come back, because one byte is
-    // still in the ring. POM2 raised it on arrival only, so a driver using
-    // the datasheet's own "First method" (§ 5.2.1.1) stalled on data it
-    // already had. `docs/audits/parite-uthernet2-2026-11-01.md`, constat 2.
+    // still in the ring. Raised on arrival only, a driver using the
+    // datasheet's own "First method" (§ 5.2.1.1) stalls on data it already
+    // has. `docs/archive/parite-uthernet2-2026-11-01.md`, constat 2.
     writeAt(card, ir, pom2::kW5100SnIrRecv);
     assert((readAt(card, ir) & pom2::kW5100SnIrRecv) == 0);
     writeWordAt(card, static_cast<uint16_t>(base + pom2::kW5100SnRxRd0), 1);
@@ -1254,12 +1204,12 @@ void testSocketInterruptRegister()
     std::printf("  Sn_IR OK (CON / SEND_OK / RECV, write-1-to-clear)\n");
 }
 
-// NET-3 (bug hunt 2026-11-01 round 2): LISTEN probes whether something on
-// this host already answers on the port, on the CPU thread under stateMutex.
-// It was a BLOCKING connect(), and a listener whose accept backlog is full
-// does not refuse — the SYN is dropped and the kernel retries for tens of
-// seconds, machine and window frozen. Saturate a loopback listener's backlog,
-// then LISTEN on its port: refused (the port is taken), and at once.
+// NET-3: LISTEN probes whether something on this host already answers on the
+// port, on the CPU thread under stateMutex, so the probe may not be a BLOCKING
+// connect(): a listener whose accept backlog is full does not refuse, the SYN
+// is dropped and the kernel retries for tens of seconds, machine and window
+// frozen. Saturate a loopback listener's backlog, then LISTEN on its port:
+// refused (the port is taken), and at once.
 void testListenProbeIsBounded()
 {
     int server = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -1384,7 +1334,7 @@ void testListenAcceptsLocalConnection()
 
 // One accept() that fails for want of a descriptor says nothing about the
 // listening socket: the guest's server stays in LISTEN and takes a client
-// once one is free. It was closed with TIMEOUT.
+// once one is free.
 void testListenSurvivesAFailedAccept()
 {
     UthernetIICard card(3);
@@ -1401,9 +1351,9 @@ void testListenSurvivesAFailedAccept()
     assert(::connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
 
     // connect() can return before the listener has the client to accept. Under
-    // load the polls below then met an empty queue, and the client that came
-    // after them filled the backlog of one: the second connect() timed out.
-    // So: until the card's own listener reports it.
+    // load the polls below would then meet an empty queue, and the late client
+    // fill the backlog of one: the second connect() times out. So wait until
+    // the card's own listener reports it.
     pollfd queued{ listeningFd(ntohs(address.sin_port)), POLLIN, 0 };
     assert(queued.fd >= 0);
     assert(::poll(&queued, 1, 30000) > 0);
@@ -1436,10 +1386,9 @@ void testListenSurvivesAFailedAccept()
 }
 
 // POM2's own listening ports as CONFIGURED are off limits, not only their
-// defaults (bug hunt 2026-12-04): with the loopback opt-in, a guest LISTEN on
-// a moved, stopped AI control port would have answered the agent and been
-// handed its X-POM2-Token. The same free port is taken once it is no longer
-// one of POM2's.
+// defaults: with the loopback opt-in, a guest LISTEN on a moved, stopped AI
+// control port would answer the agent and be handed its X-POM2-Token. The same
+// free port is taken once it is no longer one of POM2's.
 void testListenRefusesConfiguredOwnPort()
 {
     // Refused as POM2's own, then taken as anybody's: the same port. One that
@@ -1472,13 +1421,11 @@ void testListenRefusesConfiguredOwnPort()
     std::printf("  LISTEN refuses POM2's configured listener ports\n");
 }
 
-// A TCP client reconnecting from a FIXED Sn_PORT must succeed.
-//
-// Sn_PORT used to be bound on the host socket for TCP as well as UDP. Nothing
-// unsolicited can reach a TCP CLIENT, so the bind bought nothing — and it cost
-// every reconnect: a WIZnet driver picks one source port and re-OPENs with it,
-// and the second bind fails EADDRINUSE while the previous 4-tuple sits in
-// TIME_WAIT. Only datagram sockets claim Sn_PORT now.
+// A TCP client reconnecting from a FIXED Sn_PORT must succeed. For a TCP
+// client Sn_PORT is not bound on the host socket: nothing unsolicited can reach
+// it, and a WIZnet driver re-OPENs with the same source port, so a second bind
+// would fail EADDRINUSE while the previous 4-tuple sits in TIME_WAIT. Only
+// UDP sockets claim Sn_PORT at OPEN.
 void testFixedLocalPortReconnects()
 {
     LocalListener listener;
@@ -1511,12 +1458,11 @@ void testFixedLocalPortReconnects()
     std::printf("  fixed Sn_PORT reconnect OK\n");
 }
 
-// The slot /IRQ (2026-12-22). [B] Uthernet II manual, schematic printed
-// pp. 47-48 (PDF 50-51, page image): W5100 pin 56 /INT → INT_W → IC3 1G07 →
-// INT → the connector's /IRQ. [B] W5100 data sheet v1.2.8 § 4.1 IR p. 22:
-// "/INT signal retain low as long as any masked signal is set"; IMR p. 23.
-// So the line is (IR & IMR) != 0, as a level, on the card's bus — it used
-// to be latched and never driven.
+// The slot /IRQ. [B] Uthernet II manual, schematic printed pp. 47-48 (PDF
+// 50-51, page image): W5100 pin 56 /INT → INT_W → IC3 1G07 → INT → the
+// connector's /IRQ. [B] W5100 data sheet v1.2.8 § 4.1 IR p. 22: "/INT signal
+// retain low as long as any masked signal is set"; IMR p. 23. So the line is
+// (IR & IMR) != 0, as a level, on the card's bus.
 void testSlotIrqFollowsIrAndImr()
 {
     SlotBus bus;
@@ -1577,9 +1523,9 @@ void testSlotIrqFollowsIrAndImr()
     std::printf("  slot IRQ = (IR & IMR) != 0, a level, on the bus\n");
 }
 
-// RTR / RCR / IMR are R/W registers the WIZnet init sequence writes; dropping
-// the write made a driver that reads its own setup back give up before it
-// ever opened a socket (datasheet §5.1).
+// RTR / RCR / IMR are R/W registers the WIZnet init sequence writes; a driver
+// that reads its own setup back gives up before opening a socket if the write
+// is dropped (datasheet §5.1).
 void testCommonRegisterWritesStick()
 {
     UthernetIICard card(3);
@@ -1715,9 +1661,9 @@ void testRestoreClearsRingPointersAndKeepsTheDnsSetting()
 /// [B] W5100 datasheet v1.1.6 § 4.2, Sn_IR bit 1: DISCON "is set as '1' if
 /// connection termination is requested or finished" — the guest's own DISCON
 /// counts, not only a FIN from the peer. § 5.2.1.1's "First method" has the
-/// driver wait on that bit to reach the CLOSED stage, and POM2 cleared Sn_IR
-/// on the way through, so such a driver looped forever.
-/// `docs/audits/parite-uthernet2-2026-11-01.md`, constat 3.
+/// driver wait on that bit to reach the CLOSED stage: if Sn_IR is cleared on
+/// the way through, it loops forever.
+/// `docs/archive/parite-uthernet2-2026-11-01.md`, constat 3.
 void testGuestDisconRaisesTheDisconBit()
 {
     LocalListener listener;

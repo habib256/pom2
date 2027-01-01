@@ -29,9 +29,9 @@
 //   4. the picture follows the RamWorks bank the CPU has selected
 //   5. snapshot: every register round-trips; a foreign blob is ignored;
 //      a v2 blob loads with the rest at power-on
-//   6. (vidhd_card_test.cpp, below) the firmware's colour tables, the new
-//      registers, the $C06E pause, NEWVIDEO bit 5, $C022 / $C034 along the
-//      beam, the borders, the 640-mode palette quarters, the Control Panel
+//   6-14. the firmware's colour tables, the other registers, the $C06E
+//      pause, NEWVIDEO bit 5, $C022 / $C034 along the beam, the borders, the
+//      640-mode palette quarters, the Control Panel
 
 #include "Apple2Display.h"
 #include "Memory.h"
@@ -263,8 +263,8 @@ int main()
         disp.render(mem);
         expect(disp.pixels()[0] == 0xFF000000u, "$F0: white on black, untouched");
         // The composite mixed screen paints its four text rows apart from
-        // the demodulated graphics (patchMixedTextBand); they used to skip
-        // the tint, so the same text was coloured in TEXT and white in MIXED.
+        // the demodulated graphics (patchMixedTextBand): they need the tint
+        // too, or the same text is coloured in TEXT and white in MIXED.
         {
             const auto compStorage = std::make_unique<Apple2Display>();
             auto& comp = *compStorage;
@@ -313,8 +313,8 @@ int main()
         expect(disp.width() == 280 && !disp.showingCardPicture(),
                "NEWVIDEO cleared: back to the Apple's picture");
         // "Card video" (a monitor cabled to the card alone): with SHR off the
-        // card's HDMI carries the Apple's modes, never aux RAM read as SHR
-        // (bug hunt 2026-12-17). Aux $2000 still holds the pattern above.
+        // card's HDMI carries the Apple's modes, never aux RAM read as SHR.
+        // Aux $2000 still holds the pattern above.
         disp.setCardMonitor(Apple2Display::CardMonitor::Card);
         expect(!card->hasOwnPictureNow(), "SHR off: no picture of the card's own");
         disp.render(mem);
@@ -331,10 +331,10 @@ int main()
 
     // ── 3b. $C022 on a beam-raced line ─────────────────────────────────
     // A mid-line PAGE2 split sends that scanline's column segments down the
-    // 280-wide clipped painter, which never ran the text tint: the split
-    // line came out white on black between two tinted bands (bug hunt
-    // 2026-11-01). Both pages hold normal spaces, so every dot of line 40
-    // is text background whichever page a segment reads.
+    // 280-wide clipped painter, which must run the text tint too, or the split
+    // line is white on black between two tinted bands. Both pages hold normal
+    // spaces, so every dot of line 40 is text background whichever page a
+    // segment reads.
     {
         const auto bmStorage = std::make_unique<Memory>();
         auto& bm = *bmStorage;

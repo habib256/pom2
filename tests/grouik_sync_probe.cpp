@@ -20,8 +20,7 @@
 // write down, in their comments, what the REAL machine does at three sync
 // points ("IRL"). This probe boots DIX on a //e PAL + Mockingboard (slot 2),
 // selects Crazy Cycles II and reports, in POM2's beam coordinates (line
-// 0..311, cycle 0..64 with the first visible byte at 25), what POM2 does at
-// the same points:
+// 0..311, cycle 0..64, first visible byte at 25), what POM2 does there:
 //
 //  1. TIMERS_SYNC's precise $C019 loop: "precise sync here / IIe => START OF
 //     DISPLAY + 5 cycles" — the beam position of the read that ends it.

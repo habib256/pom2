@@ -18,25 +18,19 @@
 // 341-0358-A ROM, driven far enough to complete its power-on self-test and
 // configure the chip for LocalTalk.
 //
-// `scc8530_smoke` checks the port against the datasheet and against MAME.
-// This checks it against the only oracle that cannot be argued with: 8 KB of
-// Apple's own driver code, written by people who had the silicon in front of
-// them. The firmware's POST includes a **255-byte loopback ping-pong on both
-// channels with a fixed 8000-poll budget**, so it does not merely touch the
-// registers — it fails unless the transmit timing, the TBE/RxCA status bits
-// and the one-slot transmit buffer all behave.
+// `scc8530_smoke` checks the port against the datasheet and against MAME;
+// this checks it against 8 KB of Apple's own driver code. The firmware's POST
+// includes a **255-byte loopback ping-pong on both channels with a fixed
+// 8000-poll budget**: it fails unless the transmit timing, the TBE/RxCA status
+// bits and the one-slot transmit buffer all behave.
 //
 // WHY THE HARNESS LOOKS LIKE THIS. The dump is not a slot ROM: it is firmware
 // for a 65C02 **on the card**, with its own bus (RAM `$0000-$6FFF`, I/O
 // selects at `$7x00`, ROM `$8000-$FFFF`) — see `docs/printer_plan_2.md` § 5.2.
-// POM2's `M6502` is bound to `Memory`, the Apple II memory model, so running
-// that CPU properly needs a bus abstraction that is its own piece of work
-// (TODO § Workstation Card). Rather than block this evidence behind that, the
-// harness borrows `Memory` in **testMode** — flat 64 KB RAM, the Klaus
+// The harness borrows `Memory` in **testMode** — flat 64 KB RAM, the Klaus
 // Dormann configuration — and shims the I/O page by decoding each
 // instruction's effective address around the step. That is good enough to
-// drive firmware and cheap to throw away when the real card lands; it is
-// deliberately NOT a card emulation.
+// drive firmware; it is deliberately NOT a card emulation.
 //
 // WHAT THE HARNESS ASSUMES, AND WHERE EACH ASSUMPTION COMES FROM. None of
 // these are guesses about the SCC — they are facts the firmware itself

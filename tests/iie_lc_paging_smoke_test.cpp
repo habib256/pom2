@@ -17,10 +17,9 @@
 // IIe Language Card + ALTZP + RAMRD/WRT round-trip smoke test.
 //
 // Drives the same access patterns ProDOS 8 v1.4 uses during init and
-// asserts each routing rule. Found while chasing a Copy II Plus boot
-// hang in IIe mode where ProDOS got stuck in a delay loop incrementing
-// counters at $D36F/$D370 in language-card RAM — the writes weren't
-// being read back as the same value.
+// asserts each routing rule. ProDOS (Copy II Plus boot, IIe mode) increments
+// delay counters at $D36F/$D370 in language-card RAM and hangs if the writes
+// do not read back.
 //
 // The combinations we cover:
 //
@@ -143,9 +142,8 @@ void testWriteEnableSurvivesAltzpToggle(Memory& mem) {
 }
 
 void testInductiveSpinLoop(Memory& mem) {
-    // Mirror the exact ProDOS pattern that hung Copy II+: increment a
-    // 16-bit counter at $D36F/$D370 in main LC bank 2 a million times
-    // and verify it actually moves.
+    // The ProDOS pattern of the header: increment a 16-bit counter at
+    // $D36F/$D370 in main LC bank 2 and verify it actually moves.
     enableLcWrite(mem, LC_RAM_RW_BANK2);
     mem.memWrite(0xD36F, 0x00);
     mem.memWrite(0xD370, 0x00);

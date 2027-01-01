@@ -2,9 +2,9 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// CARDS-011: what bug hunt #15 left on the ImageWriter — unassigned control
-// codes, Epson double strike, the 8-inch carriage, the paper size. Its own
-// file: imagewriter_smoke_test.cpp sits at the 2000-line ceiling.
+// CARDS-011: unassigned control codes, Epson double strike, the 8-inch
+// carriage, the paper size; then the ImageWriter I against its own ROM. Its
+// own file: imagewriter_smoke_test.cpp sits at the 2000-line ceiling.
 
 #include "ImageWriter.h"
 #include "ImageWriterRom.h"
@@ -69,8 +69,7 @@ void testImageWriterResidue()
         // [B] TR pp. 34 / 79: a full line returns the CARRIAGE and, by
         // default, does NOT feed — "each line of text overprints the
         // previous line". The feed is soft switch A-6, set by ESC D SP NUL.
-        // This assertion read `headY > y0` and pinned the opposite.
-        // `docs/audits/parite-imagewriter-2026-11-01.md`, constat 1.
+        // `docs/archive/parite-imagewriter-2026-11-01.md`, constat 1.
         assert(iw.status().headY == y0 &&
                "a full line overprints by default: the paper does not move");
         assert(iw.status().headX < x0 && "but the carriage does return");
@@ -102,7 +101,7 @@ void testImageWriterResidue()
 }
 
 // The ImageWriter I where it is not a small ImageWriter II: [C] its own ROM
-// (8510B-APL.bin, SHA-1 1602786a), hunt of 2026-12-30, sixth round.
+// (8510B-APL.bin, SHA-1 1602786a).
 void testImageWriterOne()
 {
     const std::string E = "\x1b";

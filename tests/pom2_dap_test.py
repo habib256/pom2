@@ -25,8 +25,9 @@ class DapTest(unittest.TestCase):
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
                 proc.stdin.write(packet('initialize', 1) + packet(command, 2))
                 proc.stdin.flush()
-                # Wait before closing stdin, as editors do. The old daemon
-                # reader held its lock during Python 3.14 finalization.
+                # Wait before closing stdin, as editors do: a daemon reader
+                # still blocked on sys.stdin would hold its buffered lock
+                # during Python 3.14 finalization.
                 try:
                     code = proc.wait(timeout=30)
                 except subprocess.TimeoutExpired:

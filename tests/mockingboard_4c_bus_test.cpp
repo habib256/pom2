@@ -14,13 +14,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// mockingboard_4c_bus — the Mockingboard 4c's single 6522 (2026-11-29).
+// mockingboard_4c_bus — the Mockingboard 4c's single 6522.
 //
 // The //c's Mockingboard 4c (and the //c Plus's 4c+) has ONE 6522 behind
 // both halves of $C400-$C4FF, and its two AY-3-8912s share that 6522's
 // port A as their data bus; A7 of the ORB store says which AY a function
-// is meant for. POM2 used to seat a two-VIA Mockingboard A/C there, which
-// mb-audit identifies as a "C", not an "M4C". Evidence and grades:
+// is meant for. mb-audit identifies it as an "M4C"; a two-VIA Mockingboard
+// A/C seated there reads as a "C". Evidence and grades:
 // `MockingboardCard::setMockingboard4c`. ROM-free: the card on its own.
 //
 //   1. Both halves are the same 6522 ([A] mb-audit's DDR mirror test).

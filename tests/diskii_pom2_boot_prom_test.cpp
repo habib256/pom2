@@ -32,11 +32,11 @@
 //      Apple's PROM boots the same disks to the same text as the control,
 //      so a screen check that could not succeed is caught;
 //   5. the same DOS boot from slot 5, whose page addresses $C0DC, not $C0EC;
-//   6. two things loaders took from Apple's page and this one did not give
-//      until 2026-12-12 (AppleWin's closed issues, played with no PROM): phase
-//      0 still energised at $0801 (Mabel's Mansion), and an earlier ProDOS
-//      block 0, which replaces $Cn63-$Cn70 of its copy whole and runs on at
-//      $Cn71 (an Ultima I boot disk). Both against Apple's as the control.
+//   6. two things loaders take from Apple's page (AppleWin's closed issues,
+//      played with no PROM): phase 0 still energised at $0801
+//      (Mabel's Mansion), and an earlier ProDOS block 0, which replaces
+//      $Cn63-$Cn70 of its copy whole and runs on at $Cn71 (an Ultima I boot
+//      disk). Both against Apple's as the control.
 
 #include "DiskIIBootRom.h"
 #include "DiskIICard.h"

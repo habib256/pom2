@@ -14,15 +14,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// UI-thread ↔ CPU-worker contention test — the targeted TSan pass the GUI
-// half never had (TODO P1).
+// UI-thread ↔ CPU-worker contention test — the targeted TSan pass for the GUI.
 //
-// The nightly TSan matrix covers the worker's park/resume, rewind, the audio
-// teardown and the helper-process threads, but nothing reproduced the one
-// contention the GUI actually creates every frame: the UI thread reading and
-// writing emulated input state WHILE the CPU worker runs. MainWindow can't be
-// instantiated headless (GLFW/GL), so this drives EmulationController's real
-// worker and hammers it with the SAME access disciplines MainWindow uses:
+// It reproduces the contention the GUI creates every frame: the UI thread
+// reading and writing emulated input state WHILE the CPU worker runs.
+// MainWindow can't be instantiated headless (GLFW/GL), so this drives
+// EmulationController's real worker and hammers it with the SAME access
+// disciplines MainWindow uses:
 //
 //   * paddles/buttons under lockState()      (MainWindow.cpp joystick block)
 //   * queueKey() with no lock                (Memory::kbMutex owns it)
@@ -31,17 +29,15 @@
 //
 // while the worker executes a loop that READS $C000 / $C061 / $C064, so the
 // worker touches the keyboard mirror, the Apple-key atomics and the paddle
-// arrays concurrently with the UI writes. Under `-fsanitize=thread` this
-// flags any access that escapes those disciplines; without it, it is a
-// deadlock / liveness smoke test. It exists so the disciplines stay pinned:
-// a future change that reads a paddle off the lock, or writes the keyboard
-// latch without kbMutex, turns the nightly TSan leg red instead of shipping.
-
+// arrays concurrently with the UI writes. Under `-fsanitize=thread` (the
+// nightly TSan leg) this flags any access that escapes those disciplines, e.g.
+// a paddle read off the lock or the keyboard latch written without kbMutex;
+// without it, it is a deadlock / liveness smoke test.
 //
-// Then the lock's fairness under MAX (2026-12-28): a budget no host burns in a
-// tick keeps the worker from ever sleeping, and it took the lock back before
-// the UI it had just woken — 0.1 to 0.6 s for each UI lock, a window that
-// could hardly be closed. StateMutex::letWaiterIn makes it wait its turn.
+// Then the lock's fairness under MAX: a budget no host burns in a tick keeps
+// the worker from ever sleeping, and without StateMutex::letWaiterIn it takes
+// the lock back before the UI it has just woken: 0.1 to 0.6 s for each UI
+// lock, a window that can hardly be closed.
 
 #include "EmulationController.h"
 #include "M6502.h"
@@ -84,9 +80,8 @@ int main()
 
     ctrl.start();   // spawns the worker in Running mode
 
-    // The "UI thread" is this one: a tight frame loop of exactly the input
-    // touches MainWindow makes, with exactly its locking. Bounded iteration
-    // count (not wall-clock) so the run is deterministic under TSan's slowdown.
+    // The "UI thread" is this one. Bounded iteration count (not wall-clock)
+    // so the run is deterministic under TSan's slowdown.
     constexpr int kFrames = 30000;
     for (int f = 0; f < kFrames; ++f) {
         // No lock: keyboard queue (own mutex) + the Apple-key atomics.
@@ -94,8 +89,7 @@ int main()
         ctrl.memory().setOpenAppleKey((f & 1) != 0);
         ctrl.memory().setSolidAppleKey((f & 2) != 0);
 
-        // Under the lock: the paddle/button writes (MainWindow's joystick
-        // block takes lockState() for exactly these) plus a "paint" read.
+        // Under the lock: the paddle/button writes plus a "paint" read.
         {
             auto st = ctrl.lockState();
             Memory& mem = st.memory();

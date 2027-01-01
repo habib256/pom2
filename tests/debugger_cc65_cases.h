@@ -155,10 +155,10 @@ static void testCc65DebugInfoImport()
     assert(c.entries == 1 && c.skipped == 1);
     assert(map.load(c.text, error) && line(0x1000) == 2 && line(0x0000) == 0);
 
-    // A crafted file naming one 64 KB span over and over (bug hunt
-    // 2026-12-01): 300 lines, each listing it 1000 times, were 2e10 byte
-    // visits on the UI thread. A span counts once per line, and the visits
-    // stop at 256 passes over the 64 KB: the 44 lines past that are skipped.
+    // A crafted file naming one 64 KB span over and over: 300 lines, each
+    // listing it 1000 times, would be 2e10 byte visits on the UI thread. A
+    // span counts once per line, and the visits stop at 256 passes over the
+    // 64 KB: the 44 lines past that are skipped.
     {
         std::string bomb =
             "version\tmajor=2,minor=0\n"
@@ -176,9 +176,9 @@ static void testCc65DebugInfoImport()
     }
 
     // A scope that is its own parent, named with a megabyte, and labels in
-    // it: their whole names — 64 copies of the megabyte each — used to be
-    // built before the length was checked. They are skipped at once, and a
-    // label in a sane scope (or its own owner, oddly) still loads.
+    // it: their whole names (64 copies of the megabyte each) must not be
+    // built before the length check. They are skipped at once, and a label
+    // in a sane scope (or its own owner, oddly) still loads.
     {
         std::string self = "version\tmajor=2,minor=0\n"
                            "scope\tid=0,name=\"" + std::string(1 << 20, 'A') + "\",parent=0\n"

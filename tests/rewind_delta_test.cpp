@@ -155,11 +155,9 @@ int main()
             setState(cpu, mem, tagOf(k), cycOf(k));
             rb.capture(cpu, mem);
         }
-        // Both caps are CEILINGS, not exact counts (bug hunt #4, item #4):
-        // eviction drops a keyframe together with the deltas hanging off it,
-        // in one step, instead of reconstructing frames_[1] into a fresh
-        // keyframe per evicted frame. So the ring holds between
-        // `maxFrames - keyframeInterval + 1` and `maxFrames` frames.
+        // Both caps are CEILINGS, not exact counts: eviction drops a keyframe
+        // together with the deltas hanging off it, in one step. So the ring
+        // holds between `maxFrames - keyframeInterval + 1` and `maxFrames`.
         assert(rb.size() <= 7);
         assert(rb.size() >= 7 - 4 + 1);
         // Front must be a keyframe (the rebase invariant) so reconstruction
@@ -254,18 +252,18 @@ int main()
 
     // ── (6) The chunked equal-run scan round-trips exactly ────────────────
     // `encodeXorDelta` advances over unchanged bytes with a memcmp-chunked
-    // compare instead of a byte loop (bug hunt #4, item #3): the scan is what
-    // a capture spends its time in and it runs under `stateMutex`, so at
-    // RamWorks blob sizes the byte loop cost 12.9-19.6 ms per frame against
-    // 0.9-2.4 ms for a block compare of the same span.
+    // compare, because the scan is what a capture spends its time in and it
+    // runs under `stateMutex`: at RamWorks blob sizes a byte loop costs
+    // 12.9-19.6 ms per frame against 0.9-2.4 ms for a block compare.
     //
-    // The wire format did not change, and this is what says so. The patterns
-    // are chosen around the codec's two constants: the 16-byte coalesce
-    // window decides whether two changed spans become one record or two, and
-    // the 64-byte compare block decides whether a difference is found by the
-    // block compare or by its byte-wise fixup. A boundary read wrong still
-    // survives the encoder's own inverse, so the assertion is the stronger
-    // one — the restored machine equals the captured one over ALL 64 KiB.
+    // This pins the wire format, which the chunked scan must not change. The
+    // patterns are chosen around the codec's two constants: the 16-byte
+    // coalesce window decides whether two changed spans become one record or
+    // two, and the 64-byte compare block decides whether a difference is found
+    // by the block compare or by its byte-wise fixup. A boundary read wrong
+    // still survives the encoder's own inverse, so the assertion is the
+    // stronger one — the restored machine equals the captured one over ALL
+    // 64 KiB.
     {
         pom2::RewindBuffer rb(1000);
         rb.setEnabled(true);
@@ -340,15 +338,14 @@ int main()
     }
 
     // ── (7) Eviction is bounded and never reconstructs per evicted frame ──
-    // (bug hunt #4, item #4.) Promoting `frames_[1]` into a keyframe copied a
-    // whole blob and freed only the evicted delta, so one blob's worth of
-    // budget cost ~`keyframeInterval` blob-sized copies under `stateMutex` —
-    // measured 75-110 ms captures dropping ~30 frames every 2 s at the
-    // 256 MiB cap. Eviction now walks forward to the next keyframe in one
-    // step. The shape that pins it (deliberately not a millisecond ceiling,
-    // which would only measure the build machine's load): a single capture
-    // never drops more than one keyframe group, and the front stays a
-    // keyframe so every survivor is still restorable.
+    // Eviction walks forward to the next keyframe in one step. Promoting
+    // `frames_[1]` into a keyframe instead copies a whole blob and frees only
+    // the evicted delta: ~`keyframeInterval` blob-sized copies under
+    // `stateMutex`, measured at 75-110 ms per capture at the 256 MiB cap, some
+    // 30 frames dropped every 2 s. The shape pins it (deliberately not a
+    // millisecond ceiling, which would only measure the build machine's load):
+    // a single capture never drops more than one keyframe group, and the front
+    // stays a keyframe so every survivor is still restorable.
     {
         pom2::RewindBuffer rb(100000);        // frame cap does not bind
         rb.setEnabled(true);
@@ -372,15 +369,12 @@ int main()
             assert(dropped <= rb.keyframeInterval() &&
                    "one capture evicted more than a whole keyframe group");
             assert(rb.infoAt(0).keyframe && "front is no longer a keyframe");
-            // …and it sits on a real keyframe BOUNDARY. Forward eviction can
-            // only ever leave a frame that was captured as a keyframe, so
-            // this is structural rather than incidental; it is what would
-            // break first if someone re-introduced a partial-group eviction
-            // (which would leave a delta at the front with no base). Note it
-            // does NOT discriminate against the old promotion loop, which
-            // happened to stop on the same boundary — that difference is
-            // cost, not shape. Keyframes land at capture ordinals 0, 8,
-            // 16, … and ordinal k carries cycle (k + 1) * 1000.
+            // …and it sits on a real keyframe BOUNDARY: a partial-group
+            // eviction would leave a delta at the front with no base. This
+            // does NOT discriminate against promoting `frames_[1]`, which
+            // stops on the same boundary — that difference is cost, not
+            // shape. Keyframes land at capture ordinals 0, 8, 16, … and
+            // ordinal k carries cycle (k + 1) * 1000.
             const uint64_t frontOrdinal = rb.infoAt(0).cycle / 1000 - 1;
             assert(frontOrdinal % rb.keyframeInterval() == 0 &&
                    "the front keyframe was manufactured by reconstructing a "
@@ -399,11 +393,10 @@ int main()
     }
 
     // ── The serialize scratch stays hot between captures ─────────────────
-    // (bug hunt #8.) `capture` used to move-assign the scratch into the
-    // running blob, which freed the old blob and left the scratch at capacity
-    // 0 — the next capture re-grew and first-touched the whole blob (10.5 MB
-    // with 128 RamWorks banks) under stateMutex, every frame. Swap keeps both
-    // buffers' capacity.
+    // `capture` swaps the scratch with the running blob, which keeps both
+    // buffers' capacity. A move-assign would free the old blob and leave the
+    // scratch at capacity 0: the next capture re-grows and first-touches the
+    // whole blob (10.5 MB with 128 RamWorks banks) under stateMutex.
     {
         pom2::RewindBuffer rb(100);
         rb.setEnabled(true);
@@ -417,8 +410,8 @@ int main()
     }
 
     // ── (8) A blob that changes length is still a DELTA ──────────────────
-    // It used to force a full keyframe on every size change: through a DOS
-    // INIT or a long SAVE nearly every frame, 10.5 MB each with RamWorks.
+    // A full keyframe on every size change would mean nearly every frame
+    // through a DOS INIT or a long SAVE, 10.5 MB each with RamWorks.
     {
         Memory m2;
         M6502  c2(&m2);

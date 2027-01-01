@@ -18,27 +18,15 @@
 // IRQ-driven music drivers (Ultima IV's voice driver, Nox Archaist's
 // Eric Rangell music driver, every PT3 player) depend on.
 //
-// What we stage:
-//   1. Plug a Mockingboard into slot 4 with cpu_ wired.
-//   2. Install a tiny IRQ handler at $0400 that bumps a counter byte in
-//      zero page and acks T1 (reads T1CL).
-//   3. Install $03FE/$03FF (ProDOS-style IRQ vector indirect) and the
-//      $FFFE/$FFFF brk/irq vector pointing at a thin trampoline that
-//      jumps through $03FE.
-//   4. Set up T1: latch = 50 cycles, continuous mode, IER enabled.
-//   5. CLI to allow IRQs.
-//   6. Run an idle loop (JMP self) at $0500 for a few hundred cycles.
-//   7. Assert that the handler ran multiple times — meaning IRQs got
-//      delivered from the Mockingboard through the CPU to user code.
+// A handler at $0400 (INC $06, ack by reading T1CL) is reached through
+// $FFFE/$FFFF → trampoline → $03FE/$03FF while the CPU idles on JMP self at
+// $0500, T1 free-running every 50 cycles with its IER bit set. The handler
+// must run many times.
 //
-// Pre-fix behaviour: with batched slice advances, T1 fires only at
-// the slice boundary. For a 50-cycle latch and a CPU step of 1
-// instruction at a time (~3 cycles per JMP), the CPU runs HUNDREDS
-// of instructions before any slice advance happens — meaning the
-// IRQ is "frozen" until the next mem.advanceCycles(N) call. The
-// lazy-sync added in commit 7848c12 fires on slotRomRead/Write but
-// the CPU isn't touching the Mockingboard between IRQs, so the IRQ
-// pin only flips at mem.advanceCycles boundaries.
+// The trap: the card's lazy sync fires only on slotRomRead/Write, and the
+// idle CPU does not touch the card between IRQs, so the IRQ pin flips only
+// at mem.advanceCycles boundaries. Batched in long slices, a 50-cycle T1
+// stays "frozen" for hundreds of instructions.
 
 #include "Memory.h"
 #include "M6502.h"

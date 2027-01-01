@@ -17,26 +17,20 @@
 // DIGIDREAM 1 (French Touch) Mockingboard audio A/B probe — diagnostic,
 // NOT a pinned test (needs disks_5.4/demo/digidream/DD.dsk + roms/).
 //
-// Why
-// ---
-// DD1 drives BOTH AY chips, adds a ~6.8 kHz 4-bit PCM "digidrum" written
+// Why: DD1 drives BOTH AY chips, adds a ~6.8 kHz 4-bit PCM "digidrum" written
 // into a volume register from a VIA1 T1 IRQ, and runs a hardware-envelope
-// buzzer on channel A. That is the densest register traffic in the corpus,
-// so it is the material that exposes any regression in the audio-thread
-// replay path. This probe renders DD1's real boot to a .wav so two builds
-// of `Mockingboard.cpp` (worktree vs `git show HEAD:`) can be compared
-// sample-for-sample.
+// buzzer on channel A: the densest register traffic in the corpus, so it
+// exposes any regression in the audio-thread replay path. The probe renders
+// DD1's real boot to a .wav so two builds of `Mockingboard.cpp` (worktree vs
+// `git show HEAD:`) can be compared sample-for-sample.
 //
-// What it does
-// ------------
-// Boots DD.dsk on //e Enhanced PAL (128 K) with a Disk II in slot 6 and a
-// MockingboardCard in slot 4, then drives the machine in the SAME cadence
-// the real emulator uses:
+// It boots DD.dsk on a //e Enhanced PAL (128 K), Disk II in slot 6,
+// MockingboardCard in slot 4, in the SAME cadence the real emulator uses:
 //
 //   per wall-clock 50 Hz frame:
 //     * run one video frame of CPU cycles (20313 PAL — or 1'000'000 when
-//       the Disk II motor is on, which is exactly what MainWindow's
-//       `disk_turbo` does, MainWindow.cpp:6789-6797);
+//       the Disk II motor is on, as `disk_turbo` does:
+//       MainWindow::updateAutoTurbo);
 //     * pull 882 audio samples (44100/50) from the card's AudioSource in
 //       256-frame buffers, carrying the fractional remainder — the same
 //       granularity mismatch the real AudioDevice callback has.
@@ -61,8 +55,8 @@
 // steady_clock + OS scheduling). Their relative phase random-walks; the
 // argument bounds that walk in samples (441 = ±10 ms, a normal scheduling
 // hiccup). 0 = the idealised, perfectly locked cadence.
-// `buffer-frames` is the device period size (AudioDevice.cpp:187 asks for
-// 256, but the backend may hand back 480/512/1024).
+// `buffer-frames` is the device period size (AudioBufferPolicy.h asks for
+// 256 on desktop, but the backend may hand back 480/512/1024).
 
 #include "AyPsgSynth.h"
 #include "DiskIICard.h"
@@ -167,10 +161,10 @@ int main(int argc, char** argv)
 
     M6502 cpu(&mem);
     mem.setCpu(&cpu);
-    // MUST mirror MainWindow::plugMockingboard (MainWindow.cpp:1530): without
-    // it `cpu_` stays null, `lastSyncCycle_` never leaves 0, EVERY AY event is
-    // stamped cycle 0 and `latestAyEventCycle_` never rises — which silently
-    // disables the whole cycle-stamped replay path being measured here.
+    // MUST mirror AudioCoordinator::configureMixerCard: without setCpu, `cpu_`
+    // stays null, `lastSyncCycle_` never leaves 0, EVERY AY event is stamped
+    // cycle 0 and `latestAyEventCycle_` never rises — which silently disables
+    // the whole cycle-stamped replay path being measured here.
     mb->setCpu(&cpu);
     cpu.hardReset();
     mem.slotBus().reset();

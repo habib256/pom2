@@ -16,20 +16,15 @@
 
 // Mockingboard AY-3-8910 audio-QUALITY regression test.
 //
-// The existing `mockingboard_smoke_test` asserts that the synthesiser is
-// not silent and that a tone lands within 6 % of its nominal pitch. That
-// left every audio-fidelity defect free to regress unnoticed. This file
-// pins the properties the 2026-08-01/02 rendering work bought, each of
-// which was measurably broken before it:
+// `mockingboard_smoke_test` only asserts that the synthesiser is not silent
+// and that a tone lands within 6 % of its nominal pitch. This file pins the
+// audio fidelity:
 //
-//   1. SPECTRAL PURITY. The renderer used to advance the AY's counters in
-//      integer clock/8 ticks inside a per-output-sample loop and then
-//      point-sample the mixer once at the end, throwing away the
-//      sub-sample edge position it had just computed. Every square-wave
-//      edge snapped to the 44.1 kHz grid and every harmonic above Nyquist
-//      folded back into the audible band. Box-integrating the mixer over
-//      the ticks each output sample spans fixes both. MAME avoids the
-//      problem by construction: it renders on the chip's own clock/8 grid
+//   1. SPECTRAL PURITY. The mixer is box-integrated over the clock/8 ticks
+//      each output sample spans. Point-sampled once per output sample, every
+//      square-wave edge snaps to the 44.1 kHz grid and every harmonic above
+//      Nyquist folds back into the audible band. MAME avoids the problem by
+//      construction: it renders on the chip's own clock/8 grid
 //      (`ay8910.cpp:1298`) and decimates with a real resampler
 //      (`src/emu/resampler.cpp`).
 //
@@ -37,26 +32,22 @@
 //      only ever adds — so a channel with tone and noise both masked off
 //      in R7 is pure DC, and every volume write steps that DC. MAME
 //      high-passes each speaker at 20 Hz by default
-//      (`src/emu/audio_effects/filter.cpp:39-44,63-68`); POM2 now does the
+//      (`src/emu/audio_effects/filter.cpp:39-44,63-68`); POM2 does the
 //      same on the card output.
 //
-//   3. SUB-BUFFER WRITE PLACEMENT UNDER A BURSTY PRODUCER. This is the
-//      one that mattered most in practice. The CPU worker publishes a
-//      whole video frame of register writes in one burst (~17045 cycles)
-//      while an audio callback only covers ~5937 cycles, so a burst
-//      always contains ~3 callbacks' worth of future writes. The renderer
-//      used to drain the entire queue every callback, dump everything it
-//      could not place at the buffer edge — where only the last value
-//      written to each register survived — and then park the cursor on
-//      the newest event. Volume-register PWM was destroyed. Test 3
-//      reproduces exactly that technique: Digidream 2's channel-A "SID
-//      voice", which is 54 % of that demo's entire register traffic.
+//   3. SUB-BUFFER WRITE PLACEMENT UNDER A BURSTY PRODUCER. The one that
+//      matters most in practice. The CPU worker publishes a whole video
+//      frame of register writes in one burst (~17045 cycles) while an audio
+//      callback only covers ~5937 cycles, so a burst always contains ~3
+//      callbacks' worth of future writes. They must wait for their buffer:
+//      dumped at the buffer edge, only the last value of each register
+//      survives and volume-register PWM is destroyed. Test 3 reproduces that
+//      technique: Digidream 2's channel-A "SID voice", 54 % of that demo's
+//      entire register traffic.
 //
-//   4. LOW-FREQUENCY RESPONSE. The DC blocker of (2) started life as a
-//      1-pole filter at MAME's 20 Hz corner. MAME's is a 2-pole
-//      Butterworth, which is flat where a 1-pole is already drooping, so
-//      POM2 was throwing away up to 0.8 dB of the AY's bottom two octaves.
-//      Test 5 measures the fundamental against the analytic filter.
+//   4. LOW-FREQUENCY RESPONSE. The DC blocker of (2) is a 2-pole
+//      Butterworth like MAME's; a 1-pole at the same 20 Hz corner loses up to
+//      0.8 dB of the AY's bottom two octaves. See test 5.
 //
 // The two ways the cycle-stamped timeline itself can break — a rewind, and
 // an out-of-band bank wipe — are pinned separately in
@@ -183,9 +174,9 @@ double inharmonicFraction(const std::vector<float>& x, double f0, double sr)
 void testTonalPurity(int pacing = 1, int accelerator = 1)
 {
     // TP = 16 -> 1022727/(16*16) = 3995 Hz. High enough that a
-    // point-sampler folds a lot of energy back (the pre-fix renderer
-    // measured about -11 dB of inharmonic energy here, i.e. ~7 % of total
-    // power), low enough to stay musically ordinary.
+    // point-sampler folds a lot of energy back (measured: about -11 dB of
+    // inharmonic energy here, i.e. ~7 % of total power), low enough to stay
+    // musically ordinary.
     constexpr int kPeriod = 16;
     MockingboardCard card(4);
     card.setSampleRate(kSr);
@@ -217,9 +208,8 @@ void testTonalPurity(int pacing = 1, int accelerator = 1)
     const double frac = inharmonicFraction(buf, f0, kSr);
     std::printf("  tone TP=%d (%.0f Hz): inharmonic energy = %.2f %% (%.1f dB)\n",
                 kPeriod, f0, frac * 100.0, 10.0 * std::log10(frac));
-    // The pre-fix renderer sat at roughly 7 % here. Box integration takes
-    // it well below 1 %; assert 2 % so the test pins the improvement
-    // without being brittle about the exact filter.
+    // Box integration sits well below 1 % (a point-sampler: ~7 %); assert
+    // 2 % so the test is not brittle about the exact filter.
     assert(frac < 0.02);
 }
 
@@ -251,7 +241,7 @@ void testNoDcOffset()
     mean /= static_cast<double>(N);
     std::printf("  constant-level channel: residual DC = %.6f\n", mean);
     // Without the blocker this is the full channel level (~0.33 after the
-    // /3 normalisation). One pole at 20 Hz kills it to the noise floor.
+    // /3 normalisation); the 20 Hz high-pass takes it to the noise floor.
     assert(std::fabs(mean) < 0.005);
 }
 
@@ -334,26 +324,24 @@ void testVolumePwmUnderBurstyProducer()
 
     std::printf("  volume PWM: measured=%.1f Hz expected=%.1f Hz rms=%.4f\n",
                 measured, kExpectedHz, rms);
-    // Pre-fix, ~90 % of these writes were dumped at the buffer edge where
-    // only the last value of each burst survived, so the PWM collapsed to
-    // the ~60 Hz burst rate (or to silence) instead of reproducing 511 Hz.
+    // Writes dumped at the buffer edge (~90 % of these, when future events
+    // are not held back) collapse the PWM to the ~60 Hz burst rate, or to
+    // silence, instead of 511 Hz.
     assert(rms > 0.02);
     assert(measured > kExpectedHz * 0.90 && measured < kExpectedHz * 1.10);
 }
 
 // ─── Test 3b: dense digi stream + both AYs must not glitch ──────────────
-// Digidream 1's profile, and the case that caught a bad first attempt at
-// the jitter-buffer cursor. DD1 drives BOTH AYs and runs a 4-bit PCM
+// Digidream 1's profile. DD1 drives BOTH AYs and runs a 4-bit PCM
 // "digidrum" into a volume register from a VIA1 T1 interrupt at ~6.8 kHz,
 // on top of the 50 Hz pattern player. That is ~40x the write density of
 // DD2's SID voice, so any instability in the replay cursor shows up as
 // broadband glitch energy rather than as a subtle timing shift.
 //
-// What it caught: the cursor's re-anchor fought the (then separate)
-// backward-jump guard. A forward re-anchor left older queued events
-// behind the cursor, the backward guard yanked it back, and the two
-// alternated every callback — audible as tempo instability on DD1 while
-// DD2, with a far sparser stream, mostly got away with it.
+// The bug class it guards: a forward re-anchor that leaves older queued
+// events behind the cursor fights a separate backward-jump guard, the two
+// alternating every callback — audible as tempo instability on DD1, mostly
+// masked on DD2's far sparser stream.
 void testDenseDigiStreamBothChips(int kChunk, int pacing = 1, int accelerator = 1)
 {
     Memory mem;
@@ -367,9 +355,8 @@ void testDenseDigiStreamBothChips(int kChunk, int pacing = 1, int accelerator = 
     // incidental: the replay cursor's target lag is sized in PAL frames,
     // so a PAL producer is the case where the lag swings across its full
     // range every frame. An NTSC producer emits a SHORTER burst than the
-    // target lag and never exercises the bottom of that swing — which is
-    // exactly why the first version of this test passed against the buggy
-    // cursor it was written to catch.
+    // target lag, never exercises the bottom of that swing, and lets a
+    // buggy cursor pass.
     card.setCpuClock(kPalClockHz);
     if (pacing != 1 || accelerator != 1) {
         card.setCpuClock(kPalClockHz * pacing * accelerator);
@@ -402,14 +389,12 @@ void testDenseDigiStreamBothChips(int kChunk, int pacing = 1, int accelerator = 
     // periodSizeInFrames): 256 on the desktop, 2048 in the browser, whose
     // ScriptProcessor callback renders ~2.3 producer frames at once — the
     // replay cursor's lag must cover the whole callback or it re-anchors on
-    // every one (2026-10-23, the WASM build's choppy Mockingboard).
+    // every one (a choppy Mockingboard in the WASM build).
     // Deliberately not a divisor of kFrameSamples: 882/256 = 3.445
     // buffers per producer tick, so the phase between producer and
     // consumer drifts continuously and the replay cursor's lag sweeps its
-    // whole range instead of sitting at one value. An earlier version of
-    // this test consumed exactly 882 samples per frame in 3 equal chunks;
-    // that locks the lag at a constant and made the test pass against the
-    // very cursor bug it was written to catch.
+    // whole range. Exactly 882 samples per frame in 3 equal chunks would
+    // lock the lag at a constant and let a cursor bug pass.
     constexpr int    kFrames       = 200;
 
     AudioSource* src = card.audioSource();
@@ -455,8 +440,8 @@ void testDenseDigiStreamBothChips(int kChunk, int pacing = 1, int accelerator = 
         // CEIL, not floor: a device asks for a buffer when its period
         // STARTS, whether or not the producer has covered all of it yet —
         // the callback that renders past the producer's present. Flooring
-        // only ever asked once the samples existed, which no real device
-        // waits for, and hid the browser's 2048-frame overrun.
+        // would ask only once the samples exist, which no real device waits
+        // for, and hide the browser's 2048-frame overrun.
         int budget = static_cast<int>(std::ceil(samplesOwed / kChunk)) + extra;
         for (int c = 0; c < budget; ++c) {
             src->fillAudioBuffer(chunk.data(), kChunk);
@@ -487,30 +472,23 @@ void testDenseDigiStreamBothChips(int kChunk, int pacing = 1, int accelerator = 
 }
 
 // ─── Test 3c: an IDLE producer must not disturb the replay cursor ───────
-// The case a continuous-write harness can never show, and the one that
-// actually broke Digidream 1. Music has gaps: part transitions, disk
-// loads, silence between patterns. During a gap the CPU keeps running but
-// emits no AY writes, so `latestAyEventCycle_` freezes while the audio
-// thread keeps consuming and the replay cursor keeps advancing.
-//
-// The first version of the pacing guard treated that as "the consumer has
-// run up onto the producer" and re-anchored — every single callback, for
-// the whole gap, dragging the cursor progressively further behind real
-// CPU time. When writes resumed, the cursor was hundreds of thousands of
-// cycles late, the starvation branch fired, and a buffer's worth of
-// events went out in a lump. Audible as a tempo glitch on resumption.
+// The case a continuous-write harness can never show. Music has gaps: part
+// transitions, disk loads, silence between patterns. During a gap the CPU
+// keeps running but emits no AY writes, so `latestAyEventCycle_` freezes
+// while the audio thread keeps consuming and the replay cursor advancing.
+// A pacing guard that reads this as "the consumer has run up onto the
+// producer" re-anchors every callback, dragging the cursor hundreds of
+// thousands of cycles behind; on resumption the starvation branch fires and
+// a buffer's worth of events goes out in a lump (heard on Digidream 1).
 //
 // This test plays, goes quiet, then plays again, and looks at the audio
 // RIGHT AFTER the resumption.
 //
-// HONEST SCOPE: it pins that resumption works, and it would catch a cursor
-// that failed to recover from a gap at all. It does NOT discriminate the
-// specific defect described above — measured against a deliberately
-// restored buggy guard it produces identical numbers, because that guard
-// still self-heals via the starvation branch within one buffer. The defect
-// is real (it was caught from a live run's instrumentation, not from this
-// harness) but its blast radius is one mis-placed buffer, so do not read a
-// pass here as proof that gap handling is optimal.
+// HONEST SCOPE: it would catch a cursor that never recovers from a gap. It
+// does NOT discriminate the defect above: with that guard deliberately put
+// back it produces identical numbers, because the starvation branch
+// self-heals within one buffer (the defect was caught from a live run's
+// instrumentation). A pass is no proof that gap handling is optimal.
 void testIdleProducerThenResume()
 {
     Memory mem;
@@ -659,13 +637,11 @@ void testEnvelopeShapes()
         // it through a fresh blocker of the same type, and see which one
         // the render actually matches.
         //
-        // This used to run the blocker backwards instead, which only
-        // worked while it was one pole. Inverting the MAME biquad the card
-        // now uses means a recursion with a DOUBLE pole at z = 1 driven by
-        // float-quantised samples — a double integrator on the
-        // quantisation noise, which diverges over the ~45 k samples this
-        // test captures. Matching forward is filter-agnostic and, unlike
-        // the inverse, also pins the LEVELS rather than just their order.
+        // Do not invert the blocker: the MAME biquad's inverse is a
+        // recursion with a DOUBLE pole at z = 1 driven by float-quantised
+        // samples — a double integrator on the quantisation noise, which
+        // diverges over the ~45 k samples captured here. Matching forward is
+        // filter-agnostic and also pins the LEVELS, not just their order.
         const auto reference = [&](int cand) {
             std::vector<float> ref(buf.size(), 0.0f);
             pom2::ay::DcBlocker dc;
@@ -717,11 +693,11 @@ void testEnvelopeShapes()
 // to `true`, `reset_fh` to 20, `reset_qh` to `DEFAULT_Q = 0.7071067f` from
 // `filter.h`; coefficients from `build_highpass`).
 //
-// POM2 used a 1-POLE blocker at the same corner until 2026-08-02. Same
-// -3 dB point, very different passband: a 1-pole is already drooping an
-// octave up where the Butterworth is flat, and the AY's bass register is
-// exactly there. Measured deficit against MAME, single tone at amplitude
-// 15: 0.76 dB at 27.5 Hz, 0.46 dB at 55 Hz, 0.23 dB at 82.5 Hz.
+// A 1-POLE blocker at the same corner has the same -3 dB point but a very
+// different passband: it is already drooping an octave up where the
+// Butterworth is flat, and the AY's bass register is exactly there. Its
+// measured deficit against MAME, single tone at amplitude 15: 0.76 dB at
+// 27.5 Hz, 0.46 dB at 55 Hz, 0.23 dB at 82.5 Hz.
 //
 // Everything ELSE in the chain measured transparent down to 27.5 Hz, which
 // is why this test asserts against the analytic filter response rather
@@ -780,7 +756,7 @@ void testLowFrequencyResponse()
         const double r = f0 / 20.0;
         const double expected = ideal * (r * r / std::sqrt(1.0 + r * r * r * r));
         const double devDb = 20.0 * std::log10(meas / expected);
-        // What the old 1-pole would have given, for the record.
+        // What a 1-pole would give, for comparison.
         const double onePole = ideal * (f0 / std::sqrt(f0 * f0 + 400.0));
         std::printf("  f0=%7.2f Hz  fund=%.6f  vs MAME 2-pole %+.2f dB "
                     "(1-pole would be %+.2f dB)\n",
@@ -793,13 +769,12 @@ void testLowFrequencyResponse()
 
 // ─── Test 8: a CPU-driven PWM edge is placed WITHIN the sample ──────────
 //
-// Bug hunt #19. Tone, noise and envelope edges were always sub-sample placed
-// (`stepTick` fires at a fractional `tickPhase`), but a REGISTER-driven edge
-// was not: the render loop applied every event stamped anywhere inside a
-// sample before integrating any of it, so the edge snapped to the output grid
-// — 0 to 22.7 us early at 44.1 kHz, never late, uniformly distributed. That
-// is the whole of a volume-PWM digidrum, and it reads as a gritty noise floor
-// rather than as a pitch error.
+// Tone, noise and envelope edges are sub-sample placed (`stepTick` fires at a
+// fractional `tickPhase`); a REGISTER-driven edge must be too, by splitting
+// the sample at the write. Applying every event stamped inside a sample before
+// integrating it snaps the edge to the output grid — 0 to 22.7 us early at
+// 44.1 kHz, never late, uniformly distributed: for a volume-PWM digidrum, a
+// gritty noise floor rather than a pitch error.
 //
 // The measurement is the one test 1 uses for tones, applied to a PWM whose
 // period is deliberately incommensurate with the sample grid: the sample-and
@@ -871,7 +846,7 @@ void testPwmSubSamplePlacement()
 // flush in `DcBlocker::process` the rounded biquad locks into a zero-input
 // limit cycle in the subnormal range (y1 = y2 ~ 6e-43 forever, measured at
 // 44.1 / 48 / 96 kHz), and on x86 every operation on a subnormal costs
-// ~100 cycles, on every sample, for every card (bug hunt 2026-12-22).
+// ~100 cycles, on every sample, for every card.
 void testDcBlockerSettlesToZero()
 {
     for (uint32_t sr : {44100u, 48000u, 96000u}) {

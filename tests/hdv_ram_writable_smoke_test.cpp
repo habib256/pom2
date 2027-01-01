@@ -14,19 +14,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// HDV RAM-writable smoke test. Pins the Nox-Archaist crash fix: a ProDOS
-// hard disk with no medium write-protect flag must present a READ/WRITE
-// volume to ProDOS even when host-file write-back is OFF (the default).
+// HDV RAM-writable smoke test: a ProDOS hard disk with no medium
+// write-protect flag must present a READ/WRITE volume to ProDOS even when
+// host-file write-back is OFF.
 //
-// The crash mechanism this guards against: ProDOSHardDiskCard used to fold
-// the "don't modify my .hdv file" preference into isWriteProtected(), so a
-// default-mounted HDV reported write-protected on the $Cn03 status register
-// (bit 6). The ROM WRITE_BLOCK trampoline reads that bit and returns ProDOS
-// error $2B without writing — so a game that writes state on the fly (Nox
-// Archaist entering a city) got an unexpected write-protect error on its own
-// boot volume and crashed. The fix: status bit 6 reflects only the real
-// medium WP flag (2MG header); RAM writes always succeed; persistence to the
-// host file is the separate write-back opt-in.
+// The trap: the "don't modify my .hdv file" preference must not reach
+// isWriteProtected(). The ROM WRITE_BLOCK trampoline reads bit 6 of the $Cn03
+// status register and returns ProDOS error $2B without writing, and a game
+// that writes state on the fly (Nox Archaist entering a city) crashes on that
+// error from its own boot volume. Bit 6 reflects only the real medium WP flag
+// (2MG header); RAM writes always succeed; persistence to the host file is
+// the separate write-back setting.
 //
 // What is checked here, at the soft-switch register level (no ROM, no CPU):
 //   1. Raw .hdv, write-back OFF: status bit7=loaded, bit6=NOT-WP; a block

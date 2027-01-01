@@ -18,21 +18,15 @@
 //
 // The snapshot carries the recorded voice's playback cursor, because the
 // libretro core restores a state every frame under run-ahead and a rollback
-// must replay the same speech. Until 2026-12-22 only the recorded voice moved
-// that cursor: the same program, the same inputs, saved a different state
-// with `ssi263a.bin` present (the chip-model voice) or with the formant voice,
-// so two netplay peers with different `system/pom2` folders disagreed.
-// Now every voice walks it (`Ssi263::renderRecorded` with no output).
+// must replay the same speech. Every voice walks that cursor
+// (`Ssi263::renderRecorded` with no output); otherwise two netplay peers with
+// different `system/pom2` folders (`ssi263a.bin` present or not) disagree.
 //
 // The same script is run under the three voices, untimed (EchoPlusCard)
 // and timed (Sound II / Phasor) and through the x2 squeeze; the snapshot is
 // compared after every step. The native voice runs on a made-up parameter
 // table installed with its own SHA-256, so no dump is needed. Its own
 // process: the table is process-wide and one-shot.
-//
-// Fails before the fix: the formant and native snapshots keep the cursor
-// where the last register write left it (offset 0) while the recorded one
-// has walked on.
 
 #include "Sha256.h"
 #include "Ssi263.h"

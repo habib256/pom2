@@ -16,21 +16,19 @@
 
 // Tom Harte "SingleStepTests/65x02" ProcessorTests harness.
 //
-// Source of truth: https://github.com/SingleStepTests/65x02 — randomly
-// generated, single-instruction test vectors that pin the full processor +
-// memory state *before* and *after* one opcode, plus the per-cycle bus
-// activity. Each opcode has its own `NN.json` file (NN = opcode hex) holding
-// 10 000 vectors. We validate POM2's M6502 against:
+// https://github.com/SingleStepTests/65x02 — random single-instruction
+// vectors: processor + memory state before and after one opcode, plus the
+// per-cycle bus activity. One `NN.json` per opcode (hex), 10 000 vectors each:
 //
 //   * the NMOS 6502 set  → `6502/v1/*.json`
 //   * the 65C02 CMOS set → `wdc65c02/v1/*.json`  (WDC W65C02S superset: the
 //     Rockwell bit ops (SMBn/RMBn/BBRn/BBSn), POM2's CMOS table. Its `cb`
 //     and `db` files are EMPTY upstream @ 2f6980a2: WAI/STP have no vectors.)
 //
-// POM2's M6502 is **instruction-stepped**, not cycle-stepped: one `run(1)`
-// executes a whole opcode and returns its cycle total, and `Memory::memRead/
-// memWrite` are non-virtual (no per-access bus hook). So we cannot replay the
-// exact per-cycle bus *order*. What we CAN — and do — validate cycle-exactly:
+// POM2's M6502 is **instruction-stepped**: one `run(1)` executes a whole
+// opcode and returns its cycle total, and `Memory::memRead/memWrite` are
+// non-virtual (no per-access bus hook). So the per-cycle bus *order* is NOT
+// checked. What is:
 //
 //   1. final A / X / Y / SP / PC                         (register file)
 //   2. final P, comparing the 6 architectural flags      (N V D I Z C)
@@ -39,16 +37,13 @@
 //      IRQ/NMI B=0) are still validated — they land in stack RAM and are
 //      caught by the memory check below.
 //   3. final RAM at every address the vector lists        (memory effects)
-//   4. cycle count == length of the vector's `cycles[]`   (← the timing gate;
-//      this is the class of bug that the hand-picked cpu_cycle_count_test was
-//      built to catch, now generalised to every opcode × 10 000 states)
+//   4. cycle count == length of the vector's `cycles[]`   (the timing gate:
+//      cpu_cycle_count_test's hand-picked cases, for every opcode)
 //
-// Since 2026-10-21 the undocumented NMOS opcodes compute their results
-// (M6502_Undoc.cpp) and all 66 non-JAM files pass; the JAMs halt. The default CTest run
-// points at a curated set of *documented* opcodes (downloaded at configure
-// time); pass `--skip` / `--only` to scope a hand-run, and use
-// tests/fetch_tomharte.sh to pull the full 256-opcode set for exhaustive
-// local validation.
+// The undocumented NMOS opcodes compute their results (M6502_Undoc.cpp) and
+// all 66 non-JAM files pass; the JAMs halt. The default CTest run points at a
+// curated set of *documented* opcodes (downloaded at configure time);
+// tests/fetch_tomharte.sh pulls the full 256-opcode set for a local sweep.
 //
 // Usage:
 //   tomharte_cpu_test <nmos|cmos> <dir-of-json> [--max N] [--only hh,hh]
@@ -58,11 +53,8 @@
 //
 // 77 is ctest's SKIP_RETURN_CODE (wired in tests/CMakeLists.txt), NOT 0.
 // An absent corpus must never read as a pass: this gate is the widest
-// cycle-count CPU check POM2 has ([D], an emulator's vectors: real-chip captures
-// outrank them, DEV.md), and a green line saying "Passed 0.00s"
-// for a suite that ran zero vectors is the exact failure shape TODO.md
-// names as the lesson of the 2026-08-28 pass — a mechanism that reports
-// success while doing nothing.
+// cycle-count CPU check POM2 has ([D], an emulator's vectors: real-chip
+// captures outrank them, DEV.md).
 
 #include "M6502.h"
 #include "Memory.h"
@@ -279,12 +271,9 @@ bool runVector(M6502& cpu, Memory& mem, const Vector& v, std::string& why) {
     cpu.setXRegister(v.initial.x);
     cpu.setYRegister(v.initial.y);
     cpu.setStatusRegister(v.initial.p);
-    // Clear the KIL/JAM + STP halt latch. `step()` short-circuits before the
-    // opcode fetch while it is set, and only a reset clears it on real
-    // silicon — so a single vector that lands on an NMOS JAM ($02/$12/$22/…)
-    // or a CMOS STP ($DB) would otherwise freeze the shared CPU for EVERY
-    // later vector in the run. Each vector is an independent machine state,
-    // so the latch has to be re-armed here alongside the register file.
+    // Clear the KIL/JAM + STP halt latch (only a reset does on real silicon):
+    // one vector landing on an NMOS JAM ($02/$12/$22/…) or a CMOS STP ($DB)
+    // would otherwise freeze the shared CPU for EVERY later vector.
     cpu.setHalted(false);
     for (const RamCell& c : v.initial.ram) mem.memWrite(c.addr, c.val);
 
@@ -435,13 +424,10 @@ int main(int argc, char** argv) {
         ++filesRun;
         grandTotal += r.total;
         grandPass  += r.passed;
-        // A file that parsed to ZERO vectors is a failure, not a pass.
-        // `r.passed == r.total` is 0 == 0 for a truncated or empty JSON, so
-        // an opcode nobody verified used to print OK and count towards
-        // `filesRun`, which also disarmed the "nothing verified" skip below.
-        // The ctest path is protected by `pom2_download_pinned`'s SHA-256,
-        // but the documented manual sweep (tests/fetch_tomharte.sh + this
-        // binary) is not: a 404 leaves a 0-byte file behind.
+        // A file that parsed to ZERO vectors is a failure: `r.passed ==
+        // r.total` is 0 == 0 for a truncated or empty JSON. The ctest path has
+        // `pom2_download_pinned`'s SHA-256, but the manual sweep
+        // (tests/fetch_tomharte.sh) does not: a 404 leaves a 0-byte file.
         const bool fileOk = (r.total > 0 && r.passed == r.total);
         if (!fileOk) anyFail = true;
         std::printf("  %-2s : %6d/%-6d %s%s\n", stem.c_str(), r.passed, r.total,

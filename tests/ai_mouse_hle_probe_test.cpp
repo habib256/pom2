@@ -14,15 +14,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// AI control /mouse endpoint vs the AppleWin-HLE mouse card.
-//
-// Regression pinned: AiControlServer::handleMouse probed the SlotBus with
-// `dynamic_cast<MouseCard*>` only. MouseCardAppleWin is a SIBLING class
-// (not derived from MouseCard) and is the default built-in mouse on every
-// //c profile — so POST /mouse answered 503 "no Mouse Card plugged" on the
-// machines that always have a mouse. The endpoint now also recognises the
-// HLE card (by its kCardName tag — see the comment in AiControlServer.cpp
-// for why not dynamic_cast) and drives its setHostMouse.
+// AI control /mouse endpoint vs the AppleWin-HLE mouse card and the //c's IOU
+// mouse. MouseCardAppleWin is a SIBLING class, not derived from MouseCard, so
+// a `dynamic_cast<MouseCard*>` alone misses it and POST /mouse answers 503.
+// The endpoint recognises it by its kCardName tag (MouseCardAppleWin.h
+// says why not dynamic_cast) and drives its setHostMouse.
 //
 // Split out of ai_control_server_smoke_test.cpp because this binary must
 // additionally link MouseCardAppleWin.cpp (+ its MC6821 PIA), which the
@@ -160,15 +156,15 @@ int main()
     HttpResponse r = postMouse("{\"dx\":1}");
     assert(r.status == 503 && contains(r.body, "no Mouse Card"));
 
-    // Plug the AppleWin-HLE variant at the //c's built-in mouse slot. No
-    // ROM needed: the endpoint stores host position via setHostMouse only.
+    // The //c's built-in mouse slot. No ROM needed: the endpoint stores host
+    // position via setHostMouse only.
     {
         std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ctrl.memory().slotBus().plug(4, std::make_unique<MouseCardAppleWin>(4));
     }
 
-    // The endpoint must FIND the HLE card (used to 503 here) and run the
-    // same accumulator protocol as for the LLE card.
+    // The endpoint must FIND the HLE card and run the same accumulator
+    // protocol as for the LLE card.
     r = postMouse("{\"dx\":40,\"dy\":10}");
     assert(r.status == 200);
     assert(contains(r.body, "\"x\":40") && contains(r.body, "\"y\":10"));
@@ -177,11 +173,11 @@ int main()
     assert(r.status == 200);
     assert(contains(r.body, "\"x\":12") && contains(r.body, "\"y\":34"));
     assert(contains(r.body, "\"btn\":1"));
-    // `reset` pushes nothing since 2026-11-07: the counter is the card's.
+    // `reset` pushes nothing: the counter is the card's.
     r = postMouse("{\"reset\":1}");
     assert(contains(r.body, "\"x\":12") && contains(r.body, "\"y\":34"));
 
-    // The actual //c default is now the IOU, with no EPROM/PIA card.
+    // The actual //c default is the IOU, with no EPROM/PIA card.
     {
         auto st = ctrl.lockState();
         st.memory().slotBus().plug(4, std::make_unique<IIcMouse>());

@@ -4,12 +4,10 @@
 // persistent_modal — a modal that must be answered survives the windows
 // POM2 focuses during its first frames (PersistentModal.h).
 //
-// Bug hunt pass 5 (2026-12-17): on a first launch with no ROM, the log said
-// "first-launch offer: 58 catalogued dumps are not installed" and no offer
-// was ever on screen. The modal was opened once, on the first frame, and a
-// window given SetNextWindowFocus() the next frame closed it (ImGui's
-// FocusWindow closes the popups above the focused window). The first block
-// pins that mechanism, the second the fix.
+// A modal opened once, on the first frame, is closed by a window given
+// SetNextWindowFocus() the next frame (ImGui's FocusWindow closes the popups
+// above the focused window): the first launch's ROM offer would never be on
+// screen. Block 1 pins that mechanism, block 2 what keepModalRequested does.
 #include "PersistentModal.h"
 #include "imgui.h"
 
@@ -91,8 +89,8 @@ int main()
     unsigned char* pixels; int width, height;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
 
-    // 1. Opened once (the old code): a focus request the next frame closes
-    //    it, and nothing brings it back.
+    // 1. Opened once: a focus request the next frame closes it, and nothing
+    //    brings it back.
     {
         bool unanswered = true;
         check(frame(false, false, true, false, unanswered), "opened on the first frame");
@@ -116,9 +114,9 @@ int main()
     }
 
     // 3. Another modal opened once while the kept one waits: ImGui replaces
-    //    a root-level popup with the one opened after it, and re-opening the
-    //    kept one every frame then closed the other for ever (bug hunt pass
-    //    9, 2026-12-17). The kept one waits until the other is answered.
+    //    a root-level popup with the one opened after it, so re-opening the
+    //    kept one every frame would close the other for ever. The kept one
+    //    waits until the other is answered.
     {
         bool unanswered = true;
         check(frame2(false, false, unanswered) == 1, "kept modal up");

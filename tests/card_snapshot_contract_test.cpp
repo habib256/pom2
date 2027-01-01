@@ -30,17 +30,16 @@
 //   P4  the restored card and the original answer the next 600 bus accesses
 //       identically, register byte for register byte and IRQ line included.
 //
-// Caught on first run: PhasorCard rejecting its own blob whenever the mode
-// register held an un-named value, and LironCard restoring an IWM whose clock
-// then jumped the whole rewind depth forward.
+// Bug classes it guards: a card rejecting its own blob (PhasorCard, un-named
+// mode value), a restored IWM whose clock jumps the whole rewind depth forward
+// (LironCard).
 //
-// Two additions (2026-09-16). The bare constructors below leave the ROM-gated
-// cards without firmware, so a Liron never enabled a drive and the 68705 on
-// the mouse never ran — which is how two lossy restores went unseen. Those
-// cards are ALSO built through SlotCardFactory, with the shipped dumps; that
-// half found the Liron flushing its restored write window into the drive and
-// the 68705 loader halving the mouse's timer. And every key of the slot
-// catalog must map to an entry here, so a new card cannot be left out.
+// The bare constructors leave the ROM-gated cards without firmware: a Liron
+// never enables a drive, the mouse's 68705 never runs, and a lossy restore
+// goes unseen (a Liron flushing its restored write window into the drive, the
+// 68705 loader halving the mouse's timer). Those cards are ALSO built through
+// SlotCardFactory, with the shipped dumps. Every key of the slot catalog must
+// map to an entry here, so a new card cannot be left out.
 #include "CffaCard.h"
 #include "Cffa3000Card.h"
 #include "ClockCard.h"
@@ -141,8 +140,8 @@ void drive(SlotPeripheral& c, uint32_t seed)
 
 // A second history, $C0nX-heavy with long waits: the one that walks a
 // Liron with firmware into WRITE mode with a drive enabled, where the plain
-// `drive()` above never gets. It is what exposed the restore that flushed
-// the IWM's write window (P1c).
+// `drive()` above never gets. It catches a restore that flushes the IWM's
+// write window (P1c).
 void driveLong(SlotPeripheral& c, uint32_t seed)
 {
     for (int i = 0; i < 400; ++i) {
@@ -172,10 +171,8 @@ void hexdiff(const Blob& a, const Blob& b)
 int failures = 0;
 
 // A card may write NO snapshot state only if it is named here, with the
-// reason. An empty blob used to be printed and passed, which turned six of
-// the seven contract phases off for that card with no failure (bug hunt
-// 2026-11-01 round 2, test quality #1): a card that LOST its snapshot
-// override would have gone green.
+// reason. An empty blob turns six of the seven contract phases off, so a card
+// that LOST its snapshot override would otherwise go green.
 const std::map<std::string, const char*> kStateless = {
     {"FourPlayCard",    "four joysticks read live from the host; no latch"},
     {"SamCard",         "an 8-bit DAC; its stamped output is dropped on a time jump (onTimeJump)"},
@@ -274,7 +271,7 @@ void check(const Entry& e)
         // Every length through the header and the tail, a prime stride
         // through the bulk in between: exhaustive for every small blob, and
         // linear rather than quadratic for the 64-128 KB RAM images (Z80
-        // cards, Saturn), which timed this test out under coverage.
+        // cards, Saturn), which would time out under coverage.
         auto nextLen = [&](size_t n) {
             const size_t edge = 512;
             if (n + 1 < edge || n + 1 + edge >= ba.size()) return n + 1;
@@ -575,9 +572,9 @@ void testGoingBackWhileTheSoftCardHoldsTheBus()
 
 // The ALS card holds the bus with its Z80 on its own RAM, at 6 MHz: a NOP is
 // 0.68 of a bus cycle, so several Steps fall in one CPU cycle — each exactly
-// one instruction (dmaStepOne). Step Back must land on each of them, the
-// replay stopping on the cycle AND the card's place in it (dmaPhase); until
-// 2026-12-04 a Step was dmaRun(1), two NOPs at a time.
+// one instruction (dmaStepOne; dmaRun(1) would run two NOPs). Step Back must
+// land on each of them, the replay stopping on the cycle AND the card's place
+// in it (dmaPhase).
 void testGoingBackWhileTheAlsCardHoldsTheBus()
 {
     EmulationController ctl;
@@ -1080,9 +1077,9 @@ void testGoingBackOverRamOutOfSight()
 
 // A Mockingboard music capture (VGM / YM) keeps a Step Back's replays out:
 // they re-execute the past, not music played now. Each verb adds only the
-// one register re-sync (2 chips x 14) of the machine where it landed; before
-// 2026-12-04 every replayed AY write and every frame restore went into the
-// file. The program writes AY register 0 in a loop through the 6522.
+// one register re-sync (2 chips x 14) of the machine where it landed, no
+// replayed AY write and no frame restore. The program writes AY register 0 in
+// a loop through the 6522.
 std::size_t ayCaptureWritesAfter(int stepBacks)
 {
     using Mode = EmulationController::Mode;
@@ -1169,8 +1166,8 @@ int main()
                                { 4 + 170 + pom2::Via6522::kSnapshotBytes + 2 +
                                  2 * pom2::Ay3_8910::kSnapshotBytes + 2 * 84 + 24 + 2 + 1 + 4 } },
         { "SuperSerialCard",   [] { return std::unique_ptr<SlotPeripheral>(new SuperSerialCard(2)); } },
-        // 36 = the original blob, 45 = with the hold tail (2026-11-01); 54
-        // adds the DATA_OUT phase (2026-11-07).
+        // 36 = the original blob, 45 = with the hold tail; the current 54
+        // adds the DATA_OUT phase.
         { "ClockCard",         [] { return std::unique_ptr<SlotPeripheral>(new ClockCard(4)); },
                                { 36, 45 } },
         { "MouseCardAppleWin", [] { return std::unique_ptr<SlotPeripheral>(new MouseCardAppleWin(4)); } },
@@ -1235,9 +1232,9 @@ int main()
         { "smartport35", { "SmartPort35+ROM", fromFactory("smartport35", 5) } },
     };
     for (const auto& [key, e] : withFirmware) {
-        // SKIP at the line start, so tools/check_ctest_skips.sh sees it: the
-        // old "[Name] skipped:" shape matched none of its patterns, and a
-        // missing dump silently dropped that card's firmware half on CI.
+        // SKIP at the line start, so tools/check_ctest_skips.sh sees it: in
+        // another shape a missing dump silently drops that card's firmware
+        // half on CI.
         if (!e.make()) { std::printf("SKIP %s: no %s firmware here\n", e.name, key); continue; }
         cards.push_back(e);
     }

@@ -69,8 +69,8 @@ int main()
 
     // The Audio panel's "Automatic", picked while it is already the choice,
     // teaches the ladder nothing: during the start-up warm-up the device is
-    // wide, and that size used to become every later launch's (bug hunt
-    // 2026-12-23). After a real pin it still unpins.
+    // wide, and that size must not become every later launch's. After a real
+    // pin it still unpins.
     {
         pom2::AudioCoordinator panel(controller.audio(), controller);
         pom2::Settings kept;
@@ -229,14 +229,10 @@ int main()
     command.slot = 6; // but slot 6 no longer matches the command's kind
     assert(!audio.applyMixerCard(command));
 
-    // ── restore() is THE audio restore path (bug hunt #4) ───────────────
-    //
-    // MainWindow's constructor used to hand-roll the same restore in two
-    // blocks plus a third inside the printer setup, and the copies had
-    // drifted: `printer_sound_pan` and the cassette mute were written by
-    // persist() and read back by nobody. The constructor now calls this,
-    // so the round trip has to be complete — every key persist() writes
-    // must come back through restore().
+    // ── restore() is THE audio restore path ─────────────────────────────
+    // MainWindow's constructor calls it, so the round trip has to be
+    // complete: every key persist() writes must come back through restore()
+    // (`printer_sound_pan` and the cassette mute included).
     {
         pom2::Settings cfg;
         auto& speaker = controller.speaker();
@@ -248,7 +244,7 @@ int main()
         speaker.setMuted(true);
         speaker.pan.store(-0.75f);
         tape.setVolume(0.31f);
-        tape.setMuted(true);              // had NO settings key before
+        tape.setMuted(true);
         tape.setAutoRewind(true);
         tape.pan.store(0.5f);
         fs525.setVolume(0.22f);
@@ -259,7 +255,7 @@ int main()
         fs35.pan.store(0.9f);
         printer.setVolume(0.77f);
         printer.setMuted(true);
-        printer.pan.store(-0.6f);         // written, never restored before
+        printer.pan.store(-0.6f);
         controller.audio().setMasterVolume(0.8f);
         controller.audio().setMasterMuted(true);
         controller.audio().setMonoDownmix(true);
@@ -286,13 +282,11 @@ int main()
         assert(tape.isAutoRewindEnabled());
         assert(near(tape.pan.load(), 0.5f));
 
-        // Bug hunt #10: restore() folded the browser attenuation (kDiskGain,
-        // 0.25 on WASM) into the value it handed the device and persist()
-        // wrote getVolume() straight back, so restore->persist was a 4x
-        // divider — the drive sounds faded out over a handful of browser
-        // sessions. On a native build kDiskGain is 1, so this passes before
-        // and after the fix here; it fails on the Emscripten build without
-        // it, and guards any future platform gain.
+        // The browser attenuation (kDiskGain, 0.25 on WASM) must not leak into
+        // the saved volume: folded in by restore() and written back by
+        // persist(), it divides by 4 each session. On a native build
+        // kDiskGain is 1, so this can only fail on the Emscripten build; it
+        // guards any future platform gain.
         cfg.setFloat("floppy_sound_volume", 0.42f);
         for (int round = 0; round < 3; ++round) {
             audio.restore(cfg, speaker, tape, fs525, fs35, printer);
@@ -342,13 +336,12 @@ int main()
                       pom2::AudioCoordinator::kCardKindCount,
                   "legacy key table must cover every CardKind");
 
-    // ── A stopped machine silences the host bus (bug hunt #4) ───────────
-    // The audio device keeps calling its sources ~200x/s whatever `mode`
-    // says, so a paused machine used to keep the AY generators and the
-    // floppy motor loop droning on their last register set. Step counts as
-    // NOT running on purpose: the worker leaves Step by storing Stopped
-    // itself, so a single-step burst never flips the flag — no click per
-    // instruction.
+    // ── A stopped machine silences the host bus ─────────────────────────
+    // The host keeps calling the audio device ~200x/s whatever `mode` says;
+    // unsuspended, the AY generators and the floppy motor loop would drone
+    // on their last register set. Step counts as NOT running on purpose: the
+    // worker leaves Step by storing Stopped itself, so a single-step burst
+    // never flips the flag — no click per instruction.
     {
         auto& dev = controller.audio();
         controller.setMode(EmulationController::Mode::Running);

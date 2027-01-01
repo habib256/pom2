@@ -19,7 +19,7 @@
 
 // Scratch-file naming for the test suite.
 //
-// Two rules, both learned the hard way:
+// Two rules:
 //   • Never hard-code "/tmp". It does not exist on Windows, and on a CI box
 //     with a per-job TMPDIR the file escapes the sandbox that gets cleaned
 //     up. `std::filesystem::temp_directory_path()` honours TMPDIR/TEMP.

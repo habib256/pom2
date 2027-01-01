@@ -157,9 +157,9 @@ int main() {
         assert(std::equal(actual.begin(), actual.begin()+64, envelope.begin()));
         assert(actual[64] == 0x99 && actual.back() == 0xAB);
     }
-    // Every batch gathers for a second, not only a mount's first: a success
-    // used to leave "now + 1 s" behind, long past when the guest next wrote,
-    // so the next write was captured at the first poll (bug hunt 2026-12-22).
+    // Every batch gathers for a second, not only a mount's first: a deadline
+    // left behind by the previous success is long past when the guest next
+    // writes, and would capture that write at the first poll.
     {
         B b; b.setWriteBackEnabled(true);
         b.setWriteBackExecutor(pom2::blockWriteBackExecutor());

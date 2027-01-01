@@ -18,8 +18,9 @@
 //
 // `serial_port` pins the SerialPort underneath; `SpSerialTransport` — the
 // SpTransport a serial SP-over-SLIP peer is reached through (FujiNet-PC's
-// COM build; no board firmware speaks it, DEV.md § FujiNet) — had no test at
-// all. The pty's master plays the peer (called "the board" below):
+// COM build; no board firmware speaks it,
+// docs/dev/card-fujinet.md § FujiNet card: the guest side) — is pinned here. The pty's master
+// plays the peer ("the board"):
 //   1. an unopenable path is refused with a reason, and nothing is open;
 //   2. pollForPeer opens the slave, and a second poll does not reopen it;
 //   3. writeAll reaches the board, the board's bytes reach readSome;

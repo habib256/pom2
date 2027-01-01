@@ -1,11 +1,7 @@
-// Text wears the phosphor — bug hunt #10.
-//
-// The crisp text painters hard-coded white, so on the green (P31) and amber
-// pipelines every text screen — every boot — was white on a green monitor,
-// and a MIXED frame showed a green graphics band above a white text band.
-// display_golden_hash pinned the defect: iie/text40/mono{white,green,amber}
-// recorded ONE hash. The lit colour of TEXT40, TEXT80 and the MIXED text band
-// must be the mode's phosphor, and the band must match the graphics above it.
+// Text wears the phosphor: the lit colour of TEXT40, TEXT80 and the MIXED text
+// band must be the mode's phosphor (green P31, amber, white), and the band must
+// match the graphics above it. display_golden_hash cannot tell on its own: it
+// records whatever colour the painters use.
 
 #include "Apple2Display.h"
 #include "Memory.h"

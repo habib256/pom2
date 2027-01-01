@@ -11,13 +11,13 @@
 
 // OLDSKOOL crash probe — diagnostic, not a pinned test.
 //
-// The standalone `oldskool.dsk` (French Touch, 8KB intro) plays its SHADOW
-// intro for ~10 s then blows the 6502 stack (SP -> $00) and lands in DOS
-// ($BA37). The DIX-packaged copy runs fine. This probe boots the disk, types
-// BRUN OLDSKOOL, single-steps with a ring buffer of (PC, opcode, SP), and
-// dumps the last N instructions + the IRQ vector + an interrupt-entry census
-// the moment the stack runs low — to see WHAT fills the stack (an unhandled
-// IRQ storm being the prime suspect).
+// The failure it traces, should it come back: the standalone `oldskool.dsk`
+// (French Touch, 8KB intro) plays its SHADOW intro ~10 s, then blows the 6502
+// stack (SP -> $00) and lands in DOS ($BA37); the DIX-packaged copy does not.
+// Cause and regression pin: mockingboard_t1_irq_phase_test.cpp. The probe boots the disk, types BRUN
+// OLDSKOOL, single-steps with a ring buffer of (PC, opcode, SP), and dumps
+// the last N instructions + the IRQ vector + an interrupt-entry census the
+// moment the stack runs low.
 //
 // Usage: oldskool_crash_probe [nmos|cmos] [bootSecs]
 

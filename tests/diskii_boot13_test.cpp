@@ -287,7 +287,7 @@ void testAppleDumpWins()
 // track (a lead-in longer than a revolution, then thirteen sectors whose data
 // fields are $FF written at 8 cells each), then the first address read must be
 // sector 0's, else it starts again with a narrower gap, and gives up at $10.
-// POM2's head fell back three sectors at the end of the burst: I/O ERROR.
+// A head that falls back three sectors at the end of the burst: I/O ERROR.
 void testDos32Init()
 {
     std::printf("\n-- D: DOS 3.2 formats a disk --\n");

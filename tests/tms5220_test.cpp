@@ -351,7 +351,7 @@ int main() {
     after.clear(); restored.appendSnapshot(after); assert(before == after);
     // A late refill: SPEN rises on the byte that lifts Buffer Low, and MAME
     // (tms5220.cpp:688-712) zeroes the frame it will interpolate from, as
-    // SPEAK EXTERNAL does. Stale indices from a phrase that ran dry used to
+    // SPEAK EXTERNAL does: stale indices from a phrase that ran dry must not
     // survive into the resumed one. Offsets are appendSnapshot's.
     {
         pom2::Tms5220 late; late.write(0x60);
@@ -383,8 +383,8 @@ int main() {
     }
     // A later command clears a held Read Byte: MAME tms5220.cpp @ mame0289
     // loads every command into the register (:1395) and SPEAK EXTERNAL
-    // leaves it NOCOMMAND (:1505). The held $10 used to survive the $60 and
-    // fire when that utterance ended, so the first status read gave $FF.
+    // leaves it NOCOMMAND (:1505). A held $10 that survived the $60 would
+    // fire when that utterance ends: the first status read would give $FF.
     // No status read between the $60 and the end: a read would consume it.
     {
         pom2::Tms5220 chip2; chip2.write(0x50);       // SPEAK (no VSM)

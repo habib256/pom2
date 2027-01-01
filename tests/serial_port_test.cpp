@@ -22,7 +22,7 @@
 // raw mode, timeouts, modem-control lines — testable with no hardware.
 // Windows has no pty equivalent, so only the device-free part runs there
 // (the sysfs and registry rules, the scan of open()'s line order); the
-// Win32 DCB path is pinned by the manual checklist in docs/fujinet_plan.md.
+// Win32 DCB path is pinned by the manual checklist in docs/archive/fujinet_plan.md.
 //
 // What is pinned, worst-consequence first:
 //
@@ -40,7 +40,7 @@
 //      DTR and resets the board) and CLOCAL set. The line-state half is
 //      asserted only when the device really has lines, so the same test
 //      tightens automatically against a real FujiNet, and it is on the manual
-//      checklist in docs/fujinet_plan.md § 13. The ORDER in which open()
+//      checklist in docs/archive/fujinet_plan.md § 13. The ORDER in which open()
 //      lowers the lines (never "DTR off, RTS on", the reset state) is pinned
 //      by a scan of src/SerialPort.cpp, on every OS.
 //   2. RAW MODE SURVIVES BINARY DATA. $11/$13 are XON/XOFF and $0D/$0A are
@@ -77,9 +77,8 @@
 namespace portable {
 
 /// The Linux built-in-port rule (enumerateCables), on a folder of its own:
-/// listed when `<dir>/ttySn/type` holds a non-zero number. Until 2026-12-22
-/// the scan OPENED every /dev/ttyS* to find out, and an open raises DTR and
-/// RTS on a real port (trap 1).
+/// listed when `<dir>/ttySn/type` holds a non-zero number. Never by OPENING
+/// /dev/ttyS*: an open raises DTR and RTS on a real port (trap 1).
 void testSysfsSerialPortPresent()
 {
     namespace fs = std::filesystem;
@@ -107,14 +106,14 @@ void testSysfsSerialPortPresent()
 }
 
 /// A SERIALCOMM value's data: up to the first NUL, or all of it when the
-/// value was stored without one (the last byte used to be cut blindly).
+/// value was stored without one (the last byte is never cut blindly).
 void testComNameFromRegData()
 {
     const auto name = [](const char* bytes, unsigned long len) {
         return pom2::SerialPort::comNameFromRegData(reinterpret_cast<const unsigned char*>(bytes), len);
     };
     assert(name("COM3", 5) == "COM3");          // the usual: NUL counted
-    assert(name("COM3", 4) == "COM3");          // no NUL: was "COM"
+    assert(name("COM3", 4) == "COM3");          // no NUL: not "COM"
     assert(name("COM10\0\0", 7) == "COM10");    // extra NULs
     assert(name("", 0).empty());
     assert(pom2::SerialPort::comNameFromRegData(nullptr, 4).empty());
@@ -136,9 +135,9 @@ std::string withoutLineComments(const std::string& text)
 /// Trap 1's ORDER, which no pty can show (it has no modem lines): open()
 /// must never pass through "DTR off, RTS on", the ESP32's reset state
 /// ([D] esptool v4.8.1 esptool/reset.py:98-99). POSIX: both lines cleared
-/// in ONE TIOCMBIC, never setDtr(false) then setRts(false) as until
-/// 2026-12-22. Win32: RTS disabled in a SetCommState of its own before the
-/// DCB that disables DTR, and CLRRTS before CLRDTR.
+/// in ONE TIOCMBIC, never setDtr(false) then setRts(false). Win32: RTS
+/// disabled in a SetCommState of its own before the DCB that disables DTR,
+/// and CLRRTS before CLRDTR.
 void testOpenNeverPassesThroughResetState()
 {
     std::ifstream f(pom2::fsPath(std::string(POM2_TEST_SOURCE_DIR) + "/src/SerialPort.cpp"));
@@ -274,10 +273,9 @@ void testHupclClearedAndRawFlagsSet()
 #endif
     }
     // Read the pty's termios through the master (one termios for the pair)
-    // to inspect the line discipline open() left behind. This is the observable half of trap 1: HUPCL set here means
-    // "drop DTR when the last fd closes", i.e. reset the ESP32 when POM2
-    // exits — a reboot the user would blame on anything but the emulator
-    // shutting down.
+    // to inspect the line discipline open() left behind. This is the
+    // observable half of trap 1: HUPCL set here means "drop DTR when the last
+    // fd closes", i.e. reset the ESP32 when POM2 exits.
     const int probe = master;
     termios tio{};
     assert(::tcgetattr(probe, &tio) == 0);
@@ -442,10 +440,10 @@ void testOpenFailureIsExplained()
 } // namespace
 
 // ── 9. A write is bounded by ONE deadline, and a stop lands inside it ─────
-// Bug hunt #11: writeAll re-armed a fresh 1000 ms poll on every stall, so
-// against a peer that drains a trickle the bound was per-stall — 44 s
-// measured for one call — and shutdown() could not interrupt it. This runs
-// on the CPU thread under stateMutex through the FujiNet serial transport.
+// A poll re-armed on every stall would bound each stall, not the call: 44 s
+// measured for one call against a peer that drains a trickle, with a 1000 ms
+// poll. writeAll runs on the CPU thread under stateMutex through the FujiNet
+// serial transport, so shutdown() must be able to interrupt it.
 void testWriteDeadlineBoundsTheWholeCall()
 {
     std::string slave;

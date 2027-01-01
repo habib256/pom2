@@ -20,9 +20,10 @@
 //   - .dsk write-back: nibble decoder is the inverse of the encoder.
 //     Round-trip test: encode→write to nibble buffer→decode back→matches
 //     original bytes.
-//   - Opt-in: writeBackEnabled=false (default) leaves the source file
+//   - writeBackEnabled=false (ctest's default: MediaWritePolicy.h, where
+//     POM2_MEDIA_WRITE_DEFAULT=protected) leaves the source file
 //     untouched even when nibbles have been written.
-//   - $C0nD write-protect probe: tracks the opt-in toggle.
+//   - $C0nD write-protect probe: tracks the write-back toggle.
 
 #include "TestTempPath.h"
 #include "DiskImage.h"
@@ -85,15 +86,10 @@ int main()
         }();
         assert(ok);
 
-        // Force a "dirty" state by writing a nibble (the value is the
-        // same as already in the buffer, so the byte content is
-        // unchanged but the dirty flag flips).
-        // Read the current value, then overwrite with the same value
-        // but adjacent — guarantees `tracks[t][n] != value` is true
-        // for at least one byte to flip the dirty bit.
+        // Force the dirty flag: change a nibble, then put it back, so the
+        // on-disk image stays identical.
         const uint8_t cur = img.nibbleAt(5, 100);
         img.writeNibbleAt(5, 100, static_cast<uint8_t>(cur ^ 0x01));
-        // Then put it BACK so the on-disk image is identical.
         img.writeNibbleAt(5, 100, cur);
         assert(img.hasUnsavedChanges());
 
@@ -101,15 +97,12 @@ int main()
         assert(img.saveDirty());
         assert(img.hasUnsavedChanges());     // still pending
 
-        // With opt-in, save round-trips. Re-read the file and verify
-        // track 5's logical sectors match what we expected.
+        // With write-back on, the save round-trips.
         img.setWriteBackEnabled(true);
         assert(img.saveDirty());
         assert(!img.hasUnsavedChanges());
 
-        // Re-load and compare track 5's nibble buffer to confirm round-
-        // trip integrity (the saved file decodes to the same nibble
-        // pattern when re-loaded).
+        // The saved file nibblizes back to the same track 5.
         DiskImage img2;
         assert(img2.loadFile(p.string()));
         for (int n = 0; n < DiskImage::kNibblesPerTrack; ++n) {
@@ -164,11 +157,10 @@ int main()
     }
 
     // A source truncated after mount must never turn untouched tracks into
-    // zeroes during write-back. It used to be refused ("cannot preserve
-    // unchanged tracks") with the dirty state kept; a file that is no longer
-    // the one the mount read is now an EXTERNAL CHANGE (MediaAutosave.h): it
-    // is left exactly as found and the guest's whole disk — every track, not
-    // only the dirty one — goes to a sibling.
+    // zeroes during write-back. A file that is no longer the one the mount read
+    // is an EXTERNAL CHANGE (MediaAutosave.h): it is left exactly as found and
+    // the guest's whole disk — every track, not only the dirty one — goes to a
+    // sibling.
     {
         fs::path p = tmpFile("truncated-source.dsk");
         const std::string copyPrefix = "pom2_disk_writeback_truncated-source.guest-";
@@ -209,8 +201,7 @@ int main()
 
     // A source REMOVED after mount: there is nothing left to compare with and
     // nothing of anybody's to protect. Written again whole, decoded from the
-    // captured surface, as a WOZ, a .nib and a 3.5" are (owner, 2026-12-17;
-    // until then refused, the dirty state kept until the rescue at quit).
+    // captured surface, as a WOZ, a .nib and a 3.5" are (owner, 2026-12-17).
     {
         fs::path p = tmpFile("removed-source.dsk");
         writeBlankDsk(p);
@@ -234,9 +225,9 @@ int main()
     }
     // A save that cannot land: the image's folder is now a regular FILE, so
     // nothing can be created under it. Refused, dirty state kept for a retry.
-    // (A directory at the image's own name no longer serves: since
-    // 2026-12-22 the save goes to the `.guest-` sibling and never replaces
-    // what it does not recognise — media_external_change.)
+    // (A directory at the image's own name would not do: the save goes to the
+    // `.guest-` sibling and never replaces what it does not recognise —
+    // media_external_change.)
     {
         const fs::path folder = tmpFile("blocked-folder");
         std::error_code ec;
@@ -255,17 +246,13 @@ int main()
         fs::remove(folder);
     }
 
-    // ── The temp name is UNIQUE, so the old fixed one captures nothing ──
-    // The sibling temp used to be `<image>.pom2tmp` — derived from the target
-    // alone, i.e. the name EVERY POM2 on the machine picks. Two instances
-    // saving one image opened it with trunc, interleaved, and the last rename
-    // published a disk made of both; anything else on the box could also
-    // guess it. It is now `<image>.<pid>-<n>.pom2tmp` (pom2::tempSiblingPath),
-    // and prepareTempPath still runs on it — the symlink / hard-link /
-    // directory refusals it enforces are pinned directly in
-    // atomic_file_replace_test. What this case pins is that a plant at the
-    // LEGACY name neither redirects the write nor blocks it.
-    // (Bug hunt 2026-09-06 #H7, formerly #3.)
+    // ── The temp name is UNIQUE, so a plant at a fixed one captures nothing ──
+    // `<image>.<pid>-<n>.pom2tmp` (pom2::tempSiblingPath), not `<image>.pom2tmp`:
+    // two instances saving one image through a shared name interleave, and the
+    // last rename publishes a disk made of both; anyone can also guess it.
+    // This case pins that a plant at the LEGACY name neither redirects the write
+    // nor blocks it. prepareTempPath still runs on the unique name; its symlink /
+    // hard-link / directory refusals are pinned in atomic_file_replace_test. (Bug hunt 2026-09-06 #H7, formerly #3.)
     {
         const fs::path p      = tmpFile("tmppath-symlink.dsk");
         const fs::path victim = tmpFile("tmppath-victim.bin");
@@ -279,8 +266,8 @@ int main()
 
         DiskImage img;
         assert(img.loadFile(p.string()));
-        // A write every sector survives (SyncGapWrite.h): flipping a bit at
-        // nibble 60 broke a data field, and the save now refuses that.
+        // A write every sector survives (SyncGapWrite.h): a save refuses a
+        // track with a broken data field.
         assert(pom2test::writeInSyncGap(img, 3) >= 0);
         img.setWriteBackEnabled(true);
         assert(img.saveDirty());
@@ -289,7 +276,7 @@ int main()
         // the rename would otherwise have moved on top of it.
         assert(fs::symlink_status(p).type() == fs::file_type::regular);
         assert(fs::file_size(p) == DiskImage::kBytesPerImage);
-        // The plant at the legacy name was simply never used.
+        // The plant was never used.
         assert(fs::symlink_status(tmp).type() == fs::file_type::symlink);
         DiskImage back;
         assert(back.loadFile(p.string()));
@@ -300,9 +287,9 @@ int main()
         std::printf("disk_writeback: legacy .pom2tmp name no longer used OK\n");
     }
 
-    // ...and a directory at the legacy name no longer blocks the save either.
-    // The unique temp must also be cleaned up — a per-call name that survived
-    // a failure would leave one orphan per attempt beside the user's image.
+    // ...and a directory at the legacy name does not block the save either.
+    // The unique temp must also be cleaned up, or every failed attempt leaves an
+    // orphan beside the user's image.
     {
         const fs::path p   = tmpFile("tmppath-dir.dsk");
         const fs::path tmp = fs::path(p.string() + ".pom2tmp");
@@ -317,7 +304,7 @@ int main()
         assert(img.loadFile(p.string()));
         assert(pom2test::writeInSyncGap(img, 4) >= 0);
         img.setWriteBackEnabled(true);
-        assert(img.saveDirty());              // no longer refused
+        assert(img.saveDirty());              // not refused
         assert(!img.hasUnsavedChanges());
         assert(fs::file_size(p) == before);
         assert(fs::is_directory(tmp));        // untouched, not deleted
@@ -340,18 +327,15 @@ int main()
 
     // ── An address field with a bad checksum must not route a data field ─
     // RWTS verifies vol ^ trk ^ sec before trusting a header (Beneath Apple
-    // DOS); decodeTrack did not, so ONE bad nibble in a sector number sent
-    // the following data field to the wrong sector of the user's file on
-    // write-back — 253 bytes of somebody else's sector, under "Saved 1
-    // modified track(s)". With the gate the damaged field routes nothing.
-    // Since 2026-11-05 the track, now one sector short, is REFUSED rather
-    // than saved with that sector's old bytes (DiskImage_WriteBack.cpp, rule
-    // 2): the file stays byte-identical, the writes stay owed, and the
-    // surface is on disk as a WOZ.
+    // DOS), and so must decodeTrack: without it ONE bad nibble in a sector
+    // number sends the following data field to the wrong sector of the user's
+    // file. The damaged field routes nothing, and the track, now one sector
+    // short, is REFUSED rather than saved with that sector's old bytes
+    // (DiskImage_WriteBack.cpp, rule 2): the file stays byte-identical, the
+    // writes stay owed, and the surface is on disk as a WOZ.
     {
         fs::path p = tmpFile("badaddr.dsk");
-        // Every sector distinct — on a uniform image a misrouted payload
-        // is invisible, which is how this hid.
+        // Every sector distinct: on a uniform image a misrouted payload is invisible.
         std::vector<uint8_t> before(35u * 16u * 256u);
         for (std::size_t i = 0; i < before.size(); ++i)
             before[i] = static_cast<uint8_t>((i / 256u) * 7u + (i & 0xFFu));

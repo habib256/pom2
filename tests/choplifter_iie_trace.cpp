@@ -160,8 +160,7 @@ int main(int argc, char** argv)
     std::printf("Final PC=$%04X after %d cycles\n",
                 cpu.getProgramCounter(), cycles);
 
-    // Dump text page 1 (top-left of screen). This is where the "M"
-    // showed up in the user's bug report.
+    // Dump text page 1: the symptom is a stray "M" at the top left.
     static const uint16_t kRowBase[24] = {
         0x400,0x480,0x500,0x580,0x600,0x680,0x700,0x780,
         0x428,0x4A8,0x528,0x5A8,0x628,0x6A8,0x728,0x7A8,
@@ -177,9 +176,9 @@ int main(int argc, char** argv)
         }
         std::printf("'\n");
     }
-    // Dump a few hot code regions discovered by the $0400-write trap.
-    // The 'M' is written by code at $034E in RAM; the cycle of writes
-    // also originates at $0340, $0143, $01C2. Let's see those bytes.
+    // Dump the code regions the $0400-write trap found: the 'M' is written
+    // from $034E in RAM; the cycle of writes also comes from $0340, $0143
+    // and $01C2.
     auto dumpRange = [&](uint16_t base, int len) {
         std::printf("--- $%04X..", base);
         std::printf("$%04X ---\n", base + len - 1);

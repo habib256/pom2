@@ -48,11 +48,11 @@
 //  12. WR8 as the transmit buffer, and what a disabled transmitter does.
 //  13. Both bus orderings; the ab_dc one is what the card wires at
 //      $7500-$7503.
-//  14. The interrupt-block fixes MAME master made after the 588eeb33 pin
-//      (bug hunt 2026-09-29): per-channel reset of IP/IUS, WR1 withdrawing
-//      a source's IP, MIE gating /INT and the acknowledge but not RR3,
-//      Zero Count obeying WR1 D0, the special condition obeying the Rx
-//      interrupt mode, and a v3 snapshot's 3-slot ring restoring.
+//  14. The interrupt block as MAME master has it, after the 588eeb33 pin:
+//      per-channel reset of IP/IUS, WR1 withdrawing a source's IP, MIE
+//      gating /INT and the acknowledge but not RR3, Zero Count obeying
+//      WR1 D0, the special condition obeying the Rx interrupt mode, and a
+//      v3 snapshot's 3-slot ring restoring.
 
 #include "Scc8530Device.h"
 
@@ -280,8 +280,8 @@ void testReceiveFifoOverrun()
 
     // The NMOS 8530 has a 3-byte receive FIFO. MAME's ring keeps one slot
     // as the full/empty discriminator, so master sizes it 3 + 1
-    // (z80scc.cpp:1060-1062): three bytes fit and the FOURTH overruns. The
-    // 588eeb33 pin sized the ring 3 and overran on the chip's third byte.
+    // (z80scc.cpp:1060-1062): three bytes fit and the FOURTH overruns. MAME's
+    // 588eeb33 sizes the ring 3 and overruns on the chip's third byte.
     scc.receiveByte(A, 0x10);
     scc.receiveByte(A, 0x20);
     scc.receiveByte(A, 0x30);
@@ -294,8 +294,8 @@ void testReceiveFifoOverrun()
     // The overrunning character overwrites the NEWEST entry, which carries
     // the Overrun flag: "only the character that has been written over is
     // flagged" (Zilog SCC/ESCC User Manual, RR1 D5; MAME master writes the
-    // newest slot too). POM2 used to park it in the ring's unused sentinel,
-    // where the next write cleared it — an overrun was never reported.
+    // newest slot too). Parked in the ring's unused sentinel instead, the next
+    // write would clear it and the overrun would never be reported.
     assert(scc.dataRead(A) == 0x10);
     assert(scc.dataRead(A) == 0x20);
     // RR1 describes the character at the EXIT, before it is read (manual
@@ -319,9 +319,8 @@ void testErrorResetStepsFifo()
 {
     // WR0 Error Reset releases only a character the FIFO is HOLDING — one
     // with a special condition, in "Rx Int on First Character" / "Special
-    // Condition only" (Zilog manual, Error Reset and WR1 D4-D3). It used to
-    // step the FIFO whenever it was non-empty, throwing away a good,
-    // unread character.
+    // Condition only" (Zilog manual, Error Reset and WR1 D4-D3). Stepping a
+    // merely non-empty FIFO would throw away a good, unread character.
     DrivenScc scc;
     writeReg(scc, A, 3, 0xC1);
     scc.receiveByte(A, 0x11);
@@ -451,12 +450,10 @@ void testModemPinsAndExtStatusLatch()
     assert((scc.peekRr(A, 3) & 0x08) != 0);     // …but the IP bit is still up
     assert(scc.intAsserted());
 
-    // …and the SECOND Reset Ext/Status DOES release it. That advance is the
-    // half POM2 was missing: without the else branch `extint_states` stayed at
-    // the pre-change value for ever, so the difference never went away, the
-    // Ext/Status IP bit never cleared, and an ISR written as "Reset
+    // …and the SECOND Reset Ext/Status DOES release it. Without that advance
+    // the Ext/Status IP bit never clears, and an ISR written as "Reset
     // Ext/Status, re-read RR0, are we done?" — the Workstation Card ROM's, at
-    // $EE13 — never left the loop.
+    // $EE13 — never leaves the loop.
     scc.controlWrite(A, 0x10);
     assert((scc.peekRr(A, 3) & 0x08) == 0);     // Ext/Status IP released
     assert(!scc.intAsserted());
@@ -480,9 +477,9 @@ void testModemPinsAndExtStatusLatch()
     // however, that in all modes of operation, the Receiver Enable bit must
     // be set before the DCD pin can be used in this manner." Same wording
     // for CTS and the transmitter. So the pins **gate** the software
-    // enables; they do not set them. POM2 used to set WR3 D0 / WR5 D3 from
-    // the pin, as MAME did before `c80d0854` — an enable a driver had
-    // cleared came back on its own. `parite-z80scc-2026-11-01.md`.
+    // enables; they do not set them. Setting WR3 D0 / WR5 D3 from the pin, as
+    // MAME did before `c80d0854`, brings back an enable the driver cleared.
+    // `parite-z80scc-2026-11-01.md`.
     DrivenScc scc2;
     writeReg(scc2, A, 3, 0x20);     // Auto Enables, Rx DISABLED
     scc2.dcdW(A, false);            // /DCD active
@@ -635,7 +632,7 @@ void testWr9Resets()
 
     // Channel B reset leaves channel A alone (z80scc.cpp:2024). WR4 on a
     // reset is XXXXX1XX — only D2 is forced (Zilog manual, "Register reset
-    // value" table, p. 35); POM2 used to write $04 over the whole register.
+    // value" table, p. 35).
     writeReg(scc, A, 4, 0x40);
     writeReg(scc, B, 4, 0x40);
     writeReg(scc, A, 9, 0x40);
@@ -904,11 +901,10 @@ void testSdlcReceive()
     assert((edge.peekRr(A, 3) & 0x08) != 0 && "the abort's hunt edge interrupts");
 }
 
-// Bug hunt #8: one bad-FCS frame poisoned a receive-FIFO slot for the rest
-// of the session. `receiveFrame` OR'd RR1_CRC_FRAMING_ERROR into the slot
-// and nothing ever cleared it — not the next character, not Error Reset —
-// so on the Workstation Card's 3-deep FIFO every third clean byte after one
-// corrupt LocalTalk frame reported a CRC error and re-locked the FIFO.
+// A bad-FCS frame must not poison a receive-FIFO slot: RR1_CRC_FRAMING_ERROR
+// OR'd into the slot and cleared by neither the next character nor Error Reset
+// makes every later clean byte that lands there (every third one on a 3-deep
+// FIFO) report a CRC error and re-lock the Workstation Card's FIFO.
 void testSdlcCrcErrorDoesNotPoisonTheSlot()
 {
     DrivenScc scc;
@@ -936,14 +932,12 @@ void testSdlcCrcErrorDoesNotPoisonTheSlot()
     std::printf("  ok: a bad FCS does not outlive its own character\n");
 }
 
-// Bug hunt #8 (ASan): `restoreSnapshot` took one up-front budget of
-// 2 x kPerChannel that reserved nothing for either channel's variable-length
-// SDLC frame, so a blob whose channel-A frame ran to the last byte let
-// channel B read its whole fixed part off the end of the buffer before the
-// frame-length check could refuse it. Reached from any truncated .p2s or
-// rewind blob through WorkstationCard::loadSnapshotState. The blob is placed
-// against a PROT_NONE guard page so the over-read is a crash, not a silent
-// read, on every POSIX runner.
+// A blob whose channel-A SDLC frame runs to the last byte must be refused
+// before channel B reads its fixed part off the end of the buffer: one
+// up-front size check cannot cover the variable-length frames. Any truncated
+// .p2s or rewind blob gets here through WorkstationCard::loadSnapshotState.
+// The blob sits against a PROT_NONE guard page so an over-read is a crash, not
+// a silent read, on every POSIX runner.
 void testSnapshotShortBlobIsRefused()
 {
     DrivenScc scc;
@@ -991,11 +985,9 @@ void testSnapshotRoundTrip()
     writeReg(scc, A, 11, 0x50);
     writeReg(scc, A, 12, static_cast<uint8_t>(tc & 0xFF));
     writeReg(scc, A, 13, 0x00);
-    // BRG only. Local loopback used to be set here incidentally; it cannot
-    // be, because `receiveByte` below is the EXTERNAL pin and local loopback
-    // ignores it ([B] AMD Am8530H manual: "in Local Loopback Mode ... RxD is
-    // ignored"). Nothing in this test is about loopback — it only needs a
-    // populated FIFO and a running BRG.
+    // BRG only, no local loopback: `receiveByte` below is the EXTERNAL pin,
+    // which loopback ignores ([B] AMD Am8530H manual: "in Local Loopback Mode
+    // ... RxD is ignored").
     writeReg(scc, A, 14, 0x03);
     writeReg(scc, A, 5, 0x68);
     writeReg(scc, A, 9, 0x09);      // MIE + VIS
@@ -1038,7 +1030,7 @@ void testSnapshotRoundTrip()
 }
 
 
-// ─── 14. MAME master's interrupt-block fixes (bug hunt 2026-09-29) ───────
+// ─── 14. The interrupt block, as MAME master has it ──────────────────────
 
 namespace {
 
@@ -1060,9 +1052,8 @@ void armTxIp(Scc8530Device& scc, int ch)
 } // namespace
 
 // F1. WR9's channel reset "resets all IPs and IUSs and disables all
-// interrupts in that channel" — its own, not the other one's. The pin ran
-// a device-wide wipe from channel A's reset only: Channel A Reset dropped
-// channel B's request, and Channel B Reset left its own /INT asserted.
+// interrupts in that channel" — its own, not the other one's. (The 588eeb33
+// pin wipes the whole device, and from channel A's reset only.)
 // MAME master `reset_interrupts(int index)`, z80scc.cpp:671-684 / 1176.
 void testChannelResetClearsOnlyItsOwnInterrupts()
 {
@@ -1225,9 +1216,8 @@ void testSpecialConditionObeysRxIntMode()
     std::printf("  ok: the special condition obeys WR1's Rx interrupt mode\n");
 }
 
-// The receive ring grew from 3 to 4 slots, and the snapshot to v4. A v3
-// blob — a 3-slot ring whose read pointer may sit anywhere — restores with
-// its characters in the same read order.
+// A v3 blob — a 3-slot receive ring (v4 has 4) whose read pointer may sit
+// anywhere — restores with its characters in the same read order.
 void testSnapshotV3FifoRestores()
 {
     DrivenScc src;
@@ -1269,9 +1259,9 @@ void testSnapshotV3FifoRestores()
 // Rx Overrun and Parity Error are LATCHED once their character is read
 // (Zilog SCC/ESCC User Manual, RR1 D5: "when that character is read, the
 // Error condition is latched until reset by the Error Reset command"; D4 the
-// same; D6 CRC/Framing is not latched). MAME — and POM2 — wiped both on the
-// NEXT data read, so a polled driver that checks RR1 once per block never saw
-// an overrun. The latch does not HOLD a later clean character; its vector is
+// same; D6 CRC/Framing is not latched). MAME wipes both on the NEXT data read,
+// which hides an overrun from a polled driver that checks RR1 once per block.
+// The latch does not HOLD a later clean character; its vector is
 // testSpecialReceiveVector's.
 void testOverrunLatchedUntilErrorReset()
 {
@@ -1296,12 +1286,11 @@ void testOverrunLatchedUntilErrorReset()
 
 /// [D] MAME z80scc.cpp:1982-1986 @ master (commit `17842be9`, 2026-10-12).
 /// A WR5 write that changes only RTS, DTR or Send Break must NOT reset the
-/// transmit shift register: those three drive output pins. The pinned
-/// revision reset it on every WR5 write, so a driver toggling RTS or DTR
-/// mid-character dropped that character, never saw TBE come back, and hung
-/// — and the Workstation Card ROM toggles DTR by WR5 for flow control
-/// (`$E200-$E238`) and rewrites RTS alone (`$DD6D`).
-/// `docs/audits/parite-z80scc-2026-11-01.md`, constat 1.
+/// transmit shift register: those three drive output pins. A reset there (the
+/// pinned revision, on every WR5 write) drops the character, TBE never comes
+/// back and the driver hangs — and the Workstation Card ROM toggles DTR by
+/// WR5 for flow control (`$E200-$E238`) and rewrites RTS alone (`$DD6D`).
+/// `docs/archive/parite-z80scc-2026-11-01.md`, constat 1.
 void testWr5PinOnlyChangeKeepsTransmitting()
 {
     for (const bool touchPinsMidChar : { false, true }) {
@@ -1337,9 +1326,8 @@ void testWr5PinOnlyChangeKeepsTransmitting()
 
     // Nor does a change OUTSIDE those three pins: the character in the
     // shifter is completed. [B] Zilog SCC User's Manual 1992 p. 5-10 (page
-    // image, Tx Enable) and p. 4-21. Until 2026-12-23 this case asserted the
-    // opposite, MAME's safe_transmit_register_reset(), which the manual
-    // contradicts.
+    // image, Tx Enable) and p. 4-21. MAME's safe_transmit_register_reset()
+    // does the opposite, which the manual contradicts.
     {
         DrivenScc scc;
         scc.setPclk(Scc8530Device::kDefaultPclk);
@@ -1367,8 +1355,8 @@ void testWr5PinOnlyChangeKeepsTransmitting()
 
 /// The transmit shift register runs on: what WR4, WR5, WR14 or a break does
 /// in mid-character acts on the NEXT one. [B] Zilog SCC User's Manual 1992
-/// pp. 5-10 and 5-21. Every case lost a character or stalled the
-/// transmitter until 2026-12-23.
+/// pp. 5-10 and 5-21. The bug class: a lost character or a stalled
+/// transmitter.
 void testCharacterInFlightCompletes()
 {
     constexpr uint32_t kPclk = Scc8530Device::kDefaultPclk;
@@ -1417,7 +1405,7 @@ void testCharacterInFlightCompletes()
         g.scc.tick(5 * frame);
         assert((g.sent == Bytes{0xC1, 0x42}));
     }
-    {   // WR4 to two stop bits with a second byte waiting: it hung for good.
+    {   // WR4 to two stop bits with a second byte waiting: must not hang.
         Rig g;
         g.scc.dataWrite(A, 0xC1);
         g.scc.dataWrite(A, 0xC2);
@@ -1453,8 +1441,8 @@ void testCharacterInFlightCompletes()
         g.scc.tick(5 * frame);
         assert((g.sent == Bytes{0xC1, 0xC2}));
     }
-    {   // A channel reset drops a baud-rate change still waiting: armed, it
-        // stopped the transmitter one character later.
+    {   // A channel reset drops a baud-rate change still waiting: left armed,
+        // it stops the transmitter one character later.
         Rig g;
         g.scc.dataWrite(A, 0xC1);
         g.scc.tick(frame / 2);
@@ -1663,7 +1651,7 @@ void testIntAckVectorIsTheHighestSources()
 /// "Interrupt on the first character once that mode is selected").
 /// Entering Rx-Int-on-First-Character mode arms that first character; the
 /// WR0 $20 command only RE-arms it after each message.
-/// `docs/audits/parite-z80scc-2026-11-01.md`, constat 2.
+/// `docs/archive/parite-z80scc-2026-11-01.md`, constat 2.
 void testWr1FirstCharModeArmsItself()
 {
     DrivenScc scc;
@@ -1701,9 +1689,8 @@ void testWr1FirstCharModeArmsItself()
 /// Loopback: "in Local Loopback Mode the internal transmit data is tied to
 /// the internal receive data and **RxD is ignored** (except to be echoed out
 /// through TxD). The CTS and DCD inputs are also ignored as transmit and
-/// receive enables." Upstream enforces it in `write_rx` since `ee22203c`;
-/// POM2 accepted an external byte straight into the FIFO
-/// (`docs/audits/parite-z80scc-2026-11-01.md`). Auto Echo is the exception —
+/// receive enables." Upstream enforces it in `write_rx` since `ee22203c`
+/// (`docs/archive/parite-z80scc-2026-11-01.md`). Auto Echo is the exception —
 /// there the external line IS the source.
 void testLocalLoopbackIgnoresTheExternalPin()
 {
@@ -1746,7 +1733,7 @@ void testLocalLoopbackIgnoresTheExternalPin()
 
 // [B] Zilog SCC manual 00-2057-03 § 7.1.6: the transmit length is WR5 D6-D5,
 // not WR3's receive length, and unused data bits do not reach the line.
-// POM2 followed MAME's single receive-length frame for both directions
+// MAME uses a single receive-length frame for both directions
 // (provenance-P1a-guess-arbitrary-2026-11-06, finding 1).
 void testTransmitUsesWr5WordLength()
 {

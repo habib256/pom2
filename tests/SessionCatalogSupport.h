@@ -2,10 +2,9 @@
 //
 // SessionCatalogSupport — a machine built the way the application builds it,
 // shared by the catalog-wide walks: `session_catalog` (save, load, compare)
-// and `pacing_invisible` (the same program at every host pacing). Moved out
-// of session_catalog_test.cpp unchanged (2026-11-30), so both walks drive
-// one builder, one set of stimuli and one way of engaging the accelerators:
-// a card the catalog gains tomorrow is walked by both with no edit.
+// and `pacing_invisible` (the same program at every host pacing). Both walks
+// drive one builder, one set of stimuli and one way of engaging the
+// accelerators: a card the catalog gains is walked by both with no edit.
 //
 // What lives here: the ROM workspace (real dump or deterministic pattern),
 // the machine options, the stimulus program (`stimulus`, `installProgram`),

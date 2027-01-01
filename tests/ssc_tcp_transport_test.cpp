@@ -16,11 +16,10 @@
 
 // The Super Serial Card's real TCP transport, over loopback (TODO G5-13).
 //
-// `ssc_transport_seam` drives the card through a fake transport, which is
-// the point of the seam — and left `SuperSerialTcpTransport.cpp` at 0 %
-// coverage: the listener, the accept loop, the non-blocking pump and the
-// shutdown that must not hang were never executed by any test. This one
-// opens a real socket on 127.0.0.1 and checks, in raw mode:
+// `ssc_transport_seam` drives the card through a fake transport; this one
+// covers `SuperSerialTcpTransport.cpp` itself (listener, accept loop,
+// non-blocking pump, a shutdown that must not hang) on a real socket on
+// 127.0.0.1, in raw mode:
 //   1. a client's bytes reach the ACIA receive register, in order;
 //   2. bytes the guest transmits reach the client;
 //   3. a disconnect is seen and a second client is served;
@@ -177,12 +176,11 @@ int main()
     expect(guestReads(card, 1, kWaitMs) == "3", "…and the next caller is served");
     ::close(c);
 
-    // 3c. The client is closed gracefully (2026-12-22, finishSendingAndDrain):
-    // a refused request longer than the worker's first 256-byte read leaves
-    // bytes unread, and a plain close() with unread bytes is a reset
-    // ([B] RFC 1122 § 4.2.2.13; Linux sends one, so the send below failed
-    // there). Now the server sends its FIN and drains, so the connection
-    // ends as an orderly one and a byte the client still sends is accepted.
+    // 3c. The client is closed gracefully (finishSendingAndDrain): a refused
+    // request longer than the worker's first 256-byte read leaves bytes
+    // unread, and a plain close() with unread bytes is a reset ([B] RFC 1122
+    // § 4.2.2.13; Linux sends one, and the send below then fails). The server
+    // sends its FIN and drains, so a byte the client still sends is accepted.
     c = connectTo(port);
     const std::string longPost = "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: " +
                                  std::string(600, 'a') + "\r\n\r\n";

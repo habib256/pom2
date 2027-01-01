@@ -26,10 +26,10 @@
 //   * VidModes_260421.po — menu choice 6, BEAMPOS: "TEST C019:ALIGNMENTS"
 //     reads the floating bus at a fixed distance from the $C019 edge (the
 //     //c's VBLINT on a //c) and prints PASS or FAIL.
-// The expectations are the author's, written as hardware tests. BEAMPOS
-// failed by exactly one cycle on every machine until 2026-11-08, which is
-// what moved $C019 / VBLINT one cycle ahead (Memory.cpp, MemoryVideoLog.cpp)
-// and re-anchored the switch columns (Apple2Display_Beam.cpp).
+// The expectations are the author's, written as hardware tests. BEAMPOS is
+// the evidence for the one-cycle lead of $C019 / VBLINT (Memory.cpp,
+// MemoryVideoLog.cpp) and for the switch-column anchor that goes with it
+// (Apple2Display_Beam.cpp): it fails by exactly one cycle without them.
 //
 // Machines: //e unenhanced (NMOS) and enhanced (65C02), //c, each PAL and
 // NTSC, through the public core (include/pom2/core.hpp) with Apple's Disk II
@@ -181,8 +181,6 @@ int main()
     unsetenv("POM2_MEDIA_WRITE_DEFAULT");
 #endif
 
-    // The disks are optional references: a tree without them skips, and
-    // tools/check_ctest_skips.sh allows this test's skip.
     for (const char* disk : {kFloatBus, kVidModes}) {
         if (!fs::exists(disk)) {
             std::printf("SKIP arekkusu_disks: optional reference disk not present: %s\n", disk);

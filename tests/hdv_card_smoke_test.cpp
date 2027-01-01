@@ -69,10 +69,9 @@ int main()
 
     // $CnFF = the ProDOS driver entry OFFSET. Not a fixed constant: the page
     // is assembled from labels (SlotRomAsm.h) and $CnFF is `byteOf("entry2")`,
-    // so the routine may move — it did, when the shared error tail grew to
-    // separate "block past the end" ($27) from "empty bay" ($28). What has to
-    // hold is that the byte points at real code inside the page and that a
-    // JSR there lands on the dispatch, which hdv_status_driver executes.
+    // so the routine may move. What has to hold is that the byte points at
+    // real code inside the page and that a JSR there lands on the dispatch,
+    // which hdv_status_driver executes.
     {
         const uint8_t entry = mem.memRead(0xC5FF);
         // The drive-latch entry is eight bytes, before the $CnFE flags.
@@ -81,8 +80,8 @@ int main()
     }
 
     // $CnFE = ProDOS device characteristics (TN.PDOS.021): bit 0 status,
-    // bit 1 read, bit 2 WRITE. It read $03 — a read-only device — while the
-    // ROM has always carried a working WRITE_BLOCK (bug hunt 4 #13).
+    // bit 1 read, bit 2 WRITE. $03 would declare a read-only device, and the
+    // ROM has a working WRITE_BLOCK.
     assert((mem.memRead(0xC5FE) & 0x07) == 0x07);
 
     // Select block 1 then stream bytes via $C0D2.
@@ -147,12 +146,10 @@ int main()
 
     // ── adoptImage resets the firmware cursor, exactly like loadImage ─────
     // `adoptImage` is phase 2 of the two-phase mount (pom2::mountBlockCard),
-    // which is the path a GUI mount actually takes — so it is the COMMON
-    // path, not the exotic one. It used to forward to the backing store and
-    // nothing else, leaving the outgoing image's $C0n0/$C0n1 block select and
-    // its byte offset pointed into the incoming medium: a mount landing
-    // mid-transfer handed the guest the rest of a 512-byte stream from the
-    // wrong offset of the wrong block (bug hunt 4 #9).
+    // the path a GUI mount takes. The outgoing image's $C0n0/$C0n1 block
+    // select and byte offset must not point into the incoming medium: a mount
+    // landing mid-transfer would hand the guest the rest of a 512-byte stream
+    // from the wrong offset of the wrong block.
     {
         // Every byte distinct per (block, offset), so "resumed at the old
         // cursor" and "restarted at block 0 byte 0" cannot alias.
@@ -191,10 +188,10 @@ int main()
         (void)mem3.memRead(0xC0D2);
         (void)mem3.memRead(0xC0D2);
 
-        // A mount lands, in the middle of the driver's 512-byte loop. Since
-        // 2026-12-12 that transfer FAILS (failInterruptedTransfer): the rest
-        // of it reads $FF, never a byte of the new image — a WRITE's tail
-        // used to land in the new disk's boot block — and $C0n3 says so.
+        // A mount lands, in the middle of the driver's 512-byte loop. That
+        // transfer FAILS (failInterruptedTransfer): the rest of it reads $FF,
+        // never a byte of the new image (nor may a WRITE's tail land in the
+        // new disk's boot block), and $C0n3 says so.
         pom2::Block512Backing::PreparedImage prepared;
         std::string prepErr;
         assert(pom2::Block512Backing::readImageFile(second, prepared, prepErr));
@@ -227,14 +224,12 @@ int main()
         std::filesystem::remove(second, rmEc);
     }
 
-    // ── A notch flipped mid-block finishes the block (bug hunt 2026-11-01) ─
+    // ── A notch flipped mid-block finishes the block ───────────────────────
     // The ROM's WRITE asks $C0n3 about write-protect ONCE, before its
-    // 512-byte loop, and returns CLC after it without asking again. The card
-    // refused every byte while protected, so a notch ticked during the loop
-    // dropped the block's tail: k new bytes over the old ones, dirty (a notch
-    // never strands written blocks — isMediumLocked), committed to the file
-    // as a torn ProDOS block the driver had reported written. The decision is
-    // per block now, as the ROM makes it; the NEXT block sees the notch.
+    // 512-byte loop, and returns CLC after it without asking again. So the
+    // card decides per block too, and the NEXT block sees the notch: refusing
+    // byte by byte would commit a torn ProDOS block (a notch never strands
+    // written blocks — isMediumLocked) the driver had reported written.
     {
         const std::string img =
             (pom2test::tempDir() / "pom2_hdv_notch_mid.hdv").string();

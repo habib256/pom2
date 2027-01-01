@@ -115,8 +115,8 @@ int main(){
         std::printf("  phi=%4.2f*pi  %s  %d/4%s\n", k/8.0, d.c_str(), ok, ok==4?"  <== MATCH":""); }
 
     // Dump the 4-band composite signal for the real-GLSL viewer (oe_signal_view).
-    // Under pom2test::probeOutDir(), never a fixed /tmp path (CLI-4, bug hunt
-    // 2026-11-01 round 3); a failed open is a failure, not a success line.
+    // Under pom2test::probeOutDir(), never a fixed /tmp path (CLI-4); a failed
+    // open is a failure, not a success line.
     { const std::string path = pom2test::probeOutDir() + "/test4_signal.bin";
       std::FILE* fp=std::fopen(path.c_str(),"wb");
       if(!fp){ std::fprintf(stderr,"cannot write %s\n",path.c_str()); return 1; }

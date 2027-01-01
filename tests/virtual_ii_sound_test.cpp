@@ -191,8 +191,8 @@ int main()
         return fail("revolution loop is missing or still the boot chirp");
 
     // A bank change while the spindle turns keeps it turning. The command
-    // stream only carries motor EDGES, so a switch that dropped the motor
-    // voice left the drive silent until the guest cycled it.
+    // stream only carries motor EDGES: a switch that drops the motor voice
+    // leaves the drive silent until the guest cycles it.
     {
         FloppySoundDevice sw;
         loadDev(sw, root);

@@ -14,10 +14,10 @@
 //     regular FILE of the same name — every write under it fails;
 //   * "the save fails, the folder is fine": a hard-disk image whose file was
 //     deleted — refused by policy, as pinned by block_autosave.
-// A floppy whose file was deleted is written again whole (2026-12-17), and
-// one whose name now holds a directory is saved to the diverted sibling
-// (2026-12-22): cases 2 and 4 pin that nothing is then owed at the end.
-// Each rescue case fails without the fix: no rescue file, no notice.
+// A floppy whose file was deleted is written again whole, and one whose name
+// now holds a directory is saved to the diverted sibling: cases 2 and 4 pin
+// that nothing is then owed at the end. The other rescue cases fail without
+// the rescue: no rescue file, no notice.
 // Case 7 fakes a volume that drops from its mount point (the folder stays,
 // now on another file system): nothing is written into it, and the rescue
 // goes to user data. Case 8 is its limit: with the image still there, the
@@ -131,7 +131,7 @@ bool mappedVolume(const fs::path& p, std::uint64_t& id)
 }
 
 /// Case 8: the image is THERE, so a copy beside it is never refused, whatever
-/// the folder's volume id says (2026-12-23: refused for ever, the guest's
+/// the folder's volume id says (a refusal would last for ever, the guest's
 /// writes in RAM alone). `image` is the name mounted, `real` the file itself.
 void divertedHardDiskIsSaved(const fs::path& image, const fs::path& real,
                              const fs::path& copyFolder, const std::function<void()>& meanwhile)
@@ -201,9 +201,9 @@ bool noticePathsRoundTrip(const fs::path& notice)
         !fs::exists(notice);
 }
 
-/// A take that died between its rename and its remove left `<notice>.taking`
-/// (the single name used until 2026-12-22) or `<notice>.taking-<pid>-<n>`:
-/// the next take reads it, never renames over it (bug hunt 2026-12-22).
+/// A take that died between its rename and its remove leaves
+/// `<notice>.taking-<pid>-<n>`, or `<notice>.taking` (builds before
+/// 2026-12-22): the next take reads it, never renames over it.
 bool staleTakingsAreRead(const fs::path& dir)
 {
     fs::create_directory(dir);
@@ -349,12 +349,10 @@ int main()
     }
 
     // ── 2. Disk II: a directory where the image was → the sibling ─────────
-    // Since 2026-12-22 the save itself DIVERTS there (MediaAutosave.h,
-    // mediaFileIsGone: a name holding something that is not a regular file
-    // is not "gone" and is never replaced), so nothing is owed at the end:
-    // the guest's whole disk is in `work.guest-<time>.dsk` and no rescue, no
-    // notice. Until then the save tried to rename over the directory, failed,
-    // and the rescue wrote the same sibling.
+    // The save itself DIVERTS there (MediaAutosave.h, mediaFileIsGone: a name
+    // holding something that is not a regular file is not "gone" and is never
+    // replaced), so nothing is owed at the end: the guest's whole disk is in
+    // `work.guest-<time>.dsk`, with no rescue and no notice.
     {
         const fs::path folder = root.dir / "case2";
         fs::create_directories(folder);
@@ -366,7 +364,7 @@ int main()
         for (int n = 0; n < DiskImage::kNibblesPerTrack; ++n)
             card->driveImage(0).writeNibbleAt(9, n, donor.nibbleAt(9, n));
         // A directory in its place (a file merely removed is written again
-        // whole, 2026-12-17).
+        // whole).
         fs::remove(image);
         fs::create_directory(image);
         card.reset();
@@ -443,7 +441,7 @@ int main()
 
     // ── 4. 3.5": a SmartPort unit (sibling) and the //c+ drive (user data) ─
     // The unit's image replaced by a directory: as in case 2, its save
-    // diverts to the sibling (2026-12-22) and nothing is owed at the end.
+    // diverts to the sibling and nothing is owed at the end.
     {
         const fs::path folder = root.dir / "case4";
         fs::create_directories(folder);
@@ -553,12 +551,12 @@ int main()
 
     // ── 7. An empty mount point: the volume dropped, its directory stayed ──
     // A Linux static mount point (`/mnt/usb` from fstab): the image is gone,
-    // the folder is still there, now on the root file system. The "gone"
-    // rule (2026-12-17) wrote the floppy again there and called it saved,
-    // and a hard disk's rescue (or its diverted copy) went beside it — on
-    // the wrong disk, hidden under the volume once mounted again (bug hunt
-    // 2026-12-22). The volume is faked through mediaVolumeProbeOverride: the
-    // folder reports another file system once `droppedVolume` is set.
+    // the folder is still there, now on the root file system. Neither the
+    // "gone" rule (write the floppy again) nor a hard disk's rescue or
+    // diverted copy may write there: it is the wrong disk, hidden under the
+    // volume once mounted again. The volume is faked through
+    // mediaVolumeProbeOverride: the folder reports another file system once
+    // `droppedVolume` is set.
     {
         const fs::path folder = root.dir / "case7";
         fs::create_directories(folder);

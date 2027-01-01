@@ -43,10 +43,8 @@
 // 69f45f3) shows mid-line LORES/HIRES reaching the LS166 on the 3rd LDPS after
 // the access cycle and TEXT on the 4th — one byte apart, as pinned here.
 //
-// History:
-//   - 2026-07-31: PAGE2 got -24 from a standalone MADEF.dsk of unknown
-//     build.
-//   - 2026-09-02: HiRes was pulled back to -24 against that same chain.
+// A -24 for PAGE2 (2026-07-31), then for HiRes (2026-09-02), was also read off
+// a standalone MADEF.dsk of unknown build.
 //
 // This test pins the RELATIONSHIPS: HiRes splits on the same column as PAGE2,
 // TEXT splits one column right of both, and all of them follow the base. A
@@ -269,7 +267,6 @@ int main()
     //     extra LDPS of PHASE 0) comes +1.73 us after the write cycle starts,
     //     and its MAIN partner is the 3rd LDPS — the byte a PAGE2 flip on that
     //     cycle reaches. `STA $C00C` drops the aux load at the same place.
-    //     Before, 80COL took the default rule, one column late.
     // Rendered: main text page = normal spaces (black), aux text page =
     // inverse spaces (lit). 40 columns show main only and stay black; 80
     // columns light the aux half-cells, so the first lit pixel of a line is
@@ -358,7 +355,7 @@ int main()
     //     "VIDMODE LATENCY"): its ALTCHAR box sits where its PAGE2 box does
     //     with the switch written one cycle later — the program compensates
     //     the latency, ALTCHAR 1 against PAGE2 2 (Apple2Display_Beam.cpp,
-    //     beamColForEvent). Until 2026-12-16 POM2 placed it with TEXT (22).
+    //     beamColForEvent).
     // A synthetic 4 KB video ROM: every glyph dark except the ALTCHAR set's
     // $41, rows 0x55. A text page of $41 is then a FLASH cell with ALTCHAR
     // off (dark or solid, by the flash phase) and a 0x55 cell with it on.

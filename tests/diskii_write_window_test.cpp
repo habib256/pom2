@@ -14,23 +14,21 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// The Disk II write head's window, and the switches around it (bug hunt
-// 2026-12-04, the 5.25" drive at the silicon level):
+// The Disk II write head's window, and the switches around it:
 //
 //  A. A write left on for 30 s (Q7 high, the motor on, a few transitions at
-//     its start) then ended: the WOZ splice recursed once per revolution,
-//     ~7 KB a level, and killed a 512 KiB thread — the CPU worker's stack on
+//     its start) then ended: a WOZ splice that recurses once per revolution,
+//     ~7 KB a level, kills a 512 KiB thread — the CPU worker's stack on
 //     macOS. Run here on such a thread; the track keeps the LAST revolution,
 //     an erase.
-//  B. A window with no transition at all ERASES a WOZ ([B] Sather p. 9-8);
-//     it was dropped.
+//  B. A window with no transition at all ERASES a WOZ ([B] Sather p. 9-8).
 //  C. A head step with Q7 high splices the window on the track it was laid
 //     on, empty or not.
 //  D. Q7 (and Q6) set while the drive is off are still set at motor-on:
 //     the LS259 latches feed the sequencer ROM whatever the drive does
-//     ([B] Sather pp. 9-11/9-14). lssStart cleared them, so the sequencer
-//     read with the write gate open — POM2's own sequencer wrote nothing,
-//     Apple's P6 laid a garbage pattern. Both sequencers now write the latch.
+//     ([B] Sather pp. 9-11/9-14). If lssStart cleared them the sequencer
+//     would read with the write gate open: POM2's own sequencer writes
+//     nothing, Apple's P6 a garbage pattern. Both sequencers write the latch.
 //  E. RESET selects drive 1 ([B] Sather Table 9.1 note 1).
 //  F. RESET splices the burst in flight before it clears it.
 //  G. The legacy gate honours the phase-1 write inhibit.

@@ -32,15 +32,15 @@
 // [D] Visual Z80 (transistor-level die simulation, hoglet67/Z80Decoder#2) is
 // what backs `WZ = PC + 1`; POM2 keeps it against MAME.
 //
-// Why this needed its own pin: zexdoc and zexall run under CP/M and never
-// execute an I/O block instruction, so they cannot see this at all — POM2 used
-// the non-repeating formula for the repeating opcodes and both suites stayed
-// green. Tom Harte `z80/v1/{ed b2,ed b3,ed ba,ed bb}` failed ~99.5% of 4000
-// vectors; the four non-repeating forms (`ed a2/a3/aa/ab`) were already exact.
+// Why this needs its own pin: zexdoc and zexall run under CP/M and never
+// execute an I/O block instruction, so both stay green with the non-repeating
+// formula, which fails ~99.5% of 4000 Tom Harte vectors (and is exact for the
+// four non-repeating forms, `ed a2/a3/aa/ab`).
 //
-// Vectors below are taken verbatim from that corpus, chosen to span every arm
-// of the rule: carry set and clear, bit 7 of the transferred byte set and
-// clear, and both H nibble edges ($x0 and $xF).
+// Vectors below are taken verbatim from that corpus
+// (`z80/v1/{ed b2,ed b3,ed ba,ed bb}`), chosen to span every arm of the rule:
+// carry set and clear, bit 7 of the transferred byte set and clear, and both
+// H nibble edges ($x0 and $xF).
 
 #include "Z80.h"
 

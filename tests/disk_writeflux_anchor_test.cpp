@@ -16,28 +16,24 @@
 
 // DiskImage::writeFlux — revolution-anchor + padded-timeline re-pack test.
 //
-// Pins two write-path bugs against the MAME reference semantics
+// Pins two write-path rules against the MAME reference semantics
 // (`imagedev/floppy.cpp` write_flux ~:1050-1095 / find_position
 // ~:1100-1125):
 //
 //   1. ANCHOR: MAME's write_flux maps start / end / every transition
 //      through `find_position(base, when)`, anchored on
 //      `m_revolution_start_time` — the SAME anchor get_next_transition
-//      uses on the read side. POM2's writeFlux used a raw
-//      `startLssCycle % period` reduction, so a drive whose revolution
-//      anchor wasn't a multiple of the track period spliced its writes
-//      at an angular offset the read path never reported. writeFlux now
-//      takes the `revolutionStart` anchor (same convention as
-//      getNextTransition: < 0 = unanchored).
+//      uses on the read side. writeFlux takes that `revolutionStart`
+//      (same convention as getNextTransition: < 0 = unanchored); a raw
+//      `startLssCycle % period` splices at an angular offset the read
+//      path never reports when the anchor is not a multiple of the period.
 //
-//   2. RE-PACK: the non-WOZ cell→nibble re-pack assumed 8 cells per
-//      nibble, but the cell timeline `expandTrackBits` builds (and that
-//      trackPeriod / fluxEvents / getNextTransition expose) pads +2 zero
-//      cells per sync $FF (runs ≥ 5). On a stock 16-sector .dsk track
-//      every sector's gaps carry ~19 sync $FFs, so `cell / 8` drifted
-//      ~4.75 nibbles per sector and a sector rewrite corrupted the
-//      neighbouring address field. The re-pack must walk the padded
-//      timeline of the existing track.
+//   2. RE-PACK: the non-WOZ cell→nibble re-pack must walk the PADDED
+//      timeline of the existing track (the one `expandTrackBits` builds and
+//      trackPeriod / fluxEvents / getNextTransition expose): +2 zero cells
+//      per sync $FF (runs ≥ 5). A stock 16-sector .dsk track carries ~19
+//      sync $FFs per sector, so `cell / 8` drifts ~4.75 nibbles per sector
+//      and a sector rewrite corrupts the neighbouring address field.
 //
 // Method: build a zero-filled 16-sector .dsk, locate physical sector 5's
 // data-field payload on track 0, splice a full 343-nibble replacement
@@ -126,8 +122,8 @@ std::vector<int> cellStarts(const std::vector<uint8_t>& trk)
 // each window starting where the previous ended — so nearly every
 // boundary lands mid-nibble (and mid-cell). Pins the straddling-nibble
 // MERGE rule: a nibble cut by a window edge must combine the previous
-// chunk's cells with this one's instead of being dropped (the drop left
-// one stale nibble per flush mid-data-field → GCR checksum error).
+// chunk's cells with this one's (dropped, it leaves one stale nibble per
+// flush mid-data-field → GCR checksum error).
 bool runSplice(int64_t revAnchor, int revolutions, const char* label,
                int chunkSize = 0)
 {
@@ -179,9 +175,9 @@ bool runSplice(int64_t revAnchor, int revolutions, const char* label,
 
     const auto starts = cellStarts(before);
     const int period = img.trackPeriod(0);
-    // One revolution: 300 rpm is 204 100 CPU cycles, two LSS cycles each. The
-    // 6656 slots a turn used to have made it 215 ms, and ProDOS's formatter
-    // answered "DISK II DRIVE TOO SLOW" (AppleWin GH#125).
+    // One revolution: 300 rpm is 204 100 CPU cycles, two LSS cycles each. A
+    // 215 ms turn (6656 slots) makes ProDOS's formatter answer "DISK II DRIVE
+    // TOO SLOW" (AppleWin GH#125).
     if (period < 408200 * 99 / 100 || period > 408200 * 101 / 100) {
         std::printf("FAIL[%s]: a turn lasts %d LSS cycles, 300 rpm is 408200\n", label, period);
         return false;
@@ -285,8 +281,7 @@ int main()
     // the legacy convention must keep working for the IWM shadow path.
     ok &= runSplice(/*revAnchor=*/-1, /*revolutions=*/0, "unanchored");
     // DiskIICard flush cadence: ~30-transition chunks, boundaries
-    // mid-nibble — pins the straddling-nibble merge (one stale nibble
-    // per flush before the fix).
+    // mid-nibble — pins the straddling-nibble merge.
     ok &= runSplice(/*revAnchor=*/1'234'567, /*revolutions=*/3,
                     "anchored-chunked", /*chunkSize=*/30);
     if (ok) {

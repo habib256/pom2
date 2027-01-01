@@ -14,10 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// 65C02 disassembler regression test. The disassembler was NMOS-only while
-// the emulator defaults to 65C02, so CMOS opcodes rendered as 1-byte "???",
-// desyncing the whole Disasm listing (the classic BBR/BBS-as-1-byte trap).
-// This pins the CMOS decode (mnemonic + length) AND the NMOS-mode fallback.
+// 65C02 disassembler: pins the CMOS decode (mnemonic + length) AND the
+// NMOS-mode fallback. A wrong length desyncs the whole Disasm listing (the
+// classic BBR/BBS-as-1-byte trap).
 
 #include "Disassembler6502.h"
 
@@ -40,8 +39,7 @@ int main()
 
     int len = 0;
 
-    // BRK is TWO bytes on both cores (the signature byte); one byte desynced
-    // every line after a $00 in a listing.
+    // BRK is TWO bytes on both cores (the signature byte).
     put(0x0300, {0x00, 0x42, 0xEA});
     assert(dis(0x0300, true,  len) == "BRK" && len == 2);
     assert(dis(0x0300, false, len) == "BRK" && len == 2);
@@ -56,8 +54,7 @@ int main()
     put(0x0300, {0x80, 0x10});
     assert(dis(0x0300, true, len) == "BRA $0312" && len == 2);
     // NMOS $80 = undocumented DOP #imm — 2 bytes, matching M6502's NMOS
-    // UnoffImm placeholder (a 1-byte "???" desynced the debugger walk
-    // from the actual PC advance).
+    // UnoffImm placeholder, so the debugger walk follows the PC advance.
     assert(dis(0x0300, false, len) == "??? #$10" && len == 2);
 
     // BBR3 $44,$030A — zp + relative, MUST be 3 bytes on CMOS.
@@ -97,10 +94,9 @@ int main()
     put(0x0300, {0x14, 0x20}); assert(dis(0x0300, true, len) == "TRB $20"  && len == 2);
 
     // The $x3 / $xB columns: 30 one-byte reserved NOPs on the 65C02, and the
-    // core executes them as such (`M6502::Unoff`, `kCmosTable`). They used to
-    // fall through to the NMOS table, where the same slots are 2- or 3-byte,
-    // so the listing consumed operand bytes the CPU never fetched and every
-    // following line was wrong. $CB/$DB are the two exceptions (WAI/STP).
+    // core executes them as such (`M6502::Unoff`, `kCmosTable`). In the NMOS
+    // table the same slots are 2- or 3-byte, so they must not fall through to
+    // it. $CB/$DB are the two exceptions (WAI/STP).
     for (int hi = 0; hi < 16; ++hi) {
         for (uint8_t lo : { 0x03, 0x0B }) {
             const uint8_t op = static_cast<uint8_t>(hi * 0x10 + lo);
@@ -131,8 +127,8 @@ int main()
     // The NCR65C02 the enhanced //e and the //c carry (M6502::setNcr65C02):
     // [B] Apple IIc Technical Reference Manual (1984), Appendix A, NCR65C02
     //     data sheet — invalid op codes "are NOPs ... X3, X7, XB, XF 1 [byte]
-    //     1 [cycle]". The listing used to show the audit's case — $07 $40 $05
-    //     as "RMB0 $40" (2 B) — while the CPU ran a NOP and then RTI at $40.
+    //     1 [cycle]". So $07 $40 $05 is a NOP and then RTI at $40, not
+    //     "RMB0 $40" (2 B).
     using pom2::Cpu6502Set;
     auto disSet = [&](uint16_t pc, Cpu6502Set set, int& l) {
         return pom2::disassemble6502(mem.data(), pc, l, set);

@@ -85,9 +85,9 @@ int main()
     assert(printers.clearPrinterPanelSpool(controller, 2));
     panel = printers.capturePrinterPanel(controller);
     assert(panel.spoolText.empty());
-    // The panel keeps its own copy and asks the card only for what is new
-    // (bug hunt 2026-11-18): bytes after a clear, a CR and a dropped NUL
-    // must come out as the card's own spoolText() would give them.
+    // The panel keeps its own copy and asks the card only for what is new:
+    // bytes after a clear, a CR and a dropped NUL must come out as the
+    // card's own spoolText() would give them.
     {
         auto state = controller.lockState();
         auto* card = dynamic_cast<PrinterCard*>(

@@ -199,9 +199,8 @@ void test(bool moof) {
 }
 }
 // A write to a track the capture does not have (TMAP $FF) must create it,
-// through the drive as the firmware writes (bug hunt 2026-11-07): the cache
-// for an absent MOOF / WOZ track was empty and Sony35Drive::writeFlux
-// returned without a word.
+// through the drive as the firmware writes: the cache for an absent MOOF / WOZ
+// track is empty, and Sony35Drive::writeFlux must not return silently on it.
 void testWriteCreatesAbsentTrack(bool moof) {
     std::vector<std::vector<uint8_t>> tracks(160);
     std::vector<uint8_t> payload(12 * 512);
