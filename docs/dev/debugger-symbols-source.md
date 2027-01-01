@@ -1,0 +1,90 @@
+# Debugger: symbols, source maps, assembler, patching a named bank
+
+Which symbol and listing files load, how are their oddities read, and how does a write reach a bank chosen by name?
+
+Files: `src/DebuggerSymbols.h`, `src/DebuggerSourceMap.h`, `src/Cc65DebugInfo.h`, `src/AcmeReport.h`, `src/DebuggerPatch.h`, `src/debugger/Debugger_Assembler.cpp`, `src/ProgramLoad.h/.cpp`
+
+Bank syntax and the assembler's user syntax: [../debugger-banks.md](../debugger-banks.md#assemble-instruction).
+
+## Symbol files (`DebuggerSymbols::load`)
+
+Accepted rows: `0800 NAME` (AppleWin), VICE/cc65 `al 000800 .NAME`, `NAME = $0800`, `NAME EQU 0800` (the leading zero makes it hex, below). Labels appear in
+the listing and can be used in breakpoint entry. Symbols are case-sensitive; each file is a layer (16 at most), loading
+one again replaces that layer, and the first enabled file wins a name.
+
+- **Transactional**, bounded to 4 MiB and 65536 labels.
+- **Equates take their assembler's syntax** (`equateValue`): `$`/`0x` hex, `%` binary, bare decimal (`ptr = 128` is
+  `$0080`). Label-list rows keep their bare hex, and so does the address after a POM2 bank qualifier.
+- **Leading-zero rule**: a bare all-digit equate of three or more digits with a LEADING ZERO (`BUF EQU 0300`) is read as
+  hex. Assemblers do not zero-pad a decimal, so the padding marks files written for POM2's older rule; read as decimal it
+  would load silently as `$012C`. `0`, `00` and `128` stay decimal; a padded value past 16 bits is a skipped constant.
+  Counted (`legacyHexEquates`) and named in `loadSummary`.
+- **Skipped**: an assignment whose value is no 16-bit address (an assembler's constant). **Skipped and counted**: a line
+  that cannot be read, a label-list address beyond 16 bits included (`unreadableLines`); a label-list row repeating a name
+  at another address, the first kept (`repeatedNames`). ld65 (V2.18, run here) writes a scoped label by its own name, so
+  two `.proc`s with a `loop:` give `.loop` twice in an `-Ln` file. `loadSummary` puts the counts in the status line.
+- **Refused**: a file with nothing readable, or an assignment giving a name a second address.
+- **ACME's list, checked against the tool** (ACME 0.97): it writes `<TAB>name<TAB>= $hex`, `+2`/`+3` after a name that
+  forces its width, `!addr` in front of an address under `-Wtype-mismatch`, `; unused`, and dumps in its tree's order.
+  Expressions are evaluated: `ptr + 1` never appears in its list, only in a hand-written file.
+- **Several names at one cell**: rank 2 for an address by declaration (`!addr`, a label-list row, a bank-qualified
+  equate), 1 for a plain equate, 0 for one marked `; unused`; the first in the file among equals. The others are kept
+  (`aliases`, merged across files).
+
+Pinned in `debugger` (`testSymbolFilesAsAssemblersWriteThem`, `tests/debugger_audit_cases.h`).
+
+## Source correspondence
+
+The Source panel imports bounded `.p2map` ranges and reads source outside `stateMutex`.
+
+**cc65 `.dbg`** (`Cc65DebugInfo.h`, header-only like the two importers it feeds) is converted first: per-byte ownership (C
+line over assembler line over macro body, narrower span on a tie), run-length encoded because `DebuggerSourceMap` refuses
+overlapping ranges. Labels go to `DebuggerSymbols` with ca65 scoping (`draw::loop`, `start@loop`); equates are dropped; a
+name clash is skipped instead of failing the import.
+
+**ACME report listing** (`acme -r`; `AcmeReport.h`, header-only) is recognised by its `; ******** Source:` banner, not by
+an extension.
+
+- [B] Format read from ACME's writer (`input.c` `report_srcchar` / `report_printline`, `output.c` `report_binary`;
+  meonwax/acme mirror `99fae48b` = 0.96.4, svn trunk r517) and run on ACME 0.97: `%6d  %-4s %-19s` then the line's text.
+  The address is the OUTPUT BUFFER's (`write_idx`), never the `!pseudopc` one; at most eight bytes are shown before
+  `...`, with no continuation rows.
+- A `...` row owns its nine known bytes plus, at a lower rank, the run on to the next listed address unless a `*=` /
+  `!skip` line intervenes.
+- `!pseudopc` blocks are followed by their braces and relocated by the block address minus the buffer address of their
+  first byte; the address is evaluated with literals, earlier `NAME = value` rows and the labels loaded in Symbols. A
+  block it cannot evaluate is left out and counted, not placed at its storage address.
+- Banners keep a context stack (`Source:` naming an open file is a return to it; trunk's `macro from` / `back` / `done`,
+  where `back` after a loop inside a nested macro is ambiguous and resolved toward the outer one).
+- The report's line texts are the Source pane's fallback when a file is not on disk.
+
+Pinned by `acme_report` (real ACME 0.97 output, trunk-shaped banners, truncations and hostile run-ons).
+
+## Assembler
+
+- `Debugger_Assembler.cpp` patches one numeric instruction while stopped, into the cell the CPU fetches (`patchAssembler`,
+  `DebuggerPatch.h`: RAM below `$C000`, visible Language Card RAM from `$D000`, a ROM or slot-ROM page only with *Allow
+  ROM writes* ticked), or into the physical bank chosen as *Target* (`writePhysicalRam`). It does not resolve debugger
+  symbols or advance the PC.
+- `assemble6502` uses `Opcode6502` for the active NMOS/CMOS table, chooses zero-page/absolute forms from operand width and
+  computes branch displacements from target addresses.
+- The stopped state and the instruction set are rechecked at commit time; a mapped write also checks the bank of each
+  byte against the captured view.
+- The patch clears rewind history and calls `noteChangedByHand`, **not** `noteTimeJump`, which wipes the stop.
+
+## A bank chosen by name (`DebuggerPatch.h`)
+
+`loadableBank`, `physicalRamCell`, `writePhysicalRam`: `main`, `auxN`, `lcN`, `auxNlcN` resolve to the RAM arrays
+themselves (`mainRamData`, `lcPhysical`, `auxPhysical`, the Premium SoftCard's own cells included), never through the bus:
+no soft switch, no watch hit, and neither write protection nor the mapped bank can stop it.
+
+- Only the RamWorks bank the CPU has selected is writable (the others live in the backing store).
+- `$E000-$FFFF` is the card's shared 8 KB whatever bank is named.
+- Users: the Assemble tab's **Target** (*As mapped* is the default), and `--load bank:addr:file` /
+  `POST /program/load` `"bank"` through `ProgramImage::bank` (`readProgramImage` checks the span against the bank,
+  `storeProgramImage` writes all or nothing). Both clear the rewind ring and call `noteChangedByHand`. A plain
+  `--load D000:` keeps its read-back rule.
+- The CLI takes a bank only when `DebugBank::parse` knows the word before the first colon, so a Windows drive letter and a
+  URL scheme stay paths.
+
+Pinned by `cli_runner` (`testLoadIntoANamedBank`) and `ai_control_server_smoke`.
