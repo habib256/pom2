@@ -1050,8 +1050,12 @@ void testCatalogOpenJob()
     fs::remove_all(dir, ec);
 }
 
-int main()
+#include "archive_boundary_cases.h"
+
+int main(int argc, char** argv)
 {
+    if (argc == 2 && std::strcmp(argv[1], "--boundaries") == 0)
+        return archiveBoundaryCases();
     testSqueezeExpands();
     testSqueezeRefusesDamage();
     testShrinkItSqueezeThread();

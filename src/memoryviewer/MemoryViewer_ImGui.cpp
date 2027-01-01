@@ -833,14 +833,16 @@ void MemoryViewer_ImGui::hexKeys()
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))  moveCursor(bpr);
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow))  { if (sel_.active) moveCursor(-1); }
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) { if (sel_.active) moveCursor(1); }
-    if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) {
-        top_ = mv::stepRows(top_, rows - 1, bpr); userMoved_ = true;
-        if (sel_.active) { const auto to = static_cast<uint16_t>(sel_.end + (rows - 1) * bpr); sel_ = {true, to, to}; }
-    }
-    if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) {
-        top_ = mv::stepRows(top_, -(rows - 1), bpr); userMoved_ = true;
-        if (sel_.active) { const auto to = static_cast<uint16_t>(sel_.end - (rows - 1) * bpr); sel_ = {true, to, to}; }
-    }
+    const auto page = [&](int delta) {
+        top_ = mv::stepRows(top_, delta, bpr);
+        userMoved_ = true;
+        if (sel_.active) {
+            const auto to = static_cast<uint16_t>(sel_.end + delta * bpr);
+            sel_ = {true, to, to};
+        }
+    };
+    if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) page(mv::pageRows(rows));
+    if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) page(-mv::pageRows(rows));
     if (ImGui::IsKeyPressed(ImGuiKey_Home, false)) { go(0x0000); }
     if (ImGui::IsKeyPressed(ImGuiKey_End, false))  {
         go(static_cast<uint16_t>(0x10000 - rows * bpr));

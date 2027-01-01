@@ -18,7 +18,7 @@ class StorageCoordinator;
 ///
 /// Policy only: no thread, no clock, no lock. The caller polls it a few
 /// times a second with `mountedImageLocations`.
-///  - A file is taken as finished after `kQuietPolls` polls without a change:
+///  - A file is taken as finished after `kQuietPolls` consecutive polls with the same nonempty stamp:
 ///    a build is often several tools, each writing the image in its turn.
 ///  - Several disks written by one build come out together, once.
 ///  - A file that is gone, empty or locked is a build in progress: waited for.
@@ -60,7 +60,7 @@ private:
         MountedImageLocation where;
         MediaFileStamp taken;   ///< the version in the drive
         MediaFileStamp seen;    ///< the version of the last poll
-        int quiet = 0;          ///< polls that found `seen` unchanged
+        int quiet = 0;          ///< consecutive sightings of the pending nonempty version
         int missing = 0;        ///< polls in a row without a file
     };
     std::vector<Entry> entries_;

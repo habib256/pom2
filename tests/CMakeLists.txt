@@ -79,6 +79,9 @@ if(TARGET pom2_libretro)
     target_include_directories(test_libretro_pad_profiles PRIVATE "${CMAKE_SOURCE_DIR}/libretro")
     target_include_directories(test_libretro_pad_profiles SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/src/third_party/libretro")
     add_test(NAME libretro_pad_profiles COMMAND test_libretro_pad_profiles)
+    add_executable(test_libretro_cheats libretro_cheats_test.cpp "${CMAKE_SOURCE_DIR}/libretro/cheats.cpp")
+    target_include_directories(test_libretro_cheats PRIVATE "${CMAKE_SOURCE_DIR}/libretro")
+    add_test(NAME libretro_cheats COMMAND test_libretro_cheats)
     # Every core option value through the parser the core reads it with.
     add_executable(test_libretro_core_options libretro_core_options_test.cpp
         "${CMAKE_SOURCE_DIR}/libretro/core_options.cpp")
@@ -2948,6 +2951,18 @@ set_tests_properties(media_external_change PROPERTIES TIMEOUT 20)
 # "?" as PRINT, the //e's case fold, the 238-byte body limit. Every keyword
 # round-trips through the lister (one table, so the two cannot drift), and
 # tokenize -> list -> tokenize is byte-identical at two load addresses.
+add_executable(test_document_boundaries
+    document_boundaries_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/ClassicDocuments.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/PreviewExport.cpp
+    ${CMAKE_SOURCE_DIR}/src/basiclisting/BasicListing.cpp
+    ${CMAKE_SOURCE_DIR}/src/ApplesoftListing.cpp
+    ${CMAKE_SOURCE_DIR}/src/ApplesoftTokenizer.cpp
+    ${CMAKE_SOURCE_DIR}/src/IntegerBasicListing.cpp
+)
+target_include_directories(test_document_boundaries PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME document_boundaries COMMAND test_document_boundaries)
+
 add_executable(test_applesoft_tokenizer
     applesoft_tokenizer_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ApplesoftTokenizer.cpp
@@ -3125,6 +3140,7 @@ target_include_directories(test_disk_archive PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_disk_archive PRIVATE pom2_lzma)
 find_package(Threads REQUIRED)   # CatalogOpenJob reads on a thread
 target_link_libraries(test_disk_archive PRIVATE Threads::Threads)
+add_test(NAME archive_boundaries COMMAND test_disk_archive --boundaries)
 add_test(NAME disk_archive COMMAND test_disk_archive WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(disk_archive PROPERTIES TIMEOUT 30)
 
@@ -5344,6 +5360,8 @@ if(WIN32)
     target_link_libraries(test_beam_view PRIVATE winmm)
 endif()
 add_test(NAME beam_view COMMAND test_beam_view)
+add_test(NAME grouik_beam COMMAND test_beam_view --grouik)
+set_tests_properties(grouik_beam PROPERTIES TIMEOUT 30)
 set_tests_properties(beam_view PROPERTIES TIMEOUT 5)
 
 # DROL page-flip probe (diagnostic executable, no add_test): boots the real
@@ -8218,6 +8236,14 @@ set_tests_properties(ssc_keyboard_bridge PROPERTIES TIMEOUT 90)
 # Stands up a real EmulationController + the server on an EPHEMERAL
 # 127.0.0.1 port (asked of the kernel: a fixed 36502 collides with a parallel
 # ctest run) so the test exercises the full path including the worker thread.
+add_executable(test_debug_import_edges debug_import_edges_test.cpp)
+target_include_directories(test_debug_import_edges PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME debug_import_edges COMMAND test_debug_import_edges)
+
+add_executable(test_host_text_edges host_text_edges_test.cpp)
+target_include_directories(test_host_text_edges PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME host_text_edges COMMAND test_host_text_edges)
+
 add_executable(test_ai_control_json ai_control_json_test.cpp)
 target_include_directories(test_ai_control_json PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME ai_control_json COMMAND test_ai_control_json)
@@ -9032,6 +9058,14 @@ add_executable(test_hgr_paint_editor
 target_include_directories(test_hgr_paint_editor PRIVATE
     ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/hgrpaint ${IMGUI_DIR})
 add_test(NAME hgr_paint_editor COMMAND test_hgr_paint_editor)
+add_test(NAME grouik_paint_history COMMAND test_hgr_paint_editor --grouik)
+add_test(NAME grouik_stamp COMMAND test_hgr_paint_editor --stamp)
+add_test(NAME grouik_type COMMAND test_hgr_paint_editor --type)
+set_tests_properties(grouik_type PROPERTIES TIMEOUT 90 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_test(NAME grouik_save COMMAND test_hgr_paint_editor --save)
+set_tests_properties(grouik_save PROPERTIES TIMEOUT 30)
+set_tests_properties(grouik_stamp PROPERTIES TIMEOUT 30)
+set_tests_properties(grouik_paint_history PROPERTIES TIMEOUT 30)
 set_tests_properties(hgr_paint_editor PROPERTIES TIMEOUT 30)
 
 # Drive the real editor's stroke history without opening a GUI or GL context.
@@ -11208,11 +11242,16 @@ set_tests_properties(debugger PROPERTIES TIMEOUT 120)
 
 # Debugger machine commands, exercised without ImGui or a CPU worker.
 add_executable(test_debugger_edits debugger_edits_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryviewer/MemoryViewerPolicy.cpp
     ${CMAKE_SOURCE_DIR}/src/debugger/SymbolStops.cpp
     ${CMAKE_SOURCE_DIR}/src/debugger/DebuggerCommands.cpp
     ${CMAKE_SOURCE_DIR}/src/debugger/DebuggerWatchFrame.cpp)
 target_link_libraries(test_debugger_edits PRIVATE pom2_core_test)
 add_test(NAME debugger_edits COMMAND test_debugger_edits)
+add_test(NAME grouik_stops COMMAND test_debugger_edits --grouik)
+add_test(NAME grouik_banks COMMAND test_debugger_edits --banks)
+set_tests_properties(grouik_banks PROPERTIES TIMEOUT 30)
+set_tests_properties(grouik_stops PROPERTIES TIMEOUT 30)
 set_tests_properties(debugger_edits PROPERTIES TIMEOUT 15)
 
 # ─── ACME report listing → debugger source map (AcmeReport.h, header-only) ──
@@ -14501,9 +14540,36 @@ pom2_add_headless_test(test_drive_rack_mount
             ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
     LINK_LIBRARIES pom2_core_test pom2_lzma)
 
+add_executable(test_grouik_listing
+    grouik_listing_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Assembler6502.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disassembler6502.cpp
+    ${CMAKE_SOURCE_DIR}/src/DisasmNavigation.cpp)
+target_include_directories(test_grouik_listing PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME grouik_listing COMMAND test_grouik_listing)
+set_tests_properties(grouik_listing PROPERTIES TIMEOUT 15)
+
+add_executable(test_grouik_editing
+    grouik_editing_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Assembler6502.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disassembler6502.cpp
+    ${CMAKE_SOURCE_DIR}/src/DisasmNavigation.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryviewer/MemoryViewerPolicy.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp)
+target_include_directories(test_grouik_editing PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME grouik_editing COMMAND test_grouik_editing)
+set_tests_properties(grouik_editing PROPERTIES TIMEOUT 15)
+
+pom2_add_headless_test(test_grouik_workflow
+    NAME grouik_workflow TIMEOUT 15
+    SOURCES grouik_workflow_test.cpp ${CMAKE_SOURCE_DIR}/src/RebuiltDiskWatchPolicy.cpp
+            ${CMAKE_SOURCE_DIR}/src/UserLayouts.cpp
+            ${CMAKE_SOURCE_DIR}/src/memoryviewer/MemoryViewerPolicy.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 pom2_add_headless_test(test_rebuilt_disk_watch
     NAME rebuilt_disk_watch TIMEOUT 30
-    SOURCES rebuilt_disk_watch_test.cpp ${CMAKE_SOURCE_DIR}/src/RebuiltDiskWatch.cpp
+    SOURCES rebuilt_disk_watch_test.cpp ${CMAKE_SOURCE_DIR}/src/RebuiltDiskWatchPolicy.cpp ${CMAKE_SOURCE_DIR}/src/RebuiltDiskWatch.cpp
             ${CMAKE_SOURCE_DIR}/src/DriveRackMount.cpp
             ${CMAKE_SOURCE_DIR}/src/DriveRackInventory.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
             ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspectorView.cpp
@@ -14708,6 +14774,10 @@ set_tests_properties(session_container PROPERTIES TIMEOUT 60)
 # and played on a fresh machine with every fingerprint checked
 # (EmulationController_Input.cpp, InputRecording.h). Needs roms/apple2e.rom
 # (the test media archive): 77 without it.
+add_executable(test_adversarial_boundaries adversarial_boundaries_test.cpp)
+target_link_libraries(test_adversarial_boundaries PRIVATE pom2_core_test)
+add_test(NAME adversarial_boundaries COMMAND test_adversarial_boundaries)
+
 add_executable(test_input_recording input_recording_test.cpp)
 target_link_libraries(test_input_recording PRIVATE pom2_core_test)
 add_test(NAME input_recording COMMAND test_input_recording)

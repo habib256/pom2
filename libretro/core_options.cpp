@@ -367,14 +367,19 @@ int lastSkip = -1;
 
 float percentValue(std::string_view text, float fallback)
 {
-    const std::string value(text);
-    char* end = nullptr;
-    const double number = std::strtod(value.c_str(), &end);
-    if (!end || end == value.c_str() || !std::isfinite(number)) return fallback;
-    if (*end == '%') ++end;
-    // 0 % to 1000 %: a hostile configuration cannot make the dead zone's
-    // float-to-int conversion undefined.
-    return *end == '\0' && number >= 0.0 && number <= 1000.0 ? static_cast<float>(number / 100.0) : fallback;
+    // Frontends use a decimal point even when the process locale uses a comma.
+    if (!text.empty() && text.back() == '%') text.remove_suffix(1);
+    double number = 0, scale = 1;
+    bool decimal = false, digit = false;
+    for (char c : text) {
+        if (c == '.' && !decimal) { decimal = true; continue; }
+        if (c < '0' || c > '9') return fallback;
+        digit = true;
+        if (decimal) { scale *= 0.1; number += (c - '0') * scale; }
+        else number = number * 10 + (c - '0');
+        if (number > 1000) return fallback;
+    }
+    return digit ? static_cast<float>(number / 100) : fallback;
 }
 
 void forEachOptionValue(void (*visit)(const char* key, const char* value, void* context), void* context)
@@ -435,12 +440,13 @@ std::string_view coreOption(retro_environment_t environment, const char* key)
 bool updateOptionVisibility(retro_environment_t environment)
 {
     if (!environment || !hasOptionVersion2) return false;
-    const bool mouse = coreOption(environment, "pom2_mouse") == "enabled"
-                    || coreOption(environment, "pom2_machine").substr(0, 3) == "iic";
+    const bool slotted = coreOption(environment, "pom2_machine").substr(0, 3) != "iic";
+    const bool card = slotted && coreOption(environment, "pom2_mouse") == "enabled";
+    const int mouse = !slotted ? 2 : card ? 1 : 0;
     const bool board = coreOption(environment, "pom2_mockingboard") != "disabled";
     const bool drive = coreOption(environment, "pom2_drive_sounds") == "enabled";
     const bool threshold = coreOption(environment, "pom2_frameskip") == "manual";
-    if (int(mouse) == lastMouse && int(board) == lastBoard && int(drive) == lastDrive &&
+    if (mouse == lastMouse && int(board) == lastBoard && int(drive) == lastDrive &&
         int(threshold) == lastSkip) return false;
     lastSkip = threshold;
     lastMouse = mouse;
@@ -450,8 +456,9 @@ bool updateOptionVisibility(retro_environment_t environment)
         retro_core_option_display display{key, visible};
         environment(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
     };
-    show("pom2_mouse_model", coreOption(environment, "pom2_mouse") == "enabled");
-    show("pom2_mouse_speed", mouse);
+    show("pom2_midi", slotted);
+    show("pom2_mouse_model", card);
+    show("pom2_mouse_speed", mouse != 0);
     show("pom2_mockingboard_slot", board);
     show("pom2_mockingboard_volume", board);
     show("pom2_drive_sound_volume", coreOption(environment, "pom2_drive_sounds") == "enabled");

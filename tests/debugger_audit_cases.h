@@ -145,6 +145,37 @@ void testSymbolFilesAsAssemblersWriteThem()
     std::string error;
     {
         pom2::DebuggerSymbols s;
+        assert(s.load("0800 start\r0900 end\r\nbad\n", error));
+        assert(s.size() == 2 && s.label(0x900) == "end" && s.firstUnreadableLine() == 3);
+        for (const char* empty : {"", " ; rebuilding\n", "BIG = $10000\n"}) {
+            assert(!s.load(empty, error) && !error.empty());
+            assert(s.label(0x800) == "start" && s.firstUnreadableLine() == 3);
+        }
+        assert(s.load("first = $10 ; not unused\nsecond = $10", error));
+        assert(s.label(0x10) == "first");
+        assert(s.load("first = $10 ;\tunused  \nsecond = $10", error));
+        assert(s.label(0x10) == "second");
+    }
+    {
+        pom2::DebuggerSymbols layer, combined;
+        assert(layer.load("first = aux0:$8123\nsecond = aux0a15:$0123", error));
+        assert(combined.merge(layer) == 0);
+        const pom2::DebugBank aux{pom2::DebugBank::Aux};
+        assert(combined.label(0x8123, aux) == "first");
+        assert(combined.aliases(0x8123, aux) == std::vector<std::string>{"second"});
+        assert(combined.labels().size() == 2);
+    }
+    {
+        pom2::DebuggerSymbols layer, combined;
+        assert(combined.load("0800 start", error));
+        assert(layer.load("0900 start\n0900 fallback\n0900 third", error));
+        assert(combined.merge(layer) == 1);
+        assert(combined.label(0x800) == "start" && combined.label(0x900) == "fallback");
+        assert(combined.aliases(0x900) == std::vector<std::string>{"third"});
+        assert(combined.labels().at({0x900, {}}) == "fallback");
+    }
+    {
+        pom2::DebuggerSymbols s;
         assert(s.load("ptr = 128\nmask = %1010\nhexa = $10\nx = 0x20\nvice EQU 2048\n", error));
         uint16_t a = 0;
         assert(s.resolveName("ptr", a) && a == 0x80 && "a bare equate is decimal");

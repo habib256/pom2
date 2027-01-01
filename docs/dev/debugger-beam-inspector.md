@@ -41,6 +41,11 @@ The display's own picture, zoomed, with the beam drawn on it under the beam view
   any single colour is one an Apple II picture can be. In blanking, an arrow on the edge the beam is behind.
 - **Edges**: the LEFT one gives every line its mode, its page and a mark when a switch is thrown inside it; the TOP one
   reads one line byte by byte (the line last under the mouse, or the first split line) with a mark where a switch lands.
+  `splitInside` and `splitColumns` share `visibleSwitch` in `MemoryBeamView.cpp`.
+  They exclude painter cuts, VBL events and synthetic frame joins. A real
+  switch with an unknown PC still counts. An 80COL change at a join still
+  determines the delay of a later AN3 access. The `grouik_beam` cases check
+  this distinction in NTSC and PAL.
 - **Under the mouse** (`ScreenProbe.*`, pure): position in that byte's own grid, mode and page of THAT byte, byte, bit or
   text cell, address (aux half named) and the value **the beam fetched** (`Memory::fetchedVideoByte`), as a character in
   text.

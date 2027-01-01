@@ -56,10 +56,36 @@ int main()
     check(parsePadSpec("b=b0;a=b1;start=space:Start;up=joy", joy, error) && !joy.dpadKeys(),
           "a joystick game's line parses");
 
+    PadProfile reused;
+    reused.title = "Test";
+    check(parsePadSpec("a=space;up=i;down=k;left=j;right=l", reused, error), "initial layout");
+    check(!parsePadSpec("a=x;z=bad", reused, error) && !error.empty() &&
+          reused.buttons[RETRO_DEVICE_ID_JOYPAD_A].ascii == ' ', "bad item cannot change earlier bindings");
+    check(!parsePadSpec("up=w", reused, error), "previous directions cannot complete a partial D-pad");
+    check(parsePadSpec("b=return", reused, error) && error.empty() && !reused.dpadKeys() &&
+          reused.title == "Test" && reused.buttons[RETRO_DEVICE_ID_JOYPAD_A].action == PadAction::Default,
+          "replacement resets omitted buttons and old errors, keeping metadata");
+    check(parsePadSpec("a=::Mode: jump;b=x:Player 2: fire", reused, error) &&
+          reused.buttons[RETRO_DEVICE_ID_JOYPAD_A].ascii == ':' &&
+          reused.buttons[RETRO_DEVICE_ID_JOYPAD_A].label == "Mode: jump" &&
+          reused.buttons[RETRO_DEVICE_ID_JOYPAD_B].label == "Player 2: fire", "labels can contain colons");
+
+    check(parsePadSpec("a=!:Bang;b=+:Add", reused, error) &&
+          reused.buttons[RETRO_DEVICE_ID_JOYPAD_A].token == RETROK_1 &&
+          reused.buttons[RETRO_DEVICE_ID_JOYPAD_B].token == RETROK_EQUALS, "shifted punctuation keys");
+    check(!parsePadSpec("a=joy", reused, error), "a face button has no joystick axis");
+
     // Titles.
     check(normalizeTitle("Lode Runner (1983)(Broderbund)[cr].dsk") == "loderunner", "tags and extension go");
     check(normalizeTitle("/disks/The Bard's Tale.woz") == "bardstale", "folder, article and apostrophe go");
     check(normalizeTitle("Mr. Do.x") == "mrdo", "a dotted title keeps its words");
+
+    check(!findPadProfile({"TheTetris.dsk"}) && normalizeTitle("Theme.dsk") == "theme",
+          "the first three letters of a word are not an article");
+    check(findPadProfile({"The_Tetris.woz"}) != nullptr, "a separated article still drops");
+    check(!findPadProfile({"Tetris [unrelated.dsk"}) && !findPadProfile({"Tetris (unrelated].dsk"}),
+          "an unfinished or mismatched tag cannot hide the rest of the title");
+    check(findPadProfile({"Tetris (1984 [revision]).woz"}) != nullptr, "balanced nested tags still drop");
 
     // The table.
     std::set<std::string> titles;

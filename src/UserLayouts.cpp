@@ -220,7 +220,8 @@ std::string sanitizeName(const std::string& raw)
         const std::size_t n = utf8Length(raw, i);
         if (n == 0) { ++i; continue; }                 // invalid UTF-8: dropped
         const auto b = static_cast<unsigned char>(raw[i]);
-        if (n == 1 && (b < 0x20 || b == 0x7F)) {       // control: a space
+        if ((n == 1 && (b < 0x20 || b == 0x7F)) ||
+            (n == 2 && b == 0xC2 && static_cast<unsigned char>(raw[i + 1]) < 0xA0)) { // C0, DEL, C1
             clean.push_back(' ');
         } else if (n == 1 && b == '#' && !clean.empty() && clean.back() == '#') {
             // "##" would make ImGui show only what precedes it.
@@ -362,7 +363,10 @@ bool parse(const std::string& text, Snapshot& out, std::string& err)
     if (!magic)  { err = "not a POM2 layout file"; return false; }
     if (!marker) { err = "the file holds no window arrangement"; return false; }
     s.imguiIni = text.substr(pos);
-    if (s.imguiIni.find('[') == std::string::npos) {
+    IniSection section;
+    for (const auto& line : iniLines(s.imguiIni))
+        if (section.read(line.text) && !section.type.empty()) break;
+    if (section.type.empty() || s.imguiIni.find('\0') != std::string::npos) {
         err = "the file holds no window arrangement";
         return false;
     }
@@ -551,9 +555,12 @@ bool Store::readFile(const std::filesystem::path& p, std::string& text,
     if (size > kMaxFileBytes) { err = pom2::utf8(p.filename()) + " is too large to be a layout"; return false; }
     std::ifstream in(p, std::ios::binary);
     if (!in) { err = "cannot open " + pom2::utf8(p.filename()); return false; }
-    std::ostringstream buf;
-    buf << in.rdbuf();
-    text = buf.str();
+    text.resize(static_cast<std::size_t>(size));
+    if (!in.read(text.data(), static_cast<std::streamsize>(size)) ||
+        in.peek() != std::char_traits<char>::eof() || in.bad()) {
+        err = "cannot read a complete layout from " + pom2::utf8(p.filename());
+        return false;
+    }
     return true;
 }
 
@@ -562,6 +569,9 @@ bool Store::writeText(const std::filesystem::path& p, const std::string& text,
 {
     std::error_code ec;
     if (text.size() > kMaxFileBytes) { err = "layout exceeds the maximum file size"; return false; }
+    // A named save and Previous layout must both survive a failed capture.
+    Snapshot verified;
+    if (!parse(text, verified, err)) return false;
     std::filesystem::create_directories(dir_, ec);
     if (ec) { err = "cannot create " + pom2::utf8(dir_) + ": " + ec.message(); return false; }
     if (!writeFileAtomic(p, text.data(), text.size(), ec, replaceExisting)) {
@@ -584,29 +594,9 @@ std::vector<Entry> Store::list() const
         if (!isValidSlug(stem)) continue;             // "_previous", junk, a hand-made name
         std::error_code tec;
         if (!it->is_regular_file(tec) || tec) continue;
-        if (it->file_size(tec) > kMaxFileBytes || tec) continue;
-        // The header only: a menu does not need every file's ImGui text.
-        std::ifstream in(p, std::ios::binary);
-        if (!in) continue;
-        std::string line, name;
-        bool magic = false, marker = false;
-        while (std::getline(in, line)) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (line == kIniMarker) { marker = true; break; }
-            if (line.rfind(std::string(kMagicKey) + "=", 0) == 0) {
-                const int v = decimalField(std::string_view(line).substr(std::char_traits<char>::length(kMagicKey) + 1));
-                if (v < 1 || v > kFormat) break;
-                magic = true;
-            } else if (line.rfind("name=", 0) == 0) {
-                name = sanitizeName(line.substr(5));
-            }
-        }
-        if (!magic || !marker) continue;
-        // parse() requires a section in the saved ImGui arrangement.
-        char c;
-        while (in.get(c) && c != '[') {}
-        if (!in) continue;
-        out.push_back({name.empty() ? stem : name, stem});
+        Snapshot saved;
+        std::string error;
+        if (load(stem, saved, error)) out.push_back({saved.name, stem});
     }
     sortEntries(out);
     return out;

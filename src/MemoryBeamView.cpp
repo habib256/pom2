@@ -227,12 +227,23 @@ Memory::DisplayState Memory::DisplayFrame::at(int y, int column) const
     return state;
 }
 
+namespace {
+// The composite join affects the picture and the timing of later AN3
+// accesses, but no program threw a switch there. Keep real accesses
+// whose instruction address is unknown (kNoPc).
+bool visibleSwitch(const Memory::VideoEvent& e)
+{
+    return e.scanline < kVisibleLines && e.kind != Memory::VideoEventKind::Cut &&
+           e.pc != Memory::VideoEvent::kComposite;
+}
+}  // namespace
+
 bool Memory::DisplayFrame::splitInside(int y) const
 {
     bool eightyCol = start.eightyCol;
     for (const VideoEvent& e : events) {
         if (e.scanline > y) break;
-        if (e.scanline == y && e.kind != VideoEventKind::Cut) {
+        if (e.scanline == y && visibleSwitch(e)) {
             const int c = eventColumn(e, eightyCol);
             if (c > 0 && c < 40) return true;
         }
@@ -248,7 +259,7 @@ std::array<bool, 40> Memory::DisplayFrame::splitColumns(int y) const
     for (const VideoEvent& e : events) {
         const bool was80 = eightyCol;
         if (e.kind == VideoEventKind::EightyCol) eightyCol = e.value != 0;
-        if (e.kind == VideoEventKind::Cut || e.scanline >= kVisibleLines) continue;
+        if (!visibleSwitch(e)) continue;
         if (y >= 0 && e.scanline != y) continue;
         const int c = eventColumn(e, was80);
         if (c > 0 && c < 40) columns[static_cast<std::size_t>(c)] = true;

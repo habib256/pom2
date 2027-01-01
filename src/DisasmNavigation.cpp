@@ -350,14 +350,43 @@ bool DisasmWalk::holds(const DisasmView& view, std::size_t i) const
     return disasmOpcodeLength(view.mem, starts_[i], view.set) == diff;
 }
 
+// Input runs before layout. Validate the lines to be crossed against
+// this frame's bytes before choosing the new anchor.
+void DisasmWalk::refresh(const DisasmView& view, int above, int below)
+{
+    extend(view, above, below);
+    // Bytes changed under a line since it was walked (a program rewriting
+    // itself, a bank switched in): walk again from that line outward, the
+    // anchor and the other side kept.
+    for (std::size_t i = anchor_; i < anchor_ + static_cast<std::size_t>(below); ++i)
+        if (!holds(view, i)) {
+            starts_.resize(i + 1);
+            data_.resize(i + 1);
+            extend(view, above, below);
+        }
+    for (std::size_t n = 0; n < static_cast<std::size_t>(above); ++n) {
+        const std::size_t i = anchor_ - 1 - n;
+        if (!holds(view, i)) {
+            starts_.erase(starts_.begin(), starts_.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+            data_.erase(data_.begin(), data_.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+            anchor_ -= i + 1;
+            extend(view, above, below);
+            n = static_cast<std::size_t>(-1);      // look again from the anchor up
+        }
+    }
+}
+
 void DisasmWalk::scroll(const DisasmView& view, int count)
 {
-    if (starts_.empty() || count == 0) return;
+    // A single input event cannot usefully cross more than a full
+    // address space of one-byte instructions. Bound the temporary walk
+    // before allocating it or negating the count.
+    if (starts_.empty() || count == 0 || count < -65536 || count > 65536) return;
     if (count < 0) {
-        extend(view, -count, 0);
+        refresh(view, -count, 0);
         anchor_ -= static_cast<std::size_t>(-count);
     } else {
-        extend(view, 0, count);
+        refresh(view, 0, count);
         anchor_ += static_cast<std::size_t>(count);
     }
     trim();
@@ -366,8 +395,11 @@ void DisasmWalk::scroll(const DisasmView& view, int count)
 uint16_t DisasmWalk::neighbour(const DisasmView& view, uint16_t addr, int dir)
 {
     const int i = find(addr);
-    if (i >= 0 && dir > 0 && static_cast<std::size_t>(i) + 1 < starts_.size()) return starts_[static_cast<std::size_t>(i) + 1];
-    if (i > 0 && dir < 0) return starts_[static_cast<std::size_t>(i) - 1];
+    if (i >= 0) {
+        const auto line = static_cast<std::size_t>(i);
+        if (dir > 0 && line + 1 < starts_.size() && holds(view, line)) return starts_[line + 1];
+        if (dir < 0 && line && holds(view, line - 1)) return starts_[line - 1];
+    }
     return disasmStep(view, addr, dir);
 }
 
@@ -376,26 +408,7 @@ void DisasmWalk::layout(const DisasmView& view, int above, int rows, std::vector
     out.clear();
     if (starts_.empty() || rows <= 0) return;
     above = std::clamp(above, 0, rows - 1);
-    extend(view, above, rows - above);
-    // Bytes changed under a line since it was walked (a program rewriting
-    // itself, a bank switched in): walk again from that line outward, the
-    // anchor and the other side kept.
-    for (std::size_t i = anchor_; i < anchor_ + static_cast<std::size_t>(rows - above); ++i)
-        if (!holds(view, i)) {
-            starts_.resize(i + 1);
-            data_.resize(i + 1);
-            extend(view, above, rows - above);
-        }
-    for (std::size_t n = 0; n < static_cast<std::size_t>(above); ++n) {
-        const std::size_t i = anchor_ - 1 - n;
-        if (!holds(view, i)) {
-            starts_.erase(starts_.begin(), starts_.begin() + static_cast<std::ptrdiff_t>(i) + 1);
-            data_.erase(data_.begin(), data_.begin() + static_cast<std::ptrdiff_t>(i) + 1);
-            anchor_ -= i + 1;
-            extend(view, above, rows - above);
-            n = static_cast<std::size_t>(-1);      // look again from the anchor up
-        }
-    }
+    refresh(view, above, rows - above);
     const std::size_t first = anchor_ - static_cast<std::size_t>(above);
     for (std::size_t i = first; i < first + static_cast<std::size_t>(rows); ++i) {
         DisasmLine line;

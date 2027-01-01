@@ -21,6 +21,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <cmath>
+#include <limits>
 
 namespace pom2::memview {
 
@@ -53,7 +55,7 @@ uint16_t stepRows(uint16_t top, int rows, int bytesPerRow)
     const int bpr = sanitizeRowWidth(bytesPerRow);
     // Modulo 64 KiB: rows tile the address space, so this wraps from $FFF0
     // to $0000 on a row boundary and back.
-    const long moved = static_cast<long>(alignRow(top, bpr)) + static_cast<long>(rows) * bpr;
+    const int64_t moved = alignRow(top, bpr) + static_cast<int64_t>(rows) * bpr;
     return static_cast<uint16_t>(((moved % 0x10000L) + 0x10000L) % 0x10000L);
 }
 
@@ -89,7 +91,11 @@ uint16_t keepVisible(uint16_t top, int visibleRows, int bytesPerRow, uint16_t ad
 
 int wheelSteps(float& accum, float wheel, int perNotch)
 {
-    accum -= wheel * static_cast<float>(perNotch);
+    if (!std::isfinite(accum)) accum = 0;
+    const float next = accum - wheel * static_cast<float>(perNotch);
+    if (!std::isfinite(next) || static_cast<double>(next) > std::numeric_limits<int>::max() ||
+        static_cast<double>(next) < std::numeric_limits<int>::min()) return 0;
+    accum = next;
     const int whole = static_cast<int>(accum);   // toward zero
     accum -= static_cast<float>(whole);
     return whole;
@@ -167,12 +173,12 @@ bool validSource(const DebugBank& s)
 {
     switch (s.kind) {
         case DebugBank::Any:
-        case DebugBank::Main:        return true;
-        case DebugBank::Aux:         return s.index <= 127;
-        case DebugBank::Language:    return s.segment == 1 || s.segment == 2;
+        case DebugBank::Main:        return !s.index && !s.segment;
+        case DebugBank::Aux:         return s.index <= 127 && !s.segment;
+        case DebugBank::Language:    return !s.index && (s.segment == 1 || s.segment == 2);
         case DebugBank::AuxLanguage: return s.index <= 127 && (s.segment == 1 || s.segment == 2);
-        case DebugBank::Rom:         return s.index == 0;
-        case DebugBank::Slot:        return s.index >= 1 && s.index <= 7;
+        case DebugBank::Rom:         return s.index == 0 && !s.segment;
+        case DebugBank::Slot:        return s.index >= 1 && s.index <= 7 && !s.segment;
         case DebugBank::Mixed:       return s.index <= 127 && switchesOf(s).lc <= 2 && s == sourceOf(switchesOf(s), s.index);
         default:                     return false;
     }
@@ -260,7 +266,12 @@ std::string sourceText(const DebugBank& s)
 
 bool parseSource(std::string_view text, DebugBank& out)
 {
-    if (DebugBank::parse(text, out)) return validSource(out);
+    DebugBank bank;
+    if (DebugBank::parse(text, bank)) {
+        if (!validSource(bank)) return false;
+        out = bank;
+        return true;
+    }
     // The mixes are few: the one whose name this is.
     using Ram = Switches::Ram;
     for (const Ram ram : {Ram::Main, Ram::Aux})
@@ -278,6 +289,7 @@ DebugBank sourceFor(DebugAddress at, const DebugBank& current)
 {
     const DebugBank cpu{};
     const DebugAddress cell = physicalCell(at);
+    if (!namesCell(at)) return cpu;                   // e.g. lc0 has no $D000 bank
     if (cell.addr != at.addr) return cpu;              // an A15 spelling: the CPU's address
     if (at.bank.kind != DebugBank::Any && current.kind != DebugBank::Any && sourceCovers(current, at.addr) &&
         physicalCell({at.addr, sourceBankAt(current, at.addr)}) == cell) return current;   // shown already

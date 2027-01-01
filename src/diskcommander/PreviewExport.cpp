@@ -1,8 +1,10 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 #include "PreviewExport.h"
+#include "GuestNameText.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace pom2
 {
@@ -21,7 +23,8 @@ std::string previewSaveName(const std::string& guestPath, PreviewSaveKind kind)
     std::string leaf = slash == std::string::npos ? guestPath : guestPath.substr(slash + 1);
     for (char& c : leaf)
         if (c == '\\' || c == ':' || c == '/' || static_cast<unsigned char>(c) < ' ') c = '_';
-    if (leaf.empty()) leaf = "preview";
+    if (leaf.empty() || leaf == "." || leaf == "..") leaf = "preview";
+    leaf = hostSafeLeafName(leaf);
     switch (kind) {
     case PreviewSaveKind::Picture: return leaf + ".png";
     case PreviewSaveKind::Worksheet: return leaf + ".csv";
@@ -83,13 +86,17 @@ std::string worksheetCsv(const DiskFilePreview& preview, bool formulas)
 void pictureForSaving(const uint32_t* rgba, int width, int height, float aspect,
                       std::vector<uint32_t>& out, int& outHeight)
 {
-    int repeat = 1;
-    if (aspect > 0.f && width > 0 && height > 0) {
-        const double shownHeight = width / double(aspect);
-        repeat = std::clamp(int(std::lround(shownHeight / height)), 1, 8);
-    }
-    outHeight = height * repeat;
     out.clear();
+    outHeight = 0;
+    if (!rgba || width <= 0 || height <= 0) return;
+    int repeat = 1;
+    if (aspect > 0.f) {
+        const double shownHeight = width / double(aspect);
+        repeat = int(std::lround(std::clamp(shownHeight / height, 1.0, 8.0)));
+    }
+    if (height > std::numeric_limits<int>::max() / repeat ||
+        size_t(height) * repeat > out.max_size() / size_t(width)) return;
+    outHeight = height * repeat;
     out.reserve(size_t(width) * size_t(outHeight));
     for (int y = 0; y < height; ++y)
         for (int r = 0; r < repeat; ++r)

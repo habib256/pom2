@@ -32,7 +32,9 @@ Going down is exact; walking BACK through variable-length code cannot be.
 - Going down out of data, a line that is not code (its own run is under three instructions) is cut where a run of eight
   starts inside it.
 - Bytes that change under the lines (self-modifying code, a bank switch) are seen at each frame: the walk is redone from
-  the first line that no longer ends where the next begins (a `.BYTE` line keeps its bytes); the anchor never moves.
+  the first line that no longer ends where the next begins (a `.BYTE` line keeps its bytes). The anchor stays in place
+  during this check. Input can precede drawing, so a scroll checks the lines it crosses first and an arrow checks the
+  cached boundary it uses. This applies to the Debugger and Code windows alike.
 - KNOWN starts are applied when a line is walked, not to lines kept: a breakpoint added inside a drawn line, or removed
   from where it cut one, shows once those lines are walked anew (the anchor taken outside them, or their bytes changed).
   `DisasmWalk::holds` checks lengths only.

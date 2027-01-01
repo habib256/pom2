@@ -76,6 +76,7 @@ int hgrpaint::HgrPaintEditor::textBoxCallback(ImGuiInputTextCallbackData* d)
 
 void hgrpaint::HgrPaintEditor::textNewLine()
 {
+    fittedText_.clear();
     textY = std::min(textY + textFont.lineHeight(), kHiresHeight - 1);
     textX = textHomeX;
     focusTextBox();
@@ -170,6 +171,7 @@ void hgrpaint::HgrPaintEditor::stampText(const char* text, HgrColor c)
         applyPlotRaw(px, py, c);   // region op: no mirror
     });
     commitStroke();
+    fittedText_.clear();
     // Drop the caret to the next line so repeated Enter presses stack text.
     textY = std::min(nextY, kHiresHeight - 1);
     textX = textHomeX;
@@ -242,6 +244,7 @@ void hgrpaint::HgrPaintEditor::renderTextOptions()
                                         ImGuiInputTextFlags_EscapeClearsAll |
                                         ImGuiInputTextFlags_CallbackAlways,
                                         &HgrPaintEditor::textBoxCallback, this);
+    if (ImGui::IsItemEdited()) fittedText_.clear();
     textBoxActive_ = usable && ImGui::IsItemActive();
     Flow row;
     row.next(buttonWidth("Stamp"));

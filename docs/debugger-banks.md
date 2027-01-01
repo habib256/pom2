@@ -83,6 +83,9 @@ ticked ones must hold.
 - **Expression** (BP only, instead of Register): for example
   `A == $42 && [table + X] != 0`. Names are resolved when you apply it;
   brackets read the byte the CPU sees, without touching I/O.
+  Imported names such as `draw::loop`, `draw@skip` and `2nd` work in
+  conditions. Registers and complete numeric literals keep their usual meaning.
+  The saved condition uses the addresses resolved when you applied it.
 - **The byte read or written** (memory breakpoints only), same comparisons.
   An NMOS read-modify-write is judged on the value that stays.
 - **The beam is within** a window of V (line in the frame) and H (cycle in
@@ -245,7 +248,7 @@ that starts with a zero (`BUF EQU 0300`) is still hexadecimal (`$0300`, not
 `$012C`), and the load summary counts these lines ("N zero-padded equates read
 as hexadecimal"); `0` and `128` stay decimal. Addresses must fit in 16 bits even when padded with leading
 zeroes. Symbol names are case-sensitive; `.loop` retains its leading
-dot. `;` and `#` start comments. ACME's `-l` symbol list loads as written:
+dot. Lines can end in LF, CRLF or CR. `;` and `#` start comments. ACME's `-l` symbol list loads as written:
 the `!addr` it puts in front of an address under `-Wtype-mismatch`, the
 `+2` / `+3` after a name forced to 16 or 24 bits (`wide+2 = $20` is `wide`)
 and its `; unused` comments are understood. POM2 assignments can additionally
@@ -267,9 +270,9 @@ layer only, and the first enabled file wins a name. A line POM2 cannot read
 malformed row — is skipped, and the status line counts it and names the
 first; an assignment whose value is no 16-bit address (an assembler's
 constant, such as ACME's `$fffffffe`, or `3.5`) is skipped and counted too.
-A file in which nothing can be read is refused, and so is an assignment
-that gives a name a second address; either way that file's old table is
-kept. A label-list row (AppleWin, VICE/cc65) that repeats a name at another
+A reload keeps the old table if an assignment gives a name a second
+address or the file contains no usable symbol. This includes empty files
+and files containing only comments or out-of-range constants. A label-list row (AppleWin, VICE/cc65) that repeats a name at another
 address is skipped and counted instead, the first address kept: ld65's
 `-Ln` file names a scoped label by its own name, so two `.proc`s with a
 `loop:` each list `.loop` twice (use the cc65 `.dbg` file for `one::loop`).
@@ -281,7 +284,11 @@ When several names share an address/bank, the listing shows the most
 plausible: one declared an address (ACME's `!addr`, an AppleWin or VICE
 row, a bank-qualified assignment) before a plain assignment, and a plain
 assignment ACME marked `; unused` last; among equals, the first in the
-file. Rest the pointer on the name in the listing to see the others.
+file. Only the exact comment `; unused` lowers the rank, allowing spaces
+and tabs around the word. The same order applies when two bank addresses
+reach one physical cell. If an earlier file already uses the preferred
+name elsewhere, the next available alias takes its place. Rest the pointer
+on the name in the listing to see the others.
 
 ## Assemble instruction
 
@@ -379,7 +386,8 @@ as main-loop time until its RTI; BRK is not counted as interrupt time.
 
 ## Source correspondence
 
-The **Source** section loads a POM2 `.p2map` text file. Each nonempty row is an
+The **Source** section loads a POM2 `.p2map` text file with LF, CRLF or CR
+line endings. Each nonempty row is an
 inclusive hexadecimal address range, a source path and a decimal line number
 starting at 1. A single address is also accepted. Lines beginning with `#`
 are comments. Use quoted paths for spaces and forward slashes in paths.
@@ -418,15 +426,18 @@ runtime libraries normally do not.
 When several line records cover a byte, the C source line wins over the
 assembler line cc65 generated for it, which wins over a macro body line;
 macro-parameter expansions are ignored, and between two C lines the narrower
-one wins. Ranges are written for every bank (cc65's bank numbers come from
-the linker config and name nothing POM2 knows); a span that would run past
-`$FFFF` is skipped.
+one wins. A record with an invalid line type or missing file entry cannot
+hide a valid line at the same address. POM2 accepts a UTF-8 byte order mark
+at the start of the debug file. Ranges are written for every bank (cc65's bank numbers come from
+the linker config and name nothing POM2 knows). A span that would run past
+`$FFFF` or beyond its declared segment is skipped.
 
 The **Symbols** tab takes the same `.dbg` and imports its **labels**:
 `start`, scoped labels the ca65 way (`draw::loop`), and cheap locals under
 their owner (`start@loop`). Equates are left out — `COUNT = 5` would label
 zero page — and a second label with a name already taken by another address
-is skipped and counted, rather than refusing the whole import.
+is skipped and counted. POM2 also skips labels with circular scope or owner
+references and keeps the remaining labels.
 
 ### ACME report listings
 
@@ -444,7 +455,8 @@ Load `main.lbl` in **Symbols** first (ACME's `NAME = $0800` lines; a
 `3.5` — is skipped, the labels around it load), then `main.rep` in
 **Source**. The report is recognised by its content — its first line is the
 `; ******** Source: main.a` banner — whatever its extension, and may be up to
-16 MiB; POM2 converts it to `.p2map` rows, so every rule above applies.
+16 MiB. An initial UTF-8 byte order mark is accepted. POM2 converts the
+report to `.p2map` rows, so every rule above applies.
 Source paths are the ones ACME names in its banners, relative to the
 directory ACME ran in, and are resolved against the report's directory:
 write the report next to the sources. When a source file is not found
@@ -470,7 +482,11 @@ What the report gives, and what POM2 does with it:
   loaded in Symbols (which is why the labels go first) or a `NAME = value`
   the report showed earlier, combined with `+ - * / & | << >> < >` and
   parentheses, with ACME's priorities (`<` and `>` apply after `+ - * /`
-  and the shifts). The report also lists the lines a false `!if` skipped,
+  and the shifts). Binary addresses accept either `%` or `0b`. A declaration
+  such as `here+2 = $4567` defines `here` for later blocks, even without
+  a label file. A directive can follow an opening brace directly. In
+  `}:!word *`, the word belongs to the enclosing address space.
+  The report also lists the lines a false `!if` skipped,
   so for a `NAME = value` the label file's value wins; without it, a name
   given two values is unknown. A block whose address cannot be worked out is left out of
   the map, and the status line counts its lines, rather than placing them

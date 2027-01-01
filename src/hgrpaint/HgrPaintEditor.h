@@ -413,7 +413,7 @@ private:
     History undo;
     History redo;
 
-    char filePath[512] = {0};
+    std::string lastImageName;  // basename of the last successful load, save or PNG export
     std::string status;
 
     // File browser popup (Load / Save / Save PNG). Portable: std::filesystem only,
@@ -615,6 +615,10 @@ private:
 
     // Selection / clipboard.
     void copySelection(bool cut);
+    void startPaste();
+    // HGR sprites carry a palette, DHGR sprites carry transparent colour 0.
+    // Full pages sent by Disk Commander also use pasteSprite but are opaque.
+    bool isSpriteClip() const { return clip.spritePalette >= 0 || (clip.sixteen && clip.seeThrough); }
     void pasteFloatingAt(int destX, int destY);   // commit the clip as one stroke
     // Palette-shift tool: flip a whole byte column's high bit.
     void paintPaletteByte(int lx, int ly);
@@ -626,6 +630,9 @@ private:
     void drawTextPreview(struct ImDrawList* dl, const struct ImVec2& origin,
                          float xs, float ys) const;
     bool loadTextFont(const std::string& path, std::string& err);
+    std::string fittedText_; // one UTF-8 character, until manually repositioned or stamped
+    int64_t singleTextMark() const;
+    bool fitTextToPage(uint32_t mark);
     void applyTextFont();       // textFont from the choice and its settings
     std::string textFontSession() const;
     void restoreTextFont(const std::string& saved);

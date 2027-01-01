@@ -106,6 +106,9 @@ int fitBytesPerRow(int charsAvailable, int addrChars, bool text);
 /// it (scrolled by rows, never re-centred).
 uint16_t keepVisible(uint16_t top, int visibleRows, int bytesPerRow, uint16_t addr);
 
+/// Keep one row of context when possible, always move at least one.
+inline int pageRows(int rows) { return rows > 1 ? rows - 1 : 1; }
+
 /// Whole rows (or instructions) the wheel asks for: `wheel` is ImGui's
 /// MouseWheel (positive = away from the user = up), `accum` carries the
 /// fraction a trackpad sends between notches. Positive = down the memory.
@@ -201,7 +204,7 @@ DebugBank sourcePart(const DebugBank& source, uint16_t addr);
 /// Whether some of it is aux / RamWorks memory (bank `index`).
 bool usesAux(const DebugBank& source);
 /// The name in the title and the settings: DebugBank::text(), or for a mix
-/// `main+lc1`, `aux0+lc2+altzp`, `aux0+mainzp`. parseSource reads it back.
+/// `main+lc1`, `aux0+lc2+altzp`, `aux0+mainzp`. parseSource reads it back and leaves out untouched on failure.
 std::string sourceText(const DebugBank& source);
 bool parseSource(std::string_view text, DebugBank& out);
 /// The source that shows the cell `at` names, the CPU view (Any) when none

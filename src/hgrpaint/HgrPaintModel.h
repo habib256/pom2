@@ -57,12 +57,9 @@ enum class HgrColor : uint8_t { Black = 0, White, Violet, Green, Blue, Orange };
 /// A hue lights one dot of an even/odd pair; black and white are per dot.
 inline bool isPairHue(HgrColor c) { return c != HgrColor::Black && c != HgrColor::White; }
 
-// A copied region, stored as LOGICAL colours (not raw bytes) so paste
-// re-snaps column parity correctly at any destination. Two colour spaces:
-// HGR clips carry HgrColor per pixel; GR/DHGR clips carry a 16-colour
-// index (`sixteen` = true; index 0 = black = transparent, mirroring the
-// HGR Black-is-transparent convention). A 16-colour clip pastes into
-// either 16-colour mode (the coordinates just rescale with the grid).
+// A copied selection replaces the whole destination rectangle, including
+// black. HGR keeps the dot mask and source palette. GR / DLGR and DHGR
+// carry colour indices on different grids. Sprites have their own blend.
 struct PaintClip {
     int w = 0, h = 0;
     bool sixteen = false;

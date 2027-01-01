@@ -41,7 +41,7 @@ class DebugExpression {
                 out.program_.push_back({op});
                 return true;
             }
-            const auto n = input.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789.$@");
+            const auto n = input.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789.$@:");
             auto word=input.substr(0,n);
             if (word.empty()) return false;
             input.remove_prefix(word.size());
@@ -54,12 +54,19 @@ class DebugExpression {
                 return true;
             }
             uint16_t value=0;
+            const auto original = word;
             if (word.front()=='$' || (word.front()>='0' && word.front()<='9')) {
                 int base=10;
                 if (word.front()=='$') { word.remove_prefix(1); base=16; }
                 else if (upper.substr(0,2)=="0X") { word.remove_prefix(2); base=16; }
+                const auto digits = base == 16 ? "0123456789abcdefABCDEF" : "0123456789";
                 auto r=std::from_chars(word.data(),word.data()+word.size(),value,base);
-                if (r.ec!=std::errc{} || r.ptr!=word.data()+word.size()) return false;
+                if (r.ec!=std::errc{} || r.ptr!=word.data()+word.size()) {
+                    // A mixed name such as 2nd can be an imported label. Keep
+                    // numeric literals unambiguous when reloading resolved code.
+                    if (word.find_first_not_of(digits) == std::string_view::npos ||
+                        !symbols || !symbols->resolveName(original, value)) return false;
+                }
             } else if (!symbols || !symbols->resolveName(word,value)) return false;
             out.resolved_+=std::to_string(value);
             out.program_.push_back({Literal,value});

@@ -8,6 +8,7 @@
 #include "NuFxArchive.h"
 #include "SevenZipArchive.h"
 #include "ZipMember.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -59,36 +60,23 @@ void appendUtf8(std::string& out, unsigned code)
     }
 }
 
-// UTF-8 with at least one byte past ASCII (overlong 3- and 4-byte forms and
-// surrogates are not refused): a name some Mac tool already wrote in UTF-8, as
-// in CiderPress II's TestData/as/badmac-utf8name.as @ 3134148d (that file is
-// byte-swapped, `00 16 05 00`, and POM2 does not open it).
-bool isUtf8(const std::string& s)
-{
-    bool wide = false;
-    for (std::size_t i = 0; i < s.size();) {
-        const auto c = static_cast<unsigned char>(s[i]);
-        const std::size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
-        if (!n || (n == 2 && c < 0xC2) || i + n > s.size()) return false;
-        for (std::size_t k = 1; k < n; ++k)
-            if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return false;
-        wide |= n > 1;
-        i += n;
-    }
-    return wide;
-}
-
-// One name the archive wrote, as UTF-8: bytes past ASCII are Mac OS Roman
-// when `macRoman` (GS/OS and Mac names, in ShrinkIt and AppleSingle), else
-// unknown and shown as '?', as are control characters. A name isUtf8 accepts
-// is returned as it is, control characters included.
+// A name already encoded as UTF-8 keeps its multibyte characters. Otherwise
+// use the archive's legacy encoding. Neither path passes ASCII controls to
+// the catalog, where a NUL could truncate a visible name.
 std::string guestText(const std::string& raw, bool macRoman)
 {
-    if (isUtf8(raw)) return raw;
+    bool utf8 = true;
+    for (std::size_t i = 0; i < raw.size();) {
+        char32_t cp = 0;
+        const auto n = utf8detail::sequenceAt(raw, i, cp);
+        if (!n) { utf8 = false; break; }
+        i += n;
+    }
     std::string out;
+    out.reserve(raw.size());
     for (char ch : raw) {
         const auto c = static_cast<unsigned char>(ch);
-        if (c >= 0x80) {
+        if (!utf8 && c >= 0x80) {
             if (macRoman) appendUtf8(out, kMacRoman[c - 0x80]);
             else out.push_back('?');
         } else {
@@ -299,7 +287,7 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
         }
     } else if (applesingle::looksLikeAppleSingle(bytes.data(), bytes.size())) {
         applesingle::File file;
-        if (!applesingle::decode(bytes, file, error)) {
+        if (!applesingle::decode(bytes, file, error, maxBytes)) {
             error = "AppleSingle file: " + error;
             return false;
         }

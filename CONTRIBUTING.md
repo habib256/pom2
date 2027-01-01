@@ -52,6 +52,10 @@ failure never is.
   `tools/check_package_docs.sh`, `tools/check_release_test_deps.sh`,
   `tools/check_doc_sizes.sh`
   (none needs a build tree).
+  Run `tools/check_doc_refs.sh --self-test` after changing Markdown checks.
+  The checker skips links in code spans, fences and HTML comments. For local
+  links, use angle brackets around paths with spaces or URL-encode them.
+  Encode a literal filename `#` as `%23` to distinguish it from an anchor.
 - **The emulation did not move by accident.** `ctest -R bench_identity`
   compares `pom2_bench`'s cycle counts and RAM hashes with
   `tests/bench_golden.txt`. A change *meant* to alter emulation regenerates

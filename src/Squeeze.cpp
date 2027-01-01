@@ -44,6 +44,22 @@ bool decode(const uint8_t* p, std::size_t n, std::size_t at, std::vector<uint8_t
         out = std::move(result);
         return true;
     }
+    // Check all branches, including ones this particular bitstream skips.
+    // In a tree every internal node is reached exactly once from the root.
+    std::array<bool, kMaxNodes> seen{};
+    std::array<unsigned, kMaxNodes> order{};
+    unsigned count = 1;
+    seen[0] = true;
+    for (unsigned i = 0; i < count; ++i) {
+        for (int child : tree[order[i]]) {
+            if (child < 0) continue;
+            const auto idx = static_cast<unsigned>(child);
+            if (seen[idx]) { error = "squeezed data revisits a tree node"; return false; }
+            seen[idx] = true;
+            order[count++] = idx;
+        }
+    }
+    if (count != nodes) { error = "squeezed data has unreachable tree nodes"; return false; }
     const std::size_t bits = (n - at) * 8;
     std::size_t bit = 0;
     int previous = -1;
@@ -51,8 +67,9 @@ bool decode(const uint8_t* p, std::size_t n, std::size_t at, std::vector<uint8_t
     const auto emit = [&](uint8_t value, std::size_t count) {
         const std::size_t limit = expected != SIZE_MAX && expected < maxBytes ? expected : maxBytes;
         if (count > limit - result.size()) {
-            error = expected != SIZE_MAX ? "squeezed data is longer than its thread says"
-                                         : "squeezed data expands past the size limit";
+            error = expected != SIZE_MAX && expected <= maxBytes
+                ? "squeezed data is longer than its thread says"
+                : "squeezed data expands past the size limit";
             return false;
         }
         result.insert(result.end(), count, value);
@@ -131,6 +148,7 @@ bool expandFile(const uint8_t* data, std::size_t size, Result& out, std::string&
 bool expandBody(const uint8_t* data, std::size_t size, std::vector<uint8_t>& out, std::string& error,
                 std::size_t maxBytes, std::size_t expected)
 {
+    error.clear();
     return decode(data, size, 0, out, error, maxBytes, expected);
 }
 

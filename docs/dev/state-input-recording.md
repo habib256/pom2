@@ -144,6 +144,14 @@ refuses a file holding one as an entry it does not know. Written unlocked, at
 stop, to `<user data>/recordings/rec-YYYYMMDD-HHMMSS.pom2rec`
 (`pom2::newInputRecordingPath`).
 
+The writer checks the 32 MiB session, 1 MiB per text field and 256 MiB file
+limits before writing. A failed size check leaves the take available in memory.
+The reader rejects bytes after the declared entries and returns no partial
+session on error. File and in-memory replay both check device fields before
+conversion. Key and mouse counters must fit a byte, held-key tokens fit 16 bits,
+and switches and input source flags are 0 or 1. Paddle indices run from 0 to 3,
+button indices from 0 to 2 and Joyport jacks from 0 to 1.
+
 ## Tests
 
 `input_recording`: a real //e session with typing, a paddle and a Ctrl-Reset,

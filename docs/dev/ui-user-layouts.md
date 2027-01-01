@@ -79,6 +79,9 @@ machine.
   `monitor_frame=`, `page_monitor_split=`, `page_monitor_vertical=`,
   `window=WxH`), a `[imgui.ini]` marker line, then ImGui's text verbatim. Unknown
   header keys are ignored; a newer `pom2_layout` is refused.
+- Menu entries, loads and writes use the same parser. The arrangement needs
+  a complete ImGui section header, no embedded NUL and a sound dock tree.
+  A failed capture leaves the previous file intact, including the undo slot.
 - The kept previous arrangement is `_previous.pom2layout` beside them, so it
   survives a quit (a slug never starts with `_`, and `list()` skips it).
 - Every write is `writeFileAtomic` then `markPersistentStateDirty()`; under

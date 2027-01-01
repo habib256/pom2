@@ -23,6 +23,7 @@
 #include "ResourcePaths.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -32,9 +33,11 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <locale>
 #include <map>
 #include <memory>
 #include <sstream>
+#include <string_view>
 
 namespace pom2 {
 
@@ -437,17 +440,34 @@ int Settings::getInt(const std::string& key, int def) const
     } catch (...) { return def; }
 }
 
+// Use the same decimal point in both directions. Parse through double so
+// that a representable subnormal float does not trigger strtof's ERANGE.
+static bool parseSettingFloat(const std::string& text, float& value)
+{
+    std::istringstream input(text);
+    input.imbue(std::locale::classic());
+    double number;
+    if (!(input >> number) || !std::isfinite(number)) return false;
+    if (!input.eof()) {
+        const auto end = input.tellg();
+        if (end < 0 || !fullyConsumed(text, static_cast<size_t>(end))) return false;
+    }
+    // The shortest spelling of FLT_MAX may be just above its exact value.
+    const double limit = std::numeric_limits<float>::max();
+    const double halfStep = (limit - std::nextafter(std::numeric_limits<float>::max(), 0.0f)) / 2;
+    if (std::abs(number) >= limit + halfStep) return false;
+    value = static_cast<float>(std::clamp(number, -limit, limit));
+    if (value != 0) return true;
+    // Do not turn a nonzero mantissa that underflowed into a valid zero.
+    const auto mantissa = std::string_view(text).substr(0, text.find_first_of("eE"));
+    return mantissa.find_first_of("123456789") == std::string_view::npos;
+}
+
 float Settings::getFloat(const std::string& key, float def) const
 {
-    auto it = store.find(key);
-    if (it == store.end()) return def;
-    try {
-        size_t idx = 0;
-        const float v = std::stof(it->second, &idx);
-        // `nan` and `inf` parse, and a NaN passes every downstream clamp:
-        // `master_volume = nan` would silence the mixer and be saved back.
-        return fullyConsumed(it->second, idx) && std::isfinite(v) ? v : def;
-    } catch (...) { return def; }
+    const auto it = store.find(key);
+    float value;
+    return it != store.end() && parseSettingFloat(it->second, value) ? value : def;
 }
 
 void Settings::setString(const std::string& key, std::string value)
@@ -470,11 +490,11 @@ void Settings::setFloat (const std::string& key, float v)
     std::string out;
     for (int prec = 6; prec <= std::numeric_limits<float>::max_digits10; ++prec) {
         std::ostringstream os;
+        os.imbue(std::locale::classic());
         os << std::setprecision(prec) << v;
         out = os.str();
         float back = 0.0f;
-        try { back = std::stof(out); } catch (...) { continue; }
-        if (back == v) break;
+        if (parseSettingFloat(out, back) && back == v) break;
     }
     store[key] = out;
 }
@@ -509,11 +529,17 @@ std::vector<std::string> readPathListFile(const fs::path& file, bool* failed)
     if (failed)
         *failed = read != FileRead::Ok &&
                   fs::symlink_status(file, ec).type() != fs::file_type::not_found;
-    std::istringstream f(text);
-    std::string line;
-    while (std::getline(f, line)) {
-        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
-        if (!line.empty()) out.push_back(line);
+    if (read != FileRead::Ok) return {};
+    if (text.find('\0') != std::string::npos) {
+        if (failed) *failed = true;
+        return {};
+    }
+    size_t pos = text.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0;
+    while (pos < text.size()) {
+        const auto end = text.find_first_of("\r\n", pos);
+        if (end != pos) out.push_back(text.substr(pos, end - pos));
+        if (end == std::string::npos) break;
+        pos = end + 1;
     }
     return out;
 }
@@ -522,8 +548,16 @@ bool writePathListFile(const fs::path& file, const std::vector<std::string>& pat
                        std::error_code& ec)
 {
     std::string text;
-    for (const auto& p : paths)
-        if (!p.empty() && p.find('\n') == std::string::npos) text += p + '\n';
+    for (const auto& p : paths) {
+        if (p.empty()) continue;
+        if (p.find_first_of("\r\n\0", 0, 3) != std::string::npos) {
+            ec = std::make_error_code(std::errc::invalid_argument);
+            return false;
+        }
+        // Escape a literal leading BOM by writing the file's own BOM.
+        if (text.empty() && p.compare(0, 3, "\xef\xbb\xbf") == 0) text += "\xef\xbb\xbf";
+        text += p + '\n';
+    }
     return writeFileAtomic(file, text.data(), text.size(), ec);
 }
 

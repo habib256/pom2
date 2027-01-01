@@ -38,6 +38,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <limits>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -129,7 +130,10 @@ int main()
         // cover the exponent forms and everyday slider values.
         const std::vector<float> floats = { 0.0f, 1.0f, -1.0f, 0.5f, 0.75f,
                                             1.0f / 3.0f, 2.0f / 3.0f,
-                                            1e-6f, 1e6f, -2.5e-3f, 0.1f, 0.2f };
+                                            1e-6f, 1e6f, -2.5e-3f, 0.1f, 0.2f,
+                                            std::numeric_limits<float>::max(),
+                                            std::numeric_limits<float>::min(),
+                                            std::numeric_limits<float>::denorm_min() };
         pom2::Settings s;
         for (size_t i = 0; i < ints.size(); ++i)   s.setInt  ("i" + std::to_string(i), ints[i]);
         for (size_t i = 0; i < floats.size(); ++i) s.setFloat("f" + std::to_string(i), floats[i]);
@@ -648,6 +652,9 @@ int main()
         assert(pom2::writePathListFile(list, back, ec));
         assert(pom2::readPathListFile(list).size() == 3);
         assert(pom2::readPathListFile(list)[0] == stick.string());
+        const std::vector<std::string> literalBom = {"\xef\xbb\xbf/path"};
+        assert(pom2::writePathListFile(list, literalBom, ec));
+        assert(pom2::readPathListFile(list) == literalBom);
         // CRLF from a hand edit is tolerated, blank lines are not entries.
         { std::ofstream f(list, std::ios::trunc); f << "/a\r\n\n/b\n"; }
         assert((pom2::readPathListFile(list) == std::vector<std::string>{"/a", "/b"}));

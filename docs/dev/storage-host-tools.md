@@ -155,6 +155,15 @@ tokenize → list → tokenize is byte-identical. In a quoted string, a DATA ite
 or a REM comment the exported listing preserves the ASCII DEL byte (`$7F`), so
 importing it restores the original byte.
 
+Programs modified directly in RAM may contain raw lowercase letters,
+operators, `?`, spaces or tabs outside literal text. The listing reports
+bytes the tokenizer would fold, turn into tokens or discard. **Save BASIC
+listing** in the desktop app only selects Applesoft if the walk reaches
+the final zero link inside the range from TXTTAB to VARTAB. Otherwise it
+tries the Integer BASIC range from PP to HIMEM. Integer BASIC listing
+stops before a record missing its final `$01`. The `document_boundaries`
+test covers both dialects.
+
 ## `put` decides the type once (`HostFileImport.h`)
 
 An AppleSingle wrapper states the type and wins over the name; else the name

@@ -83,7 +83,9 @@ bool looksLikeAppleSingle(const uint8_t* bytes, std::size_t size);
 
 /// Decode a whole file. On failure returns false, says why in `error` (naming
 /// the entry when one is at fault) and leaves `out` as it was.
-bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error);
+/// The optional data fork budget is checked before copying any entries.
+bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error,
+            std::size_t maxDataBytes = SIZE_MAX);
 
 /// Version 2: real name (when non-empty), ProDOS File Info (when
 /// hasProdosInfo), resource fork (when non-empty), then the data fork — last,

@@ -215,7 +215,8 @@ bool stripHostLeadingDotEscape(std::string& hostName)
 
 bool hostNameWouldBePath(const std::string& hostName)
 {
-    return hostName.find_first_of("/\\:") != std::string::npos;
+    return hostName.empty() || hostName == "." || hostName == ".." ||
+           hostName.find_first_of("/\\:\0", 0, 4) != std::string::npos;
 }
 
 } // namespace pom2

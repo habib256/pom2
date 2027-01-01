@@ -26,6 +26,7 @@
 
 #include "Debugger_ImGui.h"
 #include "DebuggerCommands.h"
+#include "DebuggerStopInput.h"
 
 #include "Disassembler6502.h"
 #include "EmulationController.h"
@@ -132,18 +133,11 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
                           "Or: right-click a line.");
     ImGui::SameLine();
     if ((ImGui::Button("Add") || entered) && bpEntry_[0]) {
-        DebugAddress location;
-        const std::string entry(bpEntry_);
-        const auto split=entry.find("..");
-        const std::string start = entry.substr(0, split);
-        const bool resolved = symbols_.resolveLocation(start, location);
-        // Typed by name: the name to follow, also where the address has several.
-        std::string typedLabel = start;
-        if (!symbols_.names().count(typedLabel)) typedLabel.erase(0, typedLabel.find(':') + 1);
-        if (!symbols_.names().count(typedLabel)) typedLabel.clear();
-        if (bpKind_ && split!=std::string::npos) {
-            uint16_t last=0;
-            if (resolved && symbols_.resolve(entry.substr(split+2),last)) {
+        auto [location, typedLabel, last, range, resolved] = parseStopInput(symbols_, bpEntry_, bpKind_ != 0);
+        if (range && !bpKind_) {
+            bpStatus_ = "Select BPMR, BPMW or BPMRW for a range.";
+        } else if (range) {
+            if (resolved) {
                 if (debugger::watchRange(ctrl, location, last, bpKind_)) {
                     // A range follows as one: every byte from the start's label.
                     if (typedLabel.empty()) typedLabel = symbols_.labelAt(location.addr, location.bank);
@@ -154,7 +148,7 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
                     bpEntry_[0]=0;
                     bpStatus_.clear();
                 } else bpStatus_="Invalid range or bank.";
-            } else bpStatus_="Use start..end, e.g. aux0:2000..3FFF.";
+            } else bpStatus_="Use start..end in one bank, e.g. aux0:2000..3FFF.";
         } else
         if (resolved && !namesCell(location)) {
             // An inverted access never reaches $C000-$CFFF, nor $D000-$DFFF

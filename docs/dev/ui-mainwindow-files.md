@@ -42,7 +42,7 @@ The card shortcut menus (`MainWindow_CardShortcuts.cpp`) are in [ui-slot-config.
 | `MainWindow_Slots.cpp` | window hooks for profile switching and slot rebuilds |
 | `DriveRackInventory.cpp` | ordered drive snapshots and optional activity measurements for the Drives window |
 | `DriveRackMount.cpp` | media checks and mounting for the Drives window and `--mount`, including stale selection checks for swaps |
-| `RebuiltDiskWatch.cpp`, `MainWindow_RebuiltDisk.cpp` | restart when another program rewrites a mounted image: which files count as rebuilt, then the remount and the boot; the second file is its clock, setting and message, and the toolbar's Restart |
+| `RebuiltDiskWatchPolicy.cpp`, `RebuiltDiskWatch.cpp`, `MainWindow_RebuiltDisk.cpp` | restart when another program rewrites a mounted image: which files count as rebuilt, then the remount and the boot; the last file is its clock, setting and message, and the toolbar's Restart |
 | `debugger/SymbolStops.cpp`, `debugger/Debugger_ImGui_Restart.cpp` | the breakpoints of a rebuilt program: each follows the label noted when it was set, the others are removed; the second file reads the symbol files again |
 | `SlotRestart.cpp` | cold boot after hardware edits, session media protection and slot rebuild sequencing |
 | `MainWindow_SlotPanel.cpp` | Slot Configuration and staged connector edits |

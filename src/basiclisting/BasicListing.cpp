@@ -12,7 +12,13 @@ BasicListing readBasicListing(const std::function<uint8_t(uint16_t)>& peek)
     if (vartab > txttab && txttab >= 0x0200) {
         text = pom2::applesoft::list(txttab, peek,
                                      std::size_t(vartab - txttab), &report);
-        if (!text.empty()) which = "Applesoft";
+        // Zero-page pointers can describe unrelated RAM in Integer BASIC.
+        // A partial line is useful for raw inspection, not dialect detection.
+        if (report.complete && !text.empty()) which = "Applesoft";
+        else {
+            text.clear();
+            report = {};
+        }
     }
     if (text.empty()) {
         // Integer BASIC: [PP, HIMEM). The program sits high in memory,

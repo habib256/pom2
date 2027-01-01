@@ -186,7 +186,7 @@ Options marked *(restart)* take effect at the next **Load Content** or
 | | Frameskip threshold (%) | 15 to 60 (shown with Threshold) |
 | Audio | Sound card *(restart)* | Mockingboard A/C, Mockingboard with SSI263 speech, MEGA Audio (FPGA 6522, interrupt one cycle late), Phasor, Absent |
 | | Mockingboard slot *(restart)* | Automatic (4, or 2 beside the mouse), 4, 5, 2, 1, 7 (the Phasor's too) |
-| | MIDI card *(restart)* | Absent, Passport MIDI Interface (slot 2 first; to RetroArch's MIDI output) |
+| | MIDI card *(restart)* | Absent, Passport MIDI Interface (slot 2 first, to RetroArch's MIDI output). Hidden with a //c selected in the v2 options menu. |
 | | Speaker volume, Mockingboard volume | 0 to 200 % |
 | | Disk drive sounds *(restart)* | Off, On |
 | | Disk drive sound volume | 0 to 200 % |
@@ -302,7 +302,10 @@ games.
 
 A known game gets its keys on the RetroPad by itself, and **Quick Menu →
 Controls** names them ("Key U: Dig left"). The game is found by the title on
-a WOZ disk, or by the file name without its (year)(publisher) tags. A game
+a WOZ disk, or by the file name. POM2 ignores balanced tags such as
+`(1984)(Publisher)[cr]`. An unmatched opening bracket keeps the following
+words in the title. A leading `The` is ignored as a separate word, so
+`The_Tetris.woz` matches Tetris and `TheTetris.woz` keeps its full name. A game
 that plays with an Apple II joystick keeps the D-pad on the joystick and B/A
 on its buttons; its profile only adds its other keys (pause, start, the
 second player). A game played at the keyboard gets its movement keys on the
@@ -370,8 +373,10 @@ a timed leaderboard counts 60 frames a second.
 
 Cheats use the same addresses, in hexadecimal: `0400:C1` writes `$C1` at
 `$0400` before every frame, `0400?C5:C1` only while the byte holds `$C5`,
-and `AAAAAAVV` is the eight-digit form of cheat files. Join several codes
-with `+`.
+and `AAAAAAVV` is the eight-digit form of cheat files. A leading `$` or
+`0x` may precede the eight digits. For example, `$000400C1` writes the
+same byte as `0400:C1`. Use the colon form for a comparison. Join several
+codes with `+`. One malformed code invalidates the group.
 
 ## Save and resume
 
@@ -386,10 +391,13 @@ their original bytes; reopen the same image, playlist or archive to resume.
 - **Names.** The same on every platform, so a save folder synced between a
   PC and a phone matches: printable ASCII only, with no `<>:"/\|?*`, no
   trailing dot or space and no Windows device name (`CON`, `NUL`, …), at
-  most 64 characters. Latin letters lose their accents (`Énigme` → `Enigme`),
+  most 64 characters before the hash suffix, including the underscore that
+  protects a device name. Latin letters lose their accents (`Énigme` → `Enigme`),
   any other non-ASCII character becomes `_`, and a name that had to change is
   followed by `[<8 hex digits>]`; a name macOS stores decomposed gives the
-  same copy as its composed twin.
+  same copy as its composed twin. A portable extension is a dot followed
+  by one to seven ASCII letters or digits. In the archive cache, a leading
+  dot or space gets an underscore in front so the file stays visible.
 - **Which copy is a disk's.** A `.source` file beside each copy records the
   original's SHA-256 and where the original sits in the game's folder. The
   first disk opened under a name takes it. The same image at another place
@@ -441,6 +449,23 @@ like this.
 Adventure A.dsk|Side A
 Adventure B.dsk|Side B
 ```
+
+A playlist can contain up to 256 disks. Local files and frontend copies
+accept LF, CRLF and CR line endings, including a mix in one file. Use UTF-8
+for labels. POM2 also reads Windows-1252 bytes in labels after `|` or in
+`#EXTINF`. An empty disk image or a null byte in the playlist makes the
+whole list fail. For frontend copies, POM2 checks the disk count and null
+bytes before copying any disk. Give every row a path before the label.
+A list of comments alone has no disk to load.
+
+For an M3U inside a ZIP or 7z, POM2 first looks for each path as written.
+If that fails, it tries a unique match allowing case and composed accent
+differences. Legacy member names with invalid UTF-8 are read as CP437.
+POM2 warns and skips missing or ambiguous entries, rows containing a null
+byte and empty disk images. A skipped row loses its label. If no rows match,
+POM2 falls back to the available disks in natural order. Blank lines and
+comments do not count towards the 256 entries. When reopening an unchanged
+archive, POM2 restores zero-byte cached copies of nonempty files.
 
 When the game asks for the other side, open **Quick Menu → Disc Control**,
 choose **Eject Disc**, change **Current Disc Index**, then **Insert Disc**.

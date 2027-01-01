@@ -24,7 +24,9 @@ namespace pom2::libretro {
 //           (joystick buttons) · none · a key: a letter or digit,
 //           space return esc tab delete, the arrows left right up down,
 //           ctrl-<letter>, or one punctuation character
-//   label   what the key does in the game, shown in RetroArch's controls
+//   label   what the key does in the game, shown in RetroArch's controls.
+//           Colons are allowed in the label. `a=::Mode: jump` binds ':'.
+//           A semicolon starts the next assignment.
 
 enum class PadAction : std::uint8_t { Default, Joystick, Button0, Button1, Key, None };
 
@@ -43,11 +45,13 @@ struct PadProfile {
     bool dpadKeys() const;                  ///< the D-pad types keys
 };
 
-/// Parse a profile line; false and `error` set on a bad item.
+/// Replace all button bindings from one line, keeping the profile metadata.
+/// Omitted buttons revert to Default. Failure sets error and leaves out intact.
 bool parsePadSpec(std::string_view spec, PadProfile& out, std::string& error);
 
 /// "Lode Runner (1983)(Broderbund)[cr].dsk" -> "loderunner": lowercase
-/// letters and digits, (…) and […] tags and the extension dropped.
+/// letters and digits, with balanced (…) and […] tags, a separate leading
+/// article "The" and the file extension dropped.
 std::string normalizeTitle(std::string_view name);
 
 /// The profile of the first name that matches one, or nullptr. A file name

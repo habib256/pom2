@@ -20,6 +20,8 @@ void clearOsTrace(EmulationController& ctrl);
 
 bool setPc(EmulationController& ctrl, uint16_t address);
 bool restoreRoms(EmulationController& ctrl);
+// Returns the replaced byte or -1. Undo and redo require the original bank.
+int writeViewerByte(EmulationController& ctrl, uint16_t address, uint8_t value, DebugBank& bank);
 // Any means the CPU mapping seen in the snapshot. Other targets name physical RAM.
 bool writeInstruction(EmulationController& ctrl, Cpu6502Set isa, DebugAddress target,
                       const std::vector<uint8_t>& bytes, const std::vector<DebugBank>& banks,

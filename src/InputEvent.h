@@ -58,6 +58,26 @@ struct InputEvent {
     std::string text;
 };
 
+/// Check values before replay narrows them to device bytes, tokens or
+/// switches. Only fields actually consumed by that event are constrained.
+inline bool inputDeviceFieldsAreSane(const InputEvent& e)
+{
+    using K = InputEvent::Kind;
+    const auto byte = [](int32_t n) { return n >= 0 && n <= 255; };
+    const auto bit = [](int32_t n) { return n == 0 || n == 1; };
+    switch (e.kind) {
+    case K::Key: return byte(e.a) && bit(e.b);
+    case K::KeyHeld: return e.a >= 0 && e.a <= 65535 && bit(e.b);
+    case K::PasteStream: return bit(e.b);
+    case K::Paddle: return e.a >= 0 && e.a < 4 && byte(e.b);
+    case K::PaddleButton: return e.a >= 0 && e.a < 3 && bit(e.b);
+    case K::OpenApple: case K::SolidApple: case K::Shift: case K::Control: return bit(e.b);
+    case K::Joyport: return bit(e.a) && byte(e.b);
+    case K::Mouse: return byte(e.a) && byte(e.b) && bit(e.c);
+    default: return e.kind >= K::Key && e.kind <= K::Last;
+    }
+}
+
 /// The Start entry's mouse baseline. A Mouse entry carries the host's running
 /// counters, and a mouse turns the DIFFERENCE from the last ones it was given
 /// into motion, so the first entry means something only against the counters

@@ -112,6 +112,26 @@ int main()
                 && text.find("saf://") == std::string::npos,
             "the copied playlist names the local disks");
 
+    const std::string probe = "saf://tree/games/probe.m3u";
+    gFiles[probe] = "#EXTM3U\ra.dsk\rb.dsk\r";
+    const auto cr = localizeContent(probe, root / "probe", error);
+    require(!cr.empty() && slurp(pom2::fsPath(cr)).find("b.dsk") != std::string::npos,
+            "CR-only playlists retain both disks");
+    unsigned opens = 0;
+    gOnOpen = [&](const std::string& path) { if (path != probe) ++opens; };
+    gFiles[probe] = "|Side A\n";
+    require(localizeContent(probe, root / "probe", error).empty() && !error.empty(), "missing VFS path");
+    gFiles[probe] = "#EXTM3U\n# no disks\n";
+    require(localizeContent(probe, root / "probe", error).empty() && !error.empty(), "empty VFS playlist");
+    gFiles[probe] = std::string("a.dsk\0wrong.dsk", 15);
+    require(localizeContent(probe, root / "probe", error).empty() && !error.empty() && !opens,
+            "a null byte cannot truncate a disk path before the VFS opens it");
+    gFiles[probe].clear();
+    for (unsigned i = 0; i < 257; ++i) gFiles[probe] += "a.dsk\n";
+    require(localizeContent(probe, root / "probe", error).empty() && !error.empty() && !opens,
+            "an overlong list is refused before copying the first disk");
+    gOnOpen = nullptr;
+
     // The copy cannot take its name: a folder already has it.
     const fs::path folder = pom2::fsPath(disk).parent_path().filename();
     fs::create_directories(root / "taken" / folder / "a.dsk" / "inside");

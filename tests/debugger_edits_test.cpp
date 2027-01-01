@@ -1,5 +1,6 @@
 // POM2 — GPL-3.0-or-later
 #include "debugger/DebuggerCommands.h"
+#include "debugger/DebuggerStopInput.h"
 #include "debugger/DebuggerWatchFrame.h"
 #include "EmulationController.h"
 #include "M6502.h"
@@ -9,10 +10,56 @@
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "Line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
 
-int main()
+#include "grouik_stops.h"
+#include "grouik_banks.h"
+
+int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string(argv[1]) == "--banks") return grouikBanks();
+    if (argc == 2 && std::string(argv[1]) == "--grouik") return grouikStops();
     using namespace pom2;
     if (symbolStopsCases()) return 1;
+    {
+        DebuggerSymbols symbols;
+        std::string error;
+        CHECK(symbols.load("2000 draw::loop\n2001 draw..end\n2002 FADE\n", error));
+        const auto named = parseStopInput(symbols, "aux1:draw::loop..FADE", true);
+        CHECK(named.resolved && named.range && named.typedLabel == "draw::loop");
+        CHECK(named.location.bank.kind == DebugBank::Aux && named.location.bank.index == 1);
+        CHECK(named.location.addr == 0x2000 && named.last == 0x2002);
+        const auto dotted = parseStopInput(symbols, "aux1:draw..end", false);
+        CHECK(dotted.resolved && !dotted.range && dotted.typedLabel == "draw..end");
+        CHECK(parseStopInput(symbols, "lc1:DFFF..lc2:E000", true).resolved);
+        CHECK(!parseStopInput(symbols, "lc1:D000..lc2:DFFF", true).resolved);
+    }
+    // A two-byte patch crossing the stack boundary must fail as a unit
+    // when RAMRD points to an absent bank, even with RAMWRT still main.
+    {
+        EmulationController machine;
+        std::vector<DebugBank> mapping(0x201);
+        Cpu6502Set cpu;
+        {
+            auto state = machine.lockState();
+            cpu = state.cpu().instructionSet();
+            auto& m = state.memory();
+            m.setIIEMode(true);
+            m.setRamWorksBanks(4);
+            m.memWrite(0xc073, 0x7f);
+            m.memWrite(0xc003, 0);
+            m.mainRamData()[0x1ff] = 0x77;
+            m.mainRamData()[0x200] = 0x55;
+            mapping[0x1ff] = m.debugBank(0x1ff);
+            mapping[0x200] = m.debugBank(0x200);
+            CHECK(mapping[0x1ff].kind == DebugBank::Main && mapping[0x200].kind == DebugBank::Ignored);
+        }
+        CHECK(!debugger::writeInstruction(machine, cpu, {0x1ff, {}}, {0xa9, 0x11}, mapping, false));
+        DebugBank writeBank{};
+        CHECK(debugger::writeViewerByte(machine, 0x200, 0x66, writeBank) == 0x55);
+        CHECK(writeBank.kind == DebugBank::Main);
+        auto state = machine.lockState();
+        CHECK(state.memory().mainRamData()[0x1ff] == 0x77);
+        CHECK(state.memory().mainRamData()[0x200] == 0x66);
+    }
     EmulationController ctrl;
     Cpu6502Set isa;
     std::vector<DebugBank> banks(65536);
@@ -25,6 +72,10 @@ int main()
         isa = state.cpu().instructionSet();
         for (int i = 0; i < 2; ++i) banks[0x2000+i] = state.memory().debugBank(0x2000+i);
     }
+    DebugBank viewerBank{};
+    for (uint16_t address : {0xc000, 0xc055, 0xcfff})
+        CHECK(debugger::writeViewerByte(ctrl, address, 0x81, viewerBank) == -1);
+    CHECK(viewerBank.kind == DebugBank::Any);
     CHECK(debugger::setPc(ctrl, 0x2000));
     CHECK(debugger::writeInstruction(ctrl, isa, mapped, {0xA9, 0x11}, banks, false));
     CHECK(debugger::writeInstruction(ctrl, isa, auxCell, {0xEA}, {}, false));
@@ -130,6 +181,8 @@ int main()
     debugger::disableStop(ctrl, mainCell, false, true);
     debugger::addStop(ctrl, mainCell, Debugger::None);
     debugger::addStop(ctrl, auxCell, Debugger::Read);
+    debugger::addStop(ctrl, auxCell, 258);
+    CHECK(ctrl.debugger().watchpoints().front().access == Debugger::Read);
     debugger::addStop(ctrl, auxCell, Debugger::Write);
     {
         auto state = ctrl.lockState();

@@ -17,6 +17,7 @@
 #include "DebugCoordinator.h"
 
 #include "Debugger.h"
+#include "debugger/DebuggerCommands.h"
 #include "debugger/Debugger_ImGui.h"
 
 #include "EmulationController.h"
@@ -45,22 +46,7 @@ DebugCoordinator::DebugCoordinator(EmulationController& controller)
         // the WRITE target under the store's lock, never from the grid (read
         // and write banks can differ: RAMRD vs RAMWRT under 80STORE).
         v->setWriteCallback([this](uint16_t address, uint8_t value, DebugBank& bank) -> int {
-            auto state = controller_.lockState();
-            auto& mem = state.memory();
-            const auto target = mem.debugBank(address, address < 0xC000);
-            if (bank.kind != DebugBank::Any && bank != target) return -1;
-            if (target.kind == DebugBank::Aux && mem.ramWorksBankAbsent()) return -1;
-            bank = target;
-            const uint8_t replaced = address >= 0xD000 ? mem.peekCpuView(address)
-                                                       : mem.peekCpuWriteTarget(address);
-            // Debugger::patchMemory: the user's own edit is no CPU write to a
-            // memory breakpoint — not a stop, not a pass, and a pending hit
-            // stays as it is.
-            if (address >= 0xD000) {
-                if (!mem.patchLanguageCard(address, &value, 1)) return -1;
-            } else controller_.debugger().patchMemory(mem, address, &value, 1);
-            controller_.noteChangedByHand();    // a Step Back must not silently undo the edit
-            return replaced;
+            return debugger::writeViewerByte(controller_, address, value, bank);
         });
     }
 }

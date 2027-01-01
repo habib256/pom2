@@ -168,6 +168,7 @@ private:
     void rebuild(uint16_t addr);
     void rewalkFrom(const DisasmView& view, std::size_t i, bool whole);
     void extend(const DisasmView& view, int before, int after);
+    void refresh(const DisasmView& view, int above, int below);
     bool holds(const DisasmView& view, std::size_t i) const;
     int  find(uint16_t addr) const;
     void trim();

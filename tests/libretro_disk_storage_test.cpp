@@ -329,6 +329,15 @@ int main()
     // Unicode calls equivalent gives one name.
     {
         using pom2::libretro::portableName;
+        const auto escapedDevice = portableName("CON." + std::string(60, 'x'));
+        check(escapedDevice.size() <= 75 && portableName(escapedDevice) == escapedDevice, "device escape fits the stem budget");
+        for (const auto* raw : {" game.dsk", ".game.dsk"}) {
+            const auto leaf = pom2::libretro::hostSafeLeaf(raw);
+            check(leaf.front() != ' ' && leaf.front() != '.' && leaf != "game.dsk",
+                  "a hidden or blank-prefixed archive name gets its own visible leaf");
+        }
+        for (const auto* ext : {"..", ".a.", ".x.y", "ab"})
+            check(pom2::libretro::portableExtension(ext).empty(), "a suffix needs one dot and alphanumerics");
         const std::string longName(90, 'x');
         check(portableName(portableName(longName)) == portableName(longName), "a long name is named once");
         check(portableName(portableName("\xc3\x89t\xc3\xa9")) == portableName("\xc3\x89t\xc3\xa9"),

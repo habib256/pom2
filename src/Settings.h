@@ -134,8 +134,7 @@ public:
     void restore(const std::string& key, const Saved& saved)
     {
         erase(key);
-        if (!saved.present) return;
-        store[key] = saved.value;
+        if (saved.present) store[key] = saved.value;
         if (saved.held) heldPaths_.insert(key);
     }
 
@@ -187,6 +186,7 @@ std::vector<std::string> readPathListFile(const std::filesystem::path& file,
                                           bool* failed = nullptr);
 
 /// Atomic replace (temp + rename): a crash or a full disk leaves the old list.
+/// CR, LF and NUL cannot round-trip in a path. Reject the entire update.
 bool writePathListFile(const std::filesystem::path& file,
                        const std::vector<std::string>& paths,
                        std::error_code& ec);

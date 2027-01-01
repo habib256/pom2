@@ -15,7 +15,8 @@ std::vector<SymbolStops::Key> SymbolStops::stopsOf(const Debugger& dbg)
 void SymbolStops::observe(const std::vector<Key>& stops, const DebuggerSymbols& symbols)
 {
     std::map<Key, Name> next;
-    for (const Key& stop : stops) {
+    for (Key stop : stops) {
+        stop.at = physicalCell(stop.at);
         const auto known = names_.find(stop);
         if (known != names_.end()) next.insert(*known);
         else if (symbols.size()) next[stop].label = symbols.labelAt(stop.at.addr, stop.at.bank);
@@ -36,7 +37,7 @@ void SymbolStops::retryUnnamed()
 
 const std::string* SymbolStops::labelOf(const Key& stop) const
 {
-    const auto it = names_.find(stop);
+    const auto it = names_.find({stop.memory, physicalCell(stop.at)});
     return it == names_.end() ? nullptr : &it->second.label;
 }
 

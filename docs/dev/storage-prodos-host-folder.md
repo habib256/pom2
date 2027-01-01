@@ -107,6 +107,13 @@ the next mount.
 a function of the directory listing alone (`nameHostDir`, called by both sides); the
 pass is replayed only for a directory the map does not hold.
 
+On POSIX a backslash belongs to the filename. Only Windows treats it as a
+directory separator when matching a folder to its mount record. An invalid
+record in the mount's in-memory sync history is treated as unknown. The
+original mount map remains the reference. If two entries need the same
+host spelling, the search for a free numeric suffix continues past 9999.
+The suffix precedes the type extension or preservation tag.
+
 - A source whose derived (type, aux) equals the entry's is written **in place**,
   however lossy the name was (`README!` → `README.`, `Hello World.txt` →
   `HELLO.WORLD`, a third `Foo*.bin` → `FOO..1`).

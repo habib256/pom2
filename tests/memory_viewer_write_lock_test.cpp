@@ -120,7 +120,7 @@ int main()
         at = {0x0400, {pom2::DebugBank::Main}};
         return true;
     };
-    float width = kWinW;
+    float width = kWinW, height = kWinH;
     MemoryViewer_ImGui otherViewer;
     bool otherOpen = false;
     bool gotoFocused = false;
@@ -135,7 +135,7 @@ int main()
         }
         ImGui::NewFrame();
         ImGui::SetNextWindowPos (ImVec2(0.0f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(width, kWinH));
+        ImGui::SetNextWindowSize(ImVec2(width, height));
         ImGui::Begin("Memory viewer", nullptr, ImGuiWindowFlags_NoSavedSettings);
         const int before = writeCalls;
         undoId = ImGui::GetID(ICON_FA_ROTATE_LEFT);
@@ -175,6 +175,24 @@ int main()
     io.AddMouseWheelEvent(0.0f, 1.0f);
     frame();
     assert(viewer.getViewportRange().startAddress == 0x0300);
+
+    // A short dock with a horizontal scrollbar can leave only one row.
+    width = 260;
+    height = 145;
+    const float savedSize = ImGui::GetStyle().ScrollbarSize;
+    ImGui::GetStyle().ScrollbarSize = 32;
+    frame(); frame();
+    assert(viewer.getViewportRange().endAddress == 0x030F);
+    io.AddKeyEvent(ImGuiKey_PageDown, true); frame();
+    io.AddKeyEvent(ImGuiKey_PageDown, false); frame();
+    assert(viewer.getViewportRange().startAddress == 0x0310);
+    io.AddKeyEvent(ImGuiKey_PageUp, true); frame();
+    io.AddKeyEvent(ImGuiKey_PageUp, false); frame();
+    assert(viewer.getViewportRange().startAddress == 0x0300);
+    ImGui::GetStyle().ScrollbarSize = savedSize;
+    width = kWinW;
+    height = kWinH;
+    frame(); frame();
 
     // ── Click a byte: sweep a line of the grid until one is selected ────
     uint16_t at = 0;
@@ -355,6 +373,11 @@ int main()
     io.AddMouseWheelEvent(0.0f, -1.0f); frame();
     assert(otherViewer.settings().addr == callee + 3 && viewer.settings().addr == caller);
     assert(!viewer.takeRequest(req) && writeCalls == 6);
+    // New bytes and the wheel arrive in the same frame, before layout.
+    memory.memWrite(callee + 3, 0x85);
+    memory.memWrite(callee + 4, 0x59);
+    io.AddMouseWheelEvent(0.0f, -1.0f); frame();
+    assert(otherViewer.settings().addr == callee + 7 && "three instructions after STA patch");
 
     // Code in a bank the CPU does not see: the aux bank's bytes, named aux0,
     // over the CPU's view (Grouik, 2026-12-31).

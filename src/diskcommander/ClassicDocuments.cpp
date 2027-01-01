@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <sstream>
+#include <limits>
 
 namespace pom2
 {
@@ -22,8 +23,10 @@ std::string plain(const Bytes& b, size_t at, size_t length)
     std::string s;
     for (size_t i = 0; i < length; ++i) {
         auto c = b[at + i] & 127;
-        if (c == 13 || c == 10)
+        if (c == 13 || c == 10) {
+            if (c == 13 && i + 1 < length && (b[at + i + 1] & 127) == 10) ++i;
             s += '\n';
+        }
         else if (c == 9 || (c >= 32 && c < 127))
             s += char(c);
     }
@@ -44,7 +47,7 @@ bool business(const Bytes& b, std::string& text)
         for (size_t i = at + 3; i < at + n - 1; ++i) {
             unsigned c = b[i];
             if (c < 128) {
-                text += c >= 32 ? char(c) : '?';
+                text += c >= 32 && c < 127 ? char(c) : '?';
                 continue;
             }
             const char* tok = tokens[c - 128];
@@ -155,6 +158,7 @@ bool database(const Bytes& b, DiskFilePreview& out)
                     break;
                 if (c >= 129 && c <= 158) {
                     col += c - 128;
+                    if (col > names.size()) return false;
                     continue;
                 }
                 if (!c || c > 127 || c > end - at || col >= names.size())
@@ -191,11 +195,20 @@ std::string storedDouble(const Bytes& b, size_t at)
         bits = (bits << 8) | b[at + i];
     double d;
     std::memcpy(&d, &bits, sizeof d);
-    std::ostringstream s;
-    s.imbue(std::locale::classic());
-    s.precision(12);
-    s << d;
-    return s.str();
+    // Keep the familiar display precision when it round-trips. The same
+    // spelling becomes the value or formula constant in an exported CSV.
+    for (int digits = 12;; ++digits) {
+        std::ostringstream s;
+        s.imbue(std::locale::classic());
+        s.precision(digits);
+        s << d;
+        const auto text = s.str();
+        if (digits == std::numeric_limits<double>::max_digits10 || !std::isfinite(d)) return text;
+        std::istringstream read(text);
+        read.imbue(std::locale::classic());
+        double back;
+        if (read >> back && back == d) return text;
+    }
 }
 // [B] Apple II File Type Note $1B, "Value Formulas": tokens $C0-$FF.
 bool formula(const Bytes& b, size_t at, size_t end, unsigned col, unsigned row, std::string& out)
@@ -230,7 +243,9 @@ bool formula(const Bytes& b, size_t at, size_t end, unsigned col, unsigned row, 
                 return false;
             int dc = static_cast<int8_t>(b[at]), dr = static_cast<int16_t>(word(b, at + 1));
             int c = int(col) + dc;
-            out += c >= 0 && c < 127 ? column(unsigned(c)) + std::to_string(int(row) + dr) : "#REF";
+            const int r = int(row) + dr;
+            out += c >= 0 && c < 127 && r >= 1 && r <= 65535
+                ? column(unsigned(c)) + std::to_string(r) : "#REF";
             at += 3;
         }
         if (t == 0xff) {
@@ -239,7 +254,12 @@ bool formula(const Bytes& b, size_t at, size_t end, unsigned col, unsigned row, 
             unsigned length = b[at++];
             if (length > end - at)
                 return false;
-            out += '"' + plain(b, at, length) + '"';
+            out += '"';
+            for (char c : plain(b, at, length)) {
+                if (c == '"') out += '"';
+                out += c;
+            }
+            out += '"';
             at += length;
         }
     }
@@ -261,6 +281,7 @@ bool spreadsheet(const Bytes& b, DiskFilePreview& out)
             return false;
         size_t end = at + n;
         unsigned row = word(b, at), col = 0;
+        out.tableRows = std::max(out.tableRows, row);
         at += 2;
         while (at < end) {
             unsigned len = b[at++];
@@ -268,6 +289,7 @@ bool spreadsheet(const Bytes& b, DiskFilePreview& out)
                 break;
             if (len >= 128) {
                 col += len - 128;
+                if (col > 127) return false;
                 continue;
             }
             if (!len || len > end - at || col >= 127)
@@ -293,12 +315,12 @@ bool spreadsheet(const Bytes& b, DiskFilePreview& out)
             } else if (f & 32) {
                 if (len < 2)
                     return false;
-                v.assign(std::min<unsigned>(b[4 + col], 79), char(b[at + 1] & 127));
+                const unsigned fill = b[at + 1] & 127;
+                v.assign(std::min<unsigned>(b[4 + col], 79), fill >= 32 && fill < 127 ? char(fill) : '?');
             } else
                 v = plain(b, at + 1, len - 1);
             out.cells[{row, col}] = {v, expr, (f & 128) != 0 && !(len >= 3 && (b[at + 1] & 8) && !(f & 32))};
             out.worksheetColumns = std::max(out.worksheetColumns, col + 1);
-            out.tableRows = std::max(out.tableRows, row);
             out.text += column(col++) + std::to_string(row) + " = " + (expr.empty() ? v : expr + "  =  " + v) + '\n';
             at += len;
         }
@@ -307,8 +329,9 @@ bool spreadsheet(const Bytes& b, DiskFilePreview& out)
     return false;
 }
 } // namespace
-bool previewClassicDocument(unsigned type, const std::string& name, const Bytes& b, DiskFilePreview& out)
+bool previewClassicDocument(unsigned type, const std::string& name, const Bytes& b, DiskFilePreview& result)
 {
+    DiskFilePreview out;
     bool good = false;
     if (type == 9 || (name.size() > 4 && name.compare(name.size() - 4, 4, ".BA3") == 0)) {
         out.format = "Apple /// Business BASIC";
@@ -333,6 +356,7 @@ bool previewClassicDocument(unsigned type, const std::string& name, const Bytes&
         out.message = "Invalid or incomplete document.";
     } else if (out.text.size() > kMaxText || out.cells.size() > kMaxCells)
         out.message = "Showing the first part of a very long document.";
+    result = std::move(out);
     return true;
 }
 } // namespace pom2

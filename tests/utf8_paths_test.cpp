@@ -243,6 +243,14 @@ void foreignBytes(const fs::path& dir)
         fs::remove(list);
         return std::make_pair(std::move(disks), why);
     };
+    const auto mixed = playlist("#EXTINF:0,Caf\xE9\r" + demo + "\r\n" + demo + "|Caf\xC3\xA9");
+    assert(mixed.first.size() == 2 && mixed.second.empty());
+    assert(mixed.first[0].label == "Caf\xC3\xA9" && mixed.first[1].label == mixed.first[0].label);
+    const auto emptyPath = dir / "empty.dsk";
+    { std::ofstream empty(emptyPath, std::ios::binary); }
+    const auto emptySide = playlist(demo + "\nempty.dsk");
+    assert(emptySide.first.empty() && emptySide.second.find(":2: empty disk image") != std::string::npos);
+    fs::remove(emptyPath);
     const auto surrogate = playlist("\xED\xA0\x80.dsk");
     assert(surrogate.first.empty() && !surrogate.second.empty());
     const auto ansi = playlist("D\xE9mo.dsk");

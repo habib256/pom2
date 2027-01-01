@@ -190,6 +190,56 @@ int main()
               "a v1.3.0 cache lost the player's writes");
     }
 
+    // Small stored members exercise archive selection without booting a guest.
+    {
+        using namespace pom2::libretro;
+        const auto zip = work / "playlist.zip";
+        const auto cache = work / "sets";
+        const Bytes disk(256, 1);
+        ArchiveNotes notes;
+        std::string error;
+        using Members = std::vector<std::pair<std::string, Bytes>>;
+        const auto unpack = [&](std::string text, Members members = {}) {
+            if (members.empty()) members = {{"a.dsk", disk}, {"b.dsk", disk}};
+            members.push_back({"game.m3u", Bytes(text.begin(), text.end())});
+            writeZip(zip, members);
+            return unpackArchive(zip, cache, error, &notes);
+        };
+        const auto contents = [](const fs::path& path) {
+            std::ifstream in(path, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        check(contents(unpack("b.dsk\ra.dsk\r")) == "./b.dsk\n./a.dsk\n", "CR order");
+        check(contents(unpack("b.dsk\n" + std::string(1024, '\n') + "a.dsk\n")) == "./b.dsk\n./a.dsk\n",
+              "long comment or blank runs cannot drop later disks");
+        check(contents(unpack("a.dsk\nb.dsk\n", {{"a.dsk",{}},{"b.dsk",disk}})) == "./b.dsk\n",
+              "empty member left out");
+        const auto subset = unpack("b.dsk\nmissing.dsk\n");
+        check(!subset.empty() && !notes.notice.empty(), "missing member reported");
+        const auto ambiguous = unpack("GaMe.dsk\nb.dsk\n", {{"GAME.dsk",disk},{"game.dsk",disk},{"b.dsk",disk}});
+        check(contents(ambiguous) == "./b.dsk\n" && !notes.notice.empty(), "no arbitrary case twin");
+        const auto exact = unpack("GAME.dsk\n", {{"GAME.dsk",disk},{"game.dsk",disk}});
+        check(contents(exact) == "./GAME.dsk\n", "exact spelling wins over folded variants");
+        std::string repeated;
+        for (int i = 0; i < 256; ++i) repeated += "a.dsk\n";
+        check(contents(unpack(repeated)).size() == 256 * 8, "256 mapped entries fit");
+        check(unpack(repeated + "a.dsk\n").empty() && !error.empty(), "257 mapped entries refused");
+        const std::string accent = u8"Café.dsk";
+        check(contents(unpack(u8"Cafe\u0301.dsk\nb.dsk", {{accent,disk},{"b.dsk",disk}})) ==
+              "./" + accent + "\n./b.dsk\n", "NFC lookup");
+        check(contents(unpack(std::string("a.dsk|x") + '\0' + "y\nb.dsk")) == "./b.dsk\n", "NUL in archived label");
+        const auto cp = contents(unpack(accent + "\nb.dsk", {{"Caf\x82.dsk",disk},{"b.dsk",disk}}));
+        check(cp.find("./Cafe [") == 0 && cp.find("./b.dsk") != std::string::npos, "UTF-8 playlist, CP437 member");
+        check(contents(unpack("#EXTINF:0,wrong\n|empty\nb.dsk")) == "./b.dsk\n", "orphan label");
+        const auto set = unpack("b.dsk\na.dsk\n");
+        if (!set.empty()) {
+            const auto cached = set.parent_path() / "b.dsk";
+            std::ofstream(cached, std::ios::binary).close();
+            const auto retry = unpackArchive(zip, cache, error, &notes);
+            check(!retry.empty() && byteAt(cached, 0) == 1, "empty cached member restored");
+        } else check(false, "cache fixture");
+    }
+
     std::error_code ignored;
     fs::remove_all(work, ignored);
     if (failures == 0) std::puts("libretro_archive_content: OK");

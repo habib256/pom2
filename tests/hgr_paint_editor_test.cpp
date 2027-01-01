@@ -61,6 +61,10 @@
 namespace hgrpaint {
 
 struct HgrPaintEditorTestAccess {
+    static int historyCases();
+    static int stampCases();
+    static int typeCases();
+    static int saveCases();
     using E = HgrPaintEditor;
     static std::vector<uint8_t>& shadow(E& e) { return e.shadow; }
     static void begin(E& e) { e.beginStroke(); }
@@ -1198,8 +1202,17 @@ void testSizeText()
 
 } // namespace
 
-int main()
+#include "grouik_paint_history.h"
+#include "grouik_stamp.h"
+#include "grouik_save.h"
+#include "grouik_type.h"
+
+int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string(argv[1]) == "--grouik") return hgrpaint::HgrPaintEditorTestAccess::historyCases();
+    if (argc == 2 && std::string(argv[1]) == "--type") return hgrpaint::HgrPaintEditorTestAccess::typeCases();
+    if (argc == 2 && std::string(argv[1]) == "--save") return hgrpaint::HgrPaintEditorTestAccess::saveCases();
+    if (argc == 2 && std::string(argv[1]) == "--stamp") return hgrpaint::HgrPaintEditorTestAccess::stampCases();
     testWhitePen();
     testPasteEdgeScroll();
     testMagnifier();

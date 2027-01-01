@@ -32,7 +32,12 @@ lock held; a closed viewer, or a tab behind another, takes no lock.
 What a viewer asks (a byte typed in, a gutter click, run to here, set PC, a Debugger menu pick) is queued and applied after
 every viewer has drawn, each action taking the lock itself (`flushPendingWrites`, `takeRequest`). Typing a byte is
 `Debugger::patchMemory` under the lock (not a stop, not a pass; `noteChangedByHand`), the undo / redo record built
-from `peekCpuWriteTarget`.
+from `peekCpuWriteTarget` for low RAM. The callback delegates to
+`debugger::writeViewerByte` under the command's state lock. It checks the
+CPU write bank below $C000 and the visible language card from $D000.
+An absent RamWorks target has kind `Ignored`. Refusal returns −1 before
+recording a bank or reporting an edit. A main RAM write remains valid
+when only the read side points at absent RAM.
 
 ## Hex view
 
@@ -60,6 +65,9 @@ ALTZP ticked); several make a `DebugBank::Mixed`, a viewer's own kind that `sour
 address, so nothing outside the viewers ever sees it. The list beside them has every bank. The view stays where it stands; a
 source with no byte there goes to the last place seen in its half of the map (`chooseSource`). A bank the machine has not
 (another profile, a smaller RamWorks, a card taken out) gives the CPU view back.
+A request for `lc0` or `auxNlc0` names shared RAM at $E000–$FFFF only.
+Below $E000 it falls back to the CPU view. Above that boundary the current
+LC2 choice can be kept because LC1 and LC2 show the same cell.
 
 ## Code view
 

@@ -6,6 +6,7 @@
 #include <libretro.h>
 
 #include <cctype>
+#include <utility>
 
 namespace pom2::libretro {
 namespace {
@@ -83,6 +84,10 @@ bool parseKey(std::string_view name, PadAssign& out)
     // Punctuation: its own US key, unshifted where it has one.
     struct Punct { char c; std::uint16_t token; };
     static constexpr Punct kPunct[] = {
+        {'!', RETROK_1}, {'@', RETROK_2}, {'#', RETROK_3}, {'$', RETROK_4}, {'%', RETROK_5},
+        {'^', RETROK_6}, {'&', RETROK_7}, {'*', RETROK_8}, {'(', RETROK_9}, {')', RETROK_0},
+        {'_', RETROK_MINUS}, {'+', RETROK_EQUALS}, {'{', RETROK_LEFTBRACKET}, {'}', RETROK_RIGHTBRACKET},
+        {'|', RETROK_BACKSLASH}, {'"', RETROK_QUOTE}, {'~', RETROK_BACKQUOTE},
         {',', RETROK_COMMA}, {'.', RETROK_PERIOD}, {'/', RETROK_SLASH}, {';', RETROK_SEMICOLON},
         {'\'', RETROK_QUOTE}, {'[', RETROK_LEFTBRACKET}, {']', RETROK_RIGHTBRACKET},
         {'-', RETROK_MINUS}, {'=', RETROK_EQUALS}, {'\\', RETROK_BACKSLASH}, {'`', RETROK_BACKQUOTE},
@@ -105,6 +110,7 @@ bool PadProfile::dpadKeys() const
 
 bool parsePadSpec(std::string_view spec, PadProfile& out, std::string& error)
 {
+    decltype(out.buttons) buttons{};
     while (!spec.empty()) {
         const auto semi = spec.find(';');
         const auto item = trim(spec.substr(0, semi));
@@ -115,8 +121,8 @@ bool parsePadSpec(std::string_view spec, PadProfile& out, std::string& error)
         const auto button = lower(trim(item.substr(0, eq)));
         auto value = trim(item.substr(eq + 1));
         std::string label;
-        // A label follows the LAST ':' — the key itself may be ':' (`a=::Jump`).
-        if (const auto colon = value.rfind(':'); colon != std::string_view::npos && colon > 0) {
+        // Skip a literal colon key. Further colons belong to the label.
+        if (const auto colon = value.find(':', 1); colon != std::string_view::npos) {
             label = std::string(trim(value.substr(colon + 1)));
             value = trim(value.substr(0, colon));
         }
@@ -127,26 +133,34 @@ bool parsePadSpec(std::string_view spec, PadProfile& out, std::string& error)
         PadAssign assign;
         assign.label = label;
         const auto v = lower(value);
-        if (v == "joy") assign.action = PadAction::Joystick;
+        if (v == "joy") {
+            if (which->id < RETRO_DEVICE_ID_JOYPAD_UP || which->id > RETRO_DEVICE_ID_JOYPAD_RIGHT) {
+                error = "joy requires a D-pad direction";
+                return false;
+            }
+            assign.action = PadAction::Joystick;
+        }
         else if (v == "b0") assign.action = PadAction::Button0;
         else if (v == "b1") assign.action = PadAction::Button1;
         else if (v == "none") assign.action = PadAction::None;
         else if (parseKey(value, assign)) assign.action = PadAction::Key;
         else { error = "unknown key \"" + std::string(value) + "\" for " + button; return false; }
-        out.buttons[which->id] = assign;
+        buttons[which->id] = std::move(assign);
     }
     // The D-pad moves the joystick or types keys, not a mixture; a direction
     // the game has no key for says `none` (Wizardry cannot step back).
     int keys = 0, nones = 0;
     for (unsigned id : {RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
                         RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT}) {
-        keys += out.buttons[id].action == PadAction::Key;
-        nones += out.buttons[id].action == PadAction::None;
+        keys += buttons[id].action == PadAction::Key;
+        nones += buttons[id].action == PadAction::None;
     }
     if (keys != 0 && keys + nones != 4) {
         error = "a D-pad that types keys gives each direction a key or none";
         return false;
     }
+    out.buttons = std::move(buttons);
+    error.clear();
     return true;
 }
 
@@ -157,16 +171,30 @@ std::string normalizeTitle(std::string_view name)
     if (const auto dot = name.find_last_of('.'); dot != std::string_view::npos && dot > 0 && name.size() - dot <= 6)
         name = name.substr(0, dot);
     std::string out;
-    int depth = 0;
+    // Keep the text until the matching delimiter confirms a whole tag.
+    struct Tag { char close; std::size_t start; };
+    std::vector<Tag> tags;
+    bool article = false;
     for (char c : name) {
-        if (c == '(' || c == '[') { ++depth; continue; }
-        if (c == ')' || c == ']') { if (depth) --depth; continue; }
-        if (depth) continue;
-        if (std::isalnum(static_cast<unsigned char>(c)))
-            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        const auto byte = static_cast<unsigned char>(c);
+        if (std::isalnum(byte)) {
+            out.push_back(static_cast<char>(std::tolower(byte)));
+            continue;
+        }
+        if (out == "the") article = true;
+        if (c == '(' || c == '[') {
+            tags.push_back({c == '(' ? ')' : ']', out.size()});
+        } else if (c == ')' || c == ']') {
+            if (tags.empty() || tags.back().close != c) {
+                tags.clear();
+                continue;
+            }
+            out.resize(tags.back().start);
+            tags.pop_back();
+            if (out.size() < 3) article = false;
+        }
     }
-    // A leading article ("The Bard's Tale" and "Bard's Tale").
-    if (out.size() > 3 && out.compare(0, 3, "the") == 0) out.erase(0, 3);
+    if (article && out.size() > 3) out.erase(0, 3);
     return out;
 }
 

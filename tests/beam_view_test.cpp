@@ -91,8 +91,11 @@ void advanceTo(Memory& mem, uint64_t cycle)
 
 }  // namespace
 
-int main()
+#include "grouik_beam.h"
+
+int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string(argv[1]) == "--grouik") return grouikBeam();
     for (auto standard : {VideoStandard::NTSC, VideoStandard::PAL}) {
         Memory mem;
         mem.setVideoStandard(standard);
