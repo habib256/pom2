@@ -756,7 +756,7 @@ int main()
     // ── 7. Every card on an accelerated machine ────────────────────────
     // The whole media-less catalog once more, the capture taken at an
     // accelerated clock: a //e with the Zip Chip at 4 MHz (3.91x, so no
-    // ratio is a round number) and a ][+ with a TransWarp in slot 1 (3.5x).
+    // ratio is a round number) and a ][+ with a TransWarp in slot 1 (3.3x).
     // A card that keeps a period, a remainder or a stamp in accelerated
     // cycles, or carries one the record does not hold, falls out here.
     std::puts("accelerated machines");

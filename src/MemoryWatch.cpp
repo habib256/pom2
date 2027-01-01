@@ -117,8 +117,8 @@ void Memory::setAuxShadow(bool textPage, bool hgrPage, uint8_t byte)
         flag = on;
         for (uint32_t a = lo; a <= hi; ++a) {
             if (hasWriteWatch(static_cast<uint16_t>(a))) continue;
-            // The video write log may hold the page diverted on its own.
-            writable[a] = !on && !videoWriteLogCovers(static_cast<uint16_t>(a)) && !heatSink_;
+            // The video write log or a TransWarp may hold the page too.
+            writable[a] = !on && !screenWritesHeld(static_cast<uint16_t>(a)) && !heatSink_;
         }
     };
     apply(auxShadowText_, textPage, 0x0400, 0x07FF);
@@ -190,7 +190,7 @@ void Memory::setHeatSink(pom2::MemoryHeatSink* sink)
         const auto addr = static_cast<uint16_t>(a);
         if (hasWriteWatch(addr)) continue;   // its shadow keeps the permission
         if (sink) writable[a] = false;
-        else if (!auxShadowCovers(addr) && !videoWriteLogCovers(addr)) writable[a] = true;
+        else if (!auxShadowCovers(addr) && !screenWritesHeld(addr)) writable[a] = true;
     }
     readDivert_ = sink != nullptr || readWatchCount_ != 0;
     refreshReadFastFlags();

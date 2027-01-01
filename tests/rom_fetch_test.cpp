@@ -257,7 +257,8 @@ int main()
         expect(ordered(source("MainWindow_DriveRack.cpp"), {"overRomOffer", "if (!overRomOffer &&", "Close the dialog"}),
                "a drop goes through the ROM offer");
         expect(ordered(source("main.cpp"),
-                       {"const bool waitsForRom =", "if (!waitsForRom) machineFlags();", "romReady{!waitsForRom}",
+                       {"aiClientMayCome = mainWindow.startAiControlFromCli(", "const bool ownMachine = aiClientMayCome ||",
+                        "const bool waitsForRom = !mainWindow.hasSystemRom() && !ownMachine;", "if (!waitsForRom) machineFlags();", "romReady{!waitsForRom}",
                         "while (!ready->load(", "runDeferredActions(", "if (!c.romReady->load() && c.mainWindow->hasSystemRom())",
                         "sessionMachineActive()", "c.machineFlags();", "c.cliBootCountdown = 1", "c.romReady->store(true",
                         "if (c.skipBoot)", "mountProDOSFolder(", "mountIntoDrive("}),

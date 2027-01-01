@@ -54,7 +54,8 @@ alone). You can also drop your own ROM onto the window, the download offer
 included: the machine that ROM belongs to starts the same way. A `.zip` of
 ROMs works too, MAME's `apple2p.zip` and `apple2e.zip` among them. What you gave on the
 command line (`--mount`, `--load`, `--run`, `--paste`, `--prodos-folder`...) waits
-for the ROM as the disk does. **Reload ROM** searches the profile's ROM folders again and
+for the ROM as the disk does, except with `--ai-control`, whose client may load its
+own program. **Reload ROM** searches the profile's ROM folders again and
 resets the machine on success. Failed reloads leave the guidance visible.
 
 In kiosk mode, **Enter** or the gamepad's A button downloads the missing ROMs
@@ -2236,7 +2237,9 @@ normal one. Two different things change speed:
 - **An accelerator** (Zip Chip, FASTChip //e, TransWarp, the //c Plus's
   4 MHz) is part of the machine: it speeds up only the processor. Music,
   speech, timers, drives and the printer keep their own pace, as on the
-  real card, and a session saves it.
+  real card, and a session saves it. A TransWarp runs programs about 3.3 times
+  faster, and about twice as fast while they do nothing but write to the
+  screen, as the real board does.
 
 The two multiply: a Zip Chip at 4× in a 2× universe is a processor eight
 times faster than a real Apple II, with everything else at 2×.

@@ -1963,7 +1963,7 @@ void M6502::executeOpcode(void)
     }
 
     unsigned char opcode = memory->memRead(programCounter++);
-    cycles = 1;
+    ++cycles;       // from 0, or from what an accelerator card charged the fetch (Memory::noteSlowBusCycle)
 
     const OpcodeEntry& entry = opcodeTable[opcode];
     if (g_opcodeTrace && diagnostics_) {

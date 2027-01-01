@@ -62,7 +62,8 @@ an explicit request before scheduling.
     `TranswarpCard`, pinned by `transwarp_card`. The estimate held (the
     `cyclesPerFrame` plumbing did the work) but the shape was wrong twice:
     there are no "cache semantics" to model — the board has no cache, it has
-    a bus watcher that drops to 1 MHz around slot and paddle accesses — and
+    a bus watcher that drops to 1 MHz around slot and paddle accesses (and its
+    own RAM, modelled since 2027-01-01: `TranswarpCard.h` § The 1 MHz cycles) — and
     it is not a speed latch in a slot, because it decodes nothing
     slot-relative at all. `$C072`/`$C074` are global, so it needed a bus
     snoop hook rather than a device-select handler.

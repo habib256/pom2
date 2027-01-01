@@ -268,13 +268,14 @@ public:
     void setNmiPending(bool p, bool held = false)     // a restore: nothing stale
     { NMI = p ? 1 : 0; nmiHold_ = p && held; sequence_ = Sequence::None; }
 
-    /// Cycles accumulated inside the *current* opcode (reset to 1 at the
-    /// fetch by executeOpcode and incremented as the instruction runs).
+    /// Cycles accumulated inside the *current* opcode (0 before the fetch, 1
+    /// after it, then incremented as the instruction runs).
     /// Memory::cycleCounter is updated only at the end of each step(), so
     /// `cycleCounter + getCurrentInstructionCycles()` is the best
     /// sub-instruction approximation of "absolute CPU cycle right now" —
     /// used by the speaker to timestamp $C030 toggles. The error is
-    /// bounded by a single opcode (≤ 8 cycles, ~8 µs), well under one
+    /// bounded by a single opcode (≤ 8 Apple cycles, ~8 µs, also under a
+    /// TransWarp, which counts more but shorter ones), well under one
     /// audio sample at 44 kHz.
     /// BETWEEN instructions it still holds the last instruction's total,
     /// which cycleCounter already includes: a caller there subtracts it
@@ -282,7 +283,7 @@ public:
     /// the counter itself presents the same pair (SoftCardZ80::dmaRun).
     int getCurrentInstructionCycles() const { return cycles; }
     /// Zero the in-flight count while another bus master (the SoftCard's
-    /// Z80) owns the bus; executeOpcode sets it back to 1 at the next fetch.
+    /// Z80) owns the bus; executeOpcode starts again from 0.
     void clearInFlightCycles() { cycles = 0; }
     /// A bus master standing in for the parked 6502 (the SoftCard Z80) puts
     /// its own access position here, so devices stamp the Z80's cycle.

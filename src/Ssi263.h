@@ -238,8 +238,8 @@ public:
 
     /// The CPU clock the phoneme timer is counted down in. The chip's own
     /// oscillator is real time, so a phoneme lasts the same milliseconds
-    /// whatever the 6502 does — under a TransWarp (3.5x) or the //c+'s 4x
-    /// it therefore lasts 3.5x / 4x as many CPU cycles. Set by the owning
+    /// whatever the 6502 does — under a TransWarp (3.3x) or the //c+'s 4x
+    /// it therefore lasts 3.3x / 4x as many CPU cycles. Set by the owning
     /// card from its machine clock (`setMachineCpuClock`); the power-on value is the NTSC nominal. Not
     /// serialised: it is a property of the machine, not of the chip.
     /// XCK, the chip's own clock: the slot bus's phase 0 (1.0227 MHz NTSC,

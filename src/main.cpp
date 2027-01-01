@@ -1210,10 +1210,12 @@ int main(int argc, char* argv[])
     }
     if (plan->cpuMax || plan->executionSpeed || plan->preset != pom2::CliPreset::Default)
         mainWindow.noteCliSpeedOverride(mainWindow.emul().getBaseCyclesPerFrame());
+    bool aiClientMayCome = false;
     if (plan->aiControl) {
         std::string err;
-        if (!mainWindow.startAiControlFromCli(
-                static_cast<unsigned short>(plan->aiControlPort), err)) {
+        aiClientMayCome = mainWindow.startAiControlFromCli(
+            static_cast<unsigned short>(plan->aiControlPort), err);
+        if (!aiClientMayCome) {
             pom2::log().error("CLI", "--ai-control: " + err);
         }
     }
@@ -1238,11 +1240,16 @@ int main(int argc, char* argv[])
     }
     // With no ROM, the flags below and every later launch action wait for one:
     // its arrival replaces the machine they are for. A session or a recording
-    // brings its own.
-    const bool ownMachine = pom2::fsPath(plan->bootDiskPath).extension() == ".pom2rec" ||
+    // brings its own; an --ai-control client drives the one it gets, and may
+    // bring its program (tests/windows_launch_test.ps1 does).
+    const bool ownMachine = aiClientMayCome ||
+        pom2::fsPath(plan->bootDiskPath).extension() == ".pom2rec" ||
         std::any_of(plan->deferredActions.begin(), plan->deferredActions.end(), [](const pom2::CliAction& a) {
             return a.kind == pom2::CliAction::Kind::SessionLoad; });
     const bool waitsForRom = !mainWindow.hasSystemRom() && !ownMachine;
+    if (!mainWindow.hasSystemRom() && aiClientMayCome)
+        pom2::log().warn("CLI", "--ai-control with no ROM: the command line acts now, and a ROM "
+                                "that arrives later starts the machine afresh");
     auto machineFlags = [&] {
     if (plan->rgbCardInvertBit7.has_value()) {
         const bool v = *plan->rgbCardInvertBit7;

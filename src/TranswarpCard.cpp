@@ -38,7 +38,10 @@ namespace {
 constexpr uint32_t kSnapMagic   = 0x50525754u;   // 'TWRP' little-endian
 // v2 appends the displaced $F000 window (see appendSnapshotState). v1 blobs
 // still load — they simply leave `displaced_` at whatever the live card has.
-constexpr uint16_t kSnapVersion = 2;
+// v3 appends stall16_ and lastSlowEnd_, always: a byte that came and went moved every section
+// after this one, and the rewind ring, which compares at equal offsets, kept
+// them whole (6.5 MB became 54 in a minute, bug hunt 2027-01-01).
+constexpr uint16_t kSnapVersion = 3;
 
 /// Microseconds → 6502 cycles at the Apple's own clock. The slowdown
 /// windows are given in real time (a one-shot on the board, see
@@ -98,6 +101,25 @@ double TranswarpCard::cpuSpeedMultiplier() const
     if (in1MHz_)                       return 1.0;   // $C074 = 1
     if (slowCycles_ > 0)               return 1.0;   // inside a slot window
     return fullAcceleration() ? kFullSpeed : kHalfSpeed;
+}
+
+int TranswarpCard::slowBusCycle(uint64_t at)
+{
+    const double speed = cpuSpeedMultiplier();
+    if (speed <= 1.0) return 0;
+    // The cycles run since the last such access, which ended as an Apple cycle
+    // did: 3.5 of them make one (1.75 at half speed). The card waits for the
+    // next to begin, then takes it whole. `speed` counts the refresh too; where
+    // that alone runs past the beginning, the wait has hidden none of it.
+    // All in 16ths of the card's cycle, 53 (27) to an Apple cycle.
+    const uint64_t apple  = static_cast<uint64_t>(speed * 16.0);
+    const uint64_t clocks = speed == kFullSpeed ? 2 : 4;       // 7ths of an Apple cycle each
+    const uint64_t run    = at > lastSlowEnd_ ? at - lastSlowEnd_ : 0;
+    const uint64_t begin  = std::max((run * clocks + 6) / 7 * apple, run * 16);
+    const uint64_t total  = static_cast<uint64_t>(stall16_) + begin + apple;
+    stall16_     = static_cast<int>(total % 16);
+    lastSlowEnd_ = at - run + total / 16;
+    return static_cast<int>(total / 16 - run) - 1;
 }
 
 void TranswarpCard::advanceCycles(int cycles)
@@ -185,7 +207,7 @@ bool TranswarpCard::busSnoop(uint16_t addr, bool isWrite, uint8_t value)
             // it. A RESET does not (onReset).
             halted_ = true;
             releaseShadow();
-            applyCpuSubstitute();
+            applyBusOwnership();
             break;
         default:
             // Undocumented value: MAME ignores it and still swallows the
@@ -293,11 +315,12 @@ void TranswarpCard::onUnplug()
     // Never leave the machine running someone else's firmware — or on
     // someone else's CPU.
     releaseShadow();
+    if (memory_) memory_->setScreenWriteThrough(false);
     if (M6502* cpu = memory_ ? memory_->hostCpu() : nullptr)
         cpu->setCmosSubstitute(false);
 }
 
-void TranswarpCard::applyCpuSubstitute()
+void TranswarpCard::applyBusOwnership()
 {
     // Whoever holds the bus runs the program. Until $C074=3 that is the
     // card's own 65C02, a Rockwell R65C02P4 ([A] M6502::ncrDispatch), and the AE
@@ -306,8 +329,10 @@ void TranswarpCard::applyCpuSubstitute()
     // never dropped and the boot hung in 1 MHz mode. The ROM is not the reason —
     // with no dump the card's CPU still runs the program — so neither it
     // nor the DIP switches gate this.
+    const bool holds = busSlot() >= 0 && !halted_;
+    if (memory_) memory_->setScreenWriteThrough(holds);
     if (M6502* cpu = memory_ ? memory_->hostCpu() : nullptr)
-        cpu->setCmosSubstitute(busSlot() >= 0 && !halted_);
+        cpu->setCmosSubstitute(holds);
 }
 
 void TranswarpCard::beforeMainRomReload()
@@ -335,13 +360,15 @@ void TranswarpCard::powerUp()
     readA2Rom_ = false;
     halted_    = false;
     slowCycles_ = 0;
+    stall16_ = 0;
+    lastSlowEnd_ = 0;
     // Full speed at power-up: the firmware itself writes $C074 = 0 before it
     // boots the Apple ([C] ROM v1.4 +$2C9). MAME keeps m_bIn1MHzMode across
     // reset_from_bus and does not cancel m_timer, so its next slot-window
     // expiry would go back to 1 MHz (clock_adjust_tick, :236-257 @ mame0289).
     in1MHz_ = false;
     engageShadow();
-    applyCpuSubstitute();
+    applyBusOwnership();
 }
 
 // The bus RESET leaves the card as it is ([B] Manual v1.1 pp. 6-7, AAL 6:6:
@@ -351,7 +378,7 @@ void TranswarpCard::powerUp()
 void TranswarpCard::onReset()
 {
     slowCycles_ = 0;
-    applyCpuSubstitute();
+    applyBusOwnership();
 }
 
 // ─── Snapshot ────────────────────────────────────────────────────────────
@@ -380,6 +407,8 @@ void TranswarpCard::appendSnapshotState(std::vector<uint8_t>& out) const
     // XOR delta codec collapses them to nothing after the first keyframe.
     out.push_back(shadowing_ ? 1 : 0);
     if (shadowing_) out.insert(out.end(), displaced_.begin(), displaced_.end());
+    out.push_back(static_cast<uint8_t>(stall16_));   // v3
+    byteio::putU64(out, lastSlowEnd_);
 }
 
 void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
@@ -399,7 +428,7 @@ void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         tail.pos += 6 + 4;  // flags/DIPs + slow-cycle count, checked above
         if (!tail.has(1)) return;
         const bool carriesRom = tail.u8() != 0;
-        if (carriesRom && !tail.has(kRomSize)) return;
+        if (!tail.has((carriesRom ? kRomSize : 0) + (version >= 3 ? 1 + 8 : 0))) return;
     }
 
     dsw1_      = r.u8();
@@ -430,6 +459,8 @@ void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
             haveBlobDisplaced = true;
         }
     }
+    stall16_ = version >= 3 ? r.u8() & 15 : 0;
+    lastSlowEnd_ = version >= 3 ? r.u64() : 0;
     // RECONCILE THE PHYSICAL WINDOW, don't just believe a flag. A snapshot
     // or rewind restore goes through `Memory::restoreMainRam`, which skips
     // every byte `writable[]` says is ROM — so $F000-$FFFF is NOT part of
@@ -454,7 +485,7 @@ void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     }
     // `halted_` just changed under the CPU's feet: a blob taken after
     // $C074=3 runs on the Apple's own chip again, and vice versa.
-    applyCpuSubstitute();
+    applyBusOwnership();
 }
 
 } // namespace pom2

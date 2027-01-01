@@ -164,9 +164,9 @@ int main()
         }
         ctrl.setMode(EmulationController::Mode::Running);
         for (int i = 0; i < 3; ++i) ctrl.tickFrame();
-        assert(near(ctrl.emulatedCpuClockHz(), 3.5 * 1022727.0) &&
-               "a plugged TransWarp must hand its 3.5x clock to every device");
-        assert(ctrl.scaledFrameBudget() == static_cast<int64_t>(3.5 * POM2_TIMING_NTSC.cyclesPerFrame) &&
+        assert(near(ctrl.emulatedCpuClockHz(), pom2::TranswarpCard::kFullSpeed * 1022727.0) &&
+               "a plugged TransWarp must hand its own clock to every device");
+        assert(ctrl.scaledFrameBudget() == static_cast<int64_t>(pom2::TranswarpCard::kFullSpeed * POM2_TIMING_NTSC.cyclesPerFrame) &&
                "the budget and the audio clock must agree");
     }
 

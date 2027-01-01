@@ -1923,8 +1923,8 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
         return v;
     }
 
-    // Diagnostic: record $C000-$C0FF reads (soft switches + slot registers)
-    // so the hang detector can show which register a frozen loop polls.
+    if (slots.busSnooper()) noteSlowBusCycle();   // a TransWarp's 1 MHz cycle
+    // Diagnostic: $C000-$C0FF reads, for the hang detector.
     if (addr <= 0xC0FF) noteIoRead(addr);
 
     // //c-class: any $C0xx access outside slot 5's device select closes the
@@ -2186,10 +2186,10 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
     // Fast path: writable RAM and Language Card overlay for $D000-$FFFF.
     if (addr < 0xC000) {
         if (!ramWritable(addr)) return;
+        if (writeThrough_ && inScreenRam(addr)) noteSlowBusCycle();   // TransWarp
         if (videoWriteLogCovers(addr)) noteVideoWrite(addr, value);   // MemoryVideoLog.cpp
-            // Diagnostic: log every write to $0400 (top-left text cell) while the
-        // IIe reboot trace is armed — an 'M' landing there after Choplifter's
-        // title screen; from which PC and at which cycle?
+        // Diagnostic: writes to $0400 while the IIe reboot trace is armed — an
+        // 'M' landing there after Choplifter's title screen.
         if (addr == 0x0400 && value == 0xCD && iieRebootTraceEnabled()) {
             // The 'M' write to $0400 is the smoking gun. Dump 16 bytes
             // around the writing PC plus the M6502 PC trace ring buffer
@@ -2253,16 +2253,16 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
     }
 
     // //c-class: as on the read side (memReadSlowBody), any $C0xx access
-    // outside slot 5's device select closes the punched card's $C800
-    // window. BEFORE the soft-switch early return: the firmware WRITES them
-    // too (STA $C00D, [C] 3420033a.256 $CEAD), and a window left open ran the
-    // card bank on the monitor's next JSR $CExx.
+    // outside slot 5's device select closes the punched card's $C800 window.
+    // BEFORE the soft-switch early return: the firmware WRITES them too (STA
+    // $C00D, [C] 3420033a.256 $CEAD); left open, JSR $CExx ran the card bank.
+    if (slots.busSnooper()) noteSlowBusCycle();   // as on the read side
     if (iicCardWindow_ && addr <= 0xC0FF &&
         (addr < 0xC0D0 || addr > 0xC0DF))
         iicCardWindow_ = false;
 
-    if (addr <= 0xC0FF) if (auto* a = activeAccel())     // Zip Chip: watches, never takes
-        accelWrite(*a, addr, value);   // MemoryGamePort.cpp
+    if (addr <= 0xC0FF) if (auto* a = activeAccel())     // Zip Chip
+        if (accelWrite(*a, addr, value)) return;   // kept in the chip: MemoryGamePort.cpp
     if (addr <= 0xC07F) {
         softSwitchAccess(addr, /*isWrite=*/true, value);
         return;

@@ -12,6 +12,23 @@ marker and the previous one.
 
 **v1.3.5 marker** — 2026-12-30. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
 
+## 2027-01-01 — TransWarp and Zip Chip: the boards' own timing
+
+- **The TransWarp runs at 3.31x, not 3.5x, and pays for the Apple's bus.** Its RAM refresh takes one 1 MHz cycle in 16;
+  each access to `$C000-$CFFF` or write to screen memory takes one too, as Apple Assembly Line states (1986), after a wait
+  for it to begin, which the speeds of a real card show. The eight loops of SpeedTest timed on a real card come within 3 %: text writes 1.76x for a real
+  1.72x, where POM2 gave 3.5x. The cost goes into the instruction's own length, so the beam and every card see it.
+- **Zip Chip: an unlocked access to `$C05A-$C05F` from cached code no longer moves the annunciators or double hi-res**
+  (manual p. 24). The first pass of the code still does, and the //c Plus is left as it was.
+- **A Mockingboard timer no longer drifts against the picture** when a TransWarp or a Zip slows down often (a game that
+  reads a paddle each frame: 33 lines in 3000 frames). `SlotBusClock` dropped part of a tick at each slow-down.
+- **Older files.** A session or state from 1.3.5 loads and goes on at the new speed; an input recording (`.pom2rec`) made
+  there with a TransWarp stops where its timing parts from the recording. 1.3.5 refuses a session saved with a TransWarp
+  fitted, or with a Zip Chip whose program left it unlocked and used its registers from the cache.
+- Pitfalls: `executeOpcode` set the cycle count after the fetch, and lost what the fetch itself was charged; a snapshot
+  record that changes size by one byte makes the rewind ring eight times larger. Found by twenty review passes. Pinned by
+  `transwarp_card`, `zip_chip`.
+
 ## 2027-01-01 — First launch: the points left open
 
 - **No GPU (virtual machine, remote desktop): the window froze at the first picture**, 12 s on a Windows runner, and
@@ -19,7 +36,8 @@ marker and the previous one.
   knob, neutral by default. That part, the cable bandwidth and the glow are built when used: 2 s, no freeze. The log
   says how long each first use took.
 - **The command line's actions wait for the ROM.** `--load`, `--run`, `--paste`, `--mount`, `--prodos-folder`, `--tape`
-  and `--35-disk1` given with no ROM went to an empty machine and were lost. Pinned by `rom_fetch` (wiring).
+  and `--35-disk1` given with no ROM went to an empty machine and were lost. With `--ai-control` and its server up, nothing waits: the
+  client may bring its own program. Pinned by `rom_fetch` (wiring) and the Windows launch test.
 - **MAME's `apple2p.zip` imports**, its six chips assembled; a merged `apple2.zip` too, the original ][ included.
   Pinned by `rom_import`.
 - **winget's "malware" refusal of the v1.3.5 ZIP explained**: its check of the ZIP's structure refuses backslashes in

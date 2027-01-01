@@ -48,22 +48,35 @@
 //                              write only reaches do_io
 //   $C05E  bit 7               (unlocked) 1 = disable the slow-down delays
 //   $C05F  game I/O flags      (unlocked) bit 6 = paddle delay
-//   Every write ALSO reaches the motherboard (`do_io(offset)` on each), so
-//   AN0-AN3 keep their meaning whether the chip is locked or not.
-//   [B] The manual, p. 24, reads otherwise: "When ZIP CHIP registers are
+//   A write also reaches the motherboard, so AN0-AN3 keep their meaning,
+//   but for one case. [B] The manual, p. 24: "When ZIP CHIP registers are
 //   accessed with ZIP CHIP unlocked, the Annunciators and Double HIRES
 //   switches are not affected provided that the code accessing the ZIP CHIP
 //   registers is executing entirely from cache. When unlocking the ZIP CHIP,
-//   the first four writes to $C05A do affect Annunciator 2." "Accessed"
-//   covers writes. POM2 keeps MAME's writes for now: its proxy for "from
-//   cache" is `fast_`, and the //c Plus ROM writes $C05E/$C05F/$C05D while
-//   unlocked from its reset path ($FE54-$FE76, bank 1), code the cache has
-//   not seen yet — so the proxy would drop writes the manual says still act.
-//   Settled by: a modelled cache, or a real Zip with AN3 on a scope while
-//   uncached and cached code write $C05E unlocked. (Owner's decision.)
+//   the first four writes to $C05A do affect Annunciator 2." MAME sends every
+//   write on ([D] `do_io(offset)` on each), and POM2 did until 2027-01-01.
+//   staysInChip, for the reads too ("accessed"): the code is in the cache
+//   when the same instruction has already run UNLOCKED, with the chip on and
+//   outside a slow window (ZIP.MANUAL: "all Reads come from the Apple" in
+//   one); a first pass, a disabled chip and a locked one reach the board, and
+//   so does code at $D000-$FFFF while $C05F bit 7 turns language card caching
+//   off ([F] the ROM there too). Only $C05A-$C05F: the page's NOTE names them,
+//   not $C058/$C059, whose writes always act.
+//   [F] An approximation: POM2 keeps the addresses of 32 such instructions, by
+//   address modulo 32, not a cache. Code evicted by other code is judged
+//   wrong, and so is the outline the manual recommends (pp. 24-25): it READS
+//   its register code once ("Cache the altering code"), then runs it once,
+//   "completely from cache" — here that one run still moves the switches.
+//   Seeing it takes a model of every read. [F] Nor is it known that code in
+//   $C100-$CFFF is cached: US patent 4,794,523 leaves the slots' addresses
+//   out, the IIc Technical Reference (ch. 11, App. H) has the //c Plus cache
+//   some ports' code. Settled by: a real
+//   Zip with AN3 on a scope, a loop and a straight run writing $C05E unlocked.
+//   The //c Plus's soldered chip is left out:
 //   [B] Apple IIc Technical Reference, App. H (IIc Plus accelerator) p. 626
 //   (text layer): "Executing a CGGA command changes the state of the DHiRes
-//   switch" — on the //c Plus the unlocked writes do reach the board.
+//   switch". That is a firmware call (JSR $C7C7, p. 627) and DHiRes alone: [F]
+//   that raw unlocked writes reach the board there is POM2's reading of it.
 //
 // Reads while UNLOCKED (apple2e.cpp:2186-2233): $C058 = $C0, $C059 = $20,
 // $C05A = $C05D = $C05F = $00, $C05B = status (bit 7 PH0/1024 tap, bit 5
@@ -72,7 +85,8 @@
 // modelled), $C05C = the slot/speaker mask, $C05E = a STATEREG-like
 // paging summary. The annunciator side effect of the read is SKIPPED when
 // unlocked AND fast ("executes from cache", which MAME approximates by
-// m_accel_fast; :2186-2195). Locked, $C058-$C05F are plain annunciators.
+// m_accel_fast; :2186-2195) for $C058/$C059 and the soldered chip; for the
+// other six on a socket Zip, by staysInChip. Locked, $C058-$C05F are plain annunciators.
 // [A by report] $C05D reads $00 whatever was written: ZIPTEST test 11 wants
 // it over 128 reads. [B] ZIP.MANUAL Table 2 lists it as "Write" only.
 //
@@ -226,7 +240,7 @@
 // $5A writes to $C05A "do affect" it — on a //c with IOUDIS off that is
 // DisVBL, so a program that unlocks the chip there turns the VBL interrupt
 // off as the real one would, and an `STA $C05B` that enables the chip is
-// EnVBL as well (POM2 sends every write on, the owner's decision above).
+// EnVBL as well on its first pass (staysInChip, above).
 // The //c Plus runs the same model on the same IOU (its CGGA), so nothing
 // //c-specific is added. [F] No report of a Zip measured in a //c was
 // found; settled by the unlock sequence run on a real //c with a Zip,
@@ -288,6 +302,8 @@
 #include "CpuSocketAccelerator.h"
 #include "CpuClock.h"
 
+#include <array>
+
 namespace pom2 {
 
 class ZipChip final : public CpuSocketAccelerator
@@ -324,6 +340,7 @@ public:
     /// nothing.
     uint64_t speedChangeAt(uint64_t now) const override
     { return now < slowUntil_ ? slowUntil_ : kNoChange; }
+    bool   staysInChip(uint8_t low, uint64_t now, uint16_t pc) override;
     bool   unlockUnderWay() const override { return stage_ != 0; }
     void   cancelUnlock() override { stage_ = 0; }
     void   onReset(uint64_t now) override;
@@ -383,6 +400,7 @@ private:
     uint8_t  speed_     = kResetSpeed;   // the last $C05D written unlocked
     uint8_t  slotSpk_   = kResetSlotSpk;
     uint8_t  gameIo_    = kResetGameIo;
+    std::array<uint16_t, 32> cachedPc_{};   // staysInChip, by PC mod 32; 0 = none
     uint64_t slowUntil_ = 0;       // MAME m_acceltimer, as an emuCycles deadline
 };
 

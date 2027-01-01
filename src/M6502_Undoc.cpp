@@ -403,7 +403,7 @@ void M6502::Unoff5C(void)    // 3 bytes, 8 cycles: the 65C02 oddball $5C
 // other instruction has to clear anything.
 void M6502::Unoff(void)
 {
-    oneCycleNopEnd_ = memory->getCycleCounter() + 1;
+    oneCycleNopEnd_ = memory->getCycleCounter() + static_cast<uint64_t>(cycles);   // 1, or more from $C100-$CFFF under a TransWarp
 }
 bool M6502::afterOneCycleNop() const
 {

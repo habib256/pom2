@@ -152,12 +152,43 @@ bool Memory::accelRead(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t& v)
     return took;
 }
 
-void Memory::accelWrite(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t value)
+// The access is made by an instruction the chip runs from its cache. Only the
+// 6502 in the socket has one: not an accelerator card's, a Z80, nor the host
+// (Paint's display hold, the debugger), whose parked PC names nothing.
+bool Memory::accelCached(pom2::CpuSocketAccelerator& a, uint16_t addr)
 {
+    return cpu && !unattributedAccess_ && timingAccel() == &a && !slots.dmaClaimant() &&
+           a.staysInChip(static_cast<uint8_t>(addr), accelNow(), cpu->getProgramCounter());
+}
+
+bool Memory::accelWrite(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t value)
+{
+    const bool kept = accelCached(a, addr);
     const double before = a.cpuSpeedMultiplier(cycleCounter);
     a.ioWrite(static_cast<uint8_t>(addr), value, accelNow());
     if (a.cpuSpeedMultiplier(cycleCounter) != before) requestSliceEnd();
     if (unlockWatch_ || addr == 0xC05A) refreshUnlockWatch();
+    return kept;
+}
+
+// One access a slot accelerator makes at the Apple's 1 MHz: $C000-$CFFF, or a
+// write to screen RAM (TranswarpCard.h § The 1 MHz cycles). The card answers in
+// its own cycles and the instruction under way lasts that much longer, so
+// every device, the beam and the frame budget see the time pass. Called on
+// the slow paths only. A card's own processor (SoftCard) has no 6502
+// instruction to lengthen: not charged. Nor has the host when it says so
+// (setUnattributedAccess: the debugger, Paint, the SDK). A block the host
+// writes for the guest inside an instruction (FujiNetCard) is bounded: an
+// instruction's own accesses, eight at most, never reach kMaxOwed.
+void Memory::noteSlowBusCycle()
+{
+    SlotPeripheral* card = slots.busSnooper();
+    constexpr int kMaxOwed = 40;
+    if (!card || !cpu || unattributedAccess_ || cpu->getCurrentInstructionCycles() >= kMaxOwed) return;
+    // Another card may hold the whole machine below its clock (the Mountain
+    // MusicSystem's DMA): the bus is the slower one, and nothing is owed.
+    if (slots.dmaClaimant() || slots.cpuSpeedMultiplier() <= 1.0) return;
+    cpu->setInFlightCycles(cpu->getCurrentInstructionCycles() + card->slowBusCycle(accessCycle()));
 }
 
 // While a Zip counts its four $5A writes, ANY other write cancels the count
@@ -223,14 +254,14 @@ uint8_t Memory::zipStateByte() const
 }
 
 // A read the Zip answers: the motherboard switch still acts unless the chip
-// says it runs from cache (ReadResult::skipMotherboard).
+// says it runs from cache (ReadResult::skipMotherboard, staysInChip).
 bool Memory::accelIoRead(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t& v)
 {
     const uint8_t low = static_cast<uint8_t>(addr);
     const auto r = a.ioRead(low, accelNow(), low == 0x5E ? zipStateByte() : 0,
                             videoAccessCycle());
     if (!r.answer) return false;
-    if (!r.skipMotherboard) (void)softSwitchAccess(addr, false, 0);
+    if (!accelCached(a, addr) && !r.skipMotherboard) (void)softSwitchAccess(addr, false, 0);
     v = r.value;
     return true;
 }
