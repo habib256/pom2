@@ -181,6 +181,7 @@ int main()
         writeFile(a, readFile("roms/ccs7710_03h.u5"));
         writeFile(b, readFile("roms/dan2_eprom.bin"));
         const auto r = pom2::importRoms({ a, b }, dest);
+        expect(r.failed == 0, "both taken: " + r.summary);
         expect(itemFor(r, "roms/ccs7710_03h.u5") != nullptr, "CCS 7710 PROM identified: " + r.summary);
         expect(itemFor(r, "roms/dan2_eprom.bin") != nullptr, "DAN ][ EPROM identified: " + r.summary);
         expect(r.unrecognised.empty(), "nothing left unrecognised: " + r.summary);
@@ -205,6 +206,7 @@ int main()
         expect(it && !it->backup.empty() && fs::exists(it->backup) &&
                    readFile(it->backup) == wrong,
                "the replaced file is kept");
+        expect(r.summary.find("roms-replaced") != std::string::npos, "and the user is told where: " + r.summary);
         std::error_code eq;
         expect(fs::equivalent(pom2::findResource("roms/liron.rom"),
                               dest / "liron.rom", eq),
@@ -285,6 +287,10 @@ int main()
         expect(!pom2::romImportCandidate(scratch), "a directory is not a candidate");
         const auto r = pom2::importRoms({ a }, dest);
         expect(r.items.empty() && r.unrecognised.size() == 1, "mystery.rom refused");
+        const fs::path cut = scratch / "cut.zip";
+        writeFile(cut, { 'P', 'K', 3, 4, 0, 0 });
+        const auto z = pom2::importRoms({ cut }, dest);
+        expect(z.summary.find("Not imported: cut.zip (") == 0, "a damaged zip says why: " + z.summary);
         expect(!fs::exists(dest / "mystery.rom"), "an unknown file is never installed");
     }
 

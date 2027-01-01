@@ -136,8 +136,8 @@ bool profileUsesLowerRomHalf(SystemProfile p);
 /// The machine a launch with no `system_profile` key comes up as, given
 /// which profiles have a main ROM that actually LOADS (`romLoads`, asked at
 /// most once per profile): **//e Enhanced PAL**, then **][+** when no //e
-/// firmware loads, then **//c PAL** when only the //c firmware does
-/// (CLAUDE.md § System profiles). `nullopt` = no usable firmware at all.
+/// firmware loads, then **//c PAL** when only the //c firmware does, then
+/// the first of allProfiles() whose ROM loads. `nullopt` = no usable firmware at all.
 ///
 /// One function because two paths must agree on it: the constructor's
 /// startup probe, and "Reload ROM" after the first-launch download — which

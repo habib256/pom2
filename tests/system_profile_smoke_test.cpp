@@ -859,6 +859,10 @@ static void testDefaultProfileForRoms()
            == SystemProfile::AppleIIPlus);
     assert(with({SystemProfile::AppleIIcPAL}) == SystemProfile::AppleIIcPAL);
     assert(!with({}));
+    // The one dump is another machine's: that machine, not an empty screen.
+    for (const SystemProfile only : {SystemProfile::AppleII, SystemProfile::AppleIIeUnenhanced,
+                                     SystemProfile::AppleIIcPlus})
+        assert(with({only}) == only && !with({only}, false));
     // --ii-plus: the ][+ or nothing, never a //e-class machine.
     assert(with({SystemProfile::AppleIIePAL, SystemProfile::AppleIIPlus}, false)
            == SystemProfile::AppleIIPlus);

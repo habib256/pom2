@@ -194,6 +194,9 @@ int main()
         const auto nothing = pom2::romDownloadEnd(false, 0, false, true);
         expect(!nothing.startMachine && !nothing.closePanel,
                "nothing downloaded: nothing starts, the report stays");
+        const auto there = pom2::romDownloadEnd(false, 0, true, true);
+        expect(there.startMachine && there.closePanel,
+               "the ROMs were there already (another window, a copy by hand): the machine starts");
         const auto running = pom2::romDownloadEnd(true, 61, true, true);
         expect(!running.startMachine && !running.closePanel,
                "a running machine is never interrupted");
@@ -244,9 +247,15 @@ int main()
                                 "void MainWindow::startMachineAfterRomImport()", "if (!romLoaded_) return;",
                                 "romOfferPending_ = false;", "void MainWindow::bootDiskThatWaited()"}),
                "the user's own ROM withdraws the download offer");
-        expect(ordered(offer, {"void MainWindow::renderMissingFirmwareNotice()", "Do not start this disk",
-                                "diskWaitingForRom_.forget()"}),
-               "the empty screen can give up the disk that waits");
+        expect(ordered(offer, {"void MainWindow::renderMissingFirmwareNotice()", "starts once the ROM", "Do not start this disk",
+                                "diskWaitingForRom_.forget()", "if (kioskMode())", "startDownload()"}),
+               "the empty screen names the disk, kiosk included, and can give it up; a kiosk can download");
+        expect(ordered(source("MainWindow_FileInput.cpp"),
+                       {"if (insertAndBootImage(path", "if (romsImported) show(pom2::PanelId::Welcome) = false",
+                        "diskWaitingForRom_.source() == path", "showDiskRefusal(path"}),
+               "a dropped disk that waits is not reported as refused");
+        expect(ordered(source("MainWindow_DriveRack.cpp"), {"overRomOffer", "if (!overRomOffer &&", "Close the dialog"}),
+               "a drop goes through the ROM offer");
         expect(ordered(offer, {"takeImported()", "startMachineAfterRomImport()", "takeFinishedDownload()"}),
                "an imported ROM starts a machine that had none");
         expect(ordered(offer, {"void MainWindow::reportLaunchDiskRefusal(", "source().empty()", "showDiskRefusal("}),
@@ -319,10 +328,20 @@ int main()
         const fs::path target = pom2::romInstallTarget("roms/scoop-shadow.rom", perUser);
         fs::remove(plain.parent_path() / "install.json", dec);
         const fs::path portable = pom2::romInstallTarget("roms/scoop-shadow.rom", perUser);
+        // The reverse order: the folder asked for is searched AFTER the one
+        // holding the wrong dump, which would win: replaced there.
+        fs::create_directories(perUser, dec);
+        std::ofstream(perUser / "early-shadow.rom") << "wrong";
+        const fs::path early = pom2::romInstallTarget("roms/early-shadow.rom", plain);
+        fs::remove(perUser / "early-shadow.rom", dec);
         fs::current_path(cwd);   // before the removal: Windows holds the folder
         expect(to == perUser, "Scoop: downloads go per-user (got " + to.string() + ")");
         expect(target == perUser / "scoop-shadow.rom", "Scoop: a wrong dump is replaced per-user");
-        expect(portable.parent_path() != perUser, "not Scoop: a wrong dump is replaced in place");
+        expect(portable == perUser / "scoop-shadow.rom",
+               "a wrong dump in a LATER root is left alone: the new one wins (got " + portable.string() + ")");
+        expect(early.parent_path().filename() == "roms" && early.parent_path() != plain &&
+                   early.filename() == "early-shadow.rom",
+               "a wrong dump in an EARLIER root is replaced there (got " + early.string() + ")");
         fs::remove_all(pom2::userDataDir() / "portable", dec);
 
         const char* envHome = std::getenv("HOME");
@@ -468,9 +487,9 @@ int main()
         // entry cannot lose its URL by accident, nor gain a RetroBIOS one
         // that 404s; their member is the one the archive serves. The CCS 7710
         // PROMs and the DAN ][ EPROM were, until RetroBIOS PR #86
-        // (2026-11-06); these two are since 2026-12-17.
-        static const std::set<std::string> archiveOnly = {
-            "roms/ssi263a.bin", "roms/unidisk.bin" };
+        // (2026-11-06); the SSI-263A and UniDisk 3.5
+        // ones until its PR #90 (2026-12-30). None is today.
+        static const std::set<std::string> archiveOnly = {};
         const bool fromArchiveOnly = e.destRel && archiveOnly.count(e.destRel) != 0;
         // Import-only entries (no source serves them) are named too: the
         // set above. Identified on import, never fetched, and "import

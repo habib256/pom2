@@ -12,6 +12,31 @@ marker and the previous one.
 
 **v1.3.5 marker** — 2026-12-30. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
 
+## 2027-01-01 — First launch, second round; RetroBIOS moved on
+
+- **RetroBIOS serves every dump again.** Its PR #90 (merged 2026-12-30) corrected `apple2p.rom` and added the SSI-263A
+  and UniDisk 3.5 ROMs, which POM2 had from archive.org alone. The pin is that merge now (`RomFetch.h`), and the whole
+  catalogue was downloaded from each source alone. Pitfall: it had dropped `DiskII/boot-16.rom`, a duplicate; the same
+  bytes are `disk2-16boot.rom`.
+- **Any machine's ROM starts that machine.** A user whose one dump was an original ][, a 1983 //e or a //c Plus kept an
+  empty screen, at the drop and at every restart. Pinned by `system_profile_smoke`.
+- **Download starts the machine when the ROMs were there already**, copied by hand or fetched by another window.
+  Pinned by `rom_fetch`.
+- **The empty screen and Welcome named a ][+ and its files** while a //e was to start; `--preset` could end on a ][+.
+- **Kiosk with no ROM**: Enter or the gamepad's A downloads the ROMs; it took a mouse. The waiting disk is named there.
+- **macOS: a disk opened from the Finder with no ROM** said "was not inserted" over the offer, though it was waiting.
+  Files can be dropped while the offer is open.
+- **The download says what happened.** A cancel reported archive.org as down and RetroBIOS as used; a full disk blamed
+  archive.org; a network that drops packets took forty minutes to fail. The //e's ROM comes first, so a run cut short
+  starts that machine. Pinned by `rom_fetch_archive_down`.
+- **A wrong dump in a folder searched later is left alone.** It was replaced there, perhaps in another program's folder,
+  and the folder asked for got nothing. An import says when it replaced a file, and why it could not read one.
+  Pinned by `rom_fetch` and `rom_import`.
+- **The Windows ZIP had CRLF text files**, so `bundled_disks/SHA256SUMS.txt` checked nothing. `.gitattributes` keeps
+  every file as committed. `tools/check_zip_paths.py` is stricter and has a self-test (`zip_paths_check`); the tarball
+  and the .deb are checked against the manifest; the release fails if it cannot read `POM2.exe`'s imports.
+- **Guide**: an invalid ROM is skipped, not refused; the browser has no ][+; where the ROMs are when a ZIP is updated.
+
 ## 2027-01-01 — CI: the macOS tests run again
 
 - **The macOS job stopped before its tests.** `libretro_batocera_install` is registered on Linux alone, and

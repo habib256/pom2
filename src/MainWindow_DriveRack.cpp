@@ -280,7 +280,11 @@ void MainWindow::processDriveRackFileDrop() {
             return; // No fallback to another drive, including on error or an occupied bay.
         }
     }
-    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+    // Not the ROM offer: dropping your own dump is an answer to it, and a disk
+    // dropped then waits for the ROM.
+    const bool overRomOffer = ImGui::GetFrameCount() - romOfferFrame_ <= 1;
+    if (!overRomOffer &&
+        ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
         tapeStatusMessage = "Close the dialog first, then drop the file again.";
         tapeStatusUntil = lastFrameTime + 4.0;
         return;

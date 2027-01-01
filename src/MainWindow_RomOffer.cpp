@@ -31,6 +31,7 @@
 #include "IconsFontAwesome6.h"
 #include "AudioCoordinator.h"
 #include "EmulationController.h"
+#include "JoystickInput.h"
 #include "MediaSource.h"
 #include "Memory.h"
 #include "ResourcePaths.h"
@@ -86,6 +87,7 @@ void MainWindow::renderRomDownloadOffer()
     if (!ImGui::BeginPopupModal(kRomOfferTitle, nullptr,
                                 ImGuiWindowFlags_AlwaysAutoResize))
         return;
+    romOfferFrame_ = ImGui::GetFrameCount();
     if (!romOfferPending_) {   // withdrawn: a ROM of the user's own started the machine
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -109,6 +111,7 @@ void MainWindow::renderRomDownloadOffer()
     if (const std::string& disk = diskWaitingForRom_.source(); !disk.empty())
         ImGui::TextWrapped("%s starts once they are installed.", pom2::mediaDisplayName(disk).c_str());
     ImGui::Spacing();
+    ImGui::TextDisabled("Your own dumps: drop them onto this window.");
     ImGui::TextDisabled("Later: Help \xe2\x96\xb8 ROM Status \xe2\x96\xb8 Download missing ROMs.");
     ImGui::PopTextWrapPos();
     ImGui::Separator();
@@ -184,7 +187,9 @@ void MainWindow::finishRomDownload()
     if (end.startMachine) reloadMissingFirmware();
     if (!end.startMachine || !romLoaded_) {
         // Firmware is read when a machine is switched to, not here.
-        if (done->saved > 0)
+        if (!romLoaded_ && done->saved > 0)
+            romStatusPanel->appendToSummary(" No machine's own ROM was among them: try the download again.");
+        else if (done->saved > 0)
             romStatusPanel->appendToSummary(" Pick a machine in Machine \xe2\x96\xb8 Profile "
                                             "(or restart) to use them.");
         return;
@@ -195,6 +200,14 @@ void MainWindow::finishRomDownload()
     tapeStatusMessage = "ROMs installed: " + name + " started. Machine \xe2\x96\xb8 Profile has the others.";
     tapeStatusUntil   = lastFrameTime + 8.0;
     if (end.closePanel) show(pom2::PanelId::RomStatus) = false;
+}
+
+pom2::SystemProfile MainWindow::profileAwaitingRom() const
+{
+    if (launchProfile_) return *launchProfile_;
+    if (activeProfile != pom2::SystemProfile::AppleIIPlus) return activeProfile;
+    const std::string saved = settings ? settings->getString("system_profile", "") : std::string();
+    return saved.empty() ? pom2::SystemProfile::AppleIIePAL : pom2::profileFromKey(saved);
 }
 
 void MainWindow::startMachineAfterRomImport()
@@ -289,6 +302,11 @@ void MainWindow::reloadMissingFirmware()
             if (!romLoaded_) romStatus = "Reload refused — see the status line";
             return;
         }
+        // The command line's machine or none: never the ][+ fallback's ROM.
+        if (launchProfile_ && *launchProfile_ != activeProfile) {
+            romStatus = "No ROM for " + std::string(pom2::profileConfig(*launchProfile_).displayName);
+            return;
+        }
         // Nothing loads: fall through for the loader's own error text.
     }
 
@@ -326,7 +344,7 @@ void MainWindow::reloadMissingFirmware()
 
 void MainWindow::renderMissingFirmwareNotice()
 {
-    const auto& profile = pom2::profileConfig(activeProfile);
+    const auto& profile = pom2::profileConfig(profileAwaitingRom());
     // A child remains part of the screen's dock/window ordering, unlike a
     // top-level overlay that would cover menus. It scrolls on small screens.
     if (ImGui::BeginChild("##missingFirmware", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
@@ -334,8 +352,28 @@ void MainWindow::renderMissingFirmwareNotice()
         ImGui::TextWrapped("%.*s", static_cast<int>(profile.displayName.size()),
                            profile.displayName.data());
         ImGui::Spacing();
+        if (const std::string& disk = diskWaitingForRom_.source(); !disk.empty()) {
+            ImGui::TextWrapped("%s starts once the ROM is installed.",
+                               pom2::mediaDisplayName(disk).c_str());
+            if (!kioskMode() && ImGui::Button("Do not start this disk")) diskWaitingForRom_.forget();
+        }
         if (kioskMode()) {
             ImGui::TextWrapped("This machine needs a system ROM before it can start.");
+#ifndef __EMSCRIPTEN__
+            // A kiosk may have a keyboard or a gamepad and no mouse, and the
+            // setup panel needs one: the download runs from here.
+            if (romStatusPanel && romStatusPanel->downloadRunning()) {
+                ImGui::TextWrapped("Downloading ROMs: %s", romStatusPanel->downloadLine().c_str());
+            } else {
+                const bool key = !kiosk_.open() &&
+                    !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+                    ((!ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) ||
+                     (joystick && joystick->uiNav().confirm));
+                ImGui::TextWrapped("Enter or the gamepad's A button downloads the missing ROMs.");
+                if (ImGui::Button("Download missing ROMs") || key) ensureRomStatusPanel().startDownload();
+                if (romStatusPanel) ImGui::TextWrapped("%s", romStatusPanel->downloadLine().c_str());
+            }
+#endif
             if (ImGui::Button("Open firmware setup")) openRomSetup(false);
         } else {
 #ifdef __EMSCRIPTEN__
@@ -345,11 +383,6 @@ void MainWindow::renderMissingFirmwareNotice()
             const bool busy = romStatusPanel && romStatusPanel->downloadRunning();
             ImGui::TextWrapped("Download the ROMs: the machine then starts by itself. "
                                "Or drop your ROM file onto this window.");
-            if (const std::string& disk = diskWaitingForRom_.source(); !disk.empty()) {
-                ImGui::TextWrapped("%s starts once the ROM is installed.",
-                                   pom2::mediaDisplayName(disk).c_str());
-                if (ImGui::Button("Do not start this disk")) diskWaitingForRom_.forget();
-            }
             ImGui::BeginDisabled(busy);
             if (ImGui::Button("Download missing ROMs")) openRomSetup(true);
             if (ImGui::Button("Reload ROM")) reloadMissingFirmware();

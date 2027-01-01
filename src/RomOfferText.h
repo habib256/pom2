@@ -51,7 +51,9 @@ inline RomDownloadEnd romDownloadEnd(bool machineRuns, int saved, bool complete,
                                      bool openedForDownload)
 {
     RomDownloadEnd end;
-    end.startMachine = !machineRuns && saved > 0;
+    // `complete` with nothing saved: the ROMs were there already, copied by
+    // hand or downloaded by another window.
+    end.startMachine = !machineRuns && (saved > 0 || complete);
     end.closePanel   = end.startMachine && complete && openedForDownload;
     return end;
 }

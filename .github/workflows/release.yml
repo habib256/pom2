@@ -931,8 +931,8 @@ jobs:
             fi
             echo "OK: import table names no CRT and no GLFW DLL"
           else
-            # Never silently pass: say plainly which half of the check ran.
-            echo "NOTE: dumpbin not found — the zero-DLL check ran, the import-table check did not"
+            # Never pass unchecked: the runner has the CRT DLLs, a user may not.
+            echo "::error::dumpbin not found: POM2.exe's import table was not checked"; exit 1
           fi
 
       - name: Smoke-launch the packaged POM2.exe (--help)
@@ -1118,7 +1118,11 @@ jobs:
           ls -la DIST/
           test -n "$(ls DIST/POM2-v*-linux-*.tar.gz 2>/dev/null)" || { echo "::error::no tarball"; exit 1; }
           test -n "$(ls DIST/POM2-v*-linux-*.deb 2>/dev/null)"    || { echo "::error::no .deb"; exit 1; }
-          tar tzf DIST/POM2-v*-linux-*.tar.gz | grep -q 'share/POM2/roms/' || { echo "::error::tarball carries no roms/"; exit 1; }
+          mkdir -p check/tar check/deb
+          tar xzf DIST/POM2-v*-linux-*.tar.gz -C check/tar --strip-components=1
+          dpkg-deb -x DIST/POM2-v*-linux-*.deb check/deb
+          packaging/stage_data.sh --verify check/tar/share/POM2
+          packaging/stage_data.sh --verify check/deb/usr/share/POM2
 
   # ------------------------------------------------ attach to the Release ----
   publish:

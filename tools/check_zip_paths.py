@@ -6,7 +6,9 @@ forward slash. PowerShell 5.1's Compress-Archive wrote backslashes into the
 Windows package up to v1.3.5: `unzip` warned about it.
 
     python tools/check_zip_paths.py package.zip...
+    python tools/check_zip_paths.py --self-test
 """
+import io
 import sys
 import zipfile
 
@@ -19,14 +21,16 @@ def problems(path):
             name = info.orig_filename
             if "\\" in name:
                 yield f"backslash in {name!r}"
-            if name.startswith("/") or name[1:2] == ":" or ".." in name.split("/"):
+            parts = name.rstrip("/").split("/")
+            if ":" in name or any(part in ("", ".", "..") for part in parts):
                 yield f"not a relative path: {name!r}"
             if "\0" in name:
                 yield f"NUL in {name!r}"
             # Windows folders ignore case: `A` would overwrite `a`.
-            if name.lower() in seen:
+            key = name.rstrip("/").lower()
+            if key in seen:
                 yield f"twice in the archive: {name!r}"
-            seen.add(name.lower())
+            seen.add(key)
         bad = archive.testzip()
         if bad:
             yield f"CRC error in {bad!r}"
@@ -34,7 +38,31 @@ def problems(path):
         yield "empty archive"
 
 
+def self_test():
+    def found(*names):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            for name in names:
+                info = zipfile.ZipInfo("x")
+                info.filename = info.orig_filename = name
+                archive.writestr(info, b"data")
+        data.seek(0)
+        return list(problems(data))
+
+    good = [("POM2.exe",), ("roms/", "roms/README.txt", "LICENSE")]
+    bad = [(), ("a\\b",), ("/a",), ("../a",), ("a/../b",), ("C:/a",), ("x/a:b",), ("./a",),
+           ("a//b",), ("a", "A"), ("a", "a/")]
+    for names in good:
+        assert not found(*names), f"refused: {names}"
+    for names in bad:
+        assert found(*names), f"accepted: {names}"
+    print("check_zip_paths self-test OK")
+    return 0
+
+
 def main(paths):
+    if paths == ["--self-test"]:
+        return self_test()
     if not paths:
         print(__doc__, file=sys.stderr)
         return 2

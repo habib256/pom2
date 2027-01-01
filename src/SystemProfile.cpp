@@ -493,7 +493,12 @@ std::optional<SystemProfile> defaultProfileForRoms(
     if (allowIIe && romLoads(SystemProfile::AppleIIePAL)) return SystemProfile::AppleIIePAL;
     if (romLoads(SystemProfile::AppleIIPlus)) return SystemProfile::AppleIIPlus;
     // `--ii-plus` asked for the ][+ precisely to stay off the //e-class path.
-    if (allowIIe && romLoads(SystemProfile::AppleIIcPAL)) return SystemProfile::AppleIIcPAL;
+    if (!allowIIe) return std::nullopt;
+    if (romLoads(SystemProfile::AppleIIcPAL)) return SystemProfile::AppleIIcPAL;
+    // Any other machine rather than none: a user whose one dump is an
+    // original ][, a 1983 //e or a //c Plus kept an empty screen.
+    for (const SystemProfile p : allProfiles())
+        if (romLoads(p)) return p;
     return std::nullopt;
 }
 

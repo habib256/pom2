@@ -11375,6 +11375,9 @@ if(UNIX)
              COMMAND bash -c "\"$0\" --self-test && \"$0\""
                      "${CMAKE_SOURCE_DIR}/tools/check_package_docs.sh")
     set_tests_properties(package_docs PROPERTIES TIMEOUT 60)
+    # The release's check on the Windows ZIP refuses what it must.
+    add_test(NAME zip_paths_check
+             COMMAND bash -c "python3 -B \"$0\" --self-test" "${CMAKE_SOURCE_DIR}/tools/check_zip_paths.py")
     # The window's class is the desktop entry's StartupWMClass.
     add_test(NAME window_class
              COMMAND bash "${CMAKE_SOURCE_DIR}/tools/check_window_class.sh")

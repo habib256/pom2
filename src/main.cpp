@@ -501,7 +501,7 @@ int main(int argc, char* argv[])
 #ifdef __EMSCRIPTEN__
     // Match shell.html when a host supplies no arguments: PAL Apple //c
     // booting the bundled DIX disk. An explicit preset or disk stays intact,
-    // including ?preset=ii+&nodisk=1 for a BASIC-only launch.
+    // including ?preset=iie&nodisk=1 for a BASIC-only launch.
     const bool wasmPlanWasDefault =
         (plan->preset == pom2::CliPreset::Default) &&
         plan->bootDiskPath.empty();
@@ -1293,6 +1293,13 @@ int main(int argc, char* argv[])
                 pom2::log().warn("CLI", error);
         }
     }
+
+    // The machine is replaced when its ROM arrives: say what will not follow.
+    if (!mainWindow.hasSystemRom() &&
+        (!plan->deferredActions.empty() || !plan->prodosFolderPath.empty() || !plan->mounts.empty()))
+        pom2::log().warn("CLI", "no Apple II ROM is installed: --load, --run, --paste, --prodos-folder, "
+                                "--mount and the other actions apply to an empty machine; give them "
+                                "again once the ROM is there");
 
     // ─── Phase C deferred actions: kick off in a background thread that
     // sleeps briefly (let the worker thread + first render frame land)

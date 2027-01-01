@@ -174,6 +174,7 @@ public:
     /// profile to settings so subsequent launches default to it.
     void applyProfile(pom2::SystemProfile p);
     pom2::SystemProfile currentProfile() const { return activeProfile; }
+    bool hasSystemRom() const { return romLoaded_; }
 
     /// Defined out-of-line in MainWindow.cpp — `controller` is a
     /// `unique_ptr<EmulationController>` here, so dereferencing it
@@ -1508,6 +1509,9 @@ private:
     bool romOfferChecked_ = false;
     bool romOfferPending_ = false;   ///< asked, not answered yet (PersistentModal.h)
     int  romOfferMissing_ = 0;
+    int  romOfferFrame_ = -2;   ///< last frame that drew the offer: a drop goes through it
+    /// The machine a ROM-less window waits for (activeProfile is then the ][+ fallback).
+    pom2::SystemProfile profileAwaitingRom() const;
     bool romPanelForDownload_ = false;   ///< ROM Status is open for a download
     void renderPasteFileDialog();
     bool sessionMachineActive_ = false;

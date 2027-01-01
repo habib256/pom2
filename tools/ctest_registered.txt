@@ -387,6 +387,7 @@ oe_demod_gpu_cpu_parity
 os_call_trace
 package_docs
 window_class
+zip_paths_check
 pacing_invisible
 page_monitor_policy
 paint_editor_display

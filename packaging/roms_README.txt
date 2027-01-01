@@ -24,15 +24,20 @@ update or an uninstall keeps your ROMs — they go to the per-user data director
   macOS                   ~/Library/Application Support/POM2/roms/
   Windows                 %LOCALAPPDATA%\POM2\roms\
 
+With the Windows zip or a tarball the ROMs are in that copy's own roms/ folder:
+a new version unzipped elsewhere starts without them. Copy them to the per-user
+directory above before you delete the old version, or download them again.
+What you saved on the disks of bundled_disks/ stays in the old folder too.
+
 `ResourcePaths` also probes a `roms/` folder next to the executable and the
 current working directory (dev layout).
 
 The override must use the filename the active profile prefers. Filename
 preference is checked before directory preference: for example, a bundled
 apple2p.rom wins over a per-user apple2.rom on the II+ profile. Put your II+
-override at roms/apple2p.rom under the per-user data directory. An existing
-but invalid preferred main ROM refuses a profile change; it does not silently
-continue to a later alias. See docs/USER-GUIDE.md in the source repository
+override at roms/apple2p.rom under the per-user data directory. A main
+ROM that is unreadable or invalid is skipped, with a line in the log, and the
+next name is tried. See docs/USER-GUIDE.md in the source repository
 for the profile filename table, and Help -> ROM Status for the live inventory.
 
 Expected files
