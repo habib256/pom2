@@ -26,7 +26,8 @@
 //   * unlocked: the register reads ($C058 = $C0, $C05C = mask, $C05E state),
 //     $C05A = stop, $C05B = go — visible in Memory::cpuSpeedMultiplier AND in
 //     the cycles a frame actually burns;
-//   * unlocked + fast, a READ of $C058 skips the annunciator; a WRITE never
+//   * unlocked + fast, a READ of $C058 skips the annunciator; a WRITE only
+//     once its instruction has run from the cache (cachedWrites). It never
 //     does;
 //   * slot 6 ($C0E0) opens the 52 ms slow-down window under the reset mask;
 //   * a ][+ (no iieMode) decodes it too, and it is the 65C02 there: the
@@ -257,7 +258,7 @@ void snapshotVersions()
     std::vector<uint8_t> shortV2(blob.begin(), blob.end() - 1);   // version 2, byte missing
     expect(!d.validateSnapshotState(shortV2.data(), shortV2.size()), "a short version 2 blob is refused");
     auto v3 = blob;
-    v3[4] = 3;
+    v3[4] = 4;
     expect(!d.validateSnapshotState(v3.data(), v3.size()), "an unknown version is refused");
 
     // $C05D at its reset value: the writer keeps version 1, byte for byte the
@@ -474,6 +475,66 @@ struct FastSlotStub : SlotPeripheral {
     double cpuSpeedMultiplier() const override { return 3.6; }
 };
 
+// [B] The manual p. 24 (ZipChip.h § Register interface): an unlocked write to
+// $C058-$C05F moves the annunciator only while the code is not in the cache.
+void cachedWrites()
+{
+    for (const bool soldered : {false, true}) {
+        Memory m;
+        M6502 cpu(&m);
+        m.setCpu(&cpu);
+        m.setIIEMode(true);
+        pom2::ZipChip zip;
+        zip.setSoldered(soldered);
+        m.setCpuSocketAccelerator(&zip);
+        const uint8_t sta[] = {0x8D, 0x59, 0xC0, 0x8D, 0x5A, 0xC0};   // STA $C059 / $C05A
+        for (int i = 0; i < 6; ++i) m.memWrite(static_cast<uint16_t>(0x0800 + i), sta[i]);
+        // One run of the STA at `pc`, AN0 cleared first; true if it set AN0.
+        auto setsAn0 = [&](uint16_t pc) {
+            m.setCpuSocketAccelerator(nullptr);
+            (void)m.memRead(0xC058);
+            m.setCpuSocketAccelerator(&zip);
+            cpu.setProgramCounter(pc);
+            cpu.step();
+            return m.getDisplayState().an0;
+        };
+        expect(setsAn0(0x0800) && setsAn0(0x0800), "locked: every write reaches the board");
+        // The four unlocking writes reach AN2, in a loop too.
+        cpu.setAccumulator(0x5A);
+        for (int i = 0; i < 4; ++i) {
+            m.setCpuSocketAccelerator(nullptr);
+            (void)m.memRead(0xC05B);         // AN1, by the board alone
+            m.setCpuSocketAccelerator(&zip);
+            cpu.setProgramCounter(0x0803);
+            cpu.step();
+        }
+        expect(zip.unlocked(), "four STA $C05A unlock");
+        expect(setsAn0(0x0800), "unlocked, first pass: fetched from the Apple, the write acts");
+        if (soldered) {
+            expect(setsAn0(0x0800), "//c Plus: unlocked writes reach the board, cached or not");
+            continue;
+        }
+        expect(!setsAn0(0x0800), "unlocked, second pass: from the cache, the write stays in the chip");
+
+        // The state carries what the cache knows.
+        std::vector<uint8_t> blob;
+        zip.appendSnapshotState(blob);
+        zip.onReset(0);
+        expect(zip.loadSnapshotState(blob.data(), blob.size()), "the blob loads");
+        expect(!setsAn0(0x0800), "a restored chip still has the code in its cache");
+        blob.pop_back();
+        expect(!zip.validateSnapshotState(blob.data(), blob.size()), "a short version 3 blob is refused");
+
+        // A slow window fetches from the Apple; so does a stopped chip.
+        (void)m.memRead(0xC0E0);
+        expect(zip.delayActive(m.getCycleCounter()) && setsAn0(0x0800), "in a slow window the write acts");
+        m.advanceCycles(400000);
+        expect(!setsAn0(0x0800), "the window over, from the cache again");
+        m.memWrite(0xC05A, 0x00);
+        expect(!zip.fast() && setsAn0(0x0800), "a disabled chip sends the write on");
+    }
+}
+
 int main()
 {
     EmulationController c;
@@ -549,8 +610,9 @@ int main()
         // Unlocked + fast: a READ of $C059 skips the annunciator...
         (void)m.memRead(0xC059);
         expect(!m.getDisplayState().an0, "unlocked+fast: read $C059 skips AN0");
-        // ...a WRITE never does (MAME calls do_io on every write; the
-        // manual p. 24 says otherwise from cache — ZipChip.h, open item).
+        // ...a WRITE does not, the first time its instruction runs
+        // (cachedWrites() has the rest).
+        st.cpu().setProgramCounter(0x0810);
         m.memWrite(0xC059, 0x00);
         expect(m.getDisplayState().an0, "unlocked: write $C059 still sets AN0");
 
@@ -578,6 +640,7 @@ int main()
 
     speedTable();
     speedRegisterLive(c, zip);
+    cachedWrites();
 
     {
         // ── $C05B bit 7 is PH0/1024: the crystal's clock, not the 6502's ──
@@ -684,9 +747,9 @@ int main()
             expect(card->holdsHostCpu() && m.slotBus().acceleratorHoldsCpu(),
                    "a TransWarp holds the CPU from its reset");
             expect(m.cpuSpeedMultiplier() == pom2::TranswarpCard::kFullSpeed,
-                   "TransWarp + Zip, both fast: the card's 3.5x");
+                   "TransWarp + Zip, both fast: the card's speed");
             uint64_t latch = m.paddleNow();
-            m.advanceCycles(3500);
+            m.advanceCycles(3313);          // 1000 Apple cycles at 53/16
             expect(m.stockSinceCycle(latch) == 1000,
                    "both fast: stock time was divided by the Zip AND the TransWarp");
             m.memWrite(0xC074, 1);                  // the card asks for 1 MHz

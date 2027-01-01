@@ -152,12 +152,38 @@ bool Memory::accelRead(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t& v)
     return took;
 }
 
-void Memory::accelWrite(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t value)
+bool Memory::accelWrite(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t value)
 {
+    // The 6502 in the socket makes the access: not an accelerator card's, nor a Z80.
+    const bool kept = cpu && timingAccel() == &a && !slots.dmaClaimant() &&
+                      a.writeStaysInChip(static_cast<uint8_t>(addr), accelNow(), cpu->getProgramCounter());
     const double before = a.cpuSpeedMultiplier(cycleCounter);
     a.ioWrite(static_cast<uint8_t>(addr), value, accelNow());
     if (a.cpuSpeedMultiplier(cycleCounter) != before) requestSliceEnd();
     if (unlockWatch_ || addr == 0xC05A) refreshUnlockWatch();
+    return kept;
+}
+
+// One access a slot accelerator makes at the Apple's 1 MHz: $C000-$CFFF, or a
+// write to screen RAM (TranswarpCard.h § The 1 MHz cycles). The card answers in
+// its own cycles and the instruction under way lasts that much longer, so
+// every device, the beam and the frame budget see the time pass. Called on
+// the slow paths only. A card's own processor (SoftCard) has no 6502
+// instruction to lengthen: not charged. Nor has the host (a program loaded
+// through memWrite): one instruction never owes kMaxOwed, its eight accesses
+// at most, so a host's thousands cannot pile up on the next one.
+void Memory::noteSlowBusCycle(uint16_t addr)
+{
+    SlotPeripheral* card = slots.busSnooper();
+    if (!card) return;
+    const int extra = (cpu && !slots.dmaClaimant()) ? card->slowBusCycle() : 0;
+    constexpr int kMaxOwed = 32;
+    if (extra > 0 && cpu->getCurrentInstructionCycles() < kMaxOwed)
+        cpu->setInFlightCycles(cpu->getCurrentInstructionCycles() + extra);
+    // The card sees the address, whoever answers it: a //e's internal ROM at
+    // $C100-$C7FF never reaches SlotBus, which tells the card of the others.
+    // [D] MAME transwarp.cpp:259-279 @ mame0289 (dma_r), every address.
+    if (addr >= 0xC100 && addr <= 0xC7FF) (void)card->busSnoop(addr, false, 0);
 }
 
 // While a Zip counts its four $5A writes, ANY other write cancels the count

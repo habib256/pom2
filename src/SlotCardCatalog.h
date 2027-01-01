@@ -207,7 +207,7 @@ inline constexpr CardType kCardTypes[] = {
     // TransWarp (Applied Engineering, 1986) — 3.58 MHz accelerator. No slot
     // ROM, no $C0nX window and no way to detect it by reading: it is
     // controlled entirely through $C072/$C074, which it snoops off the bus.
-    // Speeds the machine's own 6502 to 3.5x (or 1.75x on the half-speed
+    // Speeds the machine's own 6502 to 3.31x (or 1.69x on the half-speed
     // DIP). [D] MAME bus/a2bus/transwarp.cpp:214-234, :286-336 @ mame0289 port.
     { "transwarp",    "TransWarp accelerator (Applied Engineering)" },
     // Apple II Memory Expansion Card (670-0024, "Slinky") — 1 MB behind a

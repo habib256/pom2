@@ -474,6 +474,10 @@ public:
     /// alignedTickBudget). Read under stateMutex, once a tick.
     virtual bool awaitsHostWork() const { return false; }
     virtual bool snoopsBus() const { return false; }
+    /// The snooping accelerator's 6502 makes one bus cycle at the Apple's
+    /// 1 MHz: how many of its own cycles that costs beyond the one counted,
+    /// now. Memory lengthens the instruction by as much (noteSlowBusCycle).
+    virtual int slowBusCycle() { return 0; }
     virtual bool busSnoop(uint16_t /*addr*/, bool /*isWrite*/, uint8_t /*value*/)
     {
         return false;

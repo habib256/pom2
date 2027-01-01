@@ -217,7 +217,7 @@ void checkSoundCardFollowsSpeedMenu()
                 c.tickFrame();
                 auto st = c.lockState();
                 const auto elapsed = st.memory().getCycleCounter() - start;
-                const double multiplier = accelerated ? 3.5 : 1.0;
+                const double multiplier = accelerated ? pom2::TranswarpCard::kFullSpeed : 1.0;
                 const auto ticks = static_cast<uint64_t>(elapsed / multiplier);
                 for (int chip = 0; chip < 2; ++chip) {
                     for (int t = 0; t < 2; ++t) {
@@ -325,7 +325,7 @@ void checkAuxSlotFollowsSpeedMenu()
                 c.tickFrame();
                 auto st = c.lockState();
                 const auto elapsed = st.memory().getCycleCounter() - start;
-                const double machineHz = double(vt.cpuClockHz) * (accelerated ? 3.5 : 1.0);
+                const double machineHz = double(vt.cpuClockHz) * (accelerated ? pom2::TranswarpCard::kFullSpeed : 1.0);
                 // Premium SoftCard's independent 6 MHz oscillator; NOP = 4 T.
                 const auto expected = static_cast<uint16_t>(std::llround(elapsed * PremiumSoftCard::kZ80Hz / machineHz / 4));
                 const auto retired = static_cast<uint16_t>(card->z80().getState().pc - before);

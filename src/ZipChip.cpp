@@ -31,13 +31,16 @@ constexpr uint32_t kSnapMagic   = 0x5049505Au;   // 'ZPIP'
 // The writer keeps version 1 while $C05D holds its reset value, so a state
 // that never set a speed stays readable by 1.3.3 and older (they require
 // version 1): every //c Plus session, and every ][ / ][+ / //e one with a Zip.
-constexpr uint16_t kSnapVersion = 2;
+// Version 3 appends cachedPc_, written only when one is known, likewise.
+constexpr uint16_t kSnapVersion = 3;
 constexpr std::size_t kSnapBytesV1 = 4 + 2 + 7 + 8;
-constexpr std::size_t kSnapBytes   = kSnapBytesV1 + 1;
+constexpr std::size_t kSnapBytesV2 = kSnapBytesV1 + 1;
+constexpr std::size_t kSnapBytes   = kSnapBytesV2 + 32 * 2;
 
 std::size_t snapBytesFor(uint16_t version)
 {
-    return version == 1 ? kSnapBytesV1 : version == kSnapVersion ? kSnapBytes : 0;
+    return version == 1 ? kSnapBytesV1 : version == 2 ? kSnapBytesV2
+         : version == kSnapVersion ? kSnapBytes : 0;
 }
 } // namespace
 
@@ -105,6 +108,18 @@ void ZipChip::onReset(uint64_t /*now*/)
     speed_ = kResetSpeed;         // ZipChip.h § Speed register: reset
     fast_ = bootFast_;
     slowUntil_ = 0;
+    cachedPc_.fill(0);
+}
+
+// ZipChip.h § Register interface: the manual's p. 24 rule.
+bool ZipChip::writeStaysInChip(uint8_t low, uint64_t now, uint16_t pc)
+{
+    if (soldered_ || !unlocked_ || (low & 0xF8) != 0x58) return false;
+    if (!fast_ || now < slowUntil_) return false;   // fetched from the Apple
+    uint16_t& tag = cachedPc_[pc % cachedPc_.size()];
+    const bool cached = pc != 0 && tag == pc;
+    tag = pc;
+    return cached;
 }
 
 CpuSocketAccelerator::ReadResult
@@ -229,9 +244,10 @@ void ZipChip::ioWrite(uint8_t low, uint8_t value, uint64_t now)
 // MAME save_item list (:1188-1197), with the timer as a deadline.
 void ZipChip::appendSnapshotState(std::vector<uint8_t>& out) const
 {
-    const bool v1 = speed_ == kResetSpeed;       // the old layout exactly
+    const bool v3 = std::any_of(cachedPc_.begin(), cachedPc_.end(), [](uint16_t p) { return p != 0; });
+    const bool v1 = !v3 && speed_ == kResetSpeed;       // the old layout exactly
     byteio::putU32(out, kSnapMagic);
-    byteio::putU16(out, v1 ? uint16_t{1} : kSnapVersion);
+    byteio::putU16(out, v1 ? uint16_t{1} : v3 ? kSnapVersion : uint16_t{2});
     out.push_back(unlocked_ ? 1 : 0);
     out.push_back(static_cast<uint8_t>(stage_));
     out.push_back(fast_ ? 1 : 0);
@@ -241,6 +257,7 @@ void ZipChip::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(bootFast_ ? 1 : 0);
     byteio::putU64(out, slowUntil_);
     if (!v1) out.push_back(speed_);              // version 2
+    if (v3) for (uint16_t p : cachedPc_) byteio::putU16(out, p);
 }
 
 bool ZipChip::validateSnapshotState(const uint8_t* data, std::size_t len) const
@@ -269,6 +286,7 @@ bool ZipChip::loadSnapshotState(const uint8_t* data, std::size_t len)
     (void)r.u8();                 // bootFast_ is a host setting, not machine state
     slowUntil_    = r.u64();
     speed_        = version >= 2 ? r.u8() : kResetSpeed;
+    for (uint16_t& p : cachedPc_) p = version >= 3 ? r.u16() : uint16_t{0};
     return true;
 }
 

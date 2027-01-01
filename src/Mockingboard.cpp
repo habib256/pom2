@@ -572,7 +572,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // the rest of the French Touch / DIX corpus are PAL-timed, which
         // is exactly the material this path exists for.
         //
-        // Phase 0, NOT the CPU clock: an accelerator (TransWarp 3.5x, the
+        // Phase 0, NOT the CPU clock: an accelerator (TransWarp 3.3x, the
         // //c+ 4x) speeds the 6502 and leaves phase 0 alone. Deriving this
         // from `cpuClockHz` put every note 3.5x sharp under a TransWarp.
         // The speed menu's pacing k is another matter: it scales the whole

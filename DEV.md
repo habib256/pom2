@@ -6612,7 +6612,7 @@ the suite does not need the commercial files.
 **Clock fan-out** *(bug hunt #10, CHANGELOG 2026-09-08)*.
 `EmulationController::applyAcceleratorClock(mul)` re-derives
 `emulatedCpuClockHz()` from the accelerator multiplier the chunk loop
-sampled at the start of every CPU slice, so a TransWarp's 3.5× reaches the speaker,
+sampled at the start of every CPU slice, so a TransWarp's 3.3× reaches the speaker,
 the 3.5" drives' bank and every card; the deck and the 5.25" bank take the
 stock clock (the crystal, and the Disk II stamps stock time). `AudioCoordinator::restore`
 puts the browser attenuation in the DEFAULT rather than the restored value,
@@ -7105,10 +7105,24 @@ costs nothing on the hot path. Not the same memory, though: [B] the AE
 TransWarp User's Manual v1.1 (pp. 2, 7, page images) and Apple Assembly Line
 6:6 (March 1986, txbobsc.com/aal/1986/aal8603.html) give the card 256 KB of
 its own RAM holding a copy of the ROM and standing in for main and, by AAL
-alone, the first two aux banks; by AAL too, writes to $400-$BFF and $2000-$5FFF go through at
-1 MHz, one 1 MHz cycle per $C000-$CFFF access, and a refresh stall on every
-16th 1 MHz cycle (effective peak 53/16 = 3.3125x, measured ~3.3). POM2 keeps
-one memory, 3.5x and none of these stalls (TODO row).
+alone, the first two aux banks. POM2 keeps one memory and charges what that
+arrangement costs (next paragraph).
+
+**The 1 MHz cycles** *(2027-01-01)*. [B] AAL 6:6: an access to `$C000-$CFFF`
+and a write to `$400-$BFF` / `$2000-$5FFF` ("written through" to the
+motherboard's RAM) each take one cycle at 1 MHz. `TranswarpCard::slowBusCycle`
+gives that in the card's cycles (the fraction is kept, and saved), and
+`Memory::noteSlowBusCycle` lengthens the instruction under way, so the beam,
+every device and the frame budget see it. The RAM fast path is untouched: the
+card closes it over the two screen areas the way the video write log does
+(`setScreenWriteThrough`, `writable[]` cleared), and over the //e's internal
+ROM with one of the tests `memRead` already made (`internalRomFast_`). That
+also lets the card see internal-ROM accesses to `$C100-$C7FF`, which open its
+slot window as [D] MAME's `dma_r` does. Nothing is charged at 1 MHz, to a card
+that has let go, to a DMA card's processor, or to the host. A run of `STA` to
+the screen comes to 2.10x; [A] AAL measured 2.0x on such a loop, and [F] the
+difference is not explained (`TranswarpCard.h`). Not modelled: RamWorks banks
+past the second, where AAL (1 MHz) and the manual p. 7 (fast) disagree.
 
 **Only a power-up activates the card** *(2026-12-22)*. `onReset` leaves it
 as it is — halted after `$C074 = 3`, its shadow released after `$C072` — and
@@ -7124,9 +7138,12 @@ followed it until 2026-12-22: every Ctrl-Reset re-ran the firmware and
 cold-started the Apple. Pinned by `transwarp_card` (Ctrl-Reset after the ][+
 boot keeps `$1000-$1FFF`).
 
-**The multipliers are exact rationals.** The card is clocked from the 7M
-line: full = 7.159/2 = 3.579545 MHz, half = 7.159/4. Against the Apple's
-14.31818/14 that is **3.5×** and **1.75×** exactly, not fitted decimals.
+**The multipliers.** The card is clocked from the 7M line: full = 7.159/2 =
+3.579545 MHz, half = 7.159/4, so 3.5 and 1.75 of its cycles in one of the
+Apple's. The refresh of its RAM takes one Apple cycle in 16: [B] AAL 6:6 counts
+53 of the card's cycles in 16, **3.3125×** (`kFullSpeed`), and [A] measured
+"about 3.3" at best. POM2 runs that as an average. [F] Half speed, by the same
+count, is 27/16.
 
 **No detection register.** The card has no slot ROM and no `$C0nX` window;
 MAME's header says outright there is no way to detect it besides timing
@@ -7145,8 +7162,7 @@ and `$C100-$C7FF` → half a second from the last access: [B] AAL 6:6, and [A]
 the 150 kΩ and 10 µF beside the board's 74LS123, 0.42 to 0.50 s by the [B]
 data sheets (`kSlotSlowMicros`); [C] the card's own self-test needs ~50 ms.
 MAME's 20 µs was a guess, POM2's too until 2026-12-25. `$C070` → a whole
-PREAD, MAME's length [D]. A //e's internal-ROM reads of `$C100-$C7FF` never reach the
-snoop; MAME's `dma_r` sees them) open and close on an
+PREAD, MAME's length [D]) open and close on an
 instruction boundary. The beam's clock keeps the part of a cycle left over at
 each change (`vAnchorFrac_`), and the paddles count on it while the card holds
 the CPU, so a timer that ran out stays out when the window closes (2026-12-12).
@@ -7155,8 +7171,8 @@ Pinned by `transwarp_chunk_sampling`.
 **The peripherals keep their own time under the card** — an accelerator
 speeds the 6502 only (§ Clock & threading, the host-pacing law). The Disk
 II's platter, sequencer and 556 count bus-clock time (`setMachineCpuClock`
-against `setStandardClock`, STORAGE-015 and the 556 fix), so at 3.5× the
-drive turns at its real rate and the 6502 meets it 3.5 times as often.
+against `setStandardClock`, STORAGE-015 and the 556 fix), so the
+drive turns at its real rate and the fast 6502 meets it that much more often.
 Until then this paragraph said the opposite — a Disk II at 3.5× spun 3.5×
 faster in wall-clock, so POM2 needed no slowdowns. The slowdowns are
 modelled because they are what the board does; which disk code now depends
@@ -7184,7 +7200,7 @@ never shadows.
 card's program on the Apple's own `M6502` (the divergence above), while the
 real card substitutes its own 65C02 until `$C074=3` — on an NMOS core the
 firmware's `STZ $C072` (`$9C`) would never drop the overlay. So
-`TranswarpCard::applyCpuSubstitute` calls `M6502::setCmosSubstitute` on
+`TranswarpCard::applyBusOwnership` calls `M6502::setCmosSubstitute` on
 plug / power-up / reset / snapshot restore and clears it on halt and unplug.
 `getCpuMode()` keeps reporting the machine's own chip (configuration — the
 snapshot core check and the CPU menu use it); `effectiveCpuMode()` is what
@@ -7250,13 +7266,16 @@ caching disabled" (`$C05F` bit 7): [B] Zip's electronic manual, [A by report]
 MAME PR #15464 on a //c+ and a Zip 8000; the paper manual p. 22, which makes it
 the paddle delay, is wrong. Any write between the four `$5A`, RAM and stack
 included, cancels the unlock: `flatBus_` diverts every write to `memWriteSlow`
-while a count is under way, nothing on the hot path (`Memory::noteUnlockWrite`). **Writes always reach the
-motherboard** (MAME `do_io` on each), so AN0-AN3 work locked or not; an
-unlocked + fast *read* skips the annunciator (MAME's "executes from cache").
-The manual (p. 24) says an unlocked access from cache leaves the annunciators
-alone, writes included; that stays open (`ZipChip.h`), because `fast_` is a
-poor proxy for "from cache" on a write: the //c Plus ROM writes `$C05E`/`$C05F`
-unlocked from its uncached reset path.
+while a count is under way, nothing on the hot path (`Memory::noteUnlockWrite`). **Writes reach the
+motherboard** (MAME `do_io` on each), so AN0-AN3 work locked or not, but for the
+manual's p. 24 rule *(2027-01-01)*: an unlocked write to `$C058-$C05F` made by
+code in the cache stays in the chip. `ZipChip::writeStaysInChip` takes an
+instruction for cached once it has run with the chip on and outside a slow
+window; it remembers 32 of them, not a cache ([F], `ZipChip.h`). Left out: the
+//c Plus's soldered chip, whose writes do reach the board ([B] IIc Technical
+Reference App. H p. 626), the four unlocking writes, and a socket CPU halted by
+a TransWarp or a DMA card. An unlocked + fast *read* skips the annunciator
+(MAME's "executes from cache").
 
 **Speed.** The `$C05D` speed (4 MHz at reset), or stock when disabled; 52 ms at the stock clock after a masked slot's
 `$C0nX` (:1531-1535 @ mame0289), 5 ms after a speaker toggle (mask bit 0, :1880 @ mame0289) or a
@@ -7302,7 +7321,8 @@ settings, snapshots, the SDK's state check — stays the machine's own. Every
 **UI.** Devices ▸ Accelerators ▸ "Zip Chip (4 MHz, CPU socket)", key `zip_chip` (default
 off), owned by `EmulationController::setZipChipInstalled`. Snapshot: a Memory
 trailer section (the chip has no slot); the blob stays version 1 (the 1.3.3
-layout) while `$C05D` is `$00`, version 2 only once a speed is set. The //c Plus seats its own instance
+layout) while `$C05D` is `$00`, version 2 once a speed is set, version 3 once
+a cached `$C058-$C05F` write is known. The //c Plus seats its own instance
 at every profile load (`installSocketAccelerator`): its 4 MHz is this chip,
 driven by its ROM at reset, not a fixed profile budget.
 
@@ -7312,7 +7332,7 @@ the cycles a frame burns and in `emulatedCpuClockHz`, the slot-6 window, a
 paddle window inside it and across its end, the delay disable, reset, the ][+ (registers, the 4 MHz frame, `$C05E` with bits
 4-7 at 0, the language card, the slot-6 window, both resets), the socket's
 65C02 beside the TransWarp's on a ][+ and an unenhanced //e, the `$C05D`
-table byte by byte and the snapshot blob's versions 1 and 2);
+table byte by byte, the cached writes and the snapshot blob's versions 1 to 3);
 `zip_chip_apple2_boot` (a ][+ boots a copied DOS 3.3 with Apple's PROMs and
 with POM2's own); `zip_chip_iic_boot` (the plain //c ROM boots DOS 3.3 with
 the chip at 4 MHz, then a guest unlocks it, reads its `$C05C` mask and sets
@@ -20772,7 +20792,7 @@ machine, so the actions given to the first one were lost. `main.cpp` holds them
 (`waitsForRom`): `--tape`, `--35-disk*` and `--rgb-card-invert-bit7`, the
 frame-30 step (folder, blank disk, `--mount`), then the deferred actions, in the
 usual order. A session or a recording brings its own machine and waits for
-nothing; a session the user loads meanwhile drops them.
+nothing, nor does `--ai-control`, whose client may load its own program; a session the user loads meanwhile drops them.
 
 **`RomFetchEntry::altPresentSize`** *(2026-09-08, bug hunt #10)*: a local
 file of that size counts as present even though a download must match

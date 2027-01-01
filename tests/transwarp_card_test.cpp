@@ -30,6 +30,7 @@
 #include "TranswarpCard.h"
 #include "ResourcePaths.h"
 
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -57,27 +58,27 @@ TranswarpCard* plug(Memory& mem, int slot)
 
 void testSpeedsAreExactRatios()
 {
-    // 3.5 and 1.75 are not fitted constants: the card runs at the Apple's
-    // 7M line over 2 or 4, against a CPU at 14.31818/14. If either ever
-    // becomes a rounded decimal this catches it.
-    assert(near(TranswarpCard::kFullSpeed, 14.0 / 4.0));
-    assert(near(TranswarpCard::kHalfSpeed, 14.0 / 8.0));
+    // [B] AAL 6:6: 53 of the card's cycles in 16 of the Apple's, the 16th
+    // being the refresh of its RAM: floor(15 x 14/4) + 1. Half speed is the
+    // same count at 14/8 ([F], TranswarpCard.h).
+    assert(near(TranswarpCard::kFullSpeed, (std::floor(15 * 14.0 / 4.0) + 1) / 16));
+    assert(near(TranswarpCard::kHalfSpeed, (std::floor(15 * 14.0 / 8.0) + 1) / 16));
 
     Memory mem;
     TranswarpCard* tw = plug(mem, 4);
-    assert(near(tw->cpuSpeedMultiplier(), 3.5) && "defaults are full acceleration");
+    assert(near(tw->cpuSpeedMultiplier(), TranswarpCard::kFullSpeed) && "defaults are full acceleration");
 
     tw->setFullAcceleration(false);
-    assert(near(tw->cpuSpeedMultiplier(), 1.75));
+    assert(near(tw->cpuSpeedMultiplier(), TranswarpCard::kHalfSpeed));
     tw->setFullAcceleration(true);
-    assert(near(tw->cpuSpeedMultiplier(), 3.5));
+    assert(near(tw->cpuSpeedMultiplier(), TranswarpCard::kFullSpeed));
 
     // DSW2 bit 7 is the master switch and outranks everything.
     tw->setAccelerationEnabled(false);
     assert(near(tw->cpuSpeedMultiplier(), 1.0));
     tw->setAccelerationEnabled(true);
-    assert(near(tw->cpuSpeedMultiplier(), 3.5));
-    std::printf("  ok: 3.5x / 1.75x, and the master DIP outranks both\n");
+    assert(near(tw->cpuSpeedMultiplier(), TranswarpCard::kFullSpeed));
+    std::printf("  ok: 53/16 and 27/16, and the master DIP outranks both\n");
 }
 
 void testDipDefaultsMatchTheShippedSwitchBlock()
@@ -108,7 +109,7 @@ void testC074SpeedRegisterThroughMemory()
     // 0 = back to the DIP-selected speed.
     mem.memWrite(0xC074, 0);
     assert(!tw->inOneMhzMode());
-    assert(near(tw->cpuSpeedMultiplier(), 3.5));
+    assert(near(tw->cpuSpeedMultiplier(), TranswarpCard::kFullSpeed));
 
     // 3 = halt the card's CPU. Sticky until a POWER-UP — unlike mode 1,
     // there is no register write that undoes it, and a RESET does not either
@@ -124,7 +125,7 @@ void testC074SpeedRegisterThroughMemory()
     assert(tw->cpuHalted() && near(tw->cpuSpeedMultiplier(), 1.0) &&
            "a RESET revived a card $C074 = 3 had switched off");
     mem.slotBus().reset(/*powerCycle=*/true);
-    assert(!tw->cpuHalted() && near(tw->cpuSpeedMultiplier(), 3.5));
+    assert(!tw->cpuHalted() && near(tw->cpuSpeedMultiplier(), TranswarpCard::kFullSpeed));
     std::printf("  ok: $C074 0/1/3, and only a power-up revives a halted card\n");
 }
 
@@ -171,18 +172,18 @@ void testSlotSlowdownWindows()
     assert(near(tw->cpuSpeedMultiplier(), 1.0));
     mem.advanceCycles(1);
     assert(tw->slowCyclesRemaining() == 0);
-    assert(near(tw->cpuSpeedMultiplier(), 3.5));
+    assert(near(tw->cpuSpeedMultiplier(), TranswarpCard::kFullSpeed));
 
     // Slot 5 ships accelerated, so its window costs nothing.
     (void)mem.memRead(0xC0D0);
-    assert(near(tw->cpuSpeedMultiplier(), 3.5));
+    assert(near(tw->cpuSpeedMultiplier(), TranswarpCard::kFullSpeed));
 
     // ...until the user flips its DIP.
     tw->setSlotAccelerated(5, false);
     (void)mem.memRead(0xC0D0);
     assert(near(tw->cpuSpeedMultiplier(), 1.0));
     mem.advanceCycles(window);
-    assert(near(tw->cpuSpeedMultiplier(), 3.5));
+    assert(near(tw->cpuSpeedMultiplier(), TranswarpCard::kFullSpeed));
 
     // The slot ROM window slows down too — that is where RWTS runs.
     (void)mem.memRead(0xC600);
@@ -197,7 +198,7 @@ void testSlotSlowdownWindows()
     assert(tw->slowCyclesRemaining() == window);
     mem.advanceCycles(window);
     (void)mem.memRead(0xC400);
-    assert(near(tw->cpuSpeedMultiplier(), 3.5) && "slot 4 ROM is accelerated");
+    assert(near(tw->cpuSpeedMultiplier(), TranswarpCard::kFullSpeed) && "slot 4 ROM is accelerated");
     std::printf("  ok: per-slot half-second windows, on both $C0nX and $CnXX\n");
 }
 
@@ -333,6 +334,119 @@ void testRomShadow()
                 "and unplugs clean\n");
 }
 
+// ── The 1 MHz cycles (TranswarpCard.h): $C000-$CFFF, and screen writes ────
+/// How many times faster than a stock Apple 1600 runs of `code` (3 bytes) go.
+double speedOf(Memory& mem, M6502& cpu, const TranswarpCard& tw, std::array<uint8_t, 3> code)
+{
+    for (int i = 0; i < 16; ++i)
+        for (int b = 0; b < 3; ++b) mem.memWrite(static_cast<uint16_t>(0x0C00 + i * 3 + b), code[b]);
+    long stock = 0;
+    double apple = 0;
+    for (int i = 0; i < 1600; ++i) {
+        if (i % 16 == 0) cpu.setProgramCounter(0x0C00);
+        const double speed = tw.cpuSpeedMultiplier();
+        const uint64_t before = mem.getCycleCounter();
+        cpu.step();
+        apple += static_cast<double>(mem.getCycleCounter() - before) / speed;
+        stock += 4;   // every instruction used here is absolute: 4 cycles
+    }
+    return static_cast<double>(stock) / apple;
+}
+
+void testOneMegahertzCycles()
+{
+    Memory mem;
+    M6502 cpu(&mem);
+    mem.setCpu(&cpu);
+    TranswarpCard* tw = plug(mem, 4);
+    auto is = [](double got, double want) { return std::fabs(got - want) < 0.005; };
+    const double full = TranswarpCard::kFullSpeed;
+    const double oneSlow = 4.0 / (3.0 / full + 1.0);   // 2.10
+
+    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x00, 0x60}), full) && "STA $6000 is all card");
+    assert(is(speedOf(mem, cpu, *tw, {0xAD, 0x00, 0x20}), full) && "a screen READ is the card's RAM");
+    for (const uint8_t page : {0x04, 0x0B, 0x20, 0x5F})
+        assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x80, page}), oneSlow) && "a screen write goes through at 1 MHz");
+    for (const uint8_t page : {0x03, 0x1F, 0x60})
+        assert(is(speedOf(mem, cpu, *tw, {0x8D, 0xF0, page}), full) && "the page beside the screen does not");
+    assert(mem.memRead(0x2080) == mem.data()[0x2080] && mem.ramWritable(0x2080));
+    assert(is(speedOf(mem, cpu, *tw, {0xAD, 0x00, 0xC0}), oneSlow) && "$C000 is a 1 MHz cycle");
+    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x10, 0xC0}), oneSlow) && "so is a write there");
+
+    // Half speed: the same Apple cycle, fewer of the card's.
+    tw->setFullAcceleration(false);
+    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x00, 0x20}), 4.0 / (3.0 / TranswarpCard::kHalfSpeed + 1.0)));
+    tw->setFullAcceleration(true);
+
+    // At 1 MHz every cycle already is one: nothing more to pay.
+    mem.memWrite(0xC074, 1);
+    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x00, 0x20}), 1.0) && "charged at 1 MHz");
+    mem.memWrite(0xC074, 0);
+
+    // The diversions live together, and RAM stays RAM whoever lets go first.
+    mem.setWriteWatch(0x2080, true);
+    mem.setVideoWriteLog(true);
+    mem.setAuxShadow(false, true, 0);
+    mem.setAuxShadow(false, false, 0);
+    mem.setVideoWriteLog(false);
+    mem.setWriteWatch(0x2080, false);
+    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x80, 0x20}), oneSlow) && "another diversion dropped ours");
+    mem.setVideoWriteLog(true);
+    mem.memWrite(0xC074, 3);                 // the card lets go of the bus
+    mem.setVideoWriteLog(false);
+    mem.memWrite(0x2080, 0x5A);
+    assert(mem.memRead(0x2080) == 0x5A && mem.ramWritable(0x2080) && mem.ramWritable(0x0480));
+    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x00, 0x20}), 1.0) && "a halted card charged a cycle");
+    mem.slotBus().unplug(4);
+    mem.memWrite(0x0480, 0xA5);
+    assert(mem.memRead(0x0480) == 0xA5);
+    std::printf("  ok: $C000-$CFFF and screen writes cost one Apple cycle (%.2fx on STA $2000)\n", oneSlow);
+}
+
+// A //e answers $C100-$C7FF from its own ROM under INTCXROM: the card drives
+// that address too ([D] MAME transwarp.cpp:259-279 @ mame0289, dma_r).
+void testInternalRomOpensTheSlotWindow()
+{
+    Memory mem;
+    mem.setIIEMode(true);
+    TranswarpCard* tw = plug(mem, 4);
+    mem.memWrite(0xC007, 0);                 // INTCXROM on
+    (void)mem.memRead(0xC500);
+    assert(tw->slowCyclesRemaining() == 0 && "slot 5 ships accelerated");
+    (void)mem.memRead(0xC600);
+    assert(tw->slowCyclesRemaining() > 0 && "the internal ROM hid the access from the card");
+    tw->onPowerCycle();
+    mem.memWrite(0xC006, 0);                 // INTCXROM off, SLOTC3ROM off
+    tw->setSlotAccelerated(3, false);
+    (void)mem.memRead(0xC300);
+    assert(tw->slowCyclesRemaining() > 0 && "$C3xx from the 80-column firmware too");
+    std::printf("  ok: internal-ROM accesses to $C100-$C7FF open the window\n");
+}
+
+// The fraction of a cycle still owed survives a save, and a state that owes
+// nothing keeps the layout 1.3.5 reads.
+void testStallFractionSnapshot()
+{
+    Memory mem, mem2;
+    TranswarpCard* tw = plug(mem, 4);
+    std::vector<uint8_t> blob;
+    tw->appendSnapshotState(blob);
+    assert(blob[4] == 2 && "a state that owes nothing is version 2");
+    (void)tw->slowBusCycle();                // 2 cycles, 20/64 left
+    blob.clear();
+    tw->appendSnapshotState(blob);
+    assert(blob[4] == 3);
+    TranswarpCard* tw2 = plug(mem2, 4);
+    tw2->loadSnapshotState(blob.data(), blob.size());
+    for (int i = 0; i < 64; ++i) assert(tw->slowBusCycle() == tw2->slowBusCycle());
+    TranswarpCard* tw3 = plug(mem2, 5);
+    tw3->setDsw1(0x12);
+    blob.pop_back();
+    tw3->loadSnapshotState(blob.data(), blob.size());
+    assert(tw3->dsw1() == 0x12 && "a short version 3 blob is refused whole");
+    std::printf("  ok: the owed fraction round-trips\n");
+}
+
 void testBusAggregationAndAbsence()
 {
     // The multiplier is a property of the BUS, and an ordinary machine must
@@ -343,7 +457,7 @@ void testBusAggregationAndAbsence()
     assert(mem.slotBus().busSnooper() == nullptr);
 
     TranswarpCard* tw = plug(mem, 4);
-    assert(near(mem.slotBus().cpuSpeedMultiplier(), 3.5));
+    assert(near(mem.slotBus().cpuSpeedMultiplier(), TranswarpCard::kFullSpeed));
     assert(mem.slotBus().busSnooper() == tw);
 
     mem.slotBus().unplug(4);
@@ -687,6 +801,9 @@ int main()
     testJoystickWindowIsAWholePread();
     testRomShadow();
     testRomReloadUnderShadow();
+    testOneMegahertzCycles();
+    testInternalRomOpensTheSlotWindow();
+    testStallFractionSnapshot();
     testBusAggregationAndAbsence();
     testSnapshotRoundTrip();
     testTruncatedSnapshotIsIgnored();

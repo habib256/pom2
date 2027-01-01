@@ -94,7 +94,7 @@ public:
     /// chip's pattern-matcher; when 64 magic-key bits match, the next
     /// 64 reads return clock bits on D0. Non-owning pointer set by
     /// EmulationController; nullptr disables the intercept.
-    void setNoSlotClock(pom2::NoSlotClock* nsc) { noSlotClock_ = nsc; }
+    void setNoSlotClock(pom2::NoSlotClock* nsc) { noSlotClock_ = nsc; refreshReadFastFlags(); }
     pom2::NoSlotClock* getNoSlotClock() const { return noSlotClock_; }
     /// An accelerator in the 6502 SOCKET — the Zip Chip (ZipChip.h), the
     /// FASTChip //e (FastChip.h) or the //c Plus's built-in Zip.
@@ -115,7 +115,7 @@ public:
     /// 3.6 x 4 = ~14x with both fitted — and then, until 2026-11-18, the
     /// Zip took over at ~3.9x inside every TransWarp slow-down window, which
     /// is exactly when the card had asked for 1 MHz.
-    void requestSliceEnd(); bool takeSliceEndRequest(); bool speedMayChange() const; uint64_t cyclesToAcceleratorChange() const; bool accelRead(pom2::CpuSocketAccelerator&, uint16_t, uint8_t&); void accelWrite(pom2::CpuSocketAccelerator&, uint16_t, uint8_t);   // MemoryGamePort.cpp
+    void requestSliceEnd(); bool takeSliceEndRequest(); bool speedMayChange() const; void noteSlowBusCycle(uint16_t addr); uint64_t cyclesToAcceleratorChange() const; bool accelRead(pom2::CpuSocketAccelerator&, uint16_t, uint8_t&); bool accelWrite(pom2::CpuSocketAccelerator&, uint16_t, uint8_t);   // MemoryGamePort.cpp
     double cpuSpeedMultiplier() const
     {
         const double m = slots.cpuSpeedMultiplier();
@@ -451,7 +451,8 @@ public:
         // exactly the cases where memReadSlow() returns
         // `internalIORom[addr - 0xC000]` with NO side effect:
         //   * no //c-class profile (alt-firmware banks, slot-ROM punches)
-        //     and no NoSlotClock (its $C3xx/$C8xx intercept is stateful);
+        //     and, by internalRomFast_, no NoSlotClock (its intercept is
+        //     stateful) and no TransWarp (it sees the access, at 1 MHz);
         //   * not $CFFF (releases the expansion-ROM owner / INTC8ROM);
         //   * INTCXROM on: whole window, except a $C3xx read that would
         //     LATCH intC8Rom (only when it is still clear and SLOTC3ROM off);
@@ -461,12 +462,11 @@ public:
         // through memReadSlow(), which is the one place those side effects
         // live. Pinned by tests/bus_fastpath_test.cpp, which walks the whole
         // 64 K under every paging state and requires memRead == memReadSlow
-        // value AND side effects. (This used to name a
-        // `tests/iie_internal_rom_fastpath_test.cpp` that has never existed.)
+        // value AND side effects.
         // (`addr < 0xD000` matters: a $D000+ read that was NOT the ROM window
         // above — the language card mapping RAM — must not land here.)
         if (iieMode && addr >= 0xC100 && addr < 0xD000 && addr != 0xCFFF
-            && romFastRead_ && !noSlotClock_) {
+            && romFastRead_ && internalRomFast_) {
             const bool c3 = (addr & 0xFF00u) == 0xC300u;
             const bool slotC3 = (iieMemMode & MF_SLOTC3ROM) != 0;
             if (iieMemMode & MF_INTCXROM) {
@@ -549,7 +549,7 @@ public:
         if (!writeWatch_.empty() && (writeWatch_[addr] & kWatchArmed))
             return (writeWatch_[addr] & kWatchWasWritable) != 0;
         if (auxShadowCovers(addr)) return true;   // RAM pages by construction
-        if (videoWriteLogCovers(addr)) return true;
+        if (screenWritesHeld(addr)) return true;
         if (heatSink_ && addr < 0xC000) return true;   // RAM below $C000, always
         return writable[addr];
     }
@@ -584,10 +584,12 @@ public:
     // clears `writable[]` there. Armed while published frames carry
     // soft-switch events, dropped after kVideoLogQuietFrames without one.
     // MemoryVideoLog.cpp.
-    bool videoWriteLogCovers(uint16_t addr) const {
-        return videoLogArmed_ && ((addr >= 0x0400 && addr < 0x0C00) ||
-                                  (addr >= 0x2000 && addr < 0x6000));
-    }
+    bool videoWriteLogCovers(uint16_t addr) const { return videoLogArmed_ && inScreenRam(addr); }
+    /// What the scanner can show, and what a TransWarp writes through.
+    static bool inScreenRam(uint16_t a) { return (a >= 0x0400 && a < 0x0C00) || (a >= 0x2000 && a < 0x6000); }
+    /// A TransWarp holds the bus: the same diversion, to noteSlowBusCycle.
+    void setScreenWriteThrough(bool on);
+    bool screenWritesHeld(uint16_t a) const { return (videoLogArmed_ || writeThrough_) && inScreenRam(a); }
     void setVideoWriteLog(bool on);
     bool videoWriteLogArmed() const { return videoLogArmed_; }
     /// Display side, the caller holding the state lock for the whole paint:
@@ -1412,8 +1414,7 @@ public: // A read the 6502 throws away (M6502::discard): the bus sees it, the de
 private:
     /// Held diverted by someone other than a write watch (restore paths).
     bool writeHeldDiverted(uint16_t addr) const {
-        return auxShadowCovers(addr) || videoWriteLogCovers(addr) ||
-               (heatSink_ && addr < 0xC000);
+        return auxShadowCovers(addr) || screenWritesHeld(addr) || (heatSink_ && addr < 0xC000);
     }
     // Aux shadow (see setAuxShadow): which pages divert, and the byte.
     bool    auxShadowText_ = false;
@@ -1428,6 +1429,7 @@ private:
     void resetVideoWriteLogForClockJump();
     uint8_t* videoWriteTarget(const VideoWrite& w);
     bool     videoLogArmed_      = false;
+    bool     writeThrough_       = false; void divertScreenWrites();   // setScreenWriteThrough
     uint64_t videoLogValidFrom_  = 0;
     uint64_t videoPublishedStart_ = 0;
     int      videoQuietFrames_   = 0;
@@ -1455,7 +1457,7 @@ private:
     //   romFastRead_ = !iicProfile_ && !readDivert_ && !foreignBus_ && !inhRead_ && romPatches_.empty()
     // Every writer of any of those flags calls refreshReadFastFlags(); forgetting one silently takes
     // the slow path (or skips a watch) — pinned by `debugger` case 10 and the fast-path parity tests.
-    bool                 plainRead_ = true, iieFastRead_ = false, romFastRead_ = true;
+    bool                 plainRead_ = true, iieFastRead_ = false, romFastRead_ = true, internalRomFast_ = true;
     // A card's private address space, or null for the Apple II map. Folded into the three gates
     // exactly the way `readDivert_` is: a foreign bus closes them all and every read falls
     // through to memReadSlow without memRead testing anything new.
@@ -1487,11 +1489,9 @@ private:
         iieFastRead_ = iieMode && !testMode && !bankTrace_ && !readDivert_
                        && !foreignBus_ && !auxDivert_;
         romFastRead_ = !iicProfile_ && !readDivert_ && !foreignBus_ && !inhRead_ && romPatches_.empty();
+        internalRomFast_ = !noSlotClock_ && !writeThrough_;
     }
-    void refreshBusFlags() {
-        flatBus_ = flatMap() || unlockWatch_;
-        refreshReadFastFlags();
-    }
+    void refreshBusFlags() { flatBus_ = flatMap() || unlockWatch_; refreshReadFastFlags(); }
     // Apple II/II+ 16 KB Language Card. $D000-$DFFF has two 4 KB banks;
     // $E000-$FFFF is one shared 8 KB bank. Together with base 48 KB RAM
     // this gives the II+ its ProDOS-required 64 KB.

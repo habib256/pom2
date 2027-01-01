@@ -233,17 +233,28 @@ uint64_t Memory::nextVblCpuCycle(uint64_t cpuNow) const
     return c > cpuNow ? c : cpuNow + 1;
 }
 
+void Memory::divertScreenWrites()
+{
+    for (uint32_t a = 0x0400; a < 0x6000; ++a) {
+        const auto addr = static_cast<uint16_t>(a);
+        if (!inScreenRam(addr) || hasWriteWatch(addr)) continue;   // the watch's shadow keeps the permission
+        writable[a] = !writeHeldDiverted(addr);   // RAM pages
+    }
+}
+
+void Memory::setScreenWriteThrough(bool on)
+{
+    if (on == writeThrough_) return;
+    writeThrough_ = on;
+    refreshReadFastFlags();   // the //e's internal ROM, too
+    divertScreenWrites();
+}
+
 void Memory::setVideoWriteLog(bool on)
 {
     if (on == videoLogArmed_) return;
-    videoLogArmed_ = on;   // first, so videoWriteLogCovers agrees below
-    for (uint32_t a = 0x0400; a < 0x6000; ++a) {
-        if (a >= 0x0C00 && a < 0x2000) continue;
-        const auto addr = static_cast<uint16_t>(a);
-        if (hasWriteWatch(addr)) continue;   // its shadow keeps the permission
-        if (on)                         writable[a] = false;
-        else if (!auxShadowCovers(addr) && !heatSink_) writable[a] = true;   // RAM pages
-    }
+    videoLogArmed_ = on;
+    divertScreenWrites();
     videoLog_.clear();
     videoLogValidFrom_ = videoNow();
     vrActive_ = false;

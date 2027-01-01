@@ -1,11 +1,11 @@
 // The TransWarp's multiplier is sampled per chunk, not per frame — 2026-09-09.
 //
 // A slow window that opens mid-frame (a program that starts hammering a
-// stock-speed slot) used to leave the whole frame at 3.5× because the
+// stock-speed slot) used to leave the whole frame at 3.3× because the
 // frame's cycle budget had been fixed from the multiplier read at its
 // start. The frame is budgeted in base cycles now and the multiplier is
 // re-read per 4096-cycle chunk. Three frames through the single-threaded
-// tickFrame() path: no window (full 3.5×), a window open from the first
+// tickFrame() path: no window (full 3.3×), a window open from the first
 // cycle (1× throughout), and a window opening a third of the way in — the
 // case per-frame sampling got wrong by a factor of ~2.7.
 
@@ -47,6 +47,7 @@ void loadPureNops(EmulationController& ctrl)
     for (uint16_t a = 0x0800; a < 0x0900; ++a) st.memory().memWrite(a, 0xEA);
     st.memory().memWrite(0x0900, 0x4C); st.memory().memWrite(0x0901, 0x00); st.memory().memWrite(0x0902, 0x08);
     st.cpu().setProgramCounter(0x0800);
+    st.cpu().clearInFlightCycles();   // the host's writes above are no instruction
 }
 
 long frameCycles(EmulationController& ctrl)
@@ -78,34 +79,34 @@ EmulationController* make(std::unique_ptr<EmulationController>& holder)
 int main()
 {
     std::unique_ptr<EmulationController> h;
-    // 1. No window: the frame is 3.5× the base budget.
+    // 1. No window: the frame is 3.3× the base budget.
     {
         EmulationController& c = *make(h);
         loadPureNops(c);
         const long n = frameCycles(c);
-        std::printf("  no window:           %ld CPU cycles in a frame (expect ~%d)\n", n, static_cast<int>(kBase * 3.5));
-        assert(n > kBase * 3.3 && n < kBase * 3.7 && "acceleration lost");
+        std::printf("  no window:           %ld CPU cycles in a frame (expect ~%d)\n", n, static_cast<int>(kBase * 53 / 16));
+        assert(n > kBase * 3.3 && n < kBase * 3.33 && "acceleration lost");
     }
     // 2. Window open from the first cycle: the frame is the base budget.
     {
         EmulationController& c = *make(h);
         load(c, 0);
         const long n = frameCycles(c);
-        // The first chunk runs at 3.5× (the multiplier is read before the
+        // The first chunk runs at 3.3× (the multiplier is read before the
         // loop's first access), so up to one chunk of slack sits on top.
         std::printf("  window from cycle 0: %ld CPU cycles (expect %d..%d)\n", n, kBase, kBase + 4096);
         assert(n >= kBase * 0.98 && n <= kBase + 4096 + 256);
     }
     // 3. Window opening a third of the way in: 7000 CPU cycles of NOPs at
-    //    3.5× (2000 base), then 1× for the remaining ~15045 base cycles.
-    //    Per-frame sampling answered ~59 657; per-chunk lands near 22 000
-    //    (the chunk in which the window opens finishes at 3.5×, up to ~4096
+    //    3.3× (2000 base), then 1× for the remaining ~15045 base cycles.
+    //    Per-frame sampling answered ~56 470; per-chunk lands near 22 000
+    //    (the chunk in which the window opens finishes at 3.3×, up to ~4096
     //    CPU cycles of slack).
     {
         EmulationController& c = *make(h);
         load(c, 3500);
         const long n = frameCycles(c);
-        std::printf("  window at 1/3 frame: %ld CPU cycles (expect ~22 000, per-frame gave ~59 657)\n", n);
+        std::printf("  window at 1/3 frame: %ld CPU cycles (expect ~22 000, per-frame gave ~56 470)\n", n);
         assert(n > 18000 && n < 30000 && "the multiplier is still sampled once per frame");
     }
     // 4. A paddle times out once: the $C070 that starts it also opens the
