@@ -13,7 +13,8 @@ See also [card-disk2.md](card-disk2.md), [storage-smartport-iic.md](storage-smar
   (docs/dev/storage-iic-external-port.md § The //c and //c+ external 3.5" port (`IIcExternalSmartPort`)), never to the `IWMDevice`.
 - MAME wires `A2BUS_IWM` at sl6 for 32 KB //c-class machines as *the* controller, replacing the Disk II. POM2 does not:
   `iwmAuthoritative` leaves the slot-6 `DiskIICard` (the MAME-parity LSS) answering for 5.25" media.
-- **Trap**: two controllers stepping one drive drift the head, and DOS 3.3 RWTS loops in seek/retry (`$B948-$B956`, head
+- **Trap**: on a plain //c the mirror would give no data path, yet still run the IWM's own phase/motor handling. Two
+  controllers stepping one drive drift the head, and DOS 3.3 RWTS loops in seek/retry (`$B948-$B956`, head
   oscillating between the target track and 0). The symptom can surface elsewhere (Print Shop on a //c printing nothing).
 
 Pinned by `iic_diskii_no_iwm_conflict`: a plain //c must not claim, or even tick, the IWM; a //c+ must still route to it.

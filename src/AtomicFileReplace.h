@@ -201,7 +201,8 @@ inline constexpr const char* kTempSiblingSuffix = ".pom2tmp";
 ///
 /// `tempSiblingPath` resolves through here too, so the temp sits next to the
 /// REAL file and the rename stays on one filesystem: next to the LINK, an image
-/// symlinked onto a USB stick fails every commit with `cross_device_link`.
+/// symlinked onto a USB stick fails every commit with `cross_device_link`. The
+/// rename has to write in the target's directory anyway, so this asks for nothing more.
 inline std::filesystem::path resolveReplaceTarget(const std::filesystem::path& to)
 {
     // Link by link, to the last name even when nothing is there: a stick taken
@@ -305,7 +306,8 @@ inline bool prepareTempPath(const std::filesystem::path& tmp,
 /// directory and would put it on the guest's volume.
 ///
 /// Age-gated because another POM2 may be part-way through a write in the same
-/// directory, and its temp is not ours to remove.
+/// directory, and its temp is not ours to remove. A temp normally lives for
+/// milliseconds: hours of slack rule that out and still clear yesterday's crash.
 ///
 /// Best effort: a directory that cannot be listed, or a file that will not go,
 /// is not reported. Returns how many were removed.

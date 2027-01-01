@@ -1182,9 +1182,10 @@ void testParserHardening()
 
 void testEjectInvalidatesSheetReferences()
 {
-    // Guards a heap use-after-free in the ImageWriter panel: a `const Page&`
-    // bound before its "Print now" button calls iw.flushPending(). That call
-    // can eject, which invalidates the binding two different ways:
+    // Guards a heap use-after-free (confirmed under AddressSanitizer) in the
+    // ImageWriter panel: a `const Page&` bound before its "Print now" button
+    // calls iw.flushPending(). That call can eject, which invalidates the
+    // binding two different ways:
     //
     //   * newPage() push_back()s into pages_, which REALLOCATES — the
     //     reference dangles;
@@ -1263,7 +1264,8 @@ void testRepeatIsPacedNotAtomic()
     // BETWEEN input bytes, and byteCost charges that terminating byte
     // nothing, because `numParam_ < neededParam_` still holds on it.
     // Measured when atomic, `PR#1 : PRINT CHR$(27);"R999";CHR$(12)`: 773 ms
-    // in ONE tick() at Letter/144 dpi, 13.8 s at Ledger/288 dpi.
+    // in ONE tick() at Letter/144 dpi, 13.8 s at Ledger/288 dpi, with 999
+    // sheets ejected and 967 dropped.
     const uint8_t job[] = { 0x1B, 'R', '9', '9', '9', 0x0C };
 
     // 1. Paced path. Six bytes is far under kMaxBacklog, so catch-up never
@@ -1419,8 +1421,9 @@ void testGraphicsStopsAtTheRightMargin()
     assert(anyInk);
 
     // 2. Bounded time. One 8.5" line at 80 dpi Draft is well under a second of
-    //    mechanism time. Both counts must cost the same — the head stops in
-    //    the same place either way.
+    //    mechanism time; without the margin stop the 9 060-column case took
+    //    454 ticks (22.7 s) and scaled with the count. Both counts must cost
+    //    the same — the head stops in the same place either way.
     assert(huge.second == large.second);
     assert(huge.second < 100);            // < 5 emulated seconds
 

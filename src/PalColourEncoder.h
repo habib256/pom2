@@ -155,15 +155,16 @@ inline bool fittedTo(bool palStandard, bool iieMotherboard)
 /// [B] TCA650 typical demodulator outputs: (B-Y) 1.47 V p-p from 0.22 V
 ///     p-p at pin 9, (R-Y) 1.1 V p-p from 0.28 V at pin 11 — conversion
 ///     gains 6.68 and 3.93. Here the (B-Y) half carries V: V/U = 1.70.
-/// [F] for this board: it ties pins 10 and 12, and the unknown ratio of the
-///     two loads (2.4-4.2 kOhm each, [B]) allows 1.0 to 3.0. The carriers,
-///     pin 13 over pin 15, are 2.8 / 3.1 at mid-range ([B]; Sather: "equal
-///     amplitude"); the 90-degree network gives 0.73 into 1 kOhm, 1.07 into
-///     1.5 (computed; pin 9 is "> 1 kOhm").
+/// [F] for this board: those gains are into two separate loads, and it ties
+///     pins 10 and 12; the unknown ratio of the two (2.4-4.2 kOhm each, [B])
+///     allows 1.0 to 3.0. The carriers, pin 13 over pin 15, are 2.8 / 3.1 at
+///     mid-range ([B]; Sather: "equal amplitude"); the 90-degree network
+///     gives 0.73 into 1 kOhm, 1.07 into 1.5 (computed; pin 9 is "> 1 kOhm").
 ///     Not fitted, but the photographs' hue residuals are smallest near it
 ///     (rms 9 degrees at 1.70; 9.6 at 1.5, 9.4 at 1.9). Do not retry 2.0: it
 ///     is best over all twelve bars only through the inverted violets, the
-///     weakest, and worse on normal pictures (rms 8.4 against 7.0).
+///     weakest, and worse on normal pictures (rms 8.4 against 7.0 at 1.70;
+///     the AN3 blue bar 16 degrees off, 11 at 1.70).
 /// [F] The linear modulator itself: by the [B] data sheet it should limit,
 ///     by the photographs' chroma ratio it does not.
 /// Numbers for both: docs/dev/display-pal-encoder.md § PAL //e colour encoder.
@@ -190,8 +191,9 @@ inline constexpr float kTtlSwingVolts = 3.0f;
 ///     that error run from 0.4 to 1.1, so it does not exclude 1.0 on its own
 ///     (method: docs/dev/display-pal-encoder.md § PAL //e colour encoder).
 /// [F] 0.75 is a PICK inside that band, chosen with the eye's report, not
-///     itself measured. The CRT panel's Saturation slider is the monitor's
-///     knob and multiplies this.
+///     itself measured. The 0.4-1.1 is that wide because of a camera's tone
+///     curve, a reflection, an old tube. The CRT panel's Saturation slider is
+///     the monitor's knob and multiplies this.
 ///     Settled by: one photograph of both screens with neither clipped
 ///     (exposure locked on the tube's white), or a vectorscope reading of
 ///     the //e's output against a PAL colour-bar generator on that monitor.

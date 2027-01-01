@@ -46,8 +46,7 @@
 // a breakpoint there. Traces, the profile, the memory heatmap
 // (HeatReplayMute) and the music capture (HostReplayMute) see no replay.
 //
-// Detail: docs/dev/debugger-overview.md § Debugger: architecture, the CPU hook, where a stop happens, entries
-// "Step Back and Run Back" and "What a replay leaves alone"
+// Detail: docs/dev/debugger-step-back.md, docs/dev/debugger-replay-witness.md
 
 #include "EmulationController.h"
 

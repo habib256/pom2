@@ -36,7 +36,8 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   commit) — upstream line numbers move on every commit, so `iwm.cpp:248-253`
   alone designates nothing: POM2's citations mix **at least three** upstream
   revisions, and an audit found 48 of 55 unpinned IWM ones wrong. A pin also **ages**, and a stale one is worse than none
-  because it inspires confidence. So a
+  because it inspires confidence (`z80scc`'s once named a commit two months
+  behind the code). So a
   subsystem's pin is a *table* — what is taken, and what is deliberately not,
   upstream commit by upstream commit (model: docs/dev/chip-scc8530.md § Zilog Z8530 SCC (`Scc8530Device`)).
   **A higher grade is presumed right, not proved right** *(owner,
@@ -274,7 +275,8 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
 - **Docs in English** — English is the reference language for all Markdown docs (README, CLAUDE, DEV, TODO, CHANGELOG, `docs/`). Write new docs and edits in English; the historical snapshots under `docs/archive/` are unmaintained and may still be French.
 - `tools/coverage.sh` — line coverage over the code the tests link, with a
   floor that may rise and may not fall (`tools/coverage_floor.txt`). Run it
-  before claiming something is untested. **Two** ratchets: the
+  before claiming something is untested (a plan once named three such
+  subsystems; all three had suites). **Two** ratchets: the
   percentage is blind to code no test binary links and goes *up* when you drop
   a source from a test's link line, so the set of linked `src/**.cpp` is
   recorded in `tools/coverage_linked_sources.txt` and may grow but not shrink.

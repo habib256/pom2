@@ -887,7 +887,7 @@ void AiControlServer::handleClient(socket_t fd)
     }
     // OPTIONS answers a client probing the method set, without CORS headers:
     // "any origin may send X-POM2-Token" is exactly the permission a page
-    // needs to grind the secret.
+    // needs to grind the secret, and a native client never sends OPTIONS.
     if (req.method == "OPTIONS") {
         char head[256];
         const int n = std::snprintf(head, sizeof(head),
@@ -1146,7 +1146,8 @@ void AiControlServer::handleCpuSet(socket_t fd, const Request& req)
     // Validate EVERY key before touching the CPU, and refuse what does not
     // fit: `{"pc":1e3}` must not be dropped, nor `{"a":256}` / `{"pc":-1}`
     // wrapped, behind a 200. -1 = absent, but presence is read off the body:
-    // no value a client can send may pass for an absent key.
+    // no value a client can send may pass for an absent key (a LONG_MIN
+    // sentinel would: `{"a":-9223372036854775808}`).
     struct Reg { const char* key; long max; long value; };
     Reg regs[] = {{"pc", 0xFFFF, -1}, {"a", 0xFF, -1},
                   {"x", 0xFF, -1},    {"y", 0xFF, -1},

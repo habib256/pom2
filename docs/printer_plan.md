@@ -81,8 +81,9 @@ codes with no hardware behind them, power-on pitch, carriage rate). So the
 C. Itoh heads are rows of `IwModelProfile`: a difference is a member, not a code
 path.
 
-**The Epson FX-80 is another lineage** (ESC/P), so it is a second parser over
-the same page, plotter, ribbon, pacing and paper; the collisions, the two binary
+**The Epson FX-80** is there because much period software targets it
+specifically. It is another lineage (ESC/P), so it is a second parser over the
+same page, plotter, ribbon, pacing and paper; the collisions, the two binary
 count bytes and the consumed parameters are in
 [DEV § ImageWriter](dev/printer-imagewriter.md#imagewriter-printer-where-it-sits-and-who-feeds-it). It also prints
 [nine-wire graphics](audits/sources-research-2026-12-28/decisions.md#fx-80-nine-pin-graphics)

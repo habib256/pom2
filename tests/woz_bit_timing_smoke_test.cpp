@@ -443,7 +443,8 @@ bool checkFluxTrackPeriod(uint8_t obt) {
     const std::vector<uint8_t> deltas = { 100, 100, 0xFF, 55, 100, 45 };
     // totalTicks = 655. A tick is 125 ns and an LSS cycle half a bus cycle —
     // 488.9 ns on the NTSC machine a bare image assumes, 176/45 ticks, not 4
-    // (DiskImage.h, fluxBusHz_). So the period is
+    // (DiskImage.h, fluxBusHz_; a flat /4 would give period 164 and events 25,
+    // 50, 127, 152). So the period is
     // ceil(655 × 45/176) = 168, and the events at cumulative ticks 100, 200,
     // 510, 610 fall in LSS cycles 25, 51, 130, 155
     // (0xFF = no-flux continuation), PLUS the final byte: [B] WOZ 2.1

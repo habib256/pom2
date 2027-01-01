@@ -386,7 +386,7 @@ fonctionnement») is [F].
 | `$C0B4` | `$C0B5` | **HR2** | see table |
 | `$C0B6` | `$C0B7` | **HR3** | see table |
 | `$C0B8` | `$C0B9` | **TXT16** | on + 80COL off: 40-col text is colour text, each char's aux byte = its colours (**hi nibble = background, lo = foreground**). With LOCKCPREG off, CPREG is written to aux on every character sent to the text page. |
-| `$C0BA` | `$C0BB` | **TXTGREEN** | white → green monochrome text, 40 and 80 col. |
+| `$C0BA` | `$C0BB` | **TXTGREEN** | white → green monochrome text, 40 and 80 col. (`POKE -16197,0` on, `-16198` off). |
 | `$C0BC` | `$C0BD` | **LOCKCPREG** | on: CPREG frozen (no auto-write, text or CP280). |
 | `$C0BE` | `$C0BF` | **LOCKRES** | off: Ctrl-Reset clears the eight switches; on: the card survives Ctrl-Reset. |
 

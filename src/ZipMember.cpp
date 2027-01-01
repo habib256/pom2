@@ -142,7 +142,8 @@ bool listZipEntries(const std::vector<std::uint8_t>& zip,
     }
     // One entry, one stretch of the file, as a zip writer lays them out:
     // entries that share a local header (or start inside another's data) let
-    // 3 KB of archive unpack to 40 MB.
+    // a small archive declare one compressed block thousands of times over
+    // (measured: 3,294 bytes unpacked to 40 MB).
     // Sorted by offset, each must start at or past the end of the one
     // before: its 30-byte header, the name and extra its local header states
     // when that header is readable, and its compressed size (none counted

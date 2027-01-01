@@ -44,7 +44,7 @@ constexpr uint8_t kWriteOff  = 0xA2;
 constexpr uint8_t kHaltOff   = 0xE0;
 
 /// The ProDOS media pre-flight and STATUS routines live in the $C800 bank:
-/// $Cn20-$CnE2 has no room for them, and the gaps that look free are not —
+/// $Cn20-$CnE2 (195 bytes) has no room for them, and the gaps that look free are not —
 /// with roms/liron.rom loaded, $Cn13-$Cn1F and $CnE3-$CnFF are the REAL
 /// dump's identity bytes, so a routine placed there works on the synthetic
 /// base and executes real Liron firmware on the authentic one.

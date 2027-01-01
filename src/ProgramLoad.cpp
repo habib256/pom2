@@ -47,7 +47,7 @@ bool readProgramImage(const std::string& path, int explicitAddress,
         return false;
     }
     // Capped while it is read, so an unbounded file (e.g. /dev/zero) or a
-    // multi-GB file can't exhaust memory.
+    // multi-GB file can't exhaust memory. A 6502 image is at most 64 KiB.
     std::vector<std::uint8_t> bytes;
     switch (readWholeFile(pom2::fsPath(path), bytes, 0x10000)) {
         case FileRead::Ok:         break;
@@ -202,8 +202,9 @@ bool storeProgramImage(EmulationController& emu, const ProgramImage& image,
 bool startProgramAt(EmulationController& emu, std::uint16_t address)
 {
     auto st = emu.lockState();
-    // Refused during a rebuild (a profile switch, a slot rebuild), whose reset
-    // would undo the PC. The decision and the mode store are ONE step under
+    // Refused during a rebuild (a profile switch, a slot rebuild): its reset
+    // would undo the PC, and a run set here would start the worker on a
+    // half-built machine. The decision and the mode store are ONE step under
     // the gate's lock (trySetRunning): with a separate check the switch could
     // begin in between and this return true for a program then reset away. Mode
     // first, PC after, both under `stateMtx`: the worker runs nothing until the

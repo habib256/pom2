@@ -114,8 +114,8 @@ inline uint32_t avgRgba(Rgb a, Rgb b)
 
 // Perceptual cost with the chroma axes weighted by `cw` (the editor's "colour
 // noise" slider). Unweighted CAM16-UCS makes a same-lightness colour "nearest"
-// to a neutral mid-grey, so flat greys dither into magenta/green confetti
-// instead of clean black/white; real colours still match well when weighted.
+// to a neutral mid-grey (bright magenta vs 50% grey), so flat greys
+// dither into magenta/green confetti instead of clean black/white; real colours still match well when weighted.
 inline float perceptualCost(const Cam16Ucs& rendered, const Cam16Ucs& want, float cw)
 {
     const float dJ = rendered.J - want.J;
@@ -129,7 +129,8 @@ inline float perceptualCost(const Cam16Ucs& rendered, const Cam16Ucs& want, floa
 // outermost). Pixel k reads only pattern bits (k−2)..(k+2) plus the palette bit
 // (and, for the last two pixels, the right word), so bit-suffixes SHARE their
 // prefix pixels' cost and walk state: pixel 0 is evaluated at most 16 times
-// instead of 256, and after a warm seed most subtrees die at depth 3-4.
+// instead of 256, pixel 1 at most 32, and after a warm seed most subtrees
+// die at depth 3-4.
 // Pruning is strict, like walkedCost's early abort, and acceptance is
 // lexicographic on (cost, candidate index), so the result is bit-identical to
 // the exhaustive scan (pinned in the smoke test).
@@ -1609,8 +1610,8 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
     // Each byte is re-chosen against its ACTUAL committed neighbours; the right
     // word is rebuilt per candidate, whose half-dot carry feeds its palette-bit
     // shift. A move must strictly lower the summed walked cost of the 3 bytes it
-    // can touch (the sliding window reaches ≤2 px into a neighbour; the carry
-    // only flips the right neighbour's own bit 0 and never propagates further),
+    // can touch (the sliding window reaches ≤2 px / 3 context bits into a
+    // neighbour; the carry only flips the right neighbour's own bit 0 and never propagates further),
     // so the global frozen-target objective decreases monotonically (pinned in
     // the smoke test). Frozen targets let refinement sharpen colour fringes at
     // byte seams without undoing the dither density.

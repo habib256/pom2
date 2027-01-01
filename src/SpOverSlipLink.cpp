@@ -303,8 +303,8 @@ void SpOverSlipLink::enumerateDevices()
             // Units already answered, so the peer is ALIVE and merely slow on
             // this one: keep what answered and stop the sweep. Dropping the
             // link here livelocks (reconnect, same slow unit, drop again):
-            // zero devices for ever, and on serial the reopened CDC device
-            // drives the ESP32's auto-reset line.
+            // zero devices for ever, and on serial the CDC device, reopened
+            // several times a second, drives the ESP32's auto-reset line.
             log().warn("FujiNet", "unit " + std::to_string(unit) +
                                   " did not answer within " +
                                   std::to_string(timeoutMs()) + " ms — keeping the " +
@@ -848,7 +848,8 @@ SpOverSlipLink::control(uint8_t unit, uint8_t controlCode,
     //
     // A bare list shorter than two bytes runs that iterator past the end of
     // the packet: the peer throws an uncaught std::length_error and the whole
-    // FujiNet process ABORTS. A longer bare list has its first two bytes eaten
+    // FujiNet process ABORTS (seen in the trace as `cmd=04 unit=00 len=12`, a
+    // 1-byte control list). A longer bare list has its first two bytes eaten
     // as the length (CONFIG then shows empty host and drive slots). Pinned by
     // sp_over_slip_link's control-framing case.
     std::vector<uint8_t> framed;
@@ -965,7 +966,9 @@ void SpOverSlipLink::notifyGuestReset()
         // The broadcast goes out on EVERY guest reset and boot, so an affected
         // peer would die each time, with symptoms that do not point here
         // ("connection error", "FujiNet not found"); skipping a no-op reset
-        // costs the guest nothing. Remove once upstream stops aborting.
+        // costs the guest nothing. Remove once upstream stops aborting;
+        // `isPrinter()` matches on the DIB name, so a fixed firmware needs no
+        // change here.
         //
         // NOT the Fuji control unit either: it assigns $00 to REBOOT, which
         // would disconnect the peer while its CONFIG disk is booting.

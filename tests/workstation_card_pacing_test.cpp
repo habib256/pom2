@@ -27,7 +27,9 @@
 //     grain 2..7 (what a running machine hands it)        +22.4 %
 //     grain 3                                             +65.6 %
 //
-// i.e. a 230.4 kbit/s byte-time budget a fifth too generous.
+// i.e. LocalTalk node acquisition after 5.37 M Apple II cycles when a test
+// paces the card, 4.63 M when the machine does (14 % apart), and a
+// 230.4 kbit/s byte-time budget a fifth too generous.
 //
 // The pin is the INVARIANT, not a number: the same firmware must cost the
 // same number of Apple II cycles whatever size the slices arrive in.

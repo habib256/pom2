@@ -122,7 +122,8 @@ public:
     // (~0.5 us on an HX-21's TMS9928A). A 7-cycle BIT / BPL loop misses about one frame in 25 on
     // the chip; POM2's reads NEVER lose F. [F] Where the window lies around F. A program that
     // spins on F with an UNBOUNDED poll (`BIT $CC01 / BPL`) then freezes, as
-    // TMS_Rogue did (black) on Claudio's Replica-1. Turning this ON makes any
+    // TMS_Rogue did (black) on Claudio's Replica-1, yet fine in POM1, which sets
+    // F deterministically every frame. Turning this ON makes any
     // naked WAIT_VBLANK hang and any bounded/timed one survive (POM1's titles
     // use WAIT_VBLANK_SAFE, tms9918.inc; its tools/verify_codetank_roms.py runs
     // a hostile-F boot pass per scenario). NOT bundled into siliconStrictMode:

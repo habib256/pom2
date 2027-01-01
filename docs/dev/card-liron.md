@@ -103,7 +103,8 @@ a hard disk, 12, 8, 2; one disk in bay 5), `hdv_free_bay` (the library's routes)
 
 A bay takes a chain number at the INIT scan only if it holds a disk
 (`ImageUnit::joinsChainAtInit`), so the drives present are numbered 1, 2, 3… in bay order
-with no hole. It is the rule `SmartPortCard::ensureChain` applies to a bay with no unit, here
+with no hole. Were every bay on the chain, one mounted disk would bring thirteen offline
+UniDisks that fill ProDOS's device table, and a boot would find unit 1 (bay 0) empty. It is the rule `SmartPortCard::ensureChain` applies to a bay with no unit, here
 with the medium as the one sign of a drive (this card has no type selector). It lives in
 `SmartPortBusDevice`'s INIT (a slot that does not join is skipped), behind a virtual whose
 default is "joins": the //c's and //c Plus's port, whose list is the SmartPort card's chain

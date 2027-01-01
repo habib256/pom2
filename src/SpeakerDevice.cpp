@@ -215,8 +215,9 @@ void SpeakerDevice::setCpuClock(double hz)
 void SpeakerDevice::rebaseStamps(uint64_t cycle)
 {
     // Without this, a restore to a LOWER counter after an accelerator had run
-    // maps every toggle below zero, clamped to stamp 0: garbled sound until
-    // the counter climbs back.
+    // maps every toggle below zero, clamped to stamp 0: a garbled 1/16th of
+    // the tone until the counter climbs back (half an hour after ten minutes
+    // at 4x).
     std::lock_guard<std::mutex> lk(eventMutex);
     stampBaseCycle_ = cycle;
     stampBaseStock_ = static_cast<double>(cycle);
@@ -329,7 +330,8 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
     if (sr == 0) { std::fill_n(output, frameCount, 0.0f); return; }
 
     // Emulated CPU clock, NTSC or PAL (1.0156 MHz): the WRONG standard starves
-    // the reconstructor and glitches continuous speaker music.
+    // the reconstructor (audio consumes more cycles/sec of toggles than the
+    // CPU produces): periodic snap-forward glitches on continuous music.
     const double cpuClockHz = cpuClockHz_.load(std::memory_order_relaxed);
 
     // ~5.33 CPU cycles per sub-sample at 1.0227 MHz and 48 kHz. `double`, so
@@ -381,7 +383,9 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         // Self-heal a front stamped in the FUTURE of the producer's own
         // high-water mark: the consumer is strictly front-ordered, so one such
         // stamp silences every live toggle behind it until the cursor reaches
-        // it. Unreachable in a healthy stream; a reset() racing the push-back
+        // it (~50 s of silence for a stamp a minute ahead). Unreachable in a
+        // healthy stream (recordToggle publishes `latestEventCycle` for every
+        // event it queues); a reset() racing the push-back
         // (also fenced by `queueGen_` below) or a rewind that rolls the CPU
         // clock back under a full queue produces it. Same parity rule.
         size_t futureDropped = 0;
@@ -395,7 +399,8 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         // Consumer-ahead re-anchor, the mirror of the forward catch-up: a
         // cursor left AHEAD of the producer by a time jump (rewind, snapshot
         // load) or a resynced worker stall would have the stale purge eat
-        // every new toggle, leaving clicks or silence. (Not a pause: the mixer
+        // every new toggle (a net parity flip per ~6 ms buffer), leaving
+        // clicks or silence. (Not a pause: the mixer
         // does not call this source then, AudioDevice::setSuspended.) The
         // catchUpCycles threshold leaves rounding-stale events (a few cycles)
         // to the cheap purge.

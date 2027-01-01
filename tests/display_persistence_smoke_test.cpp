@@ -18,9 +18,11 @@
 //
 //   (1) DHGR mono afterglow: the 560-wide path needs its own history,
 //       `persistenceL80` (560×192) beside the 280-wide `persistenceL`, and a
-//       mode switch drops it.
+//       mode switch drops it. Against the 280-wide one there is no per-pixel
+//       decay: MonoAmber DHGR looks identical to MonoWhite.
 //   (2) HGR + Le Chat Mauve is drawn at the card's native 560 dots
-//       (`renderHiResChatMauve80` into `frame80`), not 280.
+//       (`renderHiResChatMauve80` into `frame80`), not 280: the 14 MHz
+//       fidelity is what the card exists to provide.
 //   (3) The phosphor history: decays per EMULATED frame, fades everywhere
 //       whatever the screen shows, and is cleared when the clock goes back.
 //   (4) AppleWin Tv's first frame, and the paused-machine switch override.
@@ -161,7 +163,8 @@ void testHgrChatMauve560()
     LeChatMauveCard chatMauve;
     disp.setChatMauveCard(&chatMauve);
 
-    // HGR, NOT DHGR; 80COL deliberately off.
+    // HGR, NOT DHGR; 80COL deliberately off, to take the
+    // dispatch's non-IIe-80col branch.
     mem.memRead(CLR_TEXT);
     mem.memRead(SET_HIRES);
     mem.memRead(DHIRES_OFF);

@@ -76,7 +76,7 @@ constexpr int sectorsForTrack(int track) { return 12 - (track / 16); }
 //     have a 2 in this field"; at 2:1, "0-6-1-7-2-8-3-9-4-10-5-11" (12
 //     sectors) down to "0-4-1-5-2-6-3-7" (8) — sectorInSlot's order.
 // [A] Applesauce flux captures, every address field decoded (files, hashes:
-//     docs/dev/storage-sony35-drive.md § Sony 3.5" mechanism (`Sony35Drive`, `SmartPortHub`)): Macintosh Pascal 1.0 (Apple 690-5010-A,
+//     docs/dev/storage-sony35-gcr.md § Evidence): Macintosh Pascal 1.0 (Apple 690-5010-A,
 //     400K) $02 on all 800 sectors, SimCity 1.2 (800K) $22 on all 1600, both
 //     2:1; Apple IIgs System Disk 3.1 (800K) $24 on all 1600, 4:1 — each in
 //     sectorInSlot's order in all five zones.

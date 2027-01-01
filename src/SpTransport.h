@@ -98,7 +98,8 @@ public:
     /// Whole-call budget for the next `writeAll`, in milliseconds. The session
     /// layer sets it from its own budget before every write, so that the write
     /// and read halves share one bound: the CPU thread holds stateMutex
-    /// throughout (the panel allows 5 s of read timeout).
+    /// throughout. A fixed 2000 ms here plus the panel's 5 s maximum of read
+    /// timeout would make seven seconds from a single `$C0xx` access.
     ///
     /// Every transport must honour it: a tty output queue drains at the line
     /// rate, so a board that stops taking bytes parks the writer exactly the

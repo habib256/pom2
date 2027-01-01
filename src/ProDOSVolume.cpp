@@ -84,9 +84,9 @@ constexpr std::size_t  kMaxRecursionDepth   = 16;
 // 16 is 12^17 visits, each touching the filesystem). The walk keeps a set
 // of expanded directory blocks (each walked once) and a budget on dirs made.
 // Blocks per directory chain. ProDOS bounds a directory only by its 16-bit
-// entry count and the volume, so neither may the decode: a smaller cap would
-// silently not write back the rest of a large subfolder. `w.expanded` already
-// walks each block once.
+// entry count and the volume, so neither may the decode: a smaller cap
+// (256 blocks is ~3300 entries) would silently not write back the rest of a
+// large subfolder. `w.expanded` already walks each block once.
 constexpr std::size_t  kMaxDirBlockChain    = kMaxVolumeBlocks;
 constexpr std::size_t  kMaxDecodeDirs       = 2048;   // floor of the host-dir budget (the volume's block count when larger)
 
@@ -950,7 +950,8 @@ ProDOSBuildResult buildVolumeFromFolder(const std::string& hostFolder,
     // FREE SPACE: sized to fit its contents exactly, the volume would answer
     // DISK FULL to the guest's first save. Bounded, because the image is a RAM
     // allocation carried in the snapshot payload: 10 % of the content, at
-    // least 64 blocks (32 KB) and at most 4096 (2 MB).
+    // least 64 blocks (32 KB, so an empty folder still takes a few saves) and
+    // at most 4096 (2 MB).
     // See docs/dev/storage-prodos-host-folder.md § ProDOS host folder (`prodos_folder/`).
     std::size_t slackBlocks = (kStructuralBeforeBitmap + payloadBlocks) / 10;
     if (slackBlocks < 64)   slackBlocks = 64;

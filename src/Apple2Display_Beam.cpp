@@ -217,7 +217,7 @@ void Apple2Display::renderInternalSegment(Memory& mem, const Memory::DisplayStat
 // Never move one kind against one demo: calibrate all French Touch parts at
 // once with grouik_sync_probe. Older figures (-25 for PAGE2 / HIRES) are the
 // same placement before the re-anchoring of 2026-11-08: history and eye checks
-// in docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes. Pinned by
+// in docs/dev/display-beam-columns.md § Evidence. Pinned by
 // raster_switch_kind_offset, ft_loader_sync and vbl_edge_phase.
 //
 // This is a column, not a dot: the 7 dots the double-res picture starts early
@@ -244,6 +244,8 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
             //    delayed again after AN3ON is the 2nd LDPS from the access
             //    (+1.30 us), the load of the byte fetched in that cycle; a
             //    bit-7 byte loaded while AN3 is off is not delayed.
+            // Subtracting after the [0,40] clamp equals clamping hpos - 25; a
+            // switch thrown in HBL stays at column 0.
             if (!eightyColNow) col = std::max(col - 1, 0);
             break;
         // PAGE2 / 80STORE / HiRes / 80COL: hpos - 24.
@@ -796,7 +798,7 @@ void Apple2Display::signalInFlightColumn(const Memory& mem, const Memory::Displa
     using namespace pom2::a2v;
     // A switch at column 40 (HIRES/LORES at hpos 64, TEXT at 63) would leave
     // column 39 in flight, but forEachBeamSegment opens no segment there:
-    // not modelled (docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes, "The column in flight").
+    // not modelled (docs/dev/display-beam-columns.md § The column in flight at a change of shift rate).
     if (col <= 0 || col >= 40) return;
     // [F] The MIXED band's text is painted after the demod on the paths
     // that leave it black: its rows are left alone.

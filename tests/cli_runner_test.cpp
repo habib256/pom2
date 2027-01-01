@@ -295,7 +295,8 @@ void testTraceBrkEnablesTheCpuTrace()
 // ── The cross-development gesture: restore, overwrite, jump — held ──────
 // `--session-load part4 --load 6000:part5.bin --run 6000`. The worker must
 // not run between the three, or the restored part executes until the new
-// bytes land. Pinned deterministically by saving a SECOND session inside the
+// bytes land (measured with --cpu-max: hundreds of iterations, 3 runs out
+// of 3). Pinned deterministically by saving a SECOND session inside the
 // held sequence: it must be the first one to the instruction — same PC, same
 // counter — with only the new program's bytes changed.
 void poke(EmulationController& ctrl, uint16_t at, const std::vector<uint8_t>& bytes)

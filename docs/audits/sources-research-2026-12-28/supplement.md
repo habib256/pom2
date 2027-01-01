@@ -200,8 +200,8 @@ index covers titles, forum posts, embedded text and selected OCR pages.
 Use the [catalogue instructions](README.md#using-the-catalogue) to verify or
 restore the files. Scans, snapshots and search data stay outside Git.
 
-Run the **25 targeted CTest cases** below with the SSC and Liron firmware, mouse
-ROMs and Disk II P6 PROM present. The
+All **25 targeted CTest cases** (command below) passed after the model changes,
+with the SSC and Liron firmware, mouse ROMs and Disk II P6 PROM present. The
 [SmartPort test](../../../tests/smartport_hub_warm_reset_test.cpp) checks
 the last enabled and first disabled cycles at the Sony drive for both
 IWM delays. The tests exercise POM2. Only observations on physical

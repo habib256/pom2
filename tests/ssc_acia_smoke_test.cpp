@@ -582,7 +582,8 @@ void testTelnetLineEndingNormalisation()
 
     // CR LF split across two recv() chunks: the caller-owned prevCR state
     // must span the seam, or the LF at the head of chunk 2 becomes a SECOND
-    // CR (the scratch reads are 256 bytes).
+    // CR (the scratch reads are 256 bytes: about one spurious ENTER every
+    // 128 pasted lines).
     {
         bool prevCR = false;
         std::vector<uint8_t> c1{'A', 0x0D};

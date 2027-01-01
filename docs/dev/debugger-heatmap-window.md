@@ -81,10 +81,12 @@ Six independent choices: the columns **MAIN, AUX, ROM & I/O** and the magnified 
 ## The magnified grids
 
 The I/O page, the zero page and the stack, **16 × 16, a cell a byte**, in a hex dump's order (`$x00` top left, `+0..F`
-across, `$00..$F0` down), as **part of the map**, not an overlay.
+across, `$00..$F0` down), as **part of the map**, not an overlay. They fill the three quarters of the ROM column that hold no
+data; at the overview each of these pages is otherwise one row of pixels.
 
 **Layout** (`heatview::layoutMagGrids`): stacked, I/O, zero page, stack, each the column's width, the cells ending on its
-right edge. Hand-tuned sizes:
+right edge. One arrangement only: choosing among five, with square cells, gave grids wider than the column, or none, depending
+on the window. Hand-tuned sizes:
 
 | Item | Value |
 |---|---|
@@ -100,7 +102,7 @@ even the I/O grid cannot fit. A 330 × 510 box (1500 × 860 with the inspector) 
 120-600 × 80-900 at 100 % and 150 %: inside the box, flush right, in order, apart, a taller box never fewer.
 
 **In the map**: `layoutMagGridsOnMap` lays them out as the **fit** transform draws the box, in map units, again only when the
-fit changes, never on a zoom; each frame `magGridToScreen` takes them through the view's transform like every byte, so they
+fit changes (a resize, a column shown or hidden, the UI scale, $0000 at the bottom), never on a zoom; each frame `magGridToScreen` takes them through the view's transform like every byte, so they
 zoom, pan and clip. A grid drawn smaller than the floor is skipped. Pinned at the fit, zoomed ×4 on the I/O grid and panned
 half out.
 
@@ -146,7 +148,7 @@ kept while frozen, drawn only in the bank the CPU uses. The PNG includes the cel
   and per kind how long ago, how often and by which instruction (a button to the listing).
 - Shift-drag selects a range: its summary and **Break on write / read** over it in the bank each byte answers in. Right click:
   BP / BPMR / BPMW / read-or-write by bank, Watch, the listing (also double-click / Enter), the Memory viewer, zoom, copy.
-- Keys (window focused; listed in *Legend and controls*): arrows, Page Up/Down, Esc, Enter, Ctrl+G, Alt+Left/Right, Home,
+- Keys (window focused; listed in *Legend and controls*): arrows and Page Up/Down (move the selection), Esc, Enter, Ctrl+G, Alt+Left/Right, Home,
   + / -, **F** freeze, **C** clear.
 - **PNG** of the map with its rails, 2 px a byte, `screenshots/`.
 

@@ -3,7 +3,10 @@
 The emulator comparison's gaps, IIgs excluded: what was implemented and what
 stays open. The open table was reconciled with the backlog and the code on
 2027-01-01; a row without a link has no other home and was not re-tested. Each
-change and its checks: CHANGELOG entries of 2026-10-17 to 2026-10-19.
+change and its checks: entries of 2026-10-17 to 2026-10-19 in the
+[archived changelog](../archive/CHANGELOG-pre-1.3.0.md). The validation runs of
+2026-10-17 were on macOS: no sanitizer, Windows/Pi/Intel, interactive browser or
+physical-card run was claimed.
 
 ## Implemented
 

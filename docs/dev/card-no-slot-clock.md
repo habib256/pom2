@@ -35,7 +35,7 @@ Stepped *"starting with bit 0 of register 0 and ending with bit 7 of register 7"
 |---|---|
 | 0 | hundredths of a second, 00-99 ([B] Dallas DS1215 sheet, Figure 5): of the host's second, or of the emulated one in a recording and in the SDK, so a replay reads the same bytes. A written value is kept in the offset |
 | 1, 2 | seconds, minutes |
-| 3 | hour. **Bit 7 = 12/24-hour mode** (high = 12-hour, then bit 5 is AM/PM with high = PM; in 24-hour mode bit 5 is the second 10-hour bit). The clock reads back in the form it was set in |
+| 3 | hour. **Bit 7 = 12/24-hour mode** (high = 12-hour, then bit 5 is AM/PM with high = PM; in 24-hour mode bit 5 is the second 10-hour bit): 3 PM is `$A3`, or `$15` in 24-hour form. The clock reads back in the form it was set in |
 | 4 | day of week: a counter of its own, kept as written (an offset from the date's weekday) |
 | 5, 6 | date, month |
 | 7 | year, 2 digits, placed in the host's century |
@@ -62,7 +62,7 @@ walking the 64-bit key by accident is not a practical risk.
 **Hooks.** The slot hook is in `memReadSlow`'s slot-ROM tail and the `slotRomWrite` branch of `memWriteSlow`. The `$D000`
 ROM fast path in `Memory::memRead` (`Memory.h`) carries `!(noSlotClock_ && !iieMode && addr >= 0xF800)`, stepping aside
 for the II/II+ window only; the //e / //c hooks live inside the INTCXROM / SLOTC3ROM branches, and the
-`iieMode && addr >= 0xC100` fast path just below is skipped whenever a No-Slot Clock is fitted (`!noSlotClock_`).
+`iieMode && addr >= 0xC100` fast path just below (`$C100-$CFFF`) is skipped whenever a No-Slot Clock is fitted (`!noSlotClock_`).
 
 ## What actually probes it
 

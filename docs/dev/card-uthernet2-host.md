@@ -126,4 +126,5 @@ telnet listener). The register model, the rings and MACRAW/IPRAW are unaffected.
 
 ## Tests
 
-`w5100_name_resolver`, `w5100_socket_seam`, `uthernet2_w5100_smoke`, `session_cards_net` (sessions, restricted host).
+`w5100_name_resolver`, `w5100_socket_seam`, `uthernet2_w5100_smoke` (snapshot round trip, a live TCP
+socket coming back CLOSED), `session_cards_net` (sessions, restricted host).

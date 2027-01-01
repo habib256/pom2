@@ -14,7 +14,7 @@
 // parameter ROM (roms/ssi263a.bin, or $POM2_SSI263_ROM) when it is present
 // and SKIPs that half otherwise: the dump is not in the repository, and not
 // yet in POM2's firmware archive either
-// (docs/dev/audio-ssi263.md § SSI 263 speech chip: registers, requests, timing, evidence, "The three voices").
+// (docs/dev/audio-ssi263-voices.md § The parameter ROM).
 
 #include "Ssi263.h"
 #include "Ssi263Native.h"

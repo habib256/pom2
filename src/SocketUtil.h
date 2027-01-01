@@ -146,7 +146,7 @@ inline iolen_t sendNoSignal(socket_t fd, const void* buf, std::size_t n)
 // server), and a blocking ::connect() is NOT bounded by SO_SNDTIMEO:
 // measured 2026-08-21 on macOS against 192.0.2.1 (TEST-NET-1, swallows
 // SYNs), connect() returned after 75 s with the option asking for 8 (see
-// docs/dev/card-fujinet.md § FujiNet card: the guest side). Both run on threads a user is
+// docs/dev/network-fujinet-n-device.md). Both run on threads a user is
 // watching, so they get hard deadlines here. Shared by FujiNetNetDevice and
 // TnfsClient.
 

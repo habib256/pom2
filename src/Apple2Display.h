@@ -914,8 +914,10 @@ private:
     // whole picture: a Le Chat Mauve "Eve" has its own $C0B0-$C0BF registers,
     // which select the colour-TEXT renderer (and with it the 560-wide
     // frame80), reach the card through SlotBus::broadcastVideoSwitch and —
-    // unlike $C05E/$C05F — push NO video event. That card is the //c PAL
-    // profile's built-in slot 7, the French Touch / DIX target hardware.
+    // unlike $C05E/$C05F — push NO video event: right after `STA $C0B9` every
+    // other term of the key agrees, and the skip would serve a stale screen at
+    // the wrong geometry. That card is the //c PAL profile's built-in slot 7,
+    // the French Touch / DIX target hardware.
     //
     // `textSharp` ("Crisp full-screen TEXT") is a host-side knob, invisible to
     // every other term like the colour mode: off, the OE-CPU path demodulates

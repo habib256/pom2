@@ -55,13 +55,15 @@
 //
 // One image, one writer (AdtServer.h): a volume POM2 already uses is refused
 // at Start and a served volume is refused to every drive until its server
-// stops (AdtVolumeClaim.h: every server makes its claim). The window adds its own refusal, in
-// words: Start is disabled while the OTHER Apple II's server holds one of the
-// files chosen. While a server runs, step 2 shows what THAT server holds
+// stops, by the claim of the server that starts (AdtVolumeClaim.h: every
+// server makes it). The window adds its own refusal, in words, before either
+// is asked: Start is disabled while the OTHER Apple II's server holds one of
+// the files chosen. While a server runs, step 2 shows what THAT server holds
 // (AdtHost::config, or the card's AdtMachinePort), never the drafts typed for
 // the other one.
 //
-// What the window reads of a running server each frame goes through AdtHost's
+// The window only presents and drives what AdtHost / AdtEngine offer. What it
+// reads of a running server each frame goes through AdtHost's
 // and AdtEngine's own mutexes (AdtHost::state / lastError / log / status /
 // udpStatus / audioStatus, AdtEngine::status), gathered once into a `Live`
 // value; nothing else is shared with the server's thread. The sound devices

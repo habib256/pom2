@@ -369,9 +369,10 @@ bool Settings::save() const
     }
     // state.cfg holds the AI control server's auth token: whoever reads it can
     // drive the emulator, mount images and write snapshots over the user's
-    // files. Owner-only, set on the TEMP file, before the rename, so the
-    // published file is never briefly world-readable. A no-op on Windows,
-    // where %APPDATA%\POM2 already has a per-user ACL.
+    // files, and a 0644 file in a shared $HOME hands it to every local account.
+    // Owner-only, set on the TEMP file, before the rename, so the published
+    // file is never briefly world-readable. A no-op on Windows, where
+    // %APPDATA%\POM2 already has a per-user ACL.
     {
         std::error_code permEc;
         fs::permissions(tmp,
@@ -462,9 +463,10 @@ void Settings::setBool  (const std::string& key, bool  v) { store[key] = v ? "tr
 void Settings::setInt   (const std::string& key, int   v) { store[key] = std::to_string(v); }
 void Settings::setFloat (const std::string& key, float v)
 {
-    // ostream's default 6 digits do not round-trip a float (1.0f/3.0f comes
-    // back different); `max_digits10` (9) always does. Emit the SHORTEST width
-    // that round-trips, so the hand-editable file stays free of noise digits.
+    // ostream's default 6 digits do not round-trip a float (1.0f/3.0f writes
+    // "0.333333" and comes back different: a one-shot shift, not cumulative);
+    // `max_digits10` (9) always does. Emit the SHORTEST width that round-trips,
+    // so the hand-editable file keeps "0.5", not "0.500000000".
     std::string out;
     for (int prec = 6; prec <= std::numeric_limits<float>::max_digits10; ++prec) {
         std::ostringstream os;

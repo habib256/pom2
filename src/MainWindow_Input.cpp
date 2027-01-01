@@ -85,10 +85,11 @@ void MainWindow::injectAscii(uint8_t apple2Code)
 {
     // Not under lockState(), on purpose. queueKey, pasteText,
     // pendingPasteSize, cancelPaste, setKeyHeld and releaseHeldKeys take the
-    // keyboard's own finer lock (`Keyboard::mtx_`), so the UI and the AI
-    // server never contend with the worker; the Open/Solid-Apple, Shift and
-    // Control setters are atomics. With the slot-bus topology reads (4play,
-    // SNES MAX) these are the Memory entry points this file reaches unlocked.
+    // keyboard's own finer lock (`Keyboard::mtx_`; the kiosk key path too), so
+    // the UI and the AI server never contend with the worker; the
+    // Open/Solid-Apple, Shift and Control setters are atomics. With
+    // the slot-bus topology reads (4play, SNES MAX) these are the Memory entry
+    // points this file reaches unlocked.
     controller->memory().queueKey(apple2Code);
 }
 
@@ -103,6 +104,8 @@ void MainWindow::onChar(unsigned int codepoint)
     // character arriving here too is the host's composition of the same
     // press (macOS Option+[ is '{') and would type a second key.
     if (appleKeys_.hostOpen || appleKeys_.hostSolid) return;
+    // Forwarded as-is, lowercase included: Applesoft and the Monitor pick
+    // whichever case the user typed.
     if (codepoint >= 0x20 && codepoint < 0x80) {
         injectAscii(static_cast<uint8_t>(codepoint));
         return;

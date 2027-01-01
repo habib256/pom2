@@ -186,8 +186,9 @@ namespace {
 // The sizes a motherboard ROM image comes in: whole 2 KB chips stacked up to
 // $FFFF (2-16 KB), the 20 KB ][+ pack and the 32 KB two-bank dumps. Anything
 // else is a truncated or foreign file and must be refused: fitted under $FFFF,
-// a half-copied apple2e.rom would put ROM bytes in user RAM and report success,
-// and a 64 KB dump would cover the whole address space.
+// a half-copied 20000-byte apple2e.rom would land at $B1E0 — ROM bytes in user
+// RAM, no $C100-$CFFF split — and report success, and a 64 KB dump would cover
+// the whole address space.
 bool plausibleMainRomSize(std::size_t n)
 {
     if (n == 20 * 1024 || n == 32 * 1024) return true;
@@ -483,9 +484,10 @@ void Memory::advanceCyclesVideo()
     // Invariant: `vblFrameBase_ % frameCycles == 0`. setVideoStandard() flips
     // NTSC↔PAL on a running machine, and the rollover test cannot notice (17030
     // and 20280 are within a factor of two): the stale residue would put the
-    // VBL edge on the wrong scanline, out of step with `$C019`,
-    // `pushVideoEventLocked` and `Apple2Display::frameCycleToPos` (true
-    // modulos). So re-derive the base whenever the DERIVED period moves.
+    // VBL edge on the wrong scanline (252 instead of 192 after an NTSC boot then
+    // a switch to //c PAL), out of step with `$C019`, `pushVideoEventLocked` and
+    // `Apple2Display::frameCycleToPos` (true modulos). So
+    // re-derive the base whenever the DERIVED period moves.
     const uint64_t frameCycles = kCyclesPerScanline * kScanlinesPerFrame;
     if (frameCycles != vblFrameCycles_) {
         vblFrameCycles_ = frameCycles;
@@ -519,11 +521,13 @@ void Memory::advanceCyclesVideo()
     // cycles) and becomes the published frame the UI renders from. Decoupled
     // from both the worker's tick (any length under the host's pacing) and the
     // UI's vsync: a 60 Hz UI over 50 Hz PAL content re-renders the same
-    // published frame instead of stealing a half-recorded one (mid-scanline
-    // effects like French Touch *Mad Effect* would flicker). Legacy mode:
-    // tests bracket synchronously via beginVideoEventFrame().
+    // published frame instead of stealing a half-recorded one (that loses
+    // ~1 take in 6 under PAL: mid-scanline effects like French Touch *Mad
+    // Effect* flicker at ~10 Hz). Legacy mode: tests bracket synchronously via
+    // beginVideoEventFrame().
     // The boundary is `vblFrameBase_` moving: compare it, never divide by
-    // `frameCycles` again (~2 % of the core on an M1, more on a Cortex-A72).
+    // `frameCycles` again (~2 % of the core on an M1, more on a Cortex-A72, whose
+    // `udiv` is slower).
     if (!legacyEventBracket_ && vblFrameBase_ != lastVideoFrameStart_) {
         onVideoFramePublished(lastVideoFrameStart_, !videoEvents_.empty());
         lastVideoFrameStart_ = vblFrameBase_;
@@ -1605,7 +1609,8 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
     //
     // Do not replace it with a text/HGR row-interleave formula: that gives the
     // same byte in active video but diverges during HBL (the `addend0=0x0D
-    // + h-carries` sum, and the $1000 that only a ][ adds there).
+    // + h-carries` sum, and the $1000 that only a ][ adds there) and on page-2
+    // HGR (another base).
     // The line count follows the video standard: under PAL a vapor-lock must
     // recur every 20280 cycles, or French Touch / DIX lose their frame sync.
     constexpr uint64_t kCyclesPerLine  = 65;

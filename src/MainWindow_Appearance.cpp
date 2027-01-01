@@ -83,6 +83,7 @@ void MainWindow::renderAppearanceMenu()
         }
 
         pom2::menuHeading("Zoom");
+        // In percent, the unit other desktop apps use for this control.
         // Applied when the slider is LET GO, not while it moves: applying it
         // resizes this menu and the slider with it, so the grab would slide
         // out from under the pointer and the value run away. While held, the

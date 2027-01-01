@@ -155,7 +155,8 @@ int main()
     // The word after `version` says WHICH Apple the state came from. CPU/MEM/
     // MEX restore unconditionally, so without it a //e snapshot loaded on a
     // //c puts PC and 64 KB of RAM against a different ROM and memory map and
-    // freezes with no diagnostic. Users hand snapshots to each other.
+    // freezes, or silently runs the wrong code, with no diagnostic. Users
+    // hand snapshots to each other.
     {
         const std::uint32_t kId = 0xC0FFEEu;
         std::vector<std::uint8_t> blob;

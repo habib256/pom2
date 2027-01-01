@@ -471,7 +471,8 @@ private:
     bool stepOutPopIsAReturn(int after) const;
     /// Atomic, alone among this class's members, because Stop clears it from
     /// the UI thread, without `stateMutex` (see clearTransient), while the CPU
-    /// worker may be reading it in `onInstruction`. Relaxed.
+    /// worker may be reading it in `onInstruction`. A relaxed load costs what
+    /// a plain bool would, and only on the debugged loop.
     /// `transientAddr_`/`Reason` stay plain: they are only ever READ once this
     /// flag is seen true, and the clear never rewrites them.
     std::atomic<bool> transientArmed_{false};

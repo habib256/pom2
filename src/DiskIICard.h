@@ -400,7 +400,8 @@ public:
     /// Both drives, for the background autosave (MediaAutosave.h). A burst not
     /// yet folded into the image is picked up by the next capture: nothing is
     /// retired that was not captured. No capture, not even a FORCED one (POST
-    /// /disk/sync, the save before a mount into the other drive), is taken
+    /// /disk/sync, the save before a mount into the other drive: the quiet
+    /// period that keeps the timed one off does not apply to it), is taken
     /// while the controller is WRITING to the drive: the sequencer folds a
     /// burst in every 30 transitions, so the surface holds a torn sector, which
     /// a sector image refuses to save ("no longer decodes", leaving a stray

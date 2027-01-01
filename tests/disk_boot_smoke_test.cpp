@@ -105,8 +105,9 @@ int bootAndVerify(const std::string& romPath, const std::string& promPath,
     // handover, and the PROM's boot is only ~200 k cycles. "PC leaves $C6xx"
     // is NOT the test: the PROM's slot-detect does `JSR $FF58` into the
     // monitor's RTS after 5 387 cycles, before it has read anything. Nor is
-    // `ram[$0800] != 0`: the loaders clear the page and refill it later, so a
-    // late sample can pass by luck.
+    // `ram[$0800] != 0`: the loaders clear the page and refill it later
+    // (non-zero again at ~2.16 M cycles, PC=$3E7D), so a late sample can pass
+    // by luck.
     constexpr int kMaxCycles = 5'000'000;
     int  totalCycles = 0;
     bool enteredProm = false;

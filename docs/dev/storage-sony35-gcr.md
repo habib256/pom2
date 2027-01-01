@@ -59,7 +59,7 @@ the cell counts, the sector order and the format byte.
 - CPU cycles per revolution = `60 × clock / RPM`, the clock being the video standard's
   crystal clock (`Sony35Drive::setStandardClock`), never the accelerated one: the IWM
   counts ticks of the same crystal, so an accelerator must not stretch the revolution
-  (`device_standard_clock`).
+  (`device_standard_clock`). The NTSC constant on a PAL machine makes the turn 0.7 % long.
 - 64-entry `kGcr6fw[]` (MAME line 967); `gcr6Encode(va,vb,vc)` packs 3 in, 4 out (MAME
   line 512).
 - Per sector, in cells: self-sync 248 + D5AA96 24 + 5 GCR header bytes 40 + DEAAFF 24 +

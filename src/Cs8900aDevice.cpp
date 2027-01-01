@@ -828,7 +828,8 @@ void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
         // register as it stands when the host goes on to BusST, not a snapshot
         // taken at the high byte: A2osX's uthernet.drv writes the HIGH byte
         // first, then the low, and VICE's commit-on-odd would pair the new
-        // high byte with the previous frame's low one. [D] AppleWin
+        // high byte with the previous frame's low one (a 298-byte DHCP REQUEST
+        // leaves as 292, a 292-byte DISCOVER as 256: no answer). [D] AppleWin
         // Uthernet1.cpp:391-410 @ 0aee064a re-validates on every
         // byte and reads TxLength live when the frame fills; so does this.
         // A rejected value keeps the transmit command pending, so the second

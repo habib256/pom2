@@ -94,7 +94,7 @@ bit, *"roughly 30%"* of them 1 (`kWeakOnes`).
   align on it**: a 4-zero run then has one candidate half a cell before the real pulse and always
   frames the same way. *Decimal and Percent Word Problems* looks for `BF DA EF AF` behind such runs
   and needs a turn that frames them differently: it boots in AppleWin, which follows the reference
-  (`Disk.cpp` `DataLatchReadWriteWOZ` @ 6e6df2cb), not with MAME's placement.
+  (`Disk.cpp` `DataLatchReadWriteWOZ` @ 6e6df2cb), not in MAME, nor in POM2 with MAME's placement.
 - [B] The MC3470 data sheet shows a fixed-gain amplifier, no AGC, so the usual "the amplifier hunts"
   story is not supported by the chip. [A] No measurement found, and no known protection counts the
   ones.

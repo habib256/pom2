@@ -17,8 +17,8 @@ fenarinarsa's page monitor, from French Touch's AppleWin fork (v1.29.15v100FT).
 - **Page on screen** is `hgrpaint::scannedVideoPage`: PAGE2 picks the scanned page only with 80STORE off ([B] Sather,
   *Understanding the Apple IIe*, Table 8.7). A status line says what the machine shows (mode, page, MIXED's four text
   lines, 80STORE) and what each pane shows.
-- **Defaults** (owner, 2026-11-29): **split**, A on the page on screen, B on the page not displayed. A user who unticks
-  Split keeps it unticked.
+- **Defaults** (owner, 2026-11-29): **split**, A on the page on screen, B on the page not displayed: the
+  double-buffering pair. A user who unticks Split keeps it unticked.
 - **Toolbar**: Split, Stack vertically (split only), Colour (off = monochrome), Zoom (Fit, or 1x-4x of 280 x 192, the
   panes then scrolling).
 - **Hover** (`monitorCellAt`): the byte under the mouse in either pane (address, main or aux, value, x / y in that mode's

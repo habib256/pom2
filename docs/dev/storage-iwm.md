@@ -46,7 +46,7 @@ another cell than the read that verifies it.
 | No flux | amplifier noise (`noiseTransition`) | MAME shifts zeros |
 | Catch-up | bounded (`kMaxSyncCatchUpTicks`) | see § Snapshots |
 | Flux query | asks from `lastSync_` | MAME asks after `m_last_sync+1` (`iwm.cpp:402` @ mame0289, an attotime there). POM2's backends return whole ticks, floored, and `nextFluxChange` is a local reset on every `sync()` entry: a transition one tick past the last sync point would be lost for good, about once every 35 bytes, fatal for a 700-byte data field |
-| Asynchronous data latch | clears 14 FCLK after a DATA READ only | [B] IWM spec rev 19 p. 3; MAME arms it on any access (`iwm.cpp:284-285`) |
+| Asynchronous data latch | clears 14 FCLK after a DATA READ only; an odd read is none (it drives nothing, below) | [B] IWM spec rev 19 p. 3; MAME arms it on any access (`iwm.cpp:284-285`) |
 | Slow-8M read window (bits 4-3 = 10) | 32 ticks | [B] spec p. 4 and p. 2; MAME 36 (`iwm.cpp:357`) |
 | First byte of an asynchronous write | loaded half a cell after the write state begins: 7, 8, 14 or 16 FCLK by mode | [B] the spec p. 2 says seven CLK, Apple's IWM notes of 29 Nov 1983 "Eight +/- 1/2" |
 | WRDATA | toggles half a cell after that load; each next byte loads as the last cell ends | [B] those notes, sheet 2; [A] 28 FCLK on a real Liron in mode $07; MAME's first flux comes after half of it |

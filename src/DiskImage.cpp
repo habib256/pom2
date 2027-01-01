@@ -1738,14 +1738,14 @@ uint8_t DiskImage::bitAt(int qt, int bitIdx) const
 // ~2.2 % fast (a revolution is 195.6 ms rather than 200; a GCR byte
 // arrives every 32 CPU cycles rather than 32.7).
 //
-// NOT changed, deliberately (2026-09-07 audit). Carrying 8.17 means
-// re-basing the whole 5.25" timeline on a finer unit, shared by
-// `expandTrackFlux`, `trackPeriod`, `getNextTransition`, the weak-gap
-// threshold below, `writeFlux`'s cell windows and every angular anchor: no
-// constant swap. It would move the byte cadence that every pinned disk test,
-// the DIX/OLDSKOOL raster probes and the write-splice geometry are
-// calibrated against, so it belongs with a pass that can re-bless the
-// corpus hashes.
+// NOT changed, deliberately (2026-09-07 audit). `lssCyclesPerCell` returns an
+// INTEGER: carrying 8.17 means re-basing the whole 5.25" timeline on a finer
+// unit, shared by `expandTrackFlux`, `trackPeriod`, `getNextTransition`, the
+// weak-gap threshold below, `writeFlux`'s `k*8 + 1 .. k*8 + 7` cell windows
+// and every angular anchor: no constant swap. It would move the byte cadence
+// that every pinned disk test, the DIX/OLDSKOOL raster probes and the
+// write-splice geometry are calibrated against, so it belongs with a pass
+// that can re-bless the corpus hashes.
 int DiskImage::lssCyclesPerCell() const
 {
     // Not always a multiple of 4 (Passport.py writes 29, Prisoner 2 needs
@@ -1814,7 +1814,7 @@ namespace {
 // ── Weak-bit noise ───────────────────────────────────────────────────────
 //
 // A read channel with no flux to follow emits spurious pulses. By grade
-// (long form: docs/dev/storage-disk2-surface.md § Flux events and the revolution anchor, "Weak bits are a 30 % draw"):
+// (long form: docs/dev/storage-disk2-surface.md § Noise: blank tracks and weak bits):
 // [B] WOZ 2.1 reference, "Freaking Out Like a MC3470": while a 4-bit window
 //     of the track's bits is zero, output a random bit, "roughly 30%" of
 //     them 1. The ONE primary statement of a density, POM2's (`kWeakOnes`).
@@ -1829,7 +1829,7 @@ namespace {
 //     from its 3rd zero, 12 µs after the last transition. MAME's 16 µs walk
 //     never lets Decimal and Percent Word Problems frame its runs
 //     differently from turn to turn. On the cell grid, off the platter's
-//     drift (measured the sturdiest, DEV.md).
+//     drift (measured the sturdiest: same section).
 //
 // The zone is a pulse TRAIN for its whole length, redrawn each revolution:
 // that is what makes a weak-bit protection read differently on two passes.
@@ -1947,10 +1947,11 @@ int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revol
                                        : int64_t{f[idx - 1]};
 
     // Weak zone (block above). A pulse train for as long as the zone lasts,
-    // not one blip per revolution: on a long unformatted stretch with flux
-    // either side, the sequencer would shift zeros, `lssData` bit 7 never
-    // come up and `LDA $C08C,X / BPL -3` starve (`blankTrackPulse` only
-    // covers a track with NO flux at all).
+    // not one blip per revolution (and none when the caller asks after it has
+    // passed: measured, 2 of every 4 revolutions on a one-event track): on a
+    // long unformatted stretch with flux either side, the sequencer would
+    // shift zeros, `lssData` bit 7 never come up and `LDA $C08C,X / BPL -3`
+    // starve (`blankTrackPulse` only covers a track with NO flux at all).
     if (nextPos - prevPos >= kWeakGapLss) {
         const int64_t base      = origin + fullRevs * period;
         const int64_t weakStart = base + prevPos + kWeakFirstLss;
@@ -1981,7 +1982,7 @@ int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revol
 // cells on the WRITE's own clock, framed into nibbles as the read sequencer
 // frames them and laid down from the nibble under the head when the burst
 // began. `writeFraming[track]` carries what a flush cuts in two.
-// Long form: docs/dev/storage-disk2-surface.md § Flux events and the revolution anchor, "Write framing (non-WOZ)".
+// Long form: docs/dev/storage-disk2-surface.md § Write bursts, "Framing (non-WOZ)".
 //
 // [D] MAME `imagedev/floppy.cpp` write_flux :1209-1243, find_position
 // :1067-1089 @ mame0289 — `revolutionStart` is the read side's anchor: reduce

@@ -37,12 +37,14 @@ CP/M Card, drives RST 30, `$F7`, for both its sources, its tick and the Apple's
 - **MEMPTR/WZ**: `BIT n,(HL)` leaks WZ's high byte into X/Y, so WZ is maintained
   across every instruction that loads it (indexed EA, 16-bit loads, ADD/ADC/SBC
   16, EX (SP), jumps/calls, I/O, block ops, interrupts). zexall cannot check it
-  (its harness runs `LD SP,($0111)` before every test, so WZ is always `$0112`);
+  (its harness runs `LD SP,($0111)` before every test, so WZ is always `$0112` and
+  X/Y must only be 0);
   the SingleStepTests sweep compares WZ directly.
 - **SCF/CCF** X/Y = `((Q ^ F) | A) & 0x28`, Q = F if the previous instruction
   wrote F, else 0: the Zilog NMOS rule ([A by report] raxoft/z80test @ c490c0ca,
   CRCs from a real 48K Spectrum; `z80_q_flags`). Young v0.91's table copies A
-  alone, the NEC part's behaviour. `POP AF` and `EX AF,AF'` leave Q = 0 (the
+  alone, the NEC part's behaviour: without Q, ~22 % of the SingleStepTests `37`/`3f`
+  vectors fail, on F bits 3 and 5 only. `POP AF` and `EX AF,AF'` leave Q = 0 (the
   same vectors). [F] that a DD/FD prefix and an interrupt entry do: no vector
   covers the entry; for the prefix [D] SingleStepTests z80/v1 dd 37 and fd 3f @
   ebe1875d agree, and [A by report] hoglet67/Z80Decoder's wiki ("Undocumented
@@ -81,7 +83,8 @@ On every iteration of `INIR`/`OTIR`/`INDR`/`OTDR` that still has work to do
   so the flag that lands is the *inverse* of the `(pv_old ^ pv())` it stores: P/V
   ends up SET when the two agree.
 - **zexdoc/zexall are blind to this**: they run under CP/M and never execute an
-  I/O block instruction. Pinned by `z80_block_io_flags`.
+  I/O block instruction, and stay 100 % green with the non-repeating INI/OUTI
+  formula, which is wrong on ~99.5 % of the vectors of the four repeating opcodes. Pinned by `z80_block_io_flags`.
 - [A by report] P. Helcmanovsky's Z80 Block Flags Test v5.0, which prints the
   same values on a Mostek MK3880 (screen on the redcode/Z80 wiki), run on this
   core on 2026-12-25 with the Spectrum's three ROM calls stubbed: all 60 F values

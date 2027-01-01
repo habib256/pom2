@@ -53,7 +53,8 @@ bool hostSpecialFile(const fs::path& p)
 // read-only bit — the inverse of the build's `pf.access` (ProDOSVolume.cpp:
 // $01 when the host file is read-only). `writeFileAtomic` keeps the original's
 // mode, so a guest LOCK or UNLOCK reaches the host only here. It is the
-// `MediaNotch.h` rule one level down: no `,attr` in the host name.
+// `MediaNotch.h` rule one level down: no `,attr` in the host name,
+// the state lives where every other tool sees it.
 //
 // [B] ProDOS 8 Technical Reference Manual § B.4.2.3, Fig. B-14 (p. 172,
 // page image of the typeset edition): the access byte, directory entry +$1E —
@@ -162,11 +163,12 @@ static std::string foldHostCase(std::string s)
 
 // `folded` (optional) also refuses a name that differs from one already
 // reserved only in CASE. Two NEW guest files `HELLO` (TXT) and `HELLO.TXT`
-// (TXT) compose `HELLO.txt` and `HELLO.TXT`: one file on macOS / Windows (the
-// second would go to .pom2-conflicts/ for good), and on Linux the next build
-// would swap their contents. A name going back to its OWN host
-// file is `exactOnly` (still recorded in `folded`): a case-sensitive folder
-// may hold `Foo.txt` and `FOO.TXT` as two files, each going back home.
+// (TXT) compose `HELLO.txt` and `HELLO.TXT`: one file on macOS / Windows (just
+// stamped by the first write, so newer than the mount: the second would go to
+// .pom2-conflicts/ for good), and on Linux the next build would swap their
+// contents. A name going back to its OWN host file is `exactOnly` (still
+// recorded in `folded`): a case-sensitive folder may hold `Foo.txt` and
+// `FOO.TXT` as two files, each going back home.
 std::string reserveHostName(std::unordered_set<std::string>& used,
                             const std::string& name,
                             std::unordered_set<std::string>* folded,

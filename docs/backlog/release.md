@@ -256,7 +256,8 @@ POSIX-only calls, missing transitive includes.
 
 **In place:** the `linux-quick` CI job (GCC, `-Werror`, the three application targets, no
 tests) answers in minutes; `tools/check_includes.sh` covers the transitive-include class.
-**Not done:** a pre-push hook, and a grep for GL calls outside `OpenGLShader.h`.
+**Not done:** a pre-push hook (a Linux container build before pushing costs minutes), and a
+grep for GL calls outside `OpenGLShader.h`.
 
 <a id="release-008"></a>
 

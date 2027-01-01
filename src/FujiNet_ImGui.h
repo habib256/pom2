@@ -60,8 +60,9 @@ public:
         int         serialBaud = 115200;
         int         timeoutMs  = 250;
 
-        /// Candidates from SerialPort::enumerate(), refreshed on demand:
-        /// it scans /dev, too slow for every frame.
+        /// Candidates from SerialPort::enumerate(), refreshed on demand,
+        /// not every frame: it scans /dev, and the list only changes when
+        /// hardware is plugged in.
         std::vector<std::pair<std::string, std::string>> serialDevices;
 
         std::vector<DeviceRow> devices;

@@ -157,7 +157,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     uint64_t audioCursor = 0;
     /// Sub-cycle remainder of the cursor. cyclesPerSample is ~23.19 at
     /// 44.1 kHz: truncated per sample, the cursor would run 0.8-1.4 % slower
-    /// than the producer. Same idiom as SpeakerDevice::subSampleAccum.
+    /// than the producer (the PAL/NTSC gap is 0.7 %). Same idiom as
+    /// SpeakerDevice::subSampleAccum.
     double   cursorFrac = 0.0;
     /// Cycle-stamped register writes not yet rendered. PERSISTENT across
     /// callbacks — see the jitter-buffer note in `render`.
@@ -241,7 +242,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         const bool  isMuted = muted.load(std::memory_order_relaxed);
         const float vol     = volume.load(std::memory_order_relaxed);
 
-        // Snapshot both chips' register banks under the parent mutex.
+        // Snapshot both chips' register banks under the parent mutex. Keep it
+        // brief (32 bytes): the CPU thread takes this mutex on every VIA write.
         // The two counters copied with them are telemetry: a PB2=0 reset and
         // an R13 store reach this thread as stamped events (applyEvent).
         uint8_t  regSnap[2][kAyNumRegs];
@@ -339,6 +341,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // `pending.back().cycle` (zero lag): ~90 % of writes (measured at 1
         // per 1000 cycles) then collapse onto the buffer edge, where only the
         // last value of each register survives: volume PWM and digis are lost.
+        // The cursor also over-runs the next burst and trips the re-anchor
+        // roughly every third buffer.
         //
         // SIZING THE LAG: between bursts the lag falls by one full burst,
         // then jumps back when the next one lands. A target of ONE burst
@@ -347,7 +351,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // TWO keep it in [1, 2] bursts.
         //
         // `burst` is one PAL video frame, the slower of the two refresh
-        // rates. Cost: ~40 ms of added latency on this card.
+        // rates. Cost: ~40 ms of added latency on this card, inaudible for
+        // music/SFX and far cheaper than a resync.
         const uint64_t burst = static_cast<uint64_t>(
             replayHz / 50.0);
         // Plus this callback's own span: the whole buffer is rendered at
@@ -364,8 +369,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // the last write, that silence reads as the cursor catching up (margin
         // left: 1.06 ms on DD1, 9.6 ms on DD2, whose writes are 40x denser).
         // Each false trip is a dropout: the cursor jumps back ~30 ms and the
-        // bank freezes for 40-46 ms. Measured 4-71 times per 25 s with a host
-        // 0.5 % slow or one dropped frame per 200 ms. A synthetic harness with
+        // bank freezes for 7-8 callbacks (40-46 ms, two frames).
+        // Measured 4-71 times per 25 s with a host 0.5 % slow or one dropped frame per 200 ms. A synthetic harness with
         // an unbroken write stream never shows it.
         //
         // `producerNow > targetLag`: otherwise `desired` would be cycle 0
@@ -405,11 +410,11 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         for (int ci = 0; ci < 2; ++ci) {
             // NEITHER counter may drive this thread: both count at CPU-NOW,
             // ~40 ms ahead of the cursor, so a retrigger would come early
-            // (13.8 % of the render's RMS on Digidream 1) and a /RESET would
-            // be overwritten by the pre-reset writes still queued (the last
-            // note held for ever). Both effects arrive as
-            // stamped events instead (`kRegAyReset`, reg 13 in `applyEvent`),
-            // queued for every write, same value included.
+            // (Digidream 1: 202 spurious ones in 25 s, its 103 R13 stores x 2
+            // chips, 13.8 % of the render's RMS) and a /RESET would be
+            // overwritten by the pre-reset writes still queued (the last note
+            // held for ever). Both effects arrive as stamped events instead
+            // (`kRegAyReset`, reg 13 in `applyEvent`), queued for every write, same value included.
             chip[ci].lastSeenResetCount    = resetCountSnap[ci];
             chip[ci].lastSeenEnvWriteCount = envWriteCountSnap[ci];
         }
@@ -505,7 +510,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                 // steps at periods below 2) and weights the partial end ticks by their duration.
                 // The sample is also SPLIT at each register write, so
                 // CPU-driven edges (volume-PWM digidrums, Digidream 2's
-                // channel-A "SID voice") keep their sub-sample position.
+                // channel-A "SID voice") keep their sub-sample position
+                // (unsplit, they land 0 to one sample early, never late).
                 float  acc      = 0.0f;
                 double segStart = 0.0;   // fraction of the sample done
                 for (std::size_t k = evFirst; k < evLast; ++k) {
@@ -532,7 +538,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             // ONE AY x 3 channels x peak 1.0 = 3.0 per side, so `/3` is the
             // headroom-safe normalisation. Keep the mix strictly LINEAR: a
             // `tanh` soft knee audibly intermodulates software that drives
-            // both AYs (Digidream 1). Loudness is the user's knob.
+            // both AYs (Digidream 1, whose 6-channel sum at `/3` routinely
+            // exceeds unity). Loudness is the user's knob.
             const float dcOutL = dcL.process(chipOut[0] * (1.0f / 3.0f));
             const float dcOutR = dcR.process(chipOut[1] * (1.0f / 3.0f));
             if (gainRamp < gainTarget)

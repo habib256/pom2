@@ -22,7 +22,8 @@
 //      thread's `pending` deque holds ~40 ms of un-rendered writes, consumed
 //      strictly front-ordered. After a rollback every stamp is in the future
 //      of the re-anchored cursor, so a stale queue front would freeze the AY
-//      bank for the rewind depth, bounded only by the 16384-event queue cap
+//      bank for the rewind depth (measured silence 0.49 s / 2.00 s / >3 s for
+//      depths of 0.5 / 2 / 5 s), bounded only by the 16384-event queue cap
 //      (~16 s on a typical write rate).
 //
 //   2. THE BANK IS WIPED OUT-OF-BAND (AY /RESET strobe, card reset). The wipe

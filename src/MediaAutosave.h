@@ -33,7 +33,8 @@
 // older copy) can rewrite it while it sits in the drive. An unchecked commit
 // would lose that program's work, and for a sector format, whose commit lays
 // the guest's dirty tracks over the file's current bytes, make a disk of two
-// unrelated states. So a commit first checks that the file is still the
+// unrelated states (a catalog track from one, the data it names from the
+// other). So a commit first checks that the file is still the
 // one this process knows (`MediaFileStamp`): the bytes the mount read, or the
 // bytes a commit of ours left there. When it is not, the file is LEFT ALONE
 // and the guest's complete version goes to a sibling

@@ -534,7 +534,8 @@ void ChildProcess::stopDetached()
     // The exception barrier every long-lived thread wears, by hand:
     // `pom2::guardedThread` (ThreadGuard.h) is a RUNTIME header and this file
     // is FOUNDATION — the layer check (cmake/Pom2Architecture.cmake) refuses
-    // the include.
+    // the include. Nothing in the body can throw today; the catch keeps a
+    // later change from reaching std::terminate().
     // The ticket is taken HERE, before the thread starts, so drainDetached()
     // cannot miss this teardown (DetachedTicket).
     std::thread([group, ticket = DetachedTicket{}] {
@@ -607,8 +608,9 @@ std::string ChildProcess::findOnPath(const std::string& name)
         return executable(name) ? name : std::string{};
 
     // The system directories FIRST, then PATH, so that no PATH entry shadows
-    // /usr/bin/curl. `/opt/homebrew/bin`: where an Apple Silicon Homebrew puts
-    // the tools (the filter above still applies).
+    // /usr/bin/curl (on a stock Homebrew macOS `/usr/local/bin` is
+    // group-writable by `admin`). `/opt/homebrew/bin`: where an Apple
+    // Silicon Homebrew puts the tools (the filter above still applies).
     static const char* kSystemDirs[] = {
         "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin",
     };

@@ -95,7 +95,8 @@ sentinel (`false`/0/empty), not `#error`.
   the bundle it just built under `_site/wasm/` and the `pages` job ships it with
   `actions/deploy-pages` on every push to `main`, so
   `habib256.github.io/pom2/wasm/` is the commit it claims to be. No built copy is
-  committed (38 MB of binaries a time); tracked `wasm/` sources are `shell.html`,
+  committed (38 MB of binaries a time: 39 commits of `POM2.wasm` had grown the packfile
+  to 383 MiB); tracked `wasm/` sources are `shell.html`,
   `browser_files.js`, `setup_link.js`, `pinch_zoom.js` and `serve.py`, the staged
   outputs are `.gitignore`d.
 

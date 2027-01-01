@@ -104,7 +104,8 @@ save are HELD by the mount that writes them (`holdMediaSideFile`):
 - They are checked like any image before a write: changed by another program →
   left alone, the hold released, a fresh name (`.recovered.2.woz` …).
 - A recovery copy already holding the bytes about to be written is reused, not
-  rewritten.
+  rewritten: replaced at every retry, it would lose a save made into it from a
+  second drive.
 
 ### Rewind
 

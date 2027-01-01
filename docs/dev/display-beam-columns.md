@@ -37,7 +37,8 @@ painter).
 **The absolute anchor, `$C019`.** `$C019` and the //c's VBLINT carry a one-cycle lead.
 [A] arekkusu42's BEAMPOS (VidModes disk, 2026-04-21) compares the `$C019` edge with the
 floating bus, two reads POM2 stamps alike: the CPU reads in PHASE 0, after the
-scanner's counters advanced. With the lead BEAMPOS passes, and so does its FLOATBUS disk
+scanner's counters advanced. Without the lead BEAMPOS fails by exactly one cycle on every
+//e and on the //c; with it BEAMPOS passes, and so does its FLOATBUS disk
 (nine spot checks per machine), on //e unenhanced and enhanced, //c, PAL and NTSC. Every
 French Touch part syncs on `$C019`, so the lead and the columns move together: the DIX
 corpus frames (menu, the tour's 16 parts, OLDSKOOL and DIGIDREAM SID on the //c) are

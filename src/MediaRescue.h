@@ -33,12 +33,13 @@
 // does not touch. If another rescue claims a name, try the next suffix in
 // the same folder. If neither folder works, log both reasons.
 //
-// The user is told twice: a log line at ERROR level naming the copy, and a
-// line appended to the host's notice file (`setMediaRescueNoticeFile`), which
-// the desktop shows once at its next launch and deletes
-// (UnsavedMediaNotice_ImGui.cpp). A file under user data, not a setting, so a
-// kiosk session (settings read-only) records it too. Headless and libretro
-// have no next launch: the log (stderr, the frontend's callback) is theirs.
+// The user is told twice: a log line at ERROR level naming the copy, and,
+// because nobody reads a log line at quit, a line appended to the host's
+// notice file (`setMediaRescueNoticeFile`), which the desktop shows once at
+// its next launch and deletes (UnsavedMediaNotice_ImGui.cpp). A file under
+// user data, not a setting, so a kiosk session (settings read-only) records
+// it too. Headless and libretro have no next launch: the log (stderr, the
+// frontend's callback) is theirs.
 //
 // File I/O: called only where a medium is being destroyed — after the CPU
 // worker is joined, or by a host thread that owns the machine outright — or

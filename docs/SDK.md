@@ -876,7 +876,8 @@ compatibility is `SameMinorVersion`, as for the core. It runs in CI as the
   links `POM2::core`. It runs in CI as the **`pom2_core_sdk_consumer`** ctest,
   which tests the export contract. It is deliberately excluded from
   `tools/coverage.sh`: it links a separate project against the installed archive
-  with plain flags, which cannot work against an instrumented build.
+  with plain flags, which cannot work against an instrumented build, and it measures the
+  export contract rather than POM2's code.
 - `pom2_core_test` is the same source list built for the test binaries. When
   libslirp is found it carries `POM2_HAVE_SLIRP` alongside `pom2_core`, so the
   tests and the SDK compile the network backend that actually ships rather than
@@ -895,8 +896,8 @@ For the installed-consumer recipe, see [Building a consumer](#building-a-consume
 - **No package-manager recipe.** There is no vcpkg port, Conan recipe or system
   package for `pom2_core`; `vcpkg.json` in the root describes POM2's own
   dependencies, not a published POM2 package.
-- **No registry of external consumers and no compatibility matrix.** Until an
-  external consumer appears, the policy stays: one facade, one archive, source
+- **No registry of external consumers and no compatibility matrix.** That does
+  not prove no external user exists. Until one appears, the policy stays: one facade, one archive, source
   compatibility, and the consumer example as the only contract that must keep
   passing.
 

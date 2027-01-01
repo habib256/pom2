@@ -1353,7 +1353,8 @@ double ImageWriter::byteCost(uint8_t ch) const
     }
 
     // Mid-escape-sequence bytes never move the mechanism, whatever their
-    // value: a binary parameter of 12 (`ESC A 12`) is not a form feed. Nor do
+    // value: a binary parameter of 12 (`ESC A 12`) is not a form feed (charged
+    // as one, it holds the drain, and a Grappler+'s BUSY, for ~2.2 s). Nor do
     // DATA streams the parser swallows whole — a custom-font download ([B]
     // ImageWriter II Technical Reference ch. 7: download data are dot
     // columns), a skipped ESC/P body, an `ESC D`/`B`/`b` list.
@@ -1940,7 +1941,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         // own dot, not a constant: Table 5-2 (p. 60) lists the two proportional
         // pitches as "144 dpi (Pica)" and "160 dpi (Elite)", which is exactly
         // what `ESC p` / `ESC P` put in `definedUnit_`; a justifying driver
-        // computes its line width from it.
+        // computes its line width from it. A flat 120 makes each space 20 %
+        // (Pica) to 33 % (Elite) too wide.
         // [C] ImageWriter I ROM $0849, $07F4-$07FC: kept in a fixed pitch for the next ESC p / P.
         propDots_ = model_ == IwModel::ImageWriterI ? static_cast<uint8_t>(paramDigit(params_[0])) : uint8_t{0};
         if (style_ & kStyleProp) {

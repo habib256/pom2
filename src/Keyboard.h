@@ -114,8 +114,8 @@ public:
     // MemoryPaste.cpp) sees the line taken and calls releasePasteHold().
     // The strobe alone is not enough for software that empties the keyboard
     // into a ring of its own: the SoftCard II's CP/M server keeps 256 bytes
-    // and drops the rest. sbabcoc's ReplicApple2Plus TypingFeeder paces the
-    // same way.
+    // and drops the rest (a 560-byte paste lost 25 lines of 80). sbabcoc's
+    // ReplicApple2Plus TypingFeeder paces the same way.
     bool pasteHeld() const { return pasteHeld_.load(std::memory_order_relaxed); }
     void releasePasteHold() {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -179,7 +179,8 @@ public:
     // The keyboard encoder repeats a held key itself; the host's own key
     // repeat (GLFW_REPEAT) is not used for keys routed to the machine
     // (MainWindow_Input.cpp): it runs on the host's clock, against the
-    // host-pacing law (HostPacing.h). Here the delay and the rate are counted
+    // host-pacing law (HostPacing.h): at x2 a program sees half its repeat
+    // rate, under slow motion a flood. Here the delay and the rate are counted
     // on the beam's clock (Memory::videoNow), so they are the machine's at any
     // pacing and under any accelerator.
     //

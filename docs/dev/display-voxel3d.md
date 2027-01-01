@@ -30,8 +30,9 @@ It consumes the decoded **colour** framebuffer (any HiResMode or NTSC demod) and
 **taps the pipeline *before* the CrtEffectStack**: `pom2::processScreen`
 (`ScreenEffects.cpp`) returns the decoded colour texture apart from the glassed
 one (`ScreenFrame::colour` = `screenTexture`, or the OE demod output, with its own
-size). The cubes never inherit scanlines, shadow mask or barrel warp: the view
-composes with every colour mode and is **independent of the CRT effects**.
+size). The cubes never inherit scanlines, shadow mask or barrel warp, because CRT
+glass on a flat screen and CRT glass smeared over 50k cubes look nothing alike:
+the view composes with every colour mode and is **independent of the CRT effects**.
 
 Wired in `MainWindow::drawScreenImage` just before the final `ImGui::Image`: when
 on, `pom2::renderVoxelScreen(*voxel3d_, voxelCam_, frame.colour, …)` replaces the

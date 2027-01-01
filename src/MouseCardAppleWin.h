@@ -168,7 +168,8 @@ public:
     /// from the machine's own cycle counter the way `Memory` places VBL —
     /// frame start = `counter - counter % vblCycles_`, edge = start +
     /// 192 × 65 — so it lands on line 192 whenever the card was reset,
-    /// plugged or restored.
+    /// plugged or restored. Never count from `onReset`: every Ctrl-Reset would
+    /// move the interrupt (A2DeskTop's cursor update) to a random scanline.
     ///
     /// `SlotCardFactory.cpp` passes the BEAM geometry —
     /// `scanlinesPerFrame * cyclesPerScanline` (`CpuClock.h`), i.e.

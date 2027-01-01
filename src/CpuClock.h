@@ -28,9 +28,10 @@
 inline constexpr int POM2_CPU_CLOCK_HZ = 1022727;
 
 // Hard ceiling for the per-frame worker cycle budget (turbo), shared by the
-// CLI `--speed` clamp and the AI server's POST /speed. ~2 M ≈ 117× realtime;
-// an unbounded budget freezes the UI for seconds per frame while the worker
-// holds the state lock, and stop()'s park guarantee relies on bounded frames.
+// CLI `--speed` clamp and the AI server's POST /speed. ~2 M ≈ 117× realtime
+// covers every legitimate turbo use; an unbounded budget freezes the UI for
+// seconds per frame while the worker holds the state lock, and stop()'s park
+// guarantee relies on bounded frames.
 inline constexpr int POM2_MAX_CYCLES_PER_FRAME = 2'000'000;
 
 // ── The IWM's own clock ─────────────────────────────────────────────────
@@ -105,10 +106,11 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // trace). A whole-frame budget ends each tick ON a frame boundary
 // (EmulationController::workerLoop), carrying the last instruction's overshoot,
 // so a 1x tick holds exactly one frame. Do not decouple the budget from the
-// geometry (a rounded clock / refresh): the phase then rolls, once a lap a tick
-// holds TWO frame boundaries and the first frame is replaced before any vsync
-// shows it, and the live-RAM paint fallback (MemoryVideoLog) reads RAM at a
-// rolling phase.
+// geometry: round(clock / refresh), 17045 / 20313 cycles every 16 667 / 20 000
+// µs, ends each tick 15 (NTSC) / 33 (PAL) cycles further into the beam, so the
+// phase goes round every 19 s / 12.3 s. Once a lap a tick holds TWO frame
+// boundaries and the first frame is replaced before any vsync shows it, and the
+// live-RAM paint fallback (MemoryVideoLog) reads RAM at a rolling phase.
 // `refreshHz` is the nominal 60 / 50, a label (rewind seconds, CRT decay, UI).
 enum class VideoStandard { NTSC, PAL };
 
@@ -194,7 +196,8 @@ static_assert(POM2_TIMING_PAL.cyclesPerFrame ==
 //                => (.614/.615) x 1.510 = 1.507
 //
 // So a PAL Apple's picture is WIDER than its square pixels where an NTSC
-// one is much narrower: 192 lines sit in a 312-line field. The PAL number is
+// one is much narrower: 192 lines sit in a 312-line field, which is
+// why European machines showed deep top and bottom borders. The PAL number is
 // [F]: a derivation, unverified against any measurement. Its
 // raster inputs: [B] ITU-R Rec. BT.470-6 (11/1998) Tables 1-1 and 1-2,
 // 625-line systems — line H = 64 us with a line-blanking interval of 12 us

@@ -6,8 +6,8 @@
 // are still queued when the guest hits $C0(8+s)D. The mode switch is therefore
 // stamped like any other event (kRegClockScale). Reading
 // `parent->clockScale()` once per fill would render that backlog with the NEW
-// chip clock: a 1997 Hz compat-mode tone an octave up before the switch's own
-// cycle, and the mirror an octave down on the way back.
+// chip clock: a 1997 Hz compat-mode tone an octave up (measured: 3996 Hz for
+// 27.8 ms) before the switch's own cycle, and the mirror an octave down on the way back.
 
 #include "M6502.h"
 #include "Memory.h"

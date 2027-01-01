@@ -92,7 +92,7 @@ Every time base the guest can read runs on the machine's cycles.
   records a SAVE's pulses long.
 - **An accelerator's change of speed** ends the slice at the instruction that makes it
   ([why](clock-threading.md#clock-sources)). **Trap**: sampling on a fixed grid is pacing-invisible too, but lags an enable by up
-  to a chunk (`zip_chip` catches it).
+  to a chunk (4096 cycles; `zip_chip` catches it).
 - **A Z80 card holding the bus** (SoftCard, ALS) runs in its smallest steps while a speed can change (`Memory::speedMayChange`), and
   its own access ending a slice is honoured the same way (`Memory::takeSliceEndRequest`).
 - **Fractional carries** (the SoftCard's and the ALS's accelerated-cycle carry and bus position, the SoftCard II / Applicard /

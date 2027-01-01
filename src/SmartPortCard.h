@@ -61,7 +61,7 @@
 // The driver decodes ProDOS's $43 unit byte (drive bit + slot bits, $CD80, the
 // Liron's $CC1E decode) and routes to the corresponding pair of soft switches.
 // The boot routine at $Cn20 reads block 0 of unit 0 to $0800 and JMPs $0801,
-// as the HDV card does.
+// as the HDV card does, so existing ProDOS bootstraps work unchanged.
 
 #ifndef POM2_SMARTPORT_CARD_H
 #define POM2_SMARTPORT_CARD_H

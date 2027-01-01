@@ -152,7 +152,8 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
             const uint8_t b = byteAt(p);
             // $01 ends the line in EVERY mode, and is the only thing that ends
             // a REM: `appendChar` keeps control characters on purpose and would
-            // append a literal $01 (pinned by `integer_basic_listing`).
+            // append a literal $01 (pinned by `integer_basic_listing`; the real
+            // programs POM2's format notes came from have no REM).
             if (b == kEol) break;
             literalTrailingSpace = (inRem || inString) && (b & 0x7F) == ' ';
             if (inRem) { appendChar(out, b); ++p; spaced = (b & 0x7F) == ' '; continue; }

@@ -170,10 +170,10 @@ public:
     /// truly turns on / off (after MODE_DELAY expires for spin-down).
     void motor(bool on, bool withDisk) override;
     /// For the debugger's Step Back / Run Back, whose replay would come out as
-    /// a burst of clicks. While suspended, everything is dropped except the
-    /// motor's LAST state, sent when the suspension ends — only if it differs
-    /// from what the device was last told, so a spinning drive does not
-    /// restart its spin-up sample. CPU thread.
+    /// a burst of clicks and a spindle in the wrong state. While suspended,
+    /// everything is dropped except the motor's LAST state, sent
+    /// when the suspension ends — only if it differs from what the device was
+    /// last told, so a spinning drive does not restart its spin-up sample. CPU thread.
     void setSuspended(bool on);
     /// Head moved. `newTrack` is the destination track (0..39: quarter-track 159 / 4) — we
     /// derive the step rate from inter-call cadence (in **emulated**
@@ -300,10 +300,10 @@ private:
     /// Hard cap on the CPU→audio queue. `drainCommands`, the ONLY consumer,
     /// runs on the miniaudio callback, so with no audio device (headless, WASM
     /// before the first user gesture, a failed open) nothing drains it while
-    /// `motor`/`step`/`click` keep pushing (~80 phase steps per seek of a
-    /// DOS 3.3 disk copy). 4096 commands is ~40 s of the busiest real seek
-    /// traffic and ~64 KB; past it the OLDEST is dropped, because a listener
-    /// needs the state of the mechanism now.
+    /// samples still load and `motor`/`step`/`click` keep pushing (~80
+    /// phase steps per seek of a DOS 3.3 disk copy). 4096 commands is
+    /// ~40 s of the busiest real seek traffic and ~64 KB; past it the OLDEST is
+    /// dropped, because a listener needs the state of the mechanism now.
     static constexpr size_t kMaxCommands = 4096;
     /// Push under `cmdMtx_`, enforcing `kMaxCommands` by dropping oldest.
     void pushCommandLocked(const Cmd& c);

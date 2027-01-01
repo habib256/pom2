@@ -100,8 +100,8 @@ has the known hosts and the bitsavers layout.
 A comment or a doc that describes code that is no longer there is a defect of
 its own, and often the next bug's cause: the next reader — a person or a
 reviewer — trusts the sentence instead of reading the function, and builds
-on it. Sentences of that kind, found in the core on 2026-12-03, that had
-already misled someone:
+on it. The hunt of 2026-12-03 found about thirty such sentences in the core,
+and several had already misled someone:
 
 - "one block's worth of file I/O under the lock" beside a commit that
   rewrites the whole 800 KB image — the freeze it hid was a finding;

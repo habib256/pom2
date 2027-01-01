@@ -40,11 +40,12 @@
 //
 // `addPage` runs on the ImGui RENDER thread (MainWindow::pumpImageWriter), once
 // per ejected sheet. Encoding a Letter page at the default 144 dpi (1224×1584,
-// 7.76 MB of RGBA) at stb's default compression level measured 99-143 ms, and
-// `ImageWriter::tick` allows four ejects in one tick. So the RGBA conversion
-// and the PNG encode happen on one background writer, while the index and the
-// page list are updated synchronously: the panel sees the row on the next
-// frame, and `loadRgba` serves a page still in the queue straight from it.
+// 7.76 MB of RGBA) at stb's default compression level measured 99-143 ms
+// (six to eight dropped frames), and `ImageWriter::tick` allows four ejects in
+// one tick (half a second of frozen UI). So the RGBA conversion and the PNG
+// encode happen on one background writer, while the index and the page list are
+// updated synchronously: the panel sees the row on the next frame, and
+// `loadRgba` serves a page still in the queue straight from it.
 
 #ifndef POM2_PRINTER_HISTORY_H
 #define POM2_PRINTER_HISTORY_H

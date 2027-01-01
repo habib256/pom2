@@ -119,7 +119,8 @@ void test_slot_rom_bank_select()
     primePiaForOutput(mem, devBase);
 
     // AppleWin On6821_B only reacts when bits in 0x3E change; after reset
-    // by6821B = 0x40. PB5 / PB4 stay high (idle) so no strobe edge fires.
+    // by6821B = 0x40. Bank bits are 0x0E (PB1..PB3). PB5 / PB4 stay
+    // high (idle) so no strobe edge fires.
     const struct { uint8_t prb; uint8_t expected; } cases[] = {
         { 0x30 | 0x00, 0xC0 },     // bank 0
         { 0x30 | 0x02, 0xC1 },     // bank 1
@@ -249,8 +250,9 @@ void test_vbl_pacing_follows_set_cycles()
 }
 
 // MODE_INT_VBL fires at the BEAM's VBL edge, never a count from the card's
-// reset (which would move the A2DeskTop cursor update to a new line at every
-// Ctrl-Reset). Resets the card at several beam phases, and restores a snapshot
+// reset (which put the first interrupt on scanlines 188 / 234 / 65 / 157 for
+// four reset phases, and would move the A2DeskTop cursor update to a new line
+// at every Ctrl-Reset). Resets the card at several beam phases, and restores a snapshot
 // onto a clock at yet another phase, on NTSC and on PAL after TIMEDATA 50 Hz:
 // the first VBL interrupt must be on scanline 192 +-1, cross-checked against
 // Memory's own VBLBAR at $C019.

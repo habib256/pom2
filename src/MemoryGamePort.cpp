@@ -27,8 +27,10 @@ uint8_t Memory::gamePortReadBit7(uint8_t mirrored)
         }
         case 0x60:
             // $C068 mirrors $C060, the cassette comparator (a literal $C060
-            // takes its own branch in softSwitchAccess). On a //c, which has
-            // no deck, $C068 reads the 80/40 switch, as $C060 does: only A0-A2
+            // takes its own branch in softSwitchAccess). A hard 0 here would
+            // hide the comparator's flips from a tape-read loop polling $C068
+            // and make entropy loops keyed on N deterministic. On a //c, which
+            // has no deck, $C068 reads the 80/40 switch, as $C060 does: only A0-A2
             // reach the 74LS251 ([B] Apple //c schematic 050-0093-A sheet 3,
             // page image; so $C06B/$C06E/$C06F mirror too). The manual calls
             // $C068-$C06F "reserved".

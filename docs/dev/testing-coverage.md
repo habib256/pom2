@@ -67,12 +67,12 @@ failing configuration.
 conclusion.** Check the harness's own wiring first:
 
 - `pom2_headless` loads `loadBootRom13` / `loadLssRom13`, as `SlotCardFactory`
-  does, when they are in `roms/`: without them DOS 3.1/3.2 media cannot boot. It
+  does, when they are in `roms/` (the boot PROM is `disk2_13.rom`): without them DOS 3.1/3.2 media cannot boot. It
   pokes `PC = $C600` only when the ROM's own reset vector shows no autostart; an
   Autostart ROM neither needs nor wants it.
 - `disk_boot_smoke` (the PROM-driven DOS 3.3 + ProDOS boot test) latches page `$08`
-  at the PROM's `JMP $0801` handover, stepping one instruction at a time. A looser condition compares the page after
-  DOS has booted and run HELLO, or triggers on the PROM's own `JSR $FF58` slot
+  at the PROM's `JMP $0801` handover, stepping one instruction at a time. A looser condition compares the page
+  2.1 M cycles late, after DOS has booted and run HELLO, or triggers on the PROM's own `JSR $FF58` slot
   detect.
 - A `MockingboardCard` needs `setCpu()`, so it is constructed *after* the CPU
   (`tests/madef_phase_probe.cpp`). A 6522 syncs lazily off the CPU's cycle

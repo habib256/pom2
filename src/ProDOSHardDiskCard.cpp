@@ -289,8 +289,8 @@ void ProDOSHardDiskCard::failInterruptedTransfer(int bay, int offset)
 
 // $CnFC-$CnFD is the medium's size in blocks, $0000 = "ask STATUS" ([B] ProDOS
 // 8 TRM, the block-device signature). ALS's CP/M Plus 3.01C for ProDOS reads it
-// there and picks its block numbers, 8 or 16 bits, from it: a wrong size makes
-// garbage of an 800K volume's files.
+// there and picks its block numbers, 8 or 16 bits, from it: a wrong size (a
+// NOP fill reads as 60 138 blocks) makes garbage of an 800K volume's files.
 // One field for two drives: with two sizes mounted it says $0000.
 uint8_t ProDOSHardDiskCard::mediumSizeByte(int shift) const
 {

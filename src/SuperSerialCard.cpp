@@ -473,7 +473,9 @@ size_t SuperSerialCard::drainTransportTx(std::vector<uint8_t>& out, bool command
     if (bytesPerSecond_ > 0.0) {
         // Credit accrues with wall time and is capped at 50 ms of line time,
         // so a long pause cannot burst the whole ring onto the wire at once.
-        // The worker drains every ~2 ms, so 50 ms never starves.
+        // (Capped at kBufCap, one drain sends all 4000 queued bytes after 2.5 s
+        // idle at 19200 baud.) The worker drains every ~2 ms, so 50 ms never
+        // starves.
         const double dt =
             std::chrono::duration<double>(now - lastDrainTime_).count();
         sendBudget_ += dt * bytesPerSecond_;

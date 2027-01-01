@@ -19,7 +19,8 @@ Files: `src/MainWindow_Docking.cpp`, `src/MainWindow_Chrome.cpp`, `src/MainWindo
   knows into the side group (dialogs, no title bar, auto-sized, popups, NoDocking are left alone).
 - `MainWindow::selectDebugTabs` brings the tabs to the front over a few frames: the tab bars of freshly built nodes do not
   exist yet.
-- **Mini-Apple II alone sets the window's size** (914 x 780 points x the UI scale, not in kiosk). The resize is asked first
+- **Mini-Apple II alone sets the window's size** (914 x 780 points x the UI scale, not in kiosk): it is a composition, the
+  others adapt. The resize is asked first
   and the layout built on the next frame (`miniSizeAsked_`), because the splits take their sizes from the dock space as it is.
 - **Slot Configuration follows the machine**: closed by a switch to a //c or a //c Plus, reopened (behind, not in front) by a
   switch back to a machine with slots.
@@ -68,7 +69,7 @@ root is writable the dump is replaced THERE, the previous file kept as a backup 
 - *Report a bug* (`BugReportUrl.h`) fills the issue with speed, running or stopped, the cards by slot, the disks (file names
   only, **never a path**), the registers and the bank at the PC, the video switches, the memory map, the beam, the GPU and
   OpenGL version, the window and its scales. The URL carries what fits in 2000 characters, most useful first; the FULL report is
-  copied to the clipboard.
+  copied to the clipboard on every platform.
 
 ## Seeing and scripting POM2's own window
 

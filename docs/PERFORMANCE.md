@@ -306,7 +306,8 @@ splits a 16/32 KB //e dump into the internal `$C100-$CFFF` I/O ROM when
 `ProfileSwitch.cpp`). In the other order the //e boots into an empty `$C300` and
 executes `BRK` forever, which is what every "//e" figure before this campaign
 measured, three PGO training runs included. The tell was `M6502::BRK` at 13 % of
-a banner profile; the real //e banner is ~2× slower than the BRK loop.
+a banner profile; the real //e banner is ~2× slower than the BRK loop (0.403 s
+in § 7.3; a 0.187 s figure in an old note is the loop).
 
 ### 7.1 What the profiles said
 
@@ -534,7 +535,7 @@ internal I/O ROM. Each is now a derived byte with `readDivert_` folded in
 (`plainRead_`, `iieFastRead_`, `romFastRead_`; `refreshReadFastFlags()`
 recomputes them at every writer of a source flag). Arming a read watch closes all
 three gates, and the reads fall into `memReadSlow` on branches that were already
-there.
+there. The ][+ path went from two tests to one in the process.
 
 | Workload | Before | Folded (none armed) | Δ |
 |---|---|---|---|

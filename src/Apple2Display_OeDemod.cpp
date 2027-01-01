@@ -170,7 +170,7 @@ void Apple2Display::renderCompositeOeCpu(int rows)
         const std::uint64_t cut = demodChromaCut_[yi];
         // A line cut in every column (a whole PAL text line) has no chroma to
         // demodulate: skip its taps instead of testing the mask 17 times a
-        // sample (15-30 % on a full TEXT screen with Sharp text off, measured
+        // sample (15-30 % more on a full TEXT screen, Sharp text off: measured
         // 2026-12-05).
         const bool noChroma = cut == ((std::uint64_t{1} << 40) - 1u);
         const float uGain = demodUGain_[yi];

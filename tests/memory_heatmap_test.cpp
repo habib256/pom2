@@ -971,7 +971,8 @@ void screenSpots()
 // one video frame, as the debugger's interrupt-load strip counts them,
 // Debugger::frameOfRetired). Under an accelerator the 6502 burns more cycles
 // per frame (the //c+'s built-in Zip runs four), so a stamp taken off the
-// CPU counter would age four frames a frame and the fade run out early.
+// CPU counter would age four frames a frame and the fade run out in a quarter of the
+// frames the View popup says.
 void acceleratedAges()
 {
     Memory mem;

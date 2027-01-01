@@ -715,6 +715,7 @@ void Ssi263::renderRecorded(float* output, int frameCount, uint32_t sampleRate,
     // hand-edited or older .pom2snap). A long phoneme's offset on a short one
     // would read the NEXT phoneme's PCM, or run off the blob and truncate the
     // buffer at the `idx >= kPhonemeDataLen` break below.
+    // One compare per callback, and it covers any future writer of these members.
     if (playbackOffset_ >= info.length) {
         playbackOffset_ = 0;
         resampleAccum_  = 0.0f;

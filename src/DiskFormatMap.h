@@ -4,7 +4,8 @@
 
 // DiskFormatMap — which parts of a 5.25" track a stock DOS 3.3 RWTS would
 // read, for the Disk Inspector's "Formats" picture: the flux of standard
-// sectors in the density colours, everything else in warm ones.
+// sectors in the density colours, everything else in warm ones, the way the
+// flux imagers show a copy-protected disk.
 //
 // A track's flux (DiskImage::fluxEvents, LSS cycles of 0.5 µs) becomes bit
 // cells (one per 4 µs, the interval rounded), the cells become disk bytes

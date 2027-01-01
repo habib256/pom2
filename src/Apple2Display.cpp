@@ -347,9 +347,11 @@ Apple2Display::RasterPos Apple2Display::frameCycleToPos(uint64_t emuCycle,
     // 2026-11-08, CLAUDE.md), read by REPLAY in POM2, not by a capture on
     // hardware (GPLv3 sources in disks_5.4/demo/madef/): over all 65 candidate
     // phases, its 192 per-scanline lit-run starts ($C055, the silhouette's
-    // edge) ALL land inside the 40 columns only for offsets 21..24; 24, the
-    // edge of that band, is the one with a mechanism behind it. Sweep the OPENING switch alone: the `$C054`
-    // that closes the run is legitimately thrown in HBL.
+    // edge) ALL land inside the 40 columns only for offsets 21..24 (at 25 the
+    // leftmost ones spill one cycle into HBL and clamp to column 0); 24, the
+    // edge of that band, is the one with a mechanism behind it. Sweep the
+    // OPENING switch alone: the `$C054` that closes the run is legitimately
+    // thrown in HBL.
     // Per-switch columns: beamColForEvent (Apple2Display_Beam.cpp).
     const int byteCol = std::clamp(hpos - kVideoAccessColumnOffset, 0, 40);
     return {scanline, byteCol};
@@ -797,7 +799,7 @@ static const uint8_t kAscii5x7[96 * 8] = {
 bool Apple2Display::textFlashPhase(const Memory& mem)
 {
     // [B] Sather, Understanding the Apple IIe, p. 3-19 Table 3.3 (page image):
-    // "Flash cycle 1.87 Hz, Vertical freq./32" — 16 frames a phase; [D] MAME PR #14554, checked on a real //e. ][/][+:
+    // "Flash cycle 1.87 Hz, Vertical freq./32" — 16 frames a phase (1.56 Hz at 50 Hz); [D] MAME PR #14554, checked on a real //e. ][/][+:
     // [B] Apple, Addendum to the Apple II Reference Manual (031-0004-C), Fig. 22-6 (page image):
     // 555 B3, R12 12K, R13 3.3M, C15 0.1 uF: kFlash555HalfPeriod. UtA II's "2 Hz" (p. 8-16) is rounded.
     // Emulated time, so a paused machine freezes it and the speed menu's
@@ -2021,7 +2023,8 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
 
     // paintSignalBand (below) paints [scanY0, scanY1) × byte columns
     // [col0, col1) for the CURRENT `state`, with renderInternalBand()'s decision
-    // tree; every painter honours the column window.
+    // tree; every painter honours the column window (plain bit emitters, no
+    // artifact window: the demodulation is downstream).
     //
     // The MIXED band. Where its text is coloured (mixedTextDots_: the NTSC
     // rules and the MIXED text choice, Apple2Display_Burst.cpp — the burst is

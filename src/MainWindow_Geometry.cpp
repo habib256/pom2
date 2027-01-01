@@ -99,8 +99,8 @@ void MainWindow::setGlfwWindow(GLFWwindow* w)
         // holds it — a monitor left of the primary has NEGATIVE coordinates,
         // and must keep its window — inside that monitor's work area, title
         // bar included, and recentred on the primary when its monitor is
-        // gone. Never clamp to the primary's VIDEO MODE: a window saved on a
-        // larger screen would reopen half off a smaller one.
+        // gone. Never clamp to the primary's VIDEO MODE: a 1568x850 window
+        // saved on a 1920x1080 screen would reopen half off a 1366x768 one.
         if (!kioskMode() && loadWindowGeometryFromSettings()) {
             const pom2::WindowRect fit = pom2::fitWindowToMonitors(
                 window, {savedWinX_, savedWinY_, savedWinW_, savedWinH_});

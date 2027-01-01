@@ -277,8 +277,8 @@ std::vector<uint8_t> DiskImage::buildWozFromSurface(
         if (isUnformatted(buf)) continue;     // no flux: the track is absent
         // The cell layout the read path derives for a SECTOR image
         // (expandTrackBits) or, with `nibSync`, for a .nib (its own sync
-        // rule), so a drive reading this file sees the bit stream it saw from
-        // the nibbles.
+        // rule: the sector rule puts the same nibbles on other cells), so a
+        // drive reading this file sees the bit stream it saw from the nibbles.
         uint8_t widths[kNibblesPerTrack];
         const int slots = surfaceNibbles(buf, thirteenSector);
         if (nibSync) computeNibSyncWidths(buf.data(), widths, slots);

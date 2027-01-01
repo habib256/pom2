@@ -80,7 +80,8 @@ constexpr int kSeqCount = 1 << kSeqBits; // NTSC_NUM_SEQUENCES 4096 (NTSC.cpp:13
 // coefficient is the float nearest the decimal, widened; an angle is
 // computed in float and then accumulated in double; the YIQ sum is double,
 // clamped as float and scaled by 255 in float. Double constants throughout
-// put 1182 Monitor and 1591 TV entries 1/255 off.
+// put 1182 Monitor and 1591 TV entries 1/255 off (pi alone explains all but
+// 3 TV ones, the float coefficients the rest).
 constexpr float kPiF          = 3.1415926535898f;   // PI        (NTSC.cpp:58)
 constexpr float kRad45F       = kPiF * 0.25f;       // RAD_45    (:60)
 constexpr float kRad90F       = kPiF * 0.5f;        // RAD_90    (:61)

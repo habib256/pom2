@@ -913,7 +913,8 @@ private:
 
     // ── Search cursor for getNextTransition (performance only) ───────────
     // The LSS walks the revolution sequentially and lands on the same index,
-    // or the next one, nearly every time; a full binary search (~16 probes)
+    // or the next one, nearly every time; a full binary search (~16 probes,
+    // over tens of thousands of flux events a track)
     // was ~20 % of a disk-active profile (callgrind on `pom2_bench --disk …
     // --frames 1200`).
     //

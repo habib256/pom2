@@ -29,11 +29,13 @@
 //
 // Part 3 pins the other hazard: the same image describes the directory GRAPH,
 // and a subdir entry's key_pointer may name an ancestor block. The depth cap
-// (16) alone does not bound that walk: one block of 12 self-referential subdir
-// entries is 12^17 visits, each a real fs::create_directories, on the
-// eject/save path (measured with the cap alone: fan-out 2 → 262 142 host
-// directories in 7.2 s). Termination rests on a per-decode set of expanded
-// directory blocks plus a directory budget.
+// (16) alone does not bound that walk (fan-out 13 slots × 256 chained blocks
+// per level): one block of 12 self-referential subdir entries is 12^17 visits,
+// each a real fs::create_directories, on the eject/save path, filling the host
+// filesystem (measured with the cap alone: fan-out 2 → 262 142 host directories
+// in 7.2 s; fan-out 12 → still creating when killed at 25 s).
+// Termination rests on a per-decode set of expanded directory blocks plus a
+// directory budget.
 
 #include "TestTempPath.h"
 #include "ProDOSHostNameMap.h"

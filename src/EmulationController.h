@@ -944,7 +944,7 @@ private:
     ///     Slinky), or the part of its blob that only machine time and the
     ///     guest move (a 6522's timers, a NIC's registers, a mouse MCU's RAM),
     ///     never what the host feeds it.
-    /// Card by card: docs/dev/debugger-overview.md § Debugger: architecture, the CPU hook, where a stop happens
+    /// Card by card: docs/dev/debugger-replay-witness.md § What is witnessed
     struct ReplayWitness {
         uint64_t cycle = 0;
         double phase = 0.0;                ///< dmaPhaseNow

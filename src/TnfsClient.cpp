@@ -367,7 +367,8 @@ bool TnfsClient::sendRecvUdp(const uint8_t* pkt, std::size_t n,
         // earlier attempt: drop it and KEEP LISTENING on this one, without
         // re-sending and without spending an attempt. Bounded: a server that always
         // answers with the wrong sequence byte must not hang the client or make it
-        // storm packets (446 000 requests in 6 s measured against a hostile stub).
+        // storm packets (446 000 requests in 6 s measured against a hostile
+        // stub, on a 0.6 s budget).
         for (int straggler = 0; straggler < kMaxStragglers; ++straggler) {
             const iolen_t r = ::recv(fd_, reinterpret_cast<char*>(buf),
                                      static_cast<iolen_t>(sizeof buf), 0);

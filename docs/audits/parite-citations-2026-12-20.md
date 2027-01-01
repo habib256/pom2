@@ -15,7 +15,8 @@ quoted words.
 
 ## apple2e / apple2 / apple2video (Memory, display, //c glue, Zip)
 
-Corrected: Shift on PB2 (`PaddleInputs.h`: the X6 mod, default Off), the
+Corrected: Shift on PB2 (`PaddleInputs.h`: the X6 mod, default Off; MAME's
+header, `apple2e.cpp:38-44 @ mame0289`, has it standard only on the Platinum), the
 `CLRIOUDIS` and `window_size` pins, the `$C040` strobe, the `CNXX_UNCLAIMED`
 pointer, the `$C060-$C06F` mirror.
 
@@ -33,6 +34,17 @@ mame0289 and at 588eeb33), the "reset IP" pointer (`806-811 @ mame0289`), the
 (MAME agrees since `45b68642`). `9238ecee` and `75b70f71` are in the pin table
 of docs/dev/chip-scc8530.md § Zilog Z8530 SCC (`Scc8530Device`).
 
+The `else` branch first appears at `7e6ea4a5` (813-820). What mame0289 does
+instead, for the "master" rows (`z80scc.cpp @ mame0289`):
+
+- a channel A reset clears both channels' interrupts (1163-1167, 666-677);
+- `trigger_interrupt` returns without setting IP when MIE is clear (743-748);
+- `z80daisy_irq_state` has no MIE test (560-586), nor has the acknowledge (600-601);
+- WR1 has no `reset_ip` (1866-1903); WR9 ends without `check_interrupts()` (2056);
+- the Special Condition interrupt is unconditional (2393), and so is the BRG
+  Zero Count one, WR1 D0 not tested (1173-1177);
+- the receive FIFO has 3 slots, 8 on an ESCC (1049).
+
 Open (the `.cpp` header is corrected):
 
 1. **Stale pin headers.** `Scc8530Device.h:17-25` still says the port is "pinned to … 588eeb33" plus the 09-29 master fixes. docs/dev/chip-scc8530.md § Zilog Z8530 SCC (`Scc8530Device`)'s pin table says the code follows 588eeb33 → 19d729b6 in full, plus 2071f9aa, 17842be9 (in part), c80d0854 and ee22203c. Even the `.cpp`'s own citations use six different pins. The `.h` sentence "Line numbers cited as 'master' refer to that newer file" no longer names a revision: master was `75b70f71` on 2026-12-20, and the numbers are `b84b1638`'s.
@@ -43,7 +55,9 @@ Open (the `.cpp` header is corrected):
 All corrected. The trap to remember: POM2's IWM write path is a hybrid. The
 `writeStart()` call and the write-destination latch come from `c690a9ed43`
 (iwm.cpp) and `7870bf4b4a` (floppy.cpp), neither in mame0289, while
-`flushWrite` and `writeClockStop` are mame0289's. `cache_weakness_setup`'s
+`flushWrite` and `writeClockStop` (`fluxWriteStart_ = 0`, iwm.cpp:384, a line
+`c690a9ed43` no longer has) are mame0289's. At mame0289 `write_flux` writes to
+the head's CURRENT track (`floppy.cpp:1232`). `cache_weakness_setup`'s
 "one entry or less is weak" test is `7870bf4b4a`'s too, reverted by
 `0e882c0f2b`; at mame0289 (`floppy.cpp:1158-1165`) a blank track is weak
 because its entry is MG_N.
@@ -51,7 +65,9 @@ because its entry is MG_N.
 ## Serial, network, clock (SSC, CS8900A, W5100, ThunderClock)
 
 Corrected: the immediate interrupt when a command write arms the transmitter
-is stated as POM2's own (MAME raises it at the next STATE_START), and the
+is stated as POM2's own (MAME raises it at the next STATE_START, up to one
+character time later; whether the silicon raises it at once, as a level-driven
+TDRE IRQ, still needs a grade-B source or an F), and the
 DTR-drop comment in `applyCommandReg` says that MAME keeps TDR where POM2 drops
 it. Open:
 
@@ -135,7 +151,8 @@ Open:
 Corrected or settled: the HD6845S interlace pointer (`1275-1277 @ dc524e15`);
 the floating status bits of the Apple Parallel `n4` and of the Grappler (1981),
 now [B] from the schematics, where MAME @ mame0289 returns constants
-(`a2pic.cpp:220-221`: bits 1-6 = 0; `grappler.cpp:293-298`: `0xf0`, with a
+(`a2pic.cpp:220-221`: bits 1-6 = 0, bit 0 = /ACK XOR the SW1:5 polarity switch;
+`grappler.cpp:293-298`: `0xf0`, and `0xff` at 302, each with a
 "TODO: actually open bus")
 ([printer detection](../printer-detection.md)).
 

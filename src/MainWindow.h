@@ -268,7 +268,8 @@ public:
 #endif
 
     /// Put a diskette that has NEVER BEEN FORMATTED into the primary Disk
-    /// II's `drive` (0 = drive 1, 1 = drive 2): no address fields, unlike a
+    /// II's `drive` (0 = drive 1, 1 = drive 2): no address fields, so an
+    /// `INIT` must create them rather than overwrite them, unlike a
     /// zero-filled image, which every loader nibblizes into a formatted disk
     /// (see `DiskImage::eraseSurface`).
     ///
@@ -767,7 +768,8 @@ private:
     void applyUiTheme();
 
     // Host caps-lock state (status-bar badge). Latched from GLFW modifier
-    // bits, so unknown (no badge) until the first key press.
+    // bits, so unknown (no badge) until the first key press. Acceptable: the
+    // badge explains unexpected uppercase, which requires typing.
     bool hostCapsLock_ = false;
     pom2::EditorMemorySnapshot editorMemory_;
     bool         rewindHeldPrev_  = false;   // hold-to-rewind edge tracker (F6 + toolbar)
@@ -822,8 +824,9 @@ private:
     bool         aiControlFromCliOnly_ = false;
 
     // Auto-turbo while the Disk II motor is spinning: ~60 MHz emulated for
-    // the read turns a 10-15 s boot into <1 s. Off by default: it loses the
-    // authentic speed and mutes the seek/spindle sounds.
+    // the read turns a real Apple II's 10-15 s boot at 1 MHz into <1 s. Off by
+    // default: it loses the authentic speed, and collapsing wall-clock time
+    // mutes the seek/spindle sounds.
     bool        diskTurboWhileMotor = false;
     bool        diskTurboActive = false;
 
@@ -886,7 +889,8 @@ private:
     pom2::mousepaddle::Context mousePaddleLastCtx_;
     /// The previous frame's `screenHovered_`. The live flag is cleared BEFORE
     /// the game-port poll and set again AFTER it (renderScreenWindow), so the
-    /// poll must read this copy: `screenHovered_` is always false there.
+    /// poll must read this copy: `screenHovered_` is always false there, and
+    /// INPUT-003's left/right = PB0/PB1 would never press.
     bool screenHoveredLastFrame_ = false, screenPressHeld_ = false;   // …and a left press that began on it
     /// Host Shift keys held, OR'd onto the //e Shift-key mod's PB2 wire.
     bool        leftShiftDown_  = false;
@@ -1396,9 +1400,9 @@ private:
     void archiveNewPrinterPages(); void commitPrinterArchive();
     void renderChatMauvePanelWindow();
     void renderVidHdPanel(); bool vidhdPlugged() const; void noteVidHdControlPanelKey();   // MainWindow_VidHD.cpp
-    /// VIA T1 / IFR / IER and the AY register banks. Primary use: diagnose a
-    /// silent IRQ-driven music driver (Ultima IV, Nox Archaist) by seeing
-    /// whether its handler actually writes the AY registers.
+    /// VIA T1 / IFR / IER and the two AY-3-8910 register banks. Primary use:
+    /// diagnose a silent IRQ-driven music driver (Ultima IV, Nox Archaist) by
+    /// seeing whether its handler actually writes the AY registers.
     void renderMockingboardPanelWindow();
     /// The same with 4 AY-3-8913 banks, the mode (MB / Phasor / EchoPlus) and
     /// clockScale.

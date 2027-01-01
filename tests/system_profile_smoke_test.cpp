@@ -515,7 +515,7 @@ void testSoftResetPreservesLcOnII()
     // II/II+ path: a SMOKE only — the warm path returns cleanly. Cold
     // defaults are lcWriteEnable=true, lcReadRam=false, lcBank2Active=true,
     // but Memory has no public LC getter, so their survival is not asserted
-    // (a getter or a friend would settle it).
+    // (a getter, a friend, or the $C080-$C08F switches would settle it).
     Memory mem;
     mem.setIIEMode(false);
     mem.resetSoftSwitches();

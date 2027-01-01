@@ -778,7 +778,8 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
     // double-sided (1600 blocks, `headCount()` 2) has every track's base doubled
     // by `blockIndexFor`. Track 0 (blocks 0-11) is still right, so the volume
     // mounts with its real name and catalogue, but track 1 sector 0 lands at
-    // block 24 instead of 12: everything past track 0 reads corrupt in silence.
+    // block 24 instead of 12 and track 79 sector 0 at 1584 instead of 792:
+    // everything past track 0 reads corrupt in silence.
     const bool singleSide = moof ? diskType == 1
                                  : (infoLen >= 38 && buf[infoOff] >= 2 &&
                                     buf[infoOff + 37] == 1);

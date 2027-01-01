@@ -48,7 +48,7 @@ inline DebugAddressAction debugAddressMenuItems(uint16_t addr, bool mapped = tru
         std::snprintf(item, sizeof item, format, addr);
         if (ImGui::MenuItem(item, nullptr, false, enabled)) picked = action;
     };
-    // The three kinds first, in AppleWin's names.
+    // The three kinds first, in AppleWin's names (French Touch's request).
     offer("Break at $%04X  (BP)",                 DebugAddressAction::BreakAtPc);
     offer("Break when $%04X is read  (BPMR)",     DebugAddressAction::BreakOnRead);
     offer("Break when $%04X is written  (BPMW)",  DebugAddressAction::BreakOnWrite);

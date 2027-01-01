@@ -21,9 +21,10 @@
 // stopped changing for 0.1 s of machine time — software echoes what it
 // reads — or after 2 s whatever the screen does (a program that prints all
 // the time). Machine time is the crystal's (Memory::videoNow), not the CPU's
-// cycles, so an accelerator does not shorten either. The screen is text page 1
-// in main and aux memory, hashed every 8192 cycles while the guest polls
-// $C000; nothing runs when no paste is held, nor without a CPU (no time).
+// cycles, so an accelerator does not shorten either (in CPU cycles, a 4x one
+// would let a line go after 25 ms). The screen is text page 1 in main and aux
+// memory, hashed every 8192 cycles while the guest polls $C000; nothing runs
+// when no paste is held, nor without a CPU (no time).
 // sbabcoc's ReplicApple2Plus TypingFeeder: the same 0.1 s / 2 s, found on the
 // SoftCard II CP/M's 256-byte type-ahead ring.
 

@@ -862,7 +862,8 @@ uint8_t CassetteDevice::readTapeInput()
     if (rewinding) return inputLevel ? 0x00 : 0x80;
 
     // Leader auto-rewind (POM2-only, off by default): after a long gap in
-    // $C060 polling, restart the tape so the next READ ($FEFD) finds the
+    // $C060 polling (assume the user was typing in BASIC / Monitor, which does
+    // not touch it), restart the tape so the next READ ($FEFD) finds the
     // 770 Hz leader. Breaks loaders that poll sporadically; see
     // CassetteDevice.h (setAutoRewind).
     constexpr uint64_t kLeaderRewindGapCycles = POM2_CPU_CLOCK_HZ / 2;  // 500 ms

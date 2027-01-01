@@ -102,6 +102,7 @@ void testAyRegisterWrite()
     ayWrite(card, 0, /*reg=*/0, /*v=*/0x5A);
     assert(card.getAyRegister(0, 0) == 0x5A);
 
+    // R7 mixer $38: tone on for all 3 channels, noise off.
     ayWrite(card, 0, /*reg=*/7, /*v=*/0x38);
     const auto view = card.inspectAy(0);
     assert(view.seen[7] && view.cpu[7]==0x38 && view.count>=2);
@@ -335,7 +336,8 @@ void testAyToneFrequency()
     // Pins the AY tone COUNTER math (MAME parity ay8910.cpp:998-1015): a tone
     // toggles every `period` tone-ticks at CPU_CLOCK/8 (≈127.84 kHz), so the
     // fundamental is (CPU_CLOCK/8) / (2*period), measured here by counting
-    // upward mean-crossings.
+    // upward mean-crossings. A wrong divisor, a drift or an off-by-one shifts
+    // it well outside the tolerance.
     MockingboardCard card(4);
     card.setSampleRate(44100);
     card.setVolume(1.0f);

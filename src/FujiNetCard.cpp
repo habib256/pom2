@@ -475,7 +475,8 @@ void FujiNetCard::handleSmartPortCall()
     // POM2's own N:, when enabled, answers for the peer's NETWORK unit.
     // `paramsWide <= 0xFFFF` before the narrowing, exactly as the relay path
     // below checks it: a cmdList of $FFFE wraps to $0002, and the built-in
-    // device would read its byte count out of zero page.
+    // device would read its byte count out of zero page and answer kSpOk with
+    // a bogus length where the relay answers kSpIoError.
     if (builtInNetwork_ && paramsWide <= 0xFFFF &&
         serveBuiltInNetwork(command, unit, params, payload))
         return;
@@ -595,7 +596,8 @@ void FujiNetCard::handleSmartPortCall()
         // STATUS has no count in its parameter list, so the cap is here: the
         // link accepts a 70 KB frame (SlipFramer::kMaxFrameBytes) and
         // rangeIsSafe only refuses the peripheral window, so the peer could
-        // overwrite $0300-$BFFF where the guest expects 25 bytes (a DIB) or 4.
+        // overwrite $0300-$BFFF where the guest expects 25 bytes (a DIB) or 4
+        // (general status); the count returned in Y/X is only 16 bits besides.
         // The ceiling is kSpMaxPayload (767), the peer's own data buffer; 512
         // is below what it can legitimately send (HEAD's directory block mode
         // answers num_pages x 256 bytes, [C] fujinet-firmware

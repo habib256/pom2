@@ -206,9 +206,9 @@ uint8_t LironCard::deviceSelectRead(uint8_t low4)
     }
     const uint8_t v = iwm_.read(low4);
     // …and AFTER it: an access to $C0nA/$C0nB flips SEL itself, and the
-    // drive follows the line at once. Otherwise a snapshot taken before the
-    // next access restores a different head than it recorded
-    // (card_snapshot_contract P1c).
+    // drive follows the line at once. Otherwise (invisible to the guest) a
+    // snapshot taken before the next access restores a different head than it
+    // recorded (card_snapshot_contract P1c).
     syncHeadSelect();
     // An odd read drives nothing (IWMDevice::drivesBus): the state bit moved,
     // the bus floats, and the device's reply byte stays unread.

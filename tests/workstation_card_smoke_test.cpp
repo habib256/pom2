@@ -182,7 +182,7 @@ int main()
 
     // Collect LLAP frames from the start: the card's node-address
     // acquisition burst happens in the first 3 s (node acquired at ~2.9 s
-    // with the card at Q3), before anything below runs.
+    // with the card at Q3, ~5.5 s at phi0), before anything below runs.
     std::vector<std::vector<uint8_t>> frames;
     card.scc().setFrameCallback([&](int ch, const std::vector<uint8_t>& f) {
         assert(ch == pom2::Scc8530Device::CHAN_A);

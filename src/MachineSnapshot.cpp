@@ -215,8 +215,9 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             // resolveCpuMode's soldered-65C02 clamp on //c-class): compared,
             // never APPLIED, like MEX's iieMode field (Memory.cpp). Applying it
             // would bypass the clamp and persist across resets.
-            // REFUSE a mismatch, before any register is touched: 65C02-only
-            // opcodes are KIL on NMOS and freeze the machine with no message.
+            // REFUSE a mismatch, before any register is touched: several
+            // 65C02-only opcodes are KIL on NMOS and freeze the machine with no
+            // message.
             // Callers' identity guards miss it: snapshotMachineId only hashes
             // the profile key.
             const bool snapCmos = cpuMode != 0;
@@ -280,7 +281,8 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             // transfer buffer, up to 65 535 blocks (about 32 MiB) in a long
             // READ/WRITE(10). Past the cap is an ERROR, never a skip: a card
             // left in the present over rolled-back RAM corrupts data (a SCSI
-            // write would commit a duplicated range).
+            // write would commit a duplicated range). The ring is never fed from
+            // a file.
             constexpr uint32_t kMaxSlotBytes = 40u * 1024u * 1024u;
             if (len > kMaxSlotBytes) return { false, "snapshot SLOT section too large" };
             disarmDmaOnce();
@@ -496,7 +498,7 @@ RestoreResult restoreMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
         // RamWorks geometry is machine CONFIGURATION, and snapshotMachineId
         // hashes the profile key alone. Refuse a mismatch: on a stock 64 KB
         // aux, Memory's best-effort branch would keep ONE bank of a 128-bank
-        // capture and silently drop the rest. Only file loads reach here; the
+        // capture (8 MB) and silently drop the rest. Only file loads reach here; the
         // rewind ring restores the machine that captured it.
         const uint32_t liveBanks = mem.ramWorksBanks();
         if (snapBanks != liveBanks) {

@@ -19,7 +19,8 @@ down, the engine's queued answers counted (`pendingToGuest`). Otherwise a guest 
 and never takes the answers grows that queue without bound, ~1.2 MB per emulated second at 115 200 baud. [F] How much a real
 ADTPro host buffers before its serial write blocks is the host's; the bound is POM2's.
 
-The block range a client sees is the memory copy's, whatever the size of a file that replaced the image.
+The block range a client sees is the memory copy's, whatever the size of a file that replaced the image: with a
+larger replacement file's range, a client could read and write past the copy.
 
 ## A block reaches the file only while the file is recognised
 

@@ -154,8 +154,8 @@ is right, the letterforms are borrowed.
 ## 4. The LaserWriter, palier 2 — PostScript by delegation ✅
 
 **Do not write an interpreter.** PostScript is a Turing-complete language with a
-full graphics model and encrypted, hinted Type 1 fonts; an almost-right
-interpreter gives pages that are *subtly* wrong, which is worse than no page.
+full graphics model and encrypted, hinted Type 1 fonts: an interpreter would be
+larger than the rest of POM2's printer subsystem, and an almost-right one gives pages that are *subtly* wrong, which is worse than no page.
 `ChildProcess` supervises Ghostscript as it does the FujiNet helper.
 
 **Licensing.** Ghostscript is AGPL and POM2 is GPLv3. Running a **separate

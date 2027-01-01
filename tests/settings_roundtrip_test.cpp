@@ -24,9 +24,9 @@
 //   - BOUNDARY whitespace: load() trims each line (to drop a CRLF '\r'), so a
 //     leading/trailing space or tab survives only because escapeValue encodes
 //     those positions specially.
-// Floats too: `ostringstream` defaults to 6 significant digits, which reads
-// 1.0f/3.0f back as a DIFFERENT float, so setFloat emits the shortest width
-// that round-trips, capped at max_digits10.
+// Floats too: `ostringstream` defaults to 6 significant digits, which writes
+// 1.0f/3.0f as "0.333333" and reads it back as a DIFFERENT float, so setFloat
+// emits the shortest width that round-trips, capped at max_digits10.
 //
 // Drives save()→load() through a real file by pointing HOME at a temp dir.
 

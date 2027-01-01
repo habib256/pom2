@@ -1145,7 +1145,8 @@ void TMS9918::renderActiveLine(int line)
 // Advance the (beamRenderLine, beamRenderX) cursor to (targetLine, targetX),
 // committing each newly-beamed slice from LIVE state. advanceFrameSlice passes
 // targetX = 0 (complete lines); renderBeamCatchUp a sub-line targetX, so a
-// register/VRAM write splits the scanline at the beam pixel.
+// register/VRAM write splits the scanline at the beam pixel. With no mid-line
+// change a line is one slice, byte-identical to a full-line commit.
 void TMS9918::renderUpToBeam(int targetLine, int targetX)
 {
     if (targetLine < 0) return;

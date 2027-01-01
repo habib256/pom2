@@ -9,7 +9,7 @@ each point.
 Trap for a mutation control: a restore and a rebuild inside the same second
 leave Make with a stale object; sleep a second before rebuilding.
 
-`clang --analyze` over the first-party TUs had no real defect; its
+`clang --analyze` over the 270 first-party TUs: 53 warnings, no real defect; its
 null-dereference at `JoystickInput.cpp:151` is a false positive (it loses
 `d.rawCount` across a `std::array::fill`).
 
@@ -82,8 +82,8 @@ control), and 2 (case E of `iic_external_smartport` uses `CardCat 1.94.po`).
 
 ### From the mutation audit of the last two hunts
 
-Unprotected, worst first: `MediaSource`'s extension-less-URL archive unpacking
-and its soft-404 refusal (inside `download()`, which shells out to real curl —
+42 fixes pinned, 8 weak, 8 unpinned. Unprotected, worst first:
+`MediaSource`'s extension-less-URL archive unpacking and its soft-404 refusal (inside `download()`, which shells out to real curl —
 they need the injection seam `RomFetchSources::download` has); `TMS9918`'s
 `~regs[3]` UB fix, value-identical and therefore unpinnable by construction
 (its guard is the nightly job); the held paste's hash hoist; the Machine-menu
@@ -168,8 +168,9 @@ must fit" floor is POM2's, because the blank sheets reach the durable history).
   against fenarinarsa's captures.
 - `Ssi263::renderSamples`'s DUR=1 advance averages 1.2 source samples where the
   frame ratio implies 4/3 — worth one line of AppleWin diff.
-- Whether any shipping UltraTerm software writes `$C0n6` (VID-2's worst case),
-  and whether any guest probes a SmartPort chain with `CONTROL` code `$00`.
+- Whether any shipping UltraTerm software writes `$C0n6` (VID-2's worst case;
+  the card's own firmware, disassembled, only uses offsets 0-3), and whether any
+  guest probes a SmartPort chain with `CONTROL` code `$00`.
 
 ---
 
@@ -180,8 +181,10 @@ Measured on the committed artifacts of 2026-11-01. `wasm/POM2.js` held zero
 (`DISABLE_EXCEPTION_CATCHING=1` plus `-fignore-exceptions`) strips every
 landing pad. What remained was 414 bytes, fifteen libc++ type names in a
 5 521 125-byte `POM2.wasm` (0.0075 %), which
-`-sDISABLE_EXCEPTION_THROWING=1` would not remove. So there is nothing to
-reclaim; the cost is that **a throw is an immediate `abort()`**.
+`-sDISABLE_EXCEPTION_THROWING=1` would not remove (trap: count the exception
+types only; a pattern catching every libc++ mangled name gives 21 KB). So
+there is nothing to reclaim; the cost is that **a throw is an immediate
+`abort()`**.
 
 `key_chord_policy`'s source scan enforces the thread half: a
 `pom2::guardedThread` / `std::thread` spawn reachable in the browser build
@@ -510,6 +513,9 @@ oscillator bit would mean any driver that writes the day register with bit 5
 set freezes the user's clock, and no Apple II NSC driver POM2 has read does
 that deliberately. *Settled by:* a disassembly of one shipped `NS.CLOCK`
 set-time driver showing what it puts in register 4.
+
+**Whether any Apple II SmartWatch utility uses the DS1216E's 12-hour mode:**
+unverified.
 
 **The uPD1990AC's power-on TP rate.** NEC documents no default for group 1;
 POM2 takes MAME's. *Settled by:* a scope on TP of a cold ThunderClock+ before

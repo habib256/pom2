@@ -27,7 +27,7 @@
 //
 // Indexed by the RAW code, every phoneme would render as the sound two codes
 // higher, the PA pause ($00 — what a speech driver emits between words) as an
-// audible vowel, and codes $3E/$3F would fall off the end of the table.
+// audible vowel (RMS 0.19), and codes $3E/$3F would fall off the end of the table.
 //
 // Second pin in the same file: the SSI263 decodes FILFREQ on A2 alone
 // (AppleWin `case SSI_FILFREQ: // RegAddr.b2=1 (b1 & b0 are: don't care)`

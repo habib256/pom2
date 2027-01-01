@@ -406,8 +406,8 @@ bool renderPostScript(const std::string& interpreterPath,
     // A multi-page job is several P5 blocks in this one file, so the ceiling
     // is the raster budget plus one header per page it may hold. A longer
     // job (an interpreter that ignored -dLastPage) is read up to the ceiling,
-    // not refused: parsePgm keeps the whole pages that fit and drops the cut
-    // one.
+    // not refused (35 pages at 144 dpi would print nothing at all): parsePgm
+    // keeps the whole pages that fit and drops the cut one.
     if (end <= 0) {
         out.error = "the rendered page is empty";
         return false;

@@ -477,8 +477,8 @@ void DiskIICard::resumePreWriteRecording()
 // ── The PREWRITE entry ──────────────────────────────────────────────────────
 // Layout: docs/session-format.md, "The `PREWRITE` section". A session or an
 // SDK state carries it; a rewind frame has the same bytes in its PACEn
-// (appendReplayPacing). Never `exchanged` at a capture: an exchange and its
-// undo happen under one lock.
+// (appendReplayPacing), which is why it is in this file. Never `exchanged` at
+// a capture: an exchange and its undo happen under one lock.
 void DiskIICard::appendPreWriteRecord(std::vector<uint8_t>& out, int version) const
 {
     using namespace pom2::byteio;
@@ -939,9 +939,10 @@ void DiskIICard::stopSpindle()
 // POM2 is not MAME here. It gives each bit cell a fixed duration, so a
 // track's period is its cell count times that duration and the tracks of one
 // WOZ do NOT share a revolution time. An anchor left alone by a step would
-// carry the offset in cycles over, not the fraction: 3.5 % of a turn, some
-// 220 nibbles, between tracks of 50,000 and 52,000 cells, and software that
-// times one track against another would read a different sector.
+// carry the offset in cycles over, not the fraction: from 90 % of a
+// 50,000-cell track the head would arrive at 86.5 % of its 52,000-cell
+// neighbour, 3.5 % of a turn, some 220 nibbles, in the wrong place, and
+// software that times one track against another would read a different sector.
 //
 // The anchor (or, with the spindle stopped, the remembered position) is
 // re-based so the fraction holds. Rounded to nearest, not truncated: a seek

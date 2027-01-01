@@ -31,6 +31,8 @@
 // adds the rest AFTER, so a device reading the in-flight cycle sees
 // `LAX $C404` at the instant `LDA $C404` would be (an RMW, like ASL, puts its
 // read, write-back and write on three successive cycles).
+// Adding the whole cost first puts every undocumented access one cycle late,
+// and the RMW ones three.
 
 #include "M6502.h"
 #include "Memory.h"

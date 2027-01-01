@@ -1149,9 +1149,11 @@ unsigned int CrtEffectStack::process(unsigned int srcTex, int srcW, int srcH,
     // Persistence off on a firstFrame: there is no PREVIOUS OUTPUT (the texture
     // holds undefined bytes), so the bind above hands the shader the RAW
     // source, and `max(rgb, prev*p)` would re-light everything the glass pass
-    // darkened, the border outside the barrel first. A window drag makes EVERY
-    // frame a firstFrame, so the halo would last as long as the drag. 0 turns
-    // the blend off exactly: max(rgb, -0.5/256) == rgb.
+    // darkened, the border outside the barrel first (edgeMask = 0 there, yet
+    // the corner comes back at 0.4 x white = 102/255 at the shipped
+    // persistence). A window drag makes EVERY frame a firstFrame, so the halo
+    // would last as long as the drag. 0 turns the blend off exactly:
+    // max(rgb, -0.5/256) == rgb.
     if (uPersistence >= 0)
         glUniform1f(uPersistence, firstFrame ? 0.0f
                                              : crtRetention(params.persistence,

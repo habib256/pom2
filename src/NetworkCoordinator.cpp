@@ -124,9 +124,11 @@ void NetworkCoordinator::applyFujiNetPanel(
             prepareBundledFujiNet(helperExecutable, prepareError);
     }
 
-    // The card is resolved under the lock, and the two host objects it owns —
-    // the link and the helper process — are then driven with the lock
-    // released: both teardowns can take seconds.
+    // The card is resolved ONCE, under the lock, and the two host objects it
+    // owns — the link and the helper process — are then driven with the lock
+    // released: both teardowns can take seconds. Resolving it afresh in each of
+    // several critical sections would let a slot rebuild between two of them
+    // leave the rest writing to a freed link.
     const bool touchesCard =
         r.transportChanged || r.portChanged || r.serialChanged ||
         r.timeoutChanged || r.requestStart || r.requestStop ||

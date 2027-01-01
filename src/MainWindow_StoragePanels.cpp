@@ -239,8 +239,9 @@ void MainWindow::renderHdvPanelWindow()
         std::string err;
         std::string notice;
         {
-            // The coordinator also writes the hdv_path key with the mount; the
-            // bare helper would leave panel and settings disagreeing.
+            // Through the coordinator: two-phase read (32 MiB off the lock),
+            // plus the hdv_path key written with the mount; the bare helper
+            // would leave panel and settings disagreeing.
             {
                 const auto r = storageCoordinator_->mountMediaBay(
                     *controller, *settings, primaryHdvCard()->getSlot(), 0,

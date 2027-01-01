@@ -154,7 +154,8 @@ speaker device to its own channel (0 = the //e speaker, 1-2 = the card's
 left/right), so one source per run is already isolated. MAME runs `apple2ee` from
 the repo's own dumps (system halves of `apple2e.rom`, the 4 KB `342-0265-a.chr`) plus
 zero-filled placeholders for the keyboard ROM and `sc01a.bin`, accepted with a checksum
-warning and unused here (method of the 2026-10-27 recording). Same program on both
+warning and unused here (method of the 2026-10-27 recording, where a Lua autoboot script
+ran the speaker square from a 6502 loop and wrote the AY tone straight to the VIA). Same program on both
 emulators (a 250 Hz 50 % `$C030` square, then AY1 tone A at volume 15,
 period $100), AC RMS over two seconds:
 
@@ -165,7 +166,9 @@ period $100), AC RMS over two seconds:
 | AppleWin `d3c98bae` (read from the code) | ~1.0 | ~0.22 | **~0.22** |
 
 The 0.30 was set on 2026-10-18 from MAME's 1 kOhm resistor levels (0.0590383 and
-0.2987533), which its Apple II does not use. Its Mockingboard keeps the
+0.2987533 at amplitudes 0 and 15, so 0.2996 against the speaker with the 0.5 and 0.4 routes), which
+its Apple II does not use. At POM2's defaults before that, AY and speaker were almost
+equal in RMS. MAME's Mockingboard keeps the
 AY's default `AY8910_LEGACY_OUTPUT`, the normalised table `(n-0.25)*0.5`
 (`ay8910.cpp:1580`, `:848` @ mame0288).
 Its speaker loses about 5 dB because `spkrdev.cpp:393-395 @ mame0289` divides the sinc

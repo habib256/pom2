@@ -370,7 +370,7 @@ void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
     // The round starts at the first state that comes back, whichever it is,
     // not at the state after the third frame: some frames only settle on the
     // fourth or fifth (5 patterns in 5 792, fuzz of 2026-12-05) and would be
-    // taken for ones that never do.
+    // taken for ones that never do, showing that early state once every 64 frames.
     {
         const PalDecoder at3 = d;
         wholeFrame();

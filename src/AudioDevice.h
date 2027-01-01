@@ -87,8 +87,8 @@ public:
     /// Silence the output for a while WITHOUT touching the user's mute: the
     /// ADTPro server holds it while it plays a tape to a real Apple II down
     /// the same sound output (MainWindow_AdtPro.cpp). Not a setting, and never
-    /// saved: a quit in the middle of a tape must not leave the next launch
-    /// muted, as setting `master_muted` itself would.
+    /// saved: a quit or an autosave in the middle of a tape must not leave the
+    /// next launch muted, as setting `master_muted` itself would.
     void  setOutputHeld(bool h) { outputHeld_.store(h, std::memory_order_relaxed); }
 
     /// Silence the machine, not the host's own tools (the AY keyboard, the

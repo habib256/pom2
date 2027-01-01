@@ -437,7 +437,8 @@ void MainWindow::render()
 
     // Windowed pointer capture needs a Mouse Card on the bus. Released here,
     // one point for every path that can unplug one (Slot Configuration, a
-    // profile switch, a snapshot restore). Kiosk deliberately keeps the grab.
+    // profile switch, a snapshot restore). Kiosk deliberately keeps the grab
+    // (it is the mode most likely to want it).
     if (mouseGrabbed_ && !kioskMode() && !mouseCoordinator_->capture().plugged()) setMouseGrab(false);
 
     // Decide CPU turbo from disk activity every frame, independent of whether

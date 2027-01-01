@@ -43,7 +43,8 @@ belongs in `docs/audits/` and the task links to it.
 
 ## Already done — do not schedule again
 
-The batches are in the CHANGELOG under their dates (2026-11-17, -18, -19, -23 and -24).
+The batches are in [the archived changelog](../archive/CHANGELOG-pre-1.3.0.md) under
+their dates (2026-11-17, -18, -19, -23 and -24).
 What they leave behind:
 
 - **Looked at and not done:** Glutton by the true clock alone or by replaying its

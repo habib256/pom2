@@ -80,8 +80,9 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         case '1': // Set a tab here. Kept sorted so the HT scan is a straight
                   // walk, deduplicated so HT does not stall on a stop, and
                   // CAPPED: `ESC 1`/`ESC -` cost no mechanism time, so a guest
-                  // could push ~500 k stops a second and exhaust host RAM (a
-                  // real 630's rack is one bit per column position).
+                  // could push ~500 k stops a second on the UI thread and
+                  // exhaust host RAM (a real 630's rack is one bit per column
+                  // position).
                   if (diabloTabs_.size() < kMaxDiabloTabs &&
                       std::find_if(diabloTabs_.begin(), diabloTabs_.end(),
                           [&](double t) { return std::fabs(t - curX_) < 1e-9; })
@@ -127,8 +128,9 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         // Proportional spacing on / off. The unit matters as much as the style
         // bit: a glyph advances by its OWN escapement (glyphAdvance), quoted in
         // the unit of the C. Itoh proportional face it is drawn from — the
-        // `ESC p` unit, 1/144", 10 cpi. The profile's fixed unit (1/80") would
-        // make every glyph ~1.8× too wide; ESC Q hands it back with the style.
+        // `ESC p` unit, 1/144", 10 cpi, also the pitch this head comes up in.
+        // The profile's fixed unit (1/80") would make every glyph ~1.8× too
+        // wide, about 5 cpi; ESC Q hands it back with the style.
         case 'P': style_ |=  kStyleProp;  definedUnit_ = 144;
                   updateMetrics();                           return true;
         case 'Q': style_ &= ~kStyleProp;

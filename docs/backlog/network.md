@@ -38,7 +38,7 @@ States, the recheck before acting and the rule for frozen work: [README.md](READ
   Abstraction Levels panel.
   Why this over the alternatives: hosting the vendor firmware (prebuilt or
   built from source) does **not** remove the class of bug that the CONFIG
-  breakage belonged to (→ `CHANGELOG.md` 2026-08-21), because the guest
+  breakage belonged to (fixed 2026-08-21), because the guest
   still reaches the device through the relay's control plane; when POM2 *is*
   the device, that class of bug cannot exist. Building the firmware into POM2's
   build was re-costed and re-rejected (`docs/archive/fujinet_plan.md` § 8).
@@ -145,8 +145,8 @@ FujiNet would hang off.
 
 **Priority:** 🟡 · **State:** Superseded 2026-11-05 — the Uthernet I has a
 transport on every desktop build: POM2's own NAT (`BuiltinNatBackend`, over
-the host sockets the Uthernet II uses; CHANGELOG "A network without
-libslirp"), so libslirp on Windows is no longer needed. **What is left:** the
+the host sockets the Uthernet II uses; `docs/archive/CHANGELOG-pre-1.3.0.md`,
+2026-11-05, "A network without libslirp"), so libslirp on Windows is no longer needed. **What is left:** the
 built-in NAT has never been run on a Windows build. The libslirp analysis
 below says why it was not ported.
 
@@ -155,7 +155,8 @@ below says why it was not ported.
 - CMake deliberately does not look for libslirp on WIN32. vcpkg carries a port
   (4.9.1), but `SlirpNetworkBackend`'s poll loop is POSIX `poll()` over the fds
   libslirp returns, porting it cannot be verified without a Windows libslirp build,
-  and the vcpkg port pulls **glib**, a heavy addition to the Windows CI job.
+  and the vcpkg port pulls **glib**, a heavy addition to the Windows CI job
+  (estimate: 1-2 d + CI budget).
   Uthernet II is unaffected (hardware TCP/IP on host sockets).
 
 <a id="network-010"></a>

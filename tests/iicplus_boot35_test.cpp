@@ -359,8 +359,8 @@ int main()
     // A turn (12.23 sector times on zone 0) plus 4.3 at 4:1, a turn plus 2
     // at 2:1 (plus the index gap once): 16.57 and 14.34 over blocks 1-11,
     // measured 2026-12-25 (16.78 and 14.52 with MAME's longer sectors).
-    // Signatures of a regression: 4.38 at 4:1 = no /ENBL preset; 9.78 at both
-    // = the angle restarts on select. See docs/dev/storage-sony35-drive.md § Sony 3.5" mechanism (`Sony35Drive`, `SmartPortHub`).
+    // Signatures of a regression: 4.38 at 4:1 (14.52 at 2:1) = no /ENBL
+    // preset; 9.78 at both = the angle restarts on select. See docs/dev/storage-sony35-drive.md § Sony 3.5" mechanism (`Sony35Drive`, `SmartPortHub`).
     if (at41 < 16.3 || at41 > 16.9 || at21 < 14.1 || at21 > 14.6) {
         std::printf("FAIL iicplus_boot35: %.2f sector times a block at 4:1, %.2f at 2:1 "
                     "(want 16.57 and 14.34: the disk must keep turning across a deselect, "

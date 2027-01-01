@@ -731,7 +731,8 @@ bool Debugger::onInstruction(uint16_t pc)
                 } else if ((op == 0x60 || op == 0x40) && stepFrames_.empty()) {
                     // RTI pops P as well: Step Out of an IRQ/NMI/BRK handler
                     // returns to the interrupted pc. In Step Over too: ProDOS
-                    // 8's MLI leaves a `JSR $BF00` by PHA PHA PHA … RTI. An
+                    // 8's MLI leaves a `JSR $BF00` by PHA PHA PHA … RTI, so on
+                    // RTS alone Step Over would never stop after an MLI call. An
                     // interrupt's own RTI cannot match: its entry opened a frame.
                     const int after = static_cast<int>(sp) + (op == 0x40 ? 3 : 2);
                     // An RTS used as a jump (push target-1, RTS) pops back to

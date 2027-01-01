@@ -83,9 +83,9 @@ constexpr uint64_t kRevolutionTicks =
 // iterations, a few milliseconds; a video frame is 119 210 ticks NTSC, 141 960
 // PAL. A larger gap is not disk time: a drive re-enabled after minutes in
 // MODE_IDLE (`lastSync_` stops tracking there), or a crafted snapshot, whose
-// ~5·10¹¹ iterations would freeze the machine and the window (fuzz F1: the
-// //c+ IWM section, the Liron blob, the //c external port). MAME's walker is
-// unbounded.
+// ~5·10¹¹ iterations (`now_` = 0xFFFFFFFF00, `lastSync_` = 0) would freeze the
+// machine and the window (fuzz F1: the //c+ IWM section, the Liron blob, the
+// //c external port). MAME's walker is unbounded.
 constexpr uint64_t kMaxSyncCatchUpTicks = 4ull * kRevolutionTicks;
 
 }
@@ -211,11 +211,13 @@ void IWMDevice::setSony35(Sony35Drive* drive)
     sony_ = drive;
     disk_ = nullptr;
     if (sony_) {
-        // Only the SEED for a drive that has no angle yet. A turning disk
+        // Only the SEED for a drive that has no angle yet: its cell 0 is
+        // under the head at `now_`. A turning disk
         // keeps its own anchor (Sony35Drive::revolutionAnchor): the //c Plus
         // firmware deselects the drive after every block, and re-anchoring
-        // here would start every READ with cell 0 under the head (measured
-        // timings: docs/dev/storage-sony35-drive.md § Sony 3.5" mechanism (`Sony35Drive`, `SmartPortHub`), "Timing"). [D] MAME anchors
+        // here would start every READ with cell 0 under the head: 173.7 s for
+        // 1600 blocks whatever the interleave (timings per rotation model:
+        // docs/dev/storage-sony35-gcr.md § Timing, measured). [D] MAME anchors
         // on `mon_w` spin-up only (floppy.cpp:809-839 @ mame0289).
         revStart35_ = now_;
         sony_->invalidateCache();
@@ -990,7 +992,8 @@ void IWMDevice::sync(uint64_t nowCycles)
 namespace {
 // 'IWM1' held the state-machine timestamps in CPU cycles, 'IWM2' in IWM ticks
 // (seven per CPU cycle, CpuClock.h). The loader accepts both and scales: v1
-// stamps taken verbatim would park the walker seven times too early.
+// stamps taken verbatim would park the walker seven times too early and freeze
+// the device until emulated time caught up.
 constexpr uint8_t kIwmBlobMagic[4]   = { 'I', 'W', 'M', '2' };
 constexpr uint8_t kIwmBlobMagicV1[4] = { 'I', 'W', 'M', '1' };
 }  // namespace

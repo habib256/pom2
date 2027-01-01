@@ -22,7 +22,8 @@
 //     source: a card that can take the main screen wins it over one that
 //     cannot (`takesMonitor`), whatever the slots. Were the higher slot to
 //     win, a ][+ with a Videoterm in slot 3 and an E-Z Color in slot 4 would
-//     lose its 80 columns (PR#3 turns TEXT + AN0 on, the screen stays on 40).
+//     lose its 80 columns (PR#3 turns TEXT + AN0 on, the screen stays on 40:
+//     the E-Z Color never takes the screen, by its own rule).
 //     The Card Monitor panel prefers the other way
 //     round — the card's own second monitor.
 //  2. When the Card Monitor tab offers itself: keyed on slot and card, not on

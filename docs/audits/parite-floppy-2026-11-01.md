@@ -68,7 +68,7 @@ Aucun titre du corpus identifié qui mesure la rotation à travers un arrêt mot
 (`DiskIICard_Cycles.cpp`), consommé par `lssStart` / `selectDrive`, remis à
 zéro au reset comme `device_reset` amont, sauvegardé dans l'instantané D2S1.
 Épinglé par `diskii_motor_coast` § 7b, vérifié par mutation. Récit du portage :
-`CHANGELOG.md`, 2026-11-01, « The platter resumes where it stopped ».
+`docs/archive/CHANGELOG-pre-1.3.0.md`, 2026-11-01, « The platter resumes where it stopped ».
 
 ## Piste ouverte, non instruite
 

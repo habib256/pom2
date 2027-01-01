@@ -82,9 +82,9 @@ public:
 
     CassetteDevice();
     /// Closes the stream decoder. NOT `= default`: that leaks the miniaudio
-    /// decoder and its data converter when a deck is destroyed with a tape
-    /// still open (profile switch, shutdown); no other closeAudioStream()
-    /// caller is teardown.
+    /// decoder and its data converter (680 bytes in 2 allocations, ASan) when
+    /// a deck is destroyed with a tape still open (profile switch, shutdown);
+    /// no other closeAudioStream() caller is teardown.
     ~CassetteDevice() override;
 
     /// Full reset of every cassette-side state (loaded tape preserved,
@@ -117,15 +117,18 @@ public:
     /// rewind hands it back to `rewindRecordingTo`, which cuts the recording
     /// to that length. The cut-off part waits in a redo buffer: a scrub that
     /// goes back and then forward again puts it back; the first new toggle
-    /// abandons it. The tape FILE, once written, is not touched.
+    /// abandons it. Without the cut, the abandoned SAVE stays on the tape and
+    /// the new one is appended to it. The tape FILE, once written, is not
+    /// touched.
     uint64_t recordMark() const;
     void     rewindRecordingTo(uint64_t mark);
 
     /// Advance the deck by `cycles` CPU cycles.
     ///
     /// Inline because `Memory::advanceCycles` calls it once per EMULATED
-    /// INSTRUCTION: out of line it cost 4.1 % of the emulation core *with no
-    /// tape loaded* (Callgrind, 2026-07-30).
+    /// INSTRUCTION (~4 M times per 10 emulated seconds): out of line it cost
+    /// 4.1 % of the emulation core *with no tape loaded*, essentially all call
+    /// overhead (Callgrind, 2026-07-30).
     ///
     /// `currentCycle` must keep advancing even when playback is idle: it is the
     /// RECORDING timebase (`toggleOutput()` measures pulse widths with it), and

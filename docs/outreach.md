@@ -173,6 +173,7 @@ and badge together.
 ## First video series — 2026-12-12
 
 Seven drafts are on the production Mac in `~/Desktop/POM2 - YouTube/`.
+The three videos and `Bandits-Retro.png` carry the official icon.
 Nothing was uploaded to YouTube Studio or posted elsewhere. Keep the log
 below for actual posts.
 

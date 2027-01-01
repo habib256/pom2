@@ -45,7 +45,7 @@ not change is what Anti-M reads as "no disk in drive 2" (a random byte makes it 
 otherwise its clock lags as long as the guest is quiet, and selecting the other drive runs
 that gap through the flux walker under the state lock. A long catch-up (a state an older POM2
 saved that way) skips whole periods of the sequencer's pulse-less loop, measured, and lands
-on the same state. Pinned: `diskii_empty_drive`, `diskii_write_window`.
+on the same state for a few hundred cycles of work. Pinned: `diskii_empty_drive`, `diskii_write_window`.
 
 ## Boot PROM
 

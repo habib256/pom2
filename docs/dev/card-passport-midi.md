@@ -13,8 +13,8 @@ No ROM: an MC6840 timer at `$C0n0-$C0n7` and an MC6850 ACIA at `$C0n8-$C0n9`.
 |---|---|---|
 | B | Motorola data sheets (read 2026-11-18; scans in the 6800 catalogue at alshapton.github.io/MC6800Catalogue) | both chips |
 | B | Passport's MH-02 manual (`PassportMidiCard.h`) | the card map, the ÷16 |
-| A | board photos | Passport's own card has no crystal; phase 0 is the only clock Yamaha's version takes from the slot |
-| F | inferred, `PassportMidiCard.h` | the ACIA clock is phase 0 divided by 2 |
+| A | board photos | the ACIA clock comes from phase 0: Passport's own card has no crystal, and phase 0 is the only clock Yamaha's version takes from the slot |
+| F | inferred, `PassportMidiCard.h` (with what would settle it) | its division by 2 |
 | D | MAME `a2midi.cpp` @ mame0289 | the 1 MHz timer clocks; RESET reaches the PTM and not the ACIA |
 
 | Taken from `a2midi.cpp` | Deliberately not |

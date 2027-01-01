@@ -4,8 +4,9 @@
 // period is its PADDED cell count, which every sync run written moves. A
 // burst reduced against a revolution anchor set at motor-on, tens of
 // revolutions back, puts sector 0's data field ~42 nibbles before the address
-// field just written, and RWTS retries track 0 forever. Only INIT writes a
-// whole track, so no boot or SAVE test covers this.
+// field just written, and RWTS retries track 0 forever. The legacy
+// 32-cycle gate (no P6 ROM) does not show it. Only INIT writes a whole track,
+// so no boot or SAVE test covers this.
 //
 // Boots the DOS 3.3 master in drive 1, INITs a blank image in drive 2, then
 // CATALOGs it and round-trips a SAVE / LOAD through the freshly formatted

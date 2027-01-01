@@ -915,9 +915,10 @@ int64_t DiskImage::getNextTransition(int qt, int64_t fromLssCycle,
     // A function of ABSOLUTE time, so it cannot jump. Do not draw one curve per
     // (revolution, angle): the revolution read off the anchor DiskIICard
     // re-bases does not turn over at angle 0, the offset jumps by up to 16 LSS
-    // cycles (two bit cells) mid-turn and one byte a turn reads wrong. That
-    // failed 13 woz-a-day titles that MAME or AppleWin boot (The Royal Rules,
-    // Raster Blaster, Robot Rascals, Microzine 29...: 2026-11-24).
+    // cycles (8 µs, two bit cells) mid-turn and one byte a turn reads wrong. That
+    // was 13 of the 15 woz-a-day titles POM2 failed and MAME or AppleWin booted
+    // (The Royal Rules and its loader family, Raster Blaster,
+    // Robot Rascals, Microzine 29...: 2026-11-24).
     auto knotOffset = [&](int64_t k) -> int64_t {
         return static_cast<int64_t>(driftHash(0, k) % (2 * kAmp + 1)) - kAmp;
     };

@@ -159,7 +159,7 @@ maxima as typical values would misrepresent the evidence.
 
 ## Verification
 
-These 11 CTest targets cover the first pass. The Disk II capture
+These 11 CTest targets cover the first pass and passed on its checkout. The Disk II capture
 ran through both paths with the P6 ROM present. The W5100 test needs a
 local loopback listener. These tests cover the model and its regression
 fixtures. Only the observations explicitly marked [A] come from hardware.

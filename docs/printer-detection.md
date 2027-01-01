@@ -231,7 +231,7 @@ line interrupt at all. A real one may: [B] the Synertek SY6551 sheet
 (1981-1982 Data Catalog p. 3-174; the SSC's part) and the //c Technical
 Reference Manual App. E ask for DTR alone, the rule POM2's //c ports follow.
 The slot card's choice is explained in DEV
-([DEV](dev/card-super-serial.md#super-serial-card-acia-firmware-switches-line-interrupts), "Tied modem lines").
+([DEV](dev/card-super-serial.md#dcddsr-interrupts-the-rule-depends-on-the-part)).
 With DCD inactive the SY6551 receives nothing ([B] Synertek p. 3-174); DSR acts on
 neither direction. POM2 keeps receiving, on purpose (`SuperSerialCard.h`). On a //c port only DCD comes from the cable (§6). Pinned by
 `ssc_firmware` (per-cable status bits; a printer going off line mid-job and

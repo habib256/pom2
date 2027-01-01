@@ -16,7 +16,9 @@ grep -rnoE '[A-Za-z0-9_]+\.(cpp|h|lst):[0-9]+(-[0-9]+)?' src/ \
 
 **État** : les citations ont été corrigées et ré-épinglées dans le code, qui
 fait foi. Le constat 1 est corrigé ; du constat 2, seul le point D0-D4 reste
-ouvert. Tableaux de verdicts et de datation : historique git de ce fichier.
+ouvert. Verdicts, par site de citation : 16 OK, 3 OK sur une révision ancienne,
+5 DÉCALÉE ; aucune ABSENTE, INEXACTE ni NON-PINNÉE. Tableaux de verdicts et de
+datation : historique git de ce fichier.
 
 **Révisions lues** (celles des constats et des pistes ci-dessous ; le code en
 cite de plus récentes) : MAME `mame0287` ; FujiNet `f0ac9dd959` ; greg-kennedy
@@ -34,7 +36,8 @@ cite de plus récentes) : MAME `mame0287` ; FujiNet `f0ac9dd959` ; greg-kennedy
 - **ThunderClock Plus** : le schéma relevé sur une carte réelle par Mark Aikens
   (`markadev/AppleII-RevEng`, `Thunderware-Thunderclock-Plus/Schematic.pdf`,
   rév. 880-02, daté 2024-11-03), avec le dump U9 v1.3 du même dépôt. C'est une
-  lecture du silicium par un tiers, pas une mesure : je l'ai lue au niveau des
+  lecture du silicium par un tiers, pas une mesure (grade proposé « A- », à
+  abaisser en B si le dépôt réserve A aux mesures) : je l'ai lue au niveau des
   portes (U3 74LS174, U6 74LS74, U7 74LS109, U8 74LS126, U10 74LS27). Y1 est un
   quartz de 32,768 kHz sur XTAL/XTAL' de U1, et U1 un PD1990AC à C0-C2
   parallèles. Le manuel ThunderClock, introuvable pendant cette tranche, est
@@ -152,6 +155,8 @@ Divergence   : AppleWin calcule `payload = frame + 14 + ihl*4` sans borne
   pour les huit langues. La figure montre douze colonnes, mais `$24` (`$`) et
   `$5E` (`^`) sont les mêmes dans toutes les langues : la table amont à dix
   points est complète.
+- **`bitGraphicParams.remBytes` élargi à 32 bits** : sans effet (ESC G prend au
+  plus 4 chiffres).
 - **« Wide fanfold (14 x 11 in) » = 1071 pt** : 1071 pt = 14,875 po, le format
   standard 14⅞ × 11 ; seule l'étiquette (amont et POM2) arrondit. Pas de
   comportement.
@@ -177,4 +182,5 @@ Divergence   : AppleWin calcule `payload = frame + 14 + ihl*4` sans borne
   le constat 1 : sur une carte réelle, lire `$C0n0` deux fois après un front TP
   et regarder D5, puis lire `$C0n8`.
 - **Uthernet I et Ctrl-Reset** : que la carte relie RESET du bus au CS8900A
-  reste un [F] ; sources et mesure qui trancherait dans `UthernetCard.cpp`.
+  reste un [F] (MAME ne le fait que depuis `f135a4e417`, 2025-11-10) ; sources et
+  mesure qui trancherait dans `UthernetCard.cpp`.

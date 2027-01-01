@@ -106,8 +106,8 @@ bool CffaCard::adoptImage(pom2::Block512Backing::PreparedImage&& p)
 {
     // The PRIMARY mount path (pom2::mountBlockCard), so it owes the reset, as
     // loadImage does: a mount mid-PIO leaves phase_/lba_/sectorsLeft_
-    // describing the OUTGOING medium, and the next words the guest feeds the
-    // data port would land in the new image at the old LBA.
+    // describing the OUTGOING medium, and the next 256 words the guest feeds
+    // the data port would land in the new image at the old LBA.
     // Only when the medium actually changed: a FAILED adopt keeps the old one,
     // and a reset would throw away an in-flight PIO write with DRDY and no
     // error, so the driver reports a block never written as saved.

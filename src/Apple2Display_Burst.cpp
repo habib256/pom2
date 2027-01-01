@@ -455,7 +455,8 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // black-and-white table (renderAppleWinFrame): nothing here repaints from
     // the dot stream under it — only the chroma scaling and the PAL stripes
     // and cross-colour, which are POM2's monitor, not AppleWin's. (A repaint
-    // from the raw stream is unblended: sharp in TV where AppleWin's is soft.)
+    // from the raw stream is unblended: sharp in TV where AppleWin's is soft,
+    // and the row under keeps a quarter of the fringes repainted away.)
     if (burstAllNormal_ || useCardPicture_) return;
 
     // Which columns each line repaints: from the dot stream (a killed line
@@ -544,7 +545,7 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // full-screen TEXT in Monitor is the painters'), and not on the rows of a
     // patched MIXED band (a card's text colours), which are the LUT
     // painter's, graphics included: there the stripes are whole, as in the
-    // LUT pipelines.
+    // LUT pipelines (scaled, they come out at a third of the contrast).
     const bool awPainted = awOwnStripes && awDecoded_;
     burstJob_.awRows = !awPainted ? 0 : mixedBandLeftBlack_ ? kMixedTextFirstScanline : kHeight;
     burstJob_.mono    = mono;

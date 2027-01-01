@@ -497,8 +497,8 @@ void testListing()
     CHECK(pom2::applesoft::keyword(0xEB) == nullptr);
 
     // A control character inside a string is part of the program: DOS 3.3's
-    // PRINT "<Ctrl-D>CATALOG" idiom. It is listed as it is. Only CR and LF,
-    // which would cut the line in two, come out as '?'.
+    // PRINT "<Ctrl-D>CATALOG" idiom. LIST types it as it is, and so does the
+    // listing. Only CR and LF, which would cut the line in two, come out as '?'.
     const std::vector<uint8_t> ctl = {
         0x0D, 0x08, 0x1E, 0x00, 0xBA, '"', 0x04, 'C', 'A', 'T', 0x07, 0x0D, '"', 0x00,
         0x00, 0x00 };

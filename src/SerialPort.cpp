@@ -418,9 +418,9 @@ bool SerialPort::writeAll(const uint8_t* p, std::size_t n, int timeoutMs,
     if (fd_ < 0) return false;
     // ONE deadline for the whole call, never one per stall: a peer that keeps
     // making a little room would re-arm it for ever, and this runs on the CPU
-    // thread under the emulator's stateMutex (measured per stall: 44 s for one
-    // writeAll against a peer draining 8 KB every 700 ms). Sliced, so that
-    // `abort` lands inside a slice.
+    // thread under the emulator's stateMutex (measured with a fresh 1000 ms poll
+    // per stall: 44 s for one writeAll against a peer draining 8 KB every 700 ms).
+    // Sliced, so that `abort` lands inside a slice.
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(timeoutMs > 0 ? timeoutMs : 1);
     constexpr int kSliceMs = 25;
@@ -802,8 +802,8 @@ bool SerialPort::writeAll(const uint8_t* p, std::size_t n, int timeoutMs,
     // set a 1000 ms WriteTotalTimeoutConstant, so the call programs its own.
     // A timeout that expires after a partial write returns TRUE with a short
     // count: re-arming the full constant per slice would let a board draining
-    // a few bytes per period hold the CPU thread (under stateMutex). The
-    // remaining time is re-programmed each pass.
+    // a few bytes per period hold the CPU thread (under stateMutex) for
+    // bytes/trickle x timeout. The remaining time is re-programmed each pass.
     const auto deadline = std::chrono::steady_clock::now() +
         std::chrono::milliseconds(timeoutMs > 0 ? timeoutMs : 1);
     COMMTIMEOUTS to{};

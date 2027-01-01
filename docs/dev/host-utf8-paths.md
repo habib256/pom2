@@ -63,7 +63,7 @@ under MSVC and MinGW alike and would still fail on pre-1903 systems.
   (implicit conversions). Compile every translation unit `-fsyntax-only` against a copy of libc++'s
   `<__filesystem/path.h>` whose path constructors refuse `std::string`, `std::string_view` and `char*` (and mark `string()`
   and the `string_type&&` overloads deprecated), and a `<fstream>` whose narrow constructors and `open` are deprecated, put
-  first on the include path: every error and warning in first-party code is a site. Read Windows-only and browser-only
+  first on the include path: every error and warning in first-party code is a site (the first sweep: ~950 in 118 files). Read Windows-only and browser-only
   branches by hand.
 - **Proof**: `utf8_paths` (portable, `foreignBytes` included; the Windows CI job runs it under the runner's own ANSI page)
   and `pom2_libretro_utf8` (the real core through ctypes).

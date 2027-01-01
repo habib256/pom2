@@ -78,7 +78,8 @@ never writes the LAF and would inherit the previous driver's groups.
 
 - Multicast is bit 0 of the first address byte ([B] 802.3, CS8900A data sheet), so a real
   multicast MAC goes through `MulticastA`; index
-  from CRC bits A-F; MAME/VICE tests bit 7 and shifts by 9. `crc32Ieee()` (IEEE 802.3,
+  from CRC bits A-F. [D] MAME/VICE's `should_accept` tests bit 7 (`buffer[0] & 0x80`) and
+  shifts by 9: a [B] over a [D]. `crc32Ieee()` (IEEE 802.3,
   reflected, poly `0xEDB88320`) equals MAME's `util::crc32_creator::simple`; [B] DS271F5
   §5.2.12.1 p.88 + Table 26 note 6 p.89 (FF..FF → LAF bit 47) confirm the index.
 - RxEvent's IndividualAdr / Broadcast / IAHash need RxOK and their RxCTL enables ([B]
@@ -108,8 +109,8 @@ returns 0" sees frames and `TxOK`. Each point disarms it when wrong:
   (`isqStagedFrame_`).
 - **`TxOK` follows the transmitter, not the backend**: gated on `txEnabled_` alone,
   POM2's own condition (neither MAME @ mame0289 nor AppleWin @ 0aee064a sets TxOK), so a
-  card with no host transport (`ethernet_backend = none`) still completes a transmit. TxEvent is the last packet's
-  status ([B] DS271F4 §4.4.10 p. 57), not a sum. [F] On silicon: [B] DS271F2 §4.4.22
+  card with no host transport (`ethernet_backend = none`, or a build with neither libslirp
+  nor sockets) still completes a transmit. TxEvent is the last packet's status ([B] DS271F4 §4.4.10 p. 57), not a sum. [F] On silicon: [B] DS271F2 §4.4.22
   p. 67 allows no transmission without a link, and does not say what TxEvent then shows.
 - **TxEvent and BufEvent reach the ISQ only through their interrupt enables** (TxCFG,
   BufCFG; [B] DS271F5 §5.1 p.78), so draining the ISQ does not rob a driver polling them;
@@ -165,7 +166,7 @@ internal loopback contribution to TxCOL on silicon.
 - **Rewind blob:** the whole 4 KB PacketPage; `RewindBuffer.cpp` XOR-deltas it, so a
   mostly idle NIC costs a handful of bytes a frame. The *inbound frame queue* is
   deliberately NOT saved: it mirrors host network state that has moved on, and restoring
-  it would re-deliver consumed packets. v3 adds the ISQ staged-frame flag (v1 and v2
+  it would re-deliver consumed packets. v3 adds the ISQ staged-frame flag as its last byte (v1 and v2
   load with it clear); pending counter reports select v4, bits 1–2 of that same byte.
 - **Session (kind 42):** the rewind blob plus the frames the chip has taken off the wire
   and not handed over (its 4 KB buffer memory, [B] DS271F5 §1.1.2 p.8 / §4.1.1 p.41, [F]

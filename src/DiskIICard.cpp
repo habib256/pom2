@@ -665,8 +665,9 @@ void DiskIICard::seekPhaseW(int phases)
         // MAME moves the head the instant a pattern is energised; a real
         // stepper needs milliseconds. So a step whose opposite magnet comes on,
         // or whose magnets all go off, within kStepperResponseCycles is undone:
-        // the rotor had not left. No seek opposes magnets, nor holds a phase
-        // for under 0.25 ms. The //c's SmartPort addressing needs it: bank 1,
+        // the rotor had not left, and an OPPOSING pair, pulling it both ways at
+        // once, now holds it. No seek opposes magnets, nor holds a phase for
+        // under 0.25 ms. The //c's SmartPort addressing needs it: bank 1,
         // $CA80 raises PH1, then PH3 four CPU cycles later, and would walk a
         // coasting internal head two quarter-tracks on every call (ProDOS's
         // next seek then lands a track short).
@@ -1180,8 +1181,9 @@ void DiskIICard::lssSync(uint64_t extraCycles)
     // c. POM2 stores raw LSS-cycle indexes (`cell*8 + 4`, expandTrackFlux) and
     // getNextTransition is a lower bound. With -1, a re-entry at the previous
     // nextFluxDown gets the past event back and every flux event up to
-    // cyclesLimit is dropped for good: RWTS retries and I/O errors that a boot
-    // alone does not show.
+    // cyclesLimit is dropped for good: RWTS retries and I/O errors on real
+    // disks, which the boot-prologue smoke test (a single D5 AA 96 match in a
+    // 5-revolution scan) cannot see.
     // Pinned by `tests/diskii_lss_smoke_test.cpp::testFullSectorReadback`.
     //
     // Roll the revolution anchor forward by WHOLE periods, to the CURRENT

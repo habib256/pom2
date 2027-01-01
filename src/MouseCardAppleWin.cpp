@@ -70,6 +70,7 @@ constexpr uint8_t MODE_INT_VBL      = 1 << 3;
 
 // The VBL period is the member `vblCycles_` (default 17030 = 262 × 65 NTSC;
 // PAL profiles plumb 20280 = 312 × 65 through setVblCycles at plug time).
+// A hard-wired NTSC constant would desync MODE_INT_VBL from the 50 Hz frame.
 // Its PHASE is the beam's: see serviceVbl.
 constexpr uint64_t kCyclesPerScanline = 65;
 constexpr uint64_t kVisibleScanlines  = 192;
@@ -849,8 +850,9 @@ void MouseCardAppleWin::loadSnapshotState(const uint8_t* data, std::size_t len)
     iMinY = clampBound(iMinY); iMaxY = clampBound(iMaxY);
     // min > max is a wrapped window, kept (stepAxis).
     // No clamp to the WINDOW here (only to 16 bits, above): POSMOUSE stores
-    // the position as given on the live card too (`setPositionAbs`), so a
-    // clamp would move a pointer the guest parked outside its window
+    // the position as given on the live card too (`setPositionAbs`, exactly
+    // like AppleWin's SetPositionAbs) and the next relative move clamps it, so
+    // a clamp here would move a pointer the guest parked outside its window
     // (card_snapshot_contract P1c). iX/iY index nothing.
 
     // Re-seed the host delta trackers from the live pointer on the next poll.

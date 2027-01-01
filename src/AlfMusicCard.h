@@ -36,7 +36,7 @@
 //    "only one of every 130 cycles is elongated" (7 periods of 14M normally,
 //    9 in the long one), so Q3 = 2 x phase 0 is exact counted in cycles.
 //    POM2 takes 2 x its own stock bus clock (2 045 454 Hz NTSC = 14.31818
-//    MHz / 7). The real NTSC average is 2 x 14.31818 MHz x 65/912 =
+//    MHz / 7 = 63 920.5 x 32). The real NTSC average is 2 x 14.31818 MHz x 65/912 =
 //    2 040 968 Hz: the 0.22 % is POM2's global unstretched timebase
 //    (1 022 727 Hz), not this card; ALF's 63920/D is unstretched too.
 //  * Ports — [B] schematic: a 74LS138 decodes A0-A2 under write-and-DEVSEL;

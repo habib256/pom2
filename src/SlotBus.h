@@ -397,7 +397,8 @@ private:
     /// Compact list of the plugged cards, for the per-instruction
     /// `advanceCycles` fan-out: the eight-way `unique_ptr` scan it replaces
     /// cost 15.7 % of the emulation core with one Disk II plugged (65 host
-    /// instructions per EMULATED one; Callgrind, 2026-07-30).
+    /// instructions per EMULATED one; Callgrind, 2026-07-30), plus 1.9 %
+    /// listed apart under `unique_ptr.h`.
     ///
     /// RAW, NON-OWNING pointers into `slots`: every mutation of `slots`
     /// (`plug`, `unplug`, `clear`, and no other) must call

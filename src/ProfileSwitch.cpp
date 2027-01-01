@@ -257,12 +257,12 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     controller.setCyclesPerFrame(cfg.defaultCyclesPerFrame);
     {
         std::lock_guard<pom2::StateMutex> lk(controller.stateMutex());
-        // Under the lock: it writes Memory's VBL event cycle, the slot bus's
-        // card clock multiplier, every card's clocks and the accelerators'
-        // stock clocks. The worker is parked (the gate keeps it so), but the AI
-        // server reads the same state under this lock meanwhile. setVideoStandard
-        // takes no lock itself (the session restore calls it with the lock
-        // held too).
+        // Under the lock: it writes Memory's VBL event cycle (read on the
+        // CPU's hot path), the slot bus's card clock multiplier, every
+        // card's clocks and the accelerators' stock clocks. The worker
+        // is parked (the gate keeps it so), but the AI server reads the same
+        // state under this lock meanwhile. setVideoStandard takes no lock
+        // itself (the session restore calls it with the lock held too).
         controller.setVideoStandard(cfg.videoStandard);
         // The //c Plus's own accelerator, or the user's Zip Chip, or none —
         // decided by the ROM just loaded, before the reset that seats it.

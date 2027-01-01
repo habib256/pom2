@@ -21,8 +21,9 @@
 // Not inline in `~MainWindow()`, which the browser never reaches: the WASM
 // build hands its frame loop to `emscripten_set_main_loop_arg(...,
 // simulate_infinite_loop=1)`, and that call unwinds `main()` WITHOUT running
-// the destructors of its locals, by design. The browser's heartbeat and page
-// events call it instead, and IDBFS keeps what it writes.
+// the destructors of its locals, by design (the loop's captured state must
+// live as long as the tab). The browser's heartbeat and page events call it
+// instead, and IDBFS keeps what it writes.
 //
 // Everything here is idempotent and safe to run mid-session: the media
 // flushes only write media that is dirty, and the settings writes are into

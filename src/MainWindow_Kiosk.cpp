@@ -327,8 +327,9 @@ void MainWindow::setKioskModeRuntime(bool k)
             // there, inside its work area, title bar included. Twice: while
             // the window is still full screen it has no frame to read, so
             // the first fit assumes one; once it is windowed, the real frame
-            // refines it. A title bar left above the screen cannot be dragged
-            // back on Windows.
+            // refines it. Centring the default with neither work area nor frame
+            // puts the title bar 41 pixels above a 1366x768 screen, and Windows
+            // gives no way to drag it back from there.
             const char* from = "measured before kiosk";
             pom2::WindowRect fit;
             if (savedWinW_ > 0) {

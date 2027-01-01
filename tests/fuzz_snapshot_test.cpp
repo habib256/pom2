@@ -311,7 +311,8 @@ int main(int argc, char** argv)
     // `EmulationController` does it, each section has real content.
     //
     // The case to catch, "F1" below: an IWM blob that makes `sync()` walk
-    // ~5·10¹¹ bit-cell windows under `stateMutex`.
+    // ~5·10¹¹ bit-cell windows under `stateMutex`. 45 000 mutants of a bare
+    // `Memory` blob missed it.
     pom2::NoSlotClock nsc;
     pom2::IWMDevice   iwm;
     pom2::SmartPortHub hub;

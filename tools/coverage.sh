@@ -2,8 +2,8 @@
 # POM2 — line coverage over the test suite, with a floor.
 #
 # WHY. Finding the untested code by reading does not work: three subsystems
-# once listed as untested all had test suites. This measures instead, and
-# names the LINES.
+# once listed as untested (TnfsClient, FujiNetNetDevice, FloppyEmuDevice) all
+# had test suites. This measures instead, and names the LINES.
 #
 # Clang source-based coverage, not gcov: it counts regions, so a half-taken
 # `a && b` and an untaken `else` are visible rather than reading as covered.

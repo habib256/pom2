@@ -43,7 +43,7 @@
 // it). The MIDDLE button toggles pointer capture whenever a Mouse Card is
 // plugged (MouseGrab.h) and pans the camera under the 3D voxel view; those
 // jobs win, so with either present a middle mapping is inert. A button may
-// feed two PBs. See docs/dev/input-joystick.md § Joystick, paddles and the game port
+// feed two PBs. See docs/dev/input-mouse-fire-buttons.md
 
 #ifndef POM2_MOUSE_PADDLE_BUTTONS_H
 #define POM2_MOUSE_PADDLE_BUTTONS_H

@@ -64,8 +64,8 @@ tracks back (`usePreWriteTracks`, `keepLiveTracks`). The libretro autosave also 
 ## Rewind
 
 - A frame taken during a write carries the record of the drive being written beside the card's blob (`appendReplayPacing`),
-  never onto a drive that now holds another disk. Without it, a write resumed from that frame and then cut would leave its
-  sector torn and the track refused at the save (`rewind_disk_write` 6 and 7).
+  never onto a drive that now holds another disk. Without it, a write that was not the last on its drive, resumed from that frame and then
+  cut by a deselect or the motor stopping, would leave its sector torn and the track refused at the save (`rewind_disk_write` 6 and 7).
 - A restore keeps the card's own record (`keepPreWriteAcrossRestore`) when **both** hold: it lands between the write's start on
   that drive and the furthest point the card has reached since, with no other write started on it there (so that write is
   the one in progress); and each kept track differs from the restored one only along the arc the write could have covered.

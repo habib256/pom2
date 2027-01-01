@@ -143,7 +143,8 @@ void IIcMouse::step()
     // axis holds its next transition. One transition per scanline (65
     // cycles) is far faster than the ROM's IRQ handler: unheld, a fast host
     // move makes edges the firmware never sees (A2DeskTop received ~42% of a
-    // full-screen drag). A real mouse never outruns the handler;
+    // full-screen drag, and the cursor could not reach the screen edges even
+    // with the pointer captured). A real mouse never outruns the handler;
     // holding the queue until $C048 clears the latch keeps every unit.
     // Only in IRQ mode: with the interrupt off nothing latches, and software
     // polling X0/X1 directly keeps the plain per-scanline pace.

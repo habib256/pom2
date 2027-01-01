@@ -382,8 +382,8 @@ void JoystickInput::stickToPaddles(float x, float y, const Binding& b,
         // Radial deadzone, RESCALED: kill stick drift by magnitude (a per-axis
         // deadzone would notch the diagonals) and remap [dz..1] → [0..1] along
         // the ray, so the reading is continuous across the engage threshold (a
-        // hard cutoff steps ~12 counts at dz=0.10). Full deflection still lands
-        // on 1.0, which the gate's corners need.
+        // hard cutoff steps ~12 counts, 128 → ~140 on a diagonal at dz=0.10).
+        // Full deflection still lands on 1.0, which the gate's corners need.
         const float scale = (mag - dz) / ((1.0f - dz) * mag);
         x *= scale;
         y *= scale;

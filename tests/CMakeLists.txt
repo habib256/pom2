@@ -4639,7 +4639,8 @@ set_tests_properties(iie_memory_smoke PROPERTIES TIMEOUT 5)
 #     bus;
 #   * `peekCpuWriteTarget` resolves the LANGUAGE CARD's write target, which is
 #     RAM whenever write-enable is set even while reads see ROM — the power-on
-#     latch pair. The Memory Viewer's undo record depends on it.
+#     latch pair. An undo record of the Memory Viewer that held the ROM byte
+#     would push it into LC RAM.
 add_executable(test_mem_paging_latch_snapshot
     mem_paging_latch_snapshot_test.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -10173,7 +10174,8 @@ set_tests_properties(iic_diskii_no_iwm_conflict PROPERTIES TIMEOUT 10)
 # character on the 6551 status register and spins until DCD reads active.
 # Reporting DCD/DSR inactive with no telnet client is right for the modem
 # port (MAME mos6551.cpp:37-39, AppleWin SerialComms.cpp:864) but wrong at
-# an armed printer tap: PR#1 wedges the guest and no byte reaches the spool.
+# an armed printer tap: PR#1 wedges the guest and no byte reaches the spool, on
+# all three //c profiles.
 # ssc_acia_smoke cannot see it: the card's synthetic ROM only checks TDRE.
 # Pins the status contract, the firmware's wait-loop shape, and a real
 # DOS 3.3 boot + PR#1 + PRINT reaching the spool (ROM/disk gated → SKIPs).
@@ -11650,7 +11652,8 @@ set_tests_properties(fuzz_snapshot PROPERTIES TIMEOUT 120)
 #
 # FLOOR raises every test to a budget that survives a loaded machine: on a
 # 16-core box at `--parallel 8`, diskii_lss_smoke and printer_history blew 5-10 s
-# budgets while taking 0.30 s and 1.24 s alone. The timeout is a deadlock
+# budgets while taking 0.30 s and 1.24 s alone (mockingboard_t1_irq_phase: 5 s at
+# -j8, 0.02 s alone). The timeout is a deadlock
 # backstop, not a performance bound, so this does NOT weaken the gate.
 #
 # SCALE multiplies everything for environments where the whole suite is slower
@@ -12383,7 +12386,8 @@ pom2_add_headless_test(test_ssi263_speech_timeline
     LINK_LIBRARIES pom2_core_test)
 
 # The diagnostic capture is ONE acquisition of the card mutex and therefore ONE
-# instant; several would show a machine state that never existed.
+# instant; one per accessor (51 on the Mockingboard, 82 on the Phasor) would show
+# a machine state that never existed.
 pom2_add_headless_test(test_card_diagnostics_atomic
     NAME card_diagnostics_atomic TIMEOUT 120
     SOURCES card_diagnostics_atomic_test.cpp

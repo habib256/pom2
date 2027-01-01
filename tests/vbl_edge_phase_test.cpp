@@ -130,10 +130,11 @@ void check(VideoStandard std, const char* name, int lastVblLine)
     // CPU reads in PHASE 0, after the scanner's counters advanced, while the
     // floating bus of the same cycle was fetched before.
     // [A] arekkusu42's BEAMPOS (VidModes disk, 2026-04-21) checks exactly
-    // this against the floating bus, on every //e and on the //c. That one
-    // cycle is the whole lead: the larger intra-line phases tried against MAD
-    // EFFECT (note at the top) stay rejected, and the display's switch columns
-    // move with it, so MAD EFFECT's placements do not depend on it.
+    // this against the floating bus, and fails by one cycle without it, on
+    // every //e and on the //c. That one cycle is the whole lead: the larger
+    // intra-line phases tried against MAD EFFECT (note at the top) stay
+    // rejected, and the display's switch columns move with it, so MAD EFFECT's
+    // placements do not depend on it.
     assert(toDisplay->line == lastVblLine &&
            "VBL'→DISPLAY must read on the last cycle of the last VBL line");
     assert(toDisplay->hpos == 64 &&

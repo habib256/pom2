@@ -182,9 +182,10 @@ bool Block512Backing::adoptImage(PreparedImage&& prepared)
     // Nor on a freshness stamp: a block image keeps a FIXED size across
     // commits, and an mtime can tie with the read at one-second granularity.
     //
-    // "Same file" is the FILE, not the spelling (`./x.hdv`, a symlink). The
-    // `equivalent` in sameFile is two stats: metadata, not the payload the
-    // lock rule is about.
+    // "Same file" is the FILE, not the spelling (`./x.hdv`, a symlink): the
+    // Disk Library hands out a canonical path, settings keep what the user
+    // typed. The `equivalent` in sameFile is two stats: metadata, not the
+    // payload the lock rule is about.
     const bool sameFileNeedsReread =
         loaded_ && !path_.empty() && sameFile(path_, prepared.path);
 

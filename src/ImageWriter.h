@@ -296,8 +296,9 @@ public:
     /// without bound when a guest form-feeds in a loop.
     static constexpr size_t kMaxPages   = 32;
     /// …and a ceiling in BYTES on the same stack: the guest sets the form
-    /// length (`ESC H`, up to 69"), so one sheet is ~0.6 MB to ~62 MB (10" x
-    /// 69" at 300 dpi) and 32 of the latter are ~2 GB. Same rule as the count:
+    /// length (`ESC H`, up to 69"), the host the width and density, so one
+    /// sheet is ~0.6 MB to ~62 MB (10" x 69" at 300 dpi) and 32 of the latter
+    /// are ~2 GB, from a dozen guest bytes. Same rule as the count:
     /// the oldest BLANK sheet goes first, then the oldest (retireSheet),
     /// counted by `droppedPageCount()`; the newest is always kept (no single
     /// sheet can pass the ceiling).
@@ -1068,7 +1069,8 @@ private:
     // outstanding. Expanded at once it is unpriced (the completing byte is a
     // register load to `byteCost`) and unbounded (the budgets are only checked
     // BETWEEN input bytes): `ESC R 999 $0C` measured 773 ms at Letter/144
-    // dpi, 13.8 s at Ledger/288 dpi; a backlog of `ESC U 9999` 1.4 s against
+    // dpi, 13.8 s at Ledger/288 dpi, and rolls the whole 32-sheet tray away at
+    // once; a backlog of `ESC U 9999` 1.4 s against
     // 9 ms for as much plain text. The count is not clamped: a real printer
     // does print 999 characters.
     //

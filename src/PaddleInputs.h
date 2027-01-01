@@ -199,8 +199,9 @@ public:
     // (`apple2e.cpp:985` @ mame0289) to three figures. Sather's formula turns it into
     // a resistance: one count is 10.8/.022 = ~491 ohms of pot.
     //
-    // `kFloorCycles` — the `+ 100` term. The network emits a ~2.2 us pulse even
-    // with the pot at zero, so the shortest pulse is not zero-length. PREAD cannot see the difference
+    // `kFloorCycles` — the `+ 100` term, which MAME drops. The network emits a
+    // ~2.2 us pulse even with the pot at zero, so the shortest pulse is not
+    // zero-length. PREAD cannot see the difference
     // (its first sample is 10 cycles after the strobe, by which time a 2-cycle
     // pulse is long gone, so PDL(0) is still 0), but a guest timing the line
     // with its own tighter loop can.

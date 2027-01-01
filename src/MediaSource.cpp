@@ -567,7 +567,8 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     };
     // Our own cap as well as curl's: before curl 8.4 `--max-filesize` does
     // nothing when the size is not announced (chunked, no Content-Length), and
-    // Ubuntu 22.04 / Debian 12 ship 7.81 / 7.88.
+    // Ubuntu 22.04 / Debian 12 ship 7.81 / 7.88: two minutes of a full link
+    // would go to disk and be cached as a disk.
     auto oversized = [&] {
         std::error_code sec;
         const auto n = fs::file_size(tmp, sec);
@@ -889,7 +890,8 @@ struct ArchiveImages {
     ///
     /// A .7z has a third bound, on the work: reading a member decodes its
     /// whole solid block, so a hundred tiny disks each beside 256 MiB of
-    /// zeros — a few MB of archive — would decode 25 GiB on the UI thread.
+    /// zeros in its own block — a few MB of archive — would write almost
+    /// nothing and decode 25 GiB on the UI thread.
     /// The reader counts every block it decodes against kMaxSolidBlockBytes,
     /// each time (SevenZipArchive.h), and the set stops where that count
     /// would, in the caller's read order (`resolveArchiveOrUrl`): what is
@@ -1775,7 +1777,8 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             // set) is written BEFORE any file of the new layout, so a
             // bare-name file met with the marker absent can only be an older
             // POM2's; without it a later mount, finding a member's copy
-            // missing, would move another member's saves into it.
+            // missing (the set cap, a failed write, a file removed), would
+            // move another member's saves into it.
             //
             // Never under a drive, which would go on saving into a name the
             // cache no longer serves: while a live medium holds one of the

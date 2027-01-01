@@ -863,7 +863,8 @@ void testCardCpuIsA65C02()
 
 // The end-to-end version: the real AE firmware on a real ][+ ROM, NMOS
 // machine. Needs both dumps (tracked in roms/), skips otherwise. Run on the
-// NMOS table it sits in 1 MHz mode in $FCxx with a blank screen.
+// NMOS table it sits in 1 MHz mode in $FCxx with a blank screen; a
+// 65C02 host reaches the prompt.
 void testIIPlusBootsThroughTheFirmware()
 {
     const std::string appleRom = pom2::findResource("roms/apple2p.rom");

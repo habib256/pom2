@@ -96,7 +96,8 @@ void MainWindow::applyDockLayout(DockLayout preset)
     // keyboard, Drives beside them); every other layout adapts to the window
     // as it is. The window is resized first and the layout built on the NEXT
     // frame: the splits are computed from the dock space's size, which in
-    // this frame is still the old window's.
+    // this frame is still the old window's (the side column would come out at
+    // 58 % instead of 37.5 %).
     if (preset == DockLayout::Reset && dockLayoutByUser_ && window && !kioskMode() && !miniSizeAsked_) {
         const int tw = static_cast<int>(914.0f * uiScale_), th = static_cast<int>(780.0f * uiScale_);
         int x = 0, y = 0, w = 0, h = 0;

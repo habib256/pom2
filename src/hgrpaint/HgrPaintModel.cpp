@@ -169,8 +169,8 @@ int fillRegion(uint8_t* page, int x, int y, HgrColor c, const RenderPageFn& rend
 // The rule predicts every dot of the dumps but those of a colour MIXED WITH
 // ITSELF at levels 3 and 6 (POM2 has one pen for "green" and "green with
 // green": it takes the program's single-colour shades) and the bit 7 of
-// black and white. The rule in words: "Four-ink shades" in
-// docs/dev/paint-editor.md § Paint editor: architecture, machine access, window
+// black and white. The rule in words:
+// docs/dev/paint-shades.md.
 namespace {
 
 // The dots of a plain colour, as a line of it lights them.

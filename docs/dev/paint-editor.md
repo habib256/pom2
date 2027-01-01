@@ -27,7 +27,8 @@ Tools → *Paint Editor* / *HGR Sprite Editor*. Other pages: [canvas tools, clip
 
 - **A page pick never writes a switch**: it edits the page and leaves the screen, and every switch the program reads
   back, to the program (a program that sets its mode once would otherwise keep the editor's). The editor says nothing
-  when the program takes the page off the screen (owner).
+  when the program takes the page off the screen (owner; the Text editor too): a notice would blink with a program
+  flipping its pages (HGR/HGR2, DHGR/DHGR2).
 - Only the opt-in View ▸ **Keep this page on screen** writes switches (off at every launch, never saved). It acts on a
   loss only, and only while the machine runs freely. One hold per host: released by a reset, a profile switch, a session
   load, any time jump, hiding or closing the window, or the Text editor taking it.

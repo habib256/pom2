@@ -267,7 +267,7 @@ int main()
         DiskImage img;
         assert(img.loadFile(p.string()));
         // A write every sector survives (SyncGapWrite.h): a save refuses a
-        // track with a broken data field.
+        // track with a broken data field, which a bit flipped at nibble 60 makes.
         assert(pom2test::writeInSyncGap(img, 3) >= 0);
         img.setWriteBackEnabled(true);
         assert(img.saveDirty());
@@ -329,10 +329,11 @@ int main()
     // RWTS verifies vol ^ trk ^ sec before trusting a header (Beneath Apple
     // DOS), and so must decodeTrack: without it ONE bad nibble in a sector
     // number sends the following data field to the wrong sector of the user's
-    // file. The damaged field routes nothing, and the track, now one sector
-    // short, is REFUSED rather than saved with that sector's old bytes
-    // (DiskImage_WriteBack.cpp, rule 2): the file stays byte-identical, the
-    // writes stay owed, and the surface is on disk as a WOZ.
+    // file (253 bytes of it wrong, reported as saved). The damaged field
+    // routes nothing, and the track, now one sector short, is REFUSED
+    // rather than saved with that sector's old bytes (DiskImage_WriteBack.cpp,
+    // rule 2): the file stays byte-identical, the writes stay owed, and the
+    // surface is on disk as a WOZ.
     {
         fs::path p = tmpFile("badaddr.dsk");
         // Every sector distinct: on a uniform image a misrouted payload is invisible.

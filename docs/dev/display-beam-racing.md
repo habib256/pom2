@@ -63,7 +63,8 @@ decomposition, so the two cannot diverge.
 - The merge lets a program that re-flips `$C050/$C051` every scanline to hold a
   vertical strip render whole text/lo-res rows: a lone one-scanline segment would
   quantize away under `bandRows`.
-- An event-free run collapses to one full-width paint.
+- An event-free run collapses to one full-width paint (composite, empty log:
+  `paintSignalBand(0, 192, 0, 40)`).
 - Text / lo-res painters bound their column loop. Hi-res decodes the whole scanline
   (the NTSC artifact window needs its neighbour bytes) and clips only the
   write-back. Mono graphics are painted at 560 dots (`renderMonoGraphics`) and
@@ -151,7 +152,8 @@ mid-frame (pom2games' DIRTBIKE, DROL) needs that.
 - **Pause:** beam-time RAM is kept if the CPU stops with no host edit. While the log is
   armed the display keeps 36 KiB of live main/aux video inputs to tell a pause from a
   debugger edit; changed RAM, changed switches or a single step use live RAM at once.
-  Pausing OLDSKOOL on the //c changes zero pixels of the last published picture.
+  Pausing OLDSKOOL on the //c changes zero pixels of the last published picture
+  (924 without this).
 - **Frames with no soft-switch event** stay on the full-frame paths
   (`renderInternalBeamTime`, and the composite full-frame band), cut into `beamCuts_`
   bands. Only writes into a page the frame shows cut a band. **Trap:** a Cut *event*

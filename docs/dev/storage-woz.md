@@ -76,7 +76,8 @@ non-255 byte is a transition, at cumulative tick == period, i.e. angular
 position 0. [D] MAME `as_dsk.cpp:81-102 @ mame0289` pushes a pulse there
 (*"There is always a pulse at index, and it's the last one in the stream"*).
 Treating it as a time marker loses one transition per revolution: a 1 read as 0
-at the seam, and on a 3.5" image the sector under the seam undecodable.
+at the seam, and on a 3.5" image the sector under the seam undecodable
+(*"decoded 11 of 1600 blocks"* on the mutant).
 
 The writers (`DiskImageWozFlux.cpp`, `Disk35Image_Bitstream.cpp`) start after the
 first transition and end on it one period later, so a track as loaded rewrites

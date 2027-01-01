@@ -277,9 +277,11 @@ void MouseCard::advanceCycles(int cycles)
     // Half a machine cycle per bus cycle, the fraction kept in the
     // accumulator. `mcu.run()` finishes the instruction in flight (2..11
     // machine cycles; the firmware's idle loop is all 10-cycle BRCLRs), so it
-    // overshoots: bill the ACTUAL cycles retired, and
-    // the negative accumulator suppresses runs until the debt is repaid
-    // (MAME's `m6805_base_device::execute_run` has the same contract). With
+    // overshoots: bill the ACTUAL cycles retired, and the negative accumulator
+    // suppresses runs until the debt is repaid. MAME's contract too:
+    // `m6805_base_device::execute_run` loops `while (m_icount > 0)`, leaves
+    // m_icount negative, and the scheduler advances the device's local time by
+    // `cycles_running - m_icount`, i.e. by what actually ran. With
     // budgets of 1-4 cycles per 6502 instruction, dropping the overshoot runs
     // the 68705 at 1.26-1.50× its clock.
     // [B] MC68705P5 Advance Information, Motorola 1983 — internal clock = fOSC ÷ 4.
@@ -323,7 +325,8 @@ void MouseCard::onReset()
     portAtoMcu = 0xFF;     // PIA Port A pulled up (MAME pull-ups present)
     portCtoMcu = 0x00;     // PIA PB4-7 / MCU PC0-3 NOT pulled up (MAME tspb=0)
     // Seed the per-axis trackers from the CURRENT host counters, not zero: a
-    // reset must not fabricate motion (a cursor jump after Ctrl-Reset). MAME
+    // reset must not fabricate motion (from zero, up to 128 quadrature steps
+    // per axis: a cursor jump after Ctrl-Reset or a profile switch). MAME
     // initialises m_last/m_count once in device_start, not per reset.
     lastAxis[0] = hostX.load(std::memory_order_relaxed);
     lastAxis[1] = hostY.load(std::memory_order_relaxed);

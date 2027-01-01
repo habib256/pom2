@@ -37,10 +37,12 @@ rows are only true of a II / II+ / //e.
   behind them is not a card you can swap. This also makes the //c PAL's DB-15 row
   read-only (the profile solders the adapter on at `builtInSlots[7]`).
 - **A port offers only what fits it.** `Connector::accepts` lists the card keys
-  (empty = the whole catalog, only ever true of a real expansion slot).
+  (empty = the whole catalog, only ever true of a real expansion slot). A DB-15
+  video connector cannot take a Disk II controller, so the picker offers none.
 - **Cards you cannot use are listed, not hidden**, under "Not available on this
   machine" with the reason: *no expansion bus on this machine (its forced INTCXROM
-  masks slot ROM entirely)* or *ROM dump missing*.
+  masks slot ROM entirely)* or *ROM dump missing*. A card that silently vanishes
+  reads as a gap in POM2 rather than as a fact about the machine.
 
 ## The //c's Mockingboard 4c
 

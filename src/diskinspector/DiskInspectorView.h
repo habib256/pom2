@@ -65,8 +65,9 @@ float clampFade(double seconds);
 /// turbo budget). The turbo runs ~50 frames of machine time per window frame
 /// (1 000 000 cycles a tick, MainWindow::updateAutoTurbo) and holds for 8
 /// window frames after the last access (Block512Backing's busy hysteresis):
-/// in machine time a 3 s fade would be over before the burst ended, leaving
-/// no trail on a SmartPort 3.5" and a black block map on a hard disk.
+/// in machine time a 3 s fade would be over in three window frames, before the
+/// burst ended, leaving no trail on a SmartPort 3.5" and a black block map on
+/// a hard disk.
 class TrailTime {
 public:
     /// One window frame: the beam's clock now (a stamp, the unit every

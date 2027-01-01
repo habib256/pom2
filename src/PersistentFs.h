@@ -78,7 +78,8 @@ inline void pumpPersistentState()
 {
 #ifdef __EMSCRIPTEN__
     // The whole policy lives in this one EM_ASM: the state it tests is owned
-    // by the async callback, on the JS side.
+    // by the async callback, on the JS side; reading it back into C++ to decide
+    // would cost a call per frame.
     EM_ASM({
         // pom2PersistDisabled: the startup populate timed out (shell.html's
         // watchdog). A push now would reconcile IndexedDB to an empty MEMFS

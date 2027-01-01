@@ -24,7 +24,7 @@ them, or their bytes changed). A line that cannot be a whole
 instruction is shown as its bytes, `.BYTE $A9`. The wheel, Page Up / Down
 and the arrows move along the lines already drawn, so scrolling back returns
 to the same lines; Shift+Up / Down moves the listing by one byte by hand.
-Details and measured figures: docs/dev/debugger-overview.md § Debugger: architecture, the CPU hook, where a stop happens, *Scrolling*.
+Details and measured figures: [docs/dev/debugger-listing.md](dev/debugger-listing.md#walking-back-is-a-guess-what-is-known-wins).
 
 | Qualifier | Physical memory |
 |---|---|

@@ -313,7 +313,8 @@ public:
     /// guest's TCP/UDP sockets are HOST sockets, so a guest program could
     /// reach services the host exposes only to itself — POM2's own AI control
     /// server among them, which treats a loopback peer with no Origin as
-    /// native and answers /mem, /disk and /reset.
+    /// native and answers /mem, /disk and /reset. Nothing an Apple II program
+    /// legitimately does needs the host's loopback interface.
     ///
     /// The opt-in, for a user who runs a server on the host for the guest, is
     /// the setting `uthernet_allow_loopback` (`configureUthernetII`,

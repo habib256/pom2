@@ -220,7 +220,8 @@ unsigned int compileShaderProgram(const char* vertexBody,
     // Mesa's V3D (the Raspberry Pi) caps *desktop* GL at 3.1, i.e. GLSL 1.40;
     // llvmpipe on an old Mesa and several VM drivers do too. Keep the 2D
     // passes (NTSC demod, CRT glass / bandwidth / bloom) to GLSL 1.30
-    // constructs. The 3D voxel view needs 1.40 (`gl_InstanceID`): on a driver
+    // constructs (`in`/`out`, `texture()`, `textureSize()`, `fwidth()`).
+    // The 3D voxel view needs 1.40 (`gl_InstanceID`): on a driver
     // that stops at 1.30 its compile fails and the view stays off.
     //
     // Start at what the driver advertises and walk down: a driver can

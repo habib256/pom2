@@ -137,7 +137,8 @@ int SpSerialTransport::readSome(uint8_t* p, std::size_t n, int timeoutMs)
     // Sliced, and the stop latch re-read on every slice: a serial line has no
     // socket for shutdown() to wake a parked reader with, so it can only set
     // `stopping_`. Unsliced, `SpOverSlipLink::stop()` would block for the
-    // caller's whole budget, up to 5 s (the panel's maximum timeout).
+    // caller's whole budget, up to 5 s (the panel's maximum timeout). Cost:
+    // one extra poll() per 25 ms of idle wait.
     constexpr int kSliceMs = 25;
     int left = timeoutMs > 0 ? timeoutMs : 0;
     for (;;) {
@@ -184,8 +185,9 @@ void SpSerialTransport::dropPeer()
 
 void SpSerialTransport::shutdown()
 {
-    // The latch stops a racing poll from reopening the port, and a read in
-    // flight within one slice (readSome). Atomic rather than mtx_-guarded:
+    // pollForPeer never parks in a long wait here, so there is nothing to
+    // interrupt: the latch stops a racing poll from reopening the port, and a
+    // read in flight within one slice (readSome). Atomic rather than mtx_-guarded:
     // shutdown() must stay callable while readSome holds mtx_ for its whole
     // timeout.
     stopping_.store(true);

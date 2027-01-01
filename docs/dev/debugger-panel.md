@@ -23,6 +23,8 @@ The listing's decoding rules: [debugger-listing.md](debugger-listing.md).
 - **State**: two rows by default (`drawStateRow`: PC A X Y SP, the flags, the beam's V and H, the cycles since the mark,
   Reset, "more"; then the video switches, which the owner wants always in sight). Hovering shows what the five detailed
   rows show; "more" / "less" switch between the two (setting `debugger_header_detailed`, off by default).
+  Two rows, no separator lines and no header row for the breakpoint list leave five more lines of code than the five rows did
+  on a panel wide enough not to wrap, more on a narrow docked one.
 - **The listing comes first and takes the height**: `avail` minus what sits under it THIS frame (the tab strip plus the
   open tab's measured height, `toolHeight_`, written as it is drawn; the breakpoint list capped at 200 px), floored at
   ten lines (eight of code), below which the window scrolls. The open tab is read when the frame begins (`toolTab_`), so a

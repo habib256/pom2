@@ -620,7 +620,9 @@ uint8_t Op1 = accumulator;
             // differences first, then applies `-6` / `-$60` to the whole byte,
             // so a low-nibble `-6` can borrow from the high nibble; the NMOS
             // part corrects each nibble in isolation. They differ on invalid
-            // BCD digits only. Pinned by `decimal_sbc_cmos`.
+            // BCD digits only: `wdc65c02/v1/{e1,e5,e9,ed,f1,f2,f5,f9,fd}` pass
+            // ~96.5% with the NMOS rule, 100% with this one. Pinned by
+            // `decimal_sbc_cmos`.
             // See docs/dev/cpu-6502-corpus.md § Tom Harte 65x02 corpus: what passes, what does not, and why
             const uint8_t al = static_cast<uint8_t>((Op1 & 0x0F) - (Op2 & 0x0F) - borrow);
             const uint8_t ah = static_cast<uint8_t>((Op1 >> 4) - (Op2 >> 4) -
@@ -2173,8 +2175,8 @@ void M6502::step(void)
     // instruction: MockingboardCard/PhasorCard `syncToCpuCycle` (the OLDSKOOL /
     // DIX T1 read), DiskIICard's SubInstructionScope, Memory's beam position.
     // On the t1_irq_phase fixture `LDA $C404` must see a delta of 12 (7 entry +
-    // 4 for the LDA + the 6522's own -1 read-back), with or without a hook
-    // (with one, the step ends at the vector target).
+    // 4 for the LDA + the 6522's own -1 read-back; 5 when folded), with or
+    // without a hook (with one, the step ends at the vector target).
     //
     // ONE epilogue and ONE exit, deliberately: an early `return` here, with a
     // `debugHook_` load on every instruction, cost a measured +2.46 % on every

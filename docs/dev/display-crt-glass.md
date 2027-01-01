@@ -53,7 +53,7 @@ Related: [CRT settings per monitor](display-crt-settings.md) (presets, keys, whi
 | Hue | `hue`, 0 | RGB→YUV BT.601, rotate U/V by `hue·π`, YUV→RGB, so the knob works on every mode. The OE demod already rotates hue: MainWindow passes `hue = 0` here on the OE path (no double spin) |
 | Phosphor curve | `phosphorGamma`, 1.0 = identity; slider 0.6–2.6 | Per-channel `rgb = rgb^γ`, beam intensity → emitted light, after BCS and before the scanline/mask modulation (which attenuates the light the phosphor already produced). The *luminance* half of the phosphor model; `persistence` is the *temporal* half. γ > 1 deepens shadows, γ < 1 lifts them. Kept as `crt_<monitor>_phosphor_gamma` (the old global `ntsc_phosphor_gamma` is migrated once) |
 | Scanlines | 0.25 | Smooth `cos` beam profile, two output rows per source row, faded out where it would alias (`scanAA`) |
-| Shadow mask | Off; strength 0.5 when on | Procedural RGB stripes (`Triad` / `ApertureGrille` / `Dot`), no texture: `mod(floor(x), 3)` on the mask coordinate. `Dot` alternates triplet phase every other row for the quincunx look. Lottes dark/light triplet (off-channels → 0.5, lit channel → 1.5) so the triad preserves average luminance; a pure-primary `(1,0,0)` mask crushes 2/3 channels and over-darkens |
+| Shadow mask | Off; strength 0.5 when on | Procedural RGB stripes (`Triad` / `ApertureGrille` / `Dot`), no texture: `mod(floor(x), 3)` on the mask coordinate, so the cost is one branch + one vec3 multiply per pixel. `Dot` alternates triplet phase every other row for the quincunx look. Lottes dark/light triplet (off-channels → 0.5, lit channel → 1.5) so the triad preserves average luminance; a pure-primary `(1,0,0)` mask crushes 2/3 channels and over-darkens |
 | Center lighting / vignette | `centerLighting`, 1.0 = flat (OE's Apple II default) | `lighting = cuv·(1/cl − 1); rgb *= exp(−dot(lighting))`, verbatim OpenEmulator. Lower darkens the edges |
 | Luminance gain | `luminanceGain`, 1.0 | Re-brightens post-mask, mirroring OpenEmulator's stage — pairs with scanlines/mask |
 | Persistence | 0.4 | `max(decoded, prev * decay)` with the previous output frame; details below |
@@ -122,6 +122,10 @@ brought back after.
 - **Both axes must filter in light with taps on texel centres**: a box whose taps
   sit at the output row, between two source rows, gets the GPU's bilinear on
   encoded values and halves or swells a lone lit row at the kernel switch.
+  Measured with such a box: one lit row kept 0.60 of a source row's light at
+  349 px wide and 1.09 at 351 px; at the default 2x window a 280-wide mode kept
+  1.09 and a 560-wide one 0.58, so toggling 80 columns halved every horizontal
+  stroke.
 - **Horizontal minification is the common case**: a 560-wide frame (DHGR, 80-col,
   Le Chat Mauve, the OE demod output) is minified whenever the screen widget is
   narrower than 560 ImGui units, because the target comes from the 280-dot
@@ -189,7 +193,7 @@ is not re-cut by the mask.
 - **Threshold**: through a quadratic knee that starts at half of it, because a
   hard cut bands as content crosses it.
 - **One program run twice**: the bright-pass is folded into the horizontal leg's
-  taps.
+  taps, so no pass is spent on the threshold alone.
 - **Radius** is in 560-dot columns per tap, and the vertical step is scaled by the
   output aspect, so the halo is round on the screen whatever the source grid and
   window. In source texels a tap is `radius x srcW / 560` across (2 on a 560-wide
@@ -197,11 +201,15 @@ is not re-cut by the mask.
 - **A step longer than one texel makes each tap a box as wide as the step**: every
   texel under the nine boxes is read at its centre (so the bright-pass sees
   texels, not a mix of two) and weighted by how much of it each box covers; the
-  halo's total light is unchanged. Point taps that far apart leave the halo of a
-  white column striped or as ghost copies of it — visible on 80-column text on
-  the monochrome monitors. Measured with boxes, output codes:
-  `13 12 10 8 6 3 2 1` (560 → 560, radius 2) and
-  `7 7 7 7 7 6 6 6 6 6 6 5 5 4 …` (560 → 1120, radius 4).
+  taps' weights and the halo's total light are unchanged. Point taps that far
+  apart leave the halo of a white column striped or as ghost copies of it —
+  visible on 80-column text on the monochrome monitors. Output codes beside one
+  white column, measured on this shader:
+
+  | Case | Point taps | Boxes |
+  |---|---|---|
+  | 560 → 560, radius 2 | `0 25 0 16 0 7 0 2` | `13 12 10 8 6 3 2 1` |
+  | 560 → 1120, radius 4 | `16 7 0 0 0 0 6 19 19 6` | `7 7 7 7 7 6 6 6 6 6 6 5 5 4 …` |
 - **A step of one texel or less** is nine point taps. A 280-wide mode at radius 2
   sits on that boundary: its step is one texel across, and one texel down only
   when the window's rounded aspect is exactly 280:192 — Square at 281x192 makes it
@@ -219,8 +227,9 @@ is not re-cut by the mask.
   texel per pass, 146 for the two): past it — the UltraTerm's 1440 columns or 1024
   rows above radius ~3 — the halo stops widening. `applyBloom` shrinks BOTH steps
   by one factor before either reaches the cap, so it stops widening round: held
-  per axis, a 1440x216 picture shown 4:3 at radius 6 has a halo 8.4 px wide (RMS of
-  its light) across against 15.8 px down; with the common factor 8.4 and 8.5 at
+  per axis, a 1440x216 picture shown 4:3 reaches the cap across at radius 3.1 and
+  never down, and at radius 6 has a halo 8.4 px wide (RMS of its light) across
+  against 15.8 px down; with the common factor 8.4 and 8.5 at
   radii 3.2 to 6 (measured on this shader). Settled by: that cost measured on the
   weakest GPU POM2 supports. The slang port (`pom2-bloom.inc`) does the same.
 - **At 0** the two passes are skipped and `uBloom` multiplies nothing — the

@@ -167,7 +167,8 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
     //
     // processCommandChar() keeps the same latch, but AFTER its lineage switch
     // routes here, so this head maintains its own: without it a CR+LF stream
-    // feeds twice per line and Auto mode never latches off.
+    // feeds twice per line (screen-dump bands 2/9" apart, not 1/9") and Auto
+    // mode never latches off.
     const bool wasCrFed = crJustFed_;
     crJustFed_ = false;
 
@@ -463,7 +464,8 @@ void ImageWriter::execEpsonEscape()
     // The gate for a command the head lacks is here, after its parameters were
     // collected, not in the arming switch: the bytes vanish instead of printing.
     // A deliberate divergence from the real printer (an MX-80 fed `ESC ! 0x08`
-    // printed "!" and a backspace-ish control).
+    // printed "!" and a backspace-ish control): reproducing that is noise, not
+    // diagnosis.
     static constexpr struct { uint8_t cmd; uint32_t feature; } kEscPGates[] = {
         { 0x21, kEscPMasterSelect },   // ESC ! — the FX-80 alone
         { 0x53, kEscPScripts     },    // ESC S

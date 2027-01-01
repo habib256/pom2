@@ -317,7 +317,8 @@ void MainWindow::registerPanelDraws()
     // "Keep this page on screen" lets go on that frame (noteWindowHidden,
     // idempotent: one test of `hold.armed` a frame while closed), and the
     // Text editor sees its open flag fall (noteWindowOpen(false), inside
-    // renderTextEditorWindow).
+    // renderTextEditorWindow). Not drawn while closed, they would let go only
+    // when opened again.
     draw(P::HgrPaint,     [this] {
         if (!show(P::HgrPaint)) { hgrPaintEditor->noteWindowHidden(); return; }
         renderHgrPaintWindow();

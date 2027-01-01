@@ -226,7 +226,8 @@ bool SmartPortBusDevice::active() const
     // A partial frame counts only while REQ carries it. The drive that keeps
     // one (reqChanged) is stuck in its own receive loop; it does not hold
     // the host's bus. Otherwise a frame cut short would leave the //c's rear
-    // port claiming every $C0E0-$C0EF access, and the Disk II dead behind it.
+    // port claiming every $C0E0-$C0EF access: the Disk II would read $FF, and
+    // its data writes would feed this buffer instead of the 5.25" disk.
     return (!rx_.empty() && req_) || replyArmed_ || replyExposed_ || pendingWrite_ ||
            !sense_;
 }
@@ -845,8 +846,8 @@ constexpr int     kBusBlobV1Ids      = 4;
 // The longest frame `hostWrote` can be holding: up to 16 sync bytes kept
 // ahead of the begin marker, the marker, 7 header bytes, an odd section
 // (1 + 127 — the header's count is 7 bits) and 127 groups of 8, then two
-// check bytes and the end mark. Less would refuse a snapshot taken inside a
-// guest-built frame that `hostWrote` had accepted.
+// check bytes and the end mark. Less (1024, say) would refuse a snapshot taken
+// inside a guest-built frame that `hostWrote` had accepted.
 constexpr std::size_t kMaxBlobFrame  = 16 + 1 + 7 + (1 + 127) + 127 * 8 + 3;
 void put16(std::vector<uint8_t>& o, std::size_t v)
 { o.push_back(static_cast<uint8_t>(v)); o.push_back(static_cast<uint8_t>(v >> 8)); }

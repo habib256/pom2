@@ -220,7 +220,8 @@ public:
     /// The protocol this exists for is LocalTalk: [B] Inside AppleTalk 2nd ed.
     /// p. B-3 (page image), maxDataSize 600, maxFrameSize 605 "including FCS",
     /// so 603 bytes at most reach this buffer; 1024 is past anything legal.
-    /// Reaching it ABORTS the frame, as WR0's Send Abort does.
+    /// Reaching it ABORTS the frame, as WR0's Send Abort does: what a receiver
+    /// would see anyway.
     static constexpr std::size_t kMaxTxFrameBytes = 1024;
 
     /// Advance the chip by `pclkCycles` PCLK ticks: the transmit shift
@@ -358,7 +359,8 @@ private:
         /// hands `receiveFrame` a whole frame at once and the FIFO holds
         /// only three characters. Without this the tail vanishes in SILENCE:
         /// the overrun bit and End Of Frame both land on the slot the write
-        /// pointer never left, so neither ever shows in RR1.
+        /// pointer never left, so neither ever shows in RR1 (a 3-byte LLAP
+        /// control frame arrives as two bytes and no End Of Frame).
         std::vector<uint8_t> rxPending;
         bool rxPendingCrc = false;
     };

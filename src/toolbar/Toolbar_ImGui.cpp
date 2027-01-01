@@ -167,8 +167,8 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     ImGui::SetNextItemWidth(comboWidth(ICON_FA_COMPUTER " //e-U PAL"));
     if (ImGui::BeginCombo("##POM2ToolbarProfile", profileBuf)) {
         for (SystemProfile p : pom2::allProfiles()) {
-            // std::string, not a small fixed buffer: a truncated row can read
-            // the SAME as another profile's.
+            // std::string, not a char[32]: several rows are longer,
+            // and a truncated row can read the SAME as another profile's.
             const std::string rowBuf =
                 std::string(profileShortLabel(p)) + "  (" +
                 std::string(pom2::profileConfig(p).displayName) + ")";

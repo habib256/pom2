@@ -34,7 +34,7 @@ Stabilise existing features first. Fix a reproduced defect with its regression a
 Row 2 so far, in the desktop window (2026-12-11, macOS 15.8.3 arm64, local build
 based on `356bcce2`, enhanced NTSC //e): CRT Settings names the AppleWin TV
 decoder and its brightness acts (0.00 to +0.37: mean grey of a text crop 0.259 to
-0.625); an 80-column pattern shows rows 01–24; in MIXED under NTSC (MAME) the
+0.625, normalized 0–1); an 80-column pattern shows rows 01–24; in MIXED under NTSC (MAME) the
 bottom four rows have colour fringes with `ntsc_mixed_text=coloured` and are white
 with `crisp`; clearing VidHD's Wide Borders saves `vidhd_wide_borders=false`.
 **Left there:** the SSI-263 voice's return to Automatic with the ROM present

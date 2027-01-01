@@ -17,7 +17,8 @@
 // AiControlJson — the query-string and JSON helpers the AI control server's
 // endpoint files (AiControlServer*.cpp) and a few other writers share. A
 // deliberately small, lenient reader for flat one-level request bodies (no
-// nested objects or arrays), not a general JSON library.
+// nested objects or arrays), not a general JSON library: enough for this API,
+// and it avoids a JSON dependency.
 
 #ifndef POM2_AI_CONTROL_JSON_H
 #define POM2_AI_CONTROL_JSON_H
@@ -298,7 +299,8 @@ inline bool jsonGetInt(const std::string& body, const std::string& key, long& ou
         const long v = std::stol(s, &pos, base);
         // The WHOLE token has to be a number: a partial parse passes the range
         // checks downstream with a wrong value (`{"cycles_per_frame":2.5e6}`,
-        // legal JSON, would be 2; `{"pc":1e3}` $0001; `{"drive":"1x"}` 1).
+        // legal JSON, would be 2, ~120 cycles a second; `{"pc":1e3}` $0001;
+        // `{"drive":"1x"}` 1).
         // `out` is written only on success: some callers ignore the return
         // value (`/disk`'s drive and slot).
         if (pos != s.size() || !(std::isdigit(static_cast<unsigned char>(s[0])) || s[0] == '-'))

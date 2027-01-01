@@ -19,6 +19,7 @@ unmodelled.
 | `$C0n3` / `$C0n4` | EEPROM write enable / lock |
 | `$C0n6` | CS1: device control on a write (SRST holds BSY until it is cleared), alternate status on a read ([B] CFFA Manual 2.11 Table 9 and Listing 1). Both firmwares write `$06` then `$02` there before their first drive scan |
 | `$C0n8` | ATA data, low byte + commit |
+| `$C0n9-$C0nF` | ATA taskfile registers 1-7 (cs0) |
 | `$CnXX` | `rom[off + slot*0x100]` |
 | `$C800` | shared expansion; writes gated by the EEPROM lock |
 

@@ -128,7 +128,7 @@ with rotation `absX` diverges from MAME on ~50 % of interior dots, where this
 form is bit-exact against a MAME oracle (0/2.2 M dots). See `docs/archive/video_parity_audit_2026-05-30.md` (history).
 
 **Tests**: `dhgr_render_smoke` + the `*/4bit` hashes of `display_golden_hash`
-(non-regression pin).
+(taken from the MAME-correct output: a non-regression pin).
 
 ![ColorComp4Bit](img/total_replay_03_ColorComp4Bit.png)
 
@@ -397,8 +397,8 @@ extra calibration.
 | Chroma separation | dedicated IIR band-pass @ fs/4 | implicit in the LUT | 17-tap Dolph-Chebyshev FIR (0.6 MHz chroma) |
 | Typical colors | green / magenta / blue (≈ MAME) | magenta / cyan / green | magenta / cyan / blue |
 
-**Trap**: do not swap the IIR band-pass for a Gaussian luma/chroma split. The
-luma then absorbs the subcarrier and `signal − luma` cancels it: flat areas
+**Trap**: do not swap the IIR band-pass for a Gaussian luma/chroma split
+(tried: luma σ=1.5, chroma σ=3 + DC removal, boost ×10). The luma then absorbs the subcarrier and `signal − luma` cancels it: flat areas
 lose nearly all their color and only the transitions are tinted.
 
 **Tests**: `applewin_ntsc_smoke` —
@@ -478,7 +478,7 @@ by mode; these figures are not a current performance guarantee.
 | MonoWhite/Green/Amber | ~0.40 ms | persistence buffer |
 | ColorAppleWin Monitor | ~0.50 ms | LUT lookup, placed 2 samples early |
 | ColorAppleWin Tv | ~0.55 ms | + 3/4 + 1/4 line blend |
-| ColorAppleWin Idealized | ~0.30 ms | same 4-phase × 4096-history hue LUT as Monitor with chroma ×1.6; the figure is doubtful, expect Monitor-class cost |
+| ColorAppleWin Idealized | ~0.30 ms | same 4-phase × 4096-history hue LUT as Monitor with chroma ×1.6; the figure dates from a mistaken "16-entry LUT" description, expect Monitor-class cost |
 
 The recorded OE-CPU figure exceeds a 16.6 ms frame budget. It must not be
 combined with the other rows into a claim that every CPU path sustains

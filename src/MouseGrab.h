@@ -26,9 +26,10 @@
 // Why grab at all: the Mouse Card (both variants) is a purely *relative*
 // quadrature device fed host-pixel deltas, and the guest firmware clamps at
 // its own window edges.
-// Uncaptured, the host pointer hits the edge of the screen widget first and
-// every further delta is lost: the guest cursor can become unable to reach a
-// menu bar. GLFW_CURSOR_DISABLED reports an unbounded virtual position.
+// Uncaptured, the host pointer hits the edge of the screen widget (or of the
+// desktop) first and every further delta is lost: the guest cursor can become
+// unable to reach a menu bar or a scroll gutter. GLFW_CURSOR_DISABLED
+// reports an unbounded virtual position.
 //
 // **Ctrl+Alt+G** and a **middle click (wheel)** both TOGGLE. **Alt+Enter**
 // enters full screen with capture, then returns to the windowed interface

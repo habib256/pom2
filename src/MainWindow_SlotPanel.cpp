@@ -36,6 +36,7 @@ void MainWindow::renderSlotConfigPanel()
     if (!show(pom2::PanelId::SlotConfig)) return;
     slotConfigHiddenByProfile_ = false;   // shown by hand: the user's again, not the profile's
 
+    // One column: about half the 880 px that two columns needed.
     ImGui::SetNextWindowSize(ImVec2(520, 460), ImGuiCond_FirstUseEver);
     // Brought back by a profile switch, the tab returns to its group WITHOUT
     // coming to the front: the user did not ask to look at it.

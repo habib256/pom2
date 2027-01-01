@@ -113,7 +113,7 @@ connected and the `JSR $Cn60` came back with carry set, or block 0 is no boot bl
 - **Reset.** `onReset()` bumps the sequence number (a response in flight for the
   pre-reset request cannot pass for the next answer), closes the built-in N:'s
   channel, and sends `Control` code `$00` (the spec's courtesy, so a modem drops its
-  connection) to every device except the **printer** (the go-desktop peer aborted
+  connection and a printer ejects its page) to every device except the **printer** (the go-desktop peer aborted
   on it, [peer notes](network-fujinet-peer-notes.md#the-printer-unit-and-control-00))
   and the **Fuji control device** (its `$00` is REBOOT, which disconnects the CONFIG
   boot disk). The sweep is capped at 400 ms in all and skipped entirely, sequence

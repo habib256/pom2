@@ -55,7 +55,8 @@ levels. Figure 2 shows the two adjacent zeros where a falling ramp
 turns upward. Figure 3 shows how to isolate the envelope by disabling
 both sound sources.
 
-`giEnvelopeCurves` uses literal sequences
+The earlier check compared internal state against [D] MAME `ay8910.cpp`
+at `a2b6ba2d`; `giEnvelopeCurves` uses literal sequences
 derived from the figures. Each ramp visits all sixteen levels, including
 both endpoints. The table gives four successive cycles. Codes are hex.
 

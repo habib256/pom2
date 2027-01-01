@@ -11,7 +11,7 @@ Files: `src/DiskImage_Catalog.cpp`, `src/SectorFields.h`, `src/diskcommander/` (
   6-and-2 table is decoded with it.
 - **Sectors missing** (`DiskCatalog::openIncomplete`): the disk is opened twice, the holes filled with $00 then $FF. What
   differs is unreadable, and a catalog that differs is refused.
-- **Coverage**: of the 2 245 5.25" woz-a-day images, 1 481 open. Not handled: formats particular to one title, and disks
+- **Coverage**: of the 2 245 5.25" woz-a-day images, 1 481 open (372 before these rules). Not handled: formats particular to one title, and disks
   whose data checksum does not start from 0. Pinned by `disk_catalog_formats`.
 - **3.5" captures** (WOZ type 2, MOOF) go through `captureBlocks35` (`CaptureBlocks.cpp`): `Disk35Image` decodes them, and
   `decodeTrackSectors` says which blocks verified, so `openIncomplete` works in blocks there. A2R and Trackstar images

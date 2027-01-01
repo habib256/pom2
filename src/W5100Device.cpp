@@ -72,8 +72,8 @@ uint8_t indexByte(uint16_t value, unsigned shift)
 /// reads `size` even though both masked pointers coincide.
 ///
 /// [E] Tolerated: a driver writing back `(wr + len) & (size - 1)`; none known.
-/// After wrap, rd = $07C0 and wr = $0064 give $F8A4 unmasked for 164 staged
-/// bytes. Do not clamp that to the ring size (it would send the whole ring and
+/// After wrap in a 2048-byte ring, rd = $07C0 and wr = $0064 give $F8A4
+/// unmasked for 164 staged bytes. Do not clamp that to the ring size (it would send the whole ring and
 /// leave Sn_TX_FSR at zero, stalling the guest): keep any possible count and
 /// use the modulo difference only when the unmasked one exceeds the ring.
 uint16_t stagedTxBytes(uint16_t rd, uint16_t wr, uint16_t size)

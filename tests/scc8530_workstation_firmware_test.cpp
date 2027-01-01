@@ -27,8 +27,9 @@
 // WHY THE HARNESS LOOKS LIKE THIS. The dump is not a slot ROM: it is firmware
 // for a 65C02 **on the card**, with its own bus (RAM `$0000-$6FFF`, I/O
 // selects at `$7x00`, ROM `$8000-$FFFF`) — see `docs/printer_plan_2.md` § 5.2.
-// The harness borrows `Memory` in **testMode** — flat 64 KB RAM, the Klaus
-// Dormann configuration — and shims the I/O page by decoding each
+// POM2's `M6502` is bound to `Memory`, the Apple II memory model, so the harness
+// borrows it in **testMode** — flat 64 KB RAM, the Klaus Dormann
+// configuration — and shims the I/O page by decoding each
 // instruction's effective address around the step. That is good enough to
 // drive firmware; it is deliberately NOT a card emulation.
 //

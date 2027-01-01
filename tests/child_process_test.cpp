@@ -427,9 +427,10 @@ void testFindOnPathIgnoresWritableDirs()
 }
 
 // ── 7b'. Group-writable: refused, except by the admin group on macOS ──────
-// CARDS-011: Homebrew ships `/opt/homebrew/bin` as `drwxrwxr-x <user>:admin`.
-// A group-writable directory is refused for an ordinary group; on macOS,
-// `admin` (gid 80) is accepted — its members can already sudo.
+// CARDS-011: Homebrew ships `/opt/homebrew/bin` as `drwxrwxr-x <user>:admin`,
+// so a plain writability rule hides every tool in it. A group-writable
+// directory is refused for an ordinary group; on macOS, `admin` (gid 80) is
+// accepted — its members can already sudo.
 void testFindOnPathGroupWritable()
 {
     namespace fs = std::filesystem;
@@ -650,7 +651,8 @@ void testDrainDetachedKillsTheGroup()
 // ── 11. A process forked DURING the SIGKILL sweep does not get away ───────
 //
 // One kill sent to the group is not enough: a child the shell is forking at
-// that moment can miss it and live on, with the output pipe and the port.
+// that moment can miss it and live on, with the output pipe and the port
+// (seen in testDrainDetachedKillsTheGroup, once on a macOS runner).
 // Here the shell is starting six jobs when the teardown begins, by both ways
 // out; nothing waits for those forks, which are the race. With a single sweep
 // a group survives about one round in two on macOS 15.

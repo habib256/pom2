@@ -687,11 +687,12 @@ void EmulationController::tickFrame()
     int64_t budget = cyclesPerFrame.load();
     // WALL-CLOCK PACING, WASM ONLY. The browser's rAF calls once per DISPLAY
     // refresh: a full budget per call would run a PAL profile 20 % fast on a
-    // 60 Hz panel (and NTSC on 120/144 Hz). Scale it by the wall time elapsed,
+    // 60 Hz panel (1.22 MHz, guest VBL at 60 Hz instead of 50.08), and NTSC on
+    // 120/144 Hz. Scale it by the wall time elapsed,
     // in units of the machine's own frame interval. workerLoop sleeps to an
     // absolute deadline instead. Every other caller is a HEADLESS TEST, where
     // "one call = one full frame budget" is the contract: scaling there would
-    // collapse the budget to ~1 cycle.
+    // collapse the budget to ~1 cycle (test loops complete in microseconds).
 #ifdef __EMSCRIPTEN__
     {
         const auto now = std::chrono::steady_clock::now();
@@ -1329,8 +1330,8 @@ int EmulationController::runCpuSlice(int chunk)
     // made by the card (a slot access by its Z80 opening a TransWarp window)
     // must end the slice there, as for the 6502 (Memory::requestSliceEnd), so
     // the card's CPU-cycle conversion and its 60 Hz deadline follow the new
-    // clock from that instruction at any pacing (`pacing_invisible`, the ALS
-    // card under a TransWarp).
+    // clock from that instruction at any pacing (`pacing_invisible`: in
+    // larger slices the ALS card under a TransWarp diverges at 10 % speed).
     const bool speedMayChange = mem.speedMayChange();
     bool speedChanged = false;
     auto runDma = [&](SlotPeripheral* dma, int budget) -> int {
@@ -1699,7 +1700,8 @@ void EmulationController::workerLoop()
                     // No advanceCycles here: M6502::step() already calls
                     // memory->advanceCycles() with the instruction's cycles.
                     // Counting twice drifts cycleCounter ahead of wallclock
-                    // and freezes the speaker's audio cursor.
+                    // and freezes the speaker tone: the audio cursor lags
+                    // 200 ms+ and the catch-up drops events in a loop.
                 }
             }
             if (stepsPending.load() <= 0) {
@@ -1740,7 +1742,7 @@ void EmulationController::workerLoop()
         // The budget is cut into chunks (kClockSampleCycles = 4096, ending on
         // that grid: chunkCyclesLocked) and `stateMtx` released between them:
         // the UI takes it many times per render pass, and one ~25 ms hold
-        // under turbo drops the GUI to a few fps. Tuned by hand: a chunk is
+        // under turbo (1M cycles a frame) drops the GUI to a few fps. Tuned by hand: a chunk is
         // < 0.1 ms on Apple Silicon (~250 per turbo frame, ~50 µs of locking);
         // 16K leaves the UI laggy during long disk reads, smaller ones only
         // add contention.

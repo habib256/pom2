@@ -72,7 +72,8 @@
 //
 // The script runs under BOTH video standards: the //e FLASH phase derives from
 // the emulated frame index, cycleCounter / (65 * scanlinesPerFrame), so a skip
-// keyed on a frame counter that ignored the standard would drift on PAL only.
+// keyed on a frame counter that ignored the standard would drift on PAL only
+// (312 lines a frame, against NTSC's 262).
 
 #include "Apple2Display.h"
 #include "CpuClock.h"

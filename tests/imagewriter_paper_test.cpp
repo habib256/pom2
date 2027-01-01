@@ -394,8 +394,8 @@ double secondsForLine(bool unidirectional)
 // A command whose LAST parameter byte moves the paper is charged for the
 // motion it made: ESC A 85 ESC f 1 255 feeds 255 lines of 85/72 in — 301 in,
 // 75 s at the ImageWriter's 4 in/s (Owner's Manual Table C-1). Priced as one
-// free parameter byte, three of them would push the printed sheet off the
-// page stack before the history saw it.
+// free parameter byte, three of them would drain in a seventh of a second and
+// push the printed sheet off the page stack before the history saw it.
 void testParameterMotionIsCharged()
 {
     auto iw = fresh();

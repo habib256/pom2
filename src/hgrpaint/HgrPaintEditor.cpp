@@ -1009,9 +1009,9 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
 
     // ── Fit: the page fills the window, and follows it ──────────────────────
     // The scale that makes the page touch the window on one axis, not the ladder
-    // rung below it (a rung can leave up to half the window empty). Measured on
-    // the child's own size, not on what the previous zoom's scrollbars leave, so
-    // it cannot oscillate with them.
+    // rung below it (a rung can leave up to half the window empty: 840 px of page
+    // in a 1100 px window). Measured on the child's own size, not on what the
+    // previous zoom's scrollbars leave, so it cannot oscillate with them.
     if (fitToWindow) {
         const ImVec2 win = ImGui::GetWindowSize();
         scale = std::max(1.0f, std::min((win.x - 1.0f) / kHiresWidth,

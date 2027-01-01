@@ -102,18 +102,19 @@ void EchoPlusTMS5220Card::appendSessionState(std::vector<uint8_t>& out) const {
     // A SESSION depends on the machine alone. The PSG synthesisers, the
     // host-sample phase and the DC blockers' history are HOST side — advanced
     // once per host sample, so a function of the speed menu's pacing (pinned
-    // by pacing_invisible) — and are written NEUTRAL in the same layout. A
-    // loaded session starts its PSG waveform afresh: the tones' phase,
-    // inaudible, and the envelope, which a load puts where a holding shape
-    // ends (settleRestoredEnvelope). The rewind ring keeps the full form
-    // (appendSnapshotState): one process, one host, continuity.
+    // by pacing_invisible) — and are written NEUTRAL in the same layout, which
+    // every reader already takes. A loaded session starts its PSG waveform
+    // afresh: the tones' phase, inaudible, and the envelope, which a load puts
+    // where a holding shape ends (settleRestoredEnvelope). The rewind ring keeps
+    // the full form (appendSnapshotState): one process, one host, continuity.
     //
     // The two sample-rate words (prefix and tail) are host side too, so they
     // hold the constant kAudioSampleRate; the session loader reads the last
     // word as a rate. No load depends on the value: the neutral state is what
     // a rate mismatch resets to, and the live device's rate is applied after
     // the load (wireAdditionalSessionCard). An older record with the host's
-    // rate still loads (SessionCards.cpp falls back to the full form).
+    // rate still loads (SessionCards.cpp falls back to the full form, whose
+    // bytes it then equals).
     const Synth neutral[2] = {};
     pack(out, speech_, via_, ay_, neutral, viaPhase_, speechPhase_, 0.0, lastSpeech_, lastWrite_,
          kAudioSampleRate);

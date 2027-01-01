@@ -168,8 +168,8 @@ index 244 of a pointer 244 lower, so nothing past the 524 is read.
   of the drive. HDV units and SuperDrive mode do not check it ([F]).
 - A UniDisk tests a WRITE's protection before its block range ([C] ROM
   `$E8B2-$E8BA`), an HDV unit the other way round.
-- General status bits 2 and 3: here 1 = protected / 1 = format allowed, as in the
-  IIgs Firmware Reference. The Apple IIc Technical Reference and [B] UniDisk 3.5
+- General status bits 2 and 3: both models here (this card and `LironCard`'s
+  responder) use 1 = protected / 1 = format allowed, as the IIgs Firmware Reference. The Apple IIc Technical Reference and [B] UniDisk 3.5
   Technical Note #3 print "0 =", but [C] the drive's own ROM answers `$E8` / `$F8` /
   `$FC` (offline / online / protected, `$EDA3-$EDBB`): 1 = protected.
 

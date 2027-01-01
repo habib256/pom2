@@ -100,7 +100,8 @@ language card are watchable for free.
 The stop lands at the first instruction boundary AFTER the access, so `Hit::pc` (latched by `onInstruction` as `curPc_`)
 names the instruction that *wrote*, while the live PC is the next one. The stop banner shows both.
 
-Arm / disarm bookkeeping lives in `MemoryWatch.cpp`, linked beside `Memory.cpp` everywhere. The two hot-path pieces stay
+Arm / disarm bookkeeping lives in `MemoryWatch.cpp`, linked beside `Memory.cpp` everywhere: a concern of
+its own, and the file-size ratchet refuses to let `Memory.cpp` grow. The two hot-path pieces stay
 in `Memory`: the `writable[]` test in `memWrite`, and the `memReadSlow` report wrapper, whose slow body is force-inlined.
 
 ## Read watches: one flag, folded

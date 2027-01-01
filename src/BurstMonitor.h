@@ -30,7 +30,7 @@
 // Some patterns never settle on the JVC model: TEXT on every third line over
 // full bursts walks with a period of seven frames, and others with 2, 3 or 5.
 // The list is not closed; the known ones:
-// docs/dev/video-colour-burst.md § Colour burst per scanline: the Apple's side and the pipelines
+// docs/dev/video-burst-monitors.md § Steady state, and patterns that never settle
 // Such a frame is shown as its own step of that walk, by the emulated frame's
 // number: the lines crawl. [F] What a real monitor does with such a pattern
 // is not known; this is the model's own answer. Settled by: a video capture
@@ -138,7 +138,7 @@ struct NtscColourKiller {
 /// random search of 36 000 sets found none that holds the steady states).
 /// What does is the maker's own identification circuit, from its patents (the
 /// constants' block below). The argument in full:
-/// docs/dev/video-colour-burst.md § Colour burst per scanline: the Apple's side and the pipelines
+/// docs/dev/video-burst-monitors.md § Tried and rejected: do not refit without a new mechanism
 /// [F] Settled by: the AN5625N's internal schematic (a Matsushita patent or
 ///     a chassis training manual), or a scope on pin 13 across a transition.
 ///
@@ -199,7 +199,7 @@ struct NtscColourKiller {
 ///     the kill must be fast from a weak drive and the release slow from a
 ///     strong one); the Schmitt trigger, the recharge and the fade of the cut
 ///     (kCutLines) of the constants' block below do. The earlier fits and
-///     their residuals: same DEV.md section.
+///     their residuals: the same section.
 /// [F] The values themselves are the IC's internal currents and external
 ///     RCs. The external ones are known (the block above); the internal
 ///     currents are not. AccurApple's whole-frame killer
@@ -426,9 +426,9 @@ struct PalDecoderTuning {
 ///     covers the sync; read on the bars' reflection in the bezel, the tube
 ///     being over-exposed): with the trap out the bars are 16-29 % brighter in
 ///     the camera's values, white unchanged. Through a tube gamma of 2.2-2.5
-///     that is a contrast of 0.44-0.74; 0.6 is its middle. Check: stripes at
-///     0.8 / 0.2 on a gamma-2.2 screen average 1.47 times the light of a flat
-///     0.5, i.e. x1.19 in encoded values.
+///     that is a contrast of 0.44-0.74; 0.6 is its middle (a 1-2-1
+///     binomial gives 0.5). Check: stripes at 0.8 / 0.2 on a gamma-2.2 screen
+///     average 1.47 times the light of a flat 0.5, i.e. x1.19 in encoded values.
 /// [F] One frequency, one monitor, an assumed gamma — not a response curve.
 ///     Settled by: a capture of the monitor's response to a 3.56 MHz pattern.
 inline constexpr float kTrapOutStripeContrast = 0.6f;

@@ -452,7 +452,7 @@ private:
 /// file it wrote has been stamped — otherwise two overlapping saves both find
 /// the file unchanged, both replace it, and the first one's blocks are lost.
 /// Within a process the commit mutexes do this; there, take this lock FIRST
-/// (docs/dev/storage-media-source.md § Disks from a URL or an archive (`MediaSource`)).
+/// (docs/dev/storage-media-locks.md § Two locks, one folder, "Lock order").
 ///
 /// An exclusive lock on a file of its own in the same folder (the mount's
 /// claim is another one). It WAITS for the other save, milliseconds to tenths

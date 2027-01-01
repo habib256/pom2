@@ -55,8 +55,9 @@
 // The section reader can skip unknown sections. File/API machine restores
 // reject SLOT and PACE sections; those are reserved for trusted in-memory rewind.
 //
-// Version 2 has no compression or checksum (sessions add their own CRC);
-// ~200 KB for a stock IIe.
+// Version 2 has no compression or checksum (sessions add their own CRC): the
+// file is small (~200 KB for a stock IIe) and meant for "snapshot now, reload
+// now", not archival storage.
 //
 // Both classes have a file backend and an in-memory one, which the rewind
 // ring (RewindBuffer) uses. The wire format is byte-identical between them.

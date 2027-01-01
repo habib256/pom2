@@ -17,9 +17,9 @@
 // POM2 — FujiNet command-surface seam.
 //
 // Pins that FujiNetCard talks to a FujiNetLink rather than to SP-over-SLIP
-// directly, so card behaviour (the printer detection depends on the far end's
-// device enumeration) can be driven with canned SmartPort replies and NO
-// socket, helper process or peer.
+// directly, so card behaviour (the printer detection and the printer tap
+// depend on the far end's device enumeration) can be driven with canned
+// SmartPort replies and NO socket, helper process or peer.
 //
 // The card takes its host side by INJECTION: every card built here owns a fake
 // link and the null transport/network, and cannot open a socket at all. That

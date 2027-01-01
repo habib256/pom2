@@ -66,10 +66,11 @@
 // twice; forward, a section one program opened would be closed by another, and
 // an open interrupt handler charged with the new program's time.
 // The debugger's backward verbs replay history without its hook, so a fetch
-// would be filed as a data read under a stale PC: recording is MUTED for the
-// whole verb, landing and abandon path included (HeatReplayMute); a replayed
-// $C066-$C069 write would also feed the CycleMonitor. Abandoned, the map is as
-// it was. Landed, it clears at the next event (access, offer, retirement or
+// would be filed as a data read under a stale PC, and the first replayed
+// access, on the older frame's clock, would clear the map: recording is MUTED
+// for the whole verb, landing and abandon path included (HeatReplayMute); a
+// replayed $C066-$C069 write would also feed the CycleMonitor. Abandoned, the
+// map is as it was. Landed, it clears at the next event (access, offer, retirement or
 // interrupt entry), judged on the 6502's cycle counter — neither the
 // 256-cycle stamp nor the beam's clock (which an accelerator can leave on the
 // same cycle for a whole instruction) shows one instruction back. Until then

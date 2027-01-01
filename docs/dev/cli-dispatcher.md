@@ -21,6 +21,8 @@ speed) → **C** deferred actions after the boot (`CliRunner`: load, snapshots, 
 - **Startup mounts gate the actions** (`bootDiskSettled`): a positional disk, `--mount`, `--blank-disk` and `--prodos-folder`
   run in the frame-30 step, and the gate uses that countdown's own four conditions. A `--mount` written before any
   `--session-load` therefore always precedes the actions, whatever the frame rate, and the session replaces it.
+  Without the gate the order follows the host: at 60 Hz the mounts land after a `--session-load` (and replace its restored
+  disk), at 144 Hz before it.
 - A disk named beside `--session-load` (`POM2 game.dsk --session-load x.pom2session`) boots, then the session replaces it;
   `main.cpp` warns. A `--mount` after the `--session-load` puts a disk in the restored machine.
 - `--35-disk1/2/3` call `mountOnboard35` at startup and request no boot. They need the //c+ profile (otherwise a warning, and

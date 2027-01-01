@@ -13,12 +13,13 @@ of each, as it stood on 2026-12-12: check an item against the code first.
 
 ## Slices
 
-Read: Guest file systems, catalogs, containers, host disk tools; File previews
-of Disk contents; SCSI, ProFile, UniDisk, Liron, SmartPort, hard disks; CPUs,
-memory, bus, debugger; Disk II, media pipeline, Disk Inspector; Sound cards and
-audio; Video, editors, user interface; Network, serial, ADTPro, printers;
-Sessions, SDK, libretro, CLI, settings; Documentation, build, CI, packaging,
-browser.
+Read (findings / doc corrections; 56 / 98 in all): Guest file systems,
+catalogs, containers, host disk tools (8/4); File previews of Disk contents
+(11/5); SCSI, ProFile, UniDisk, Liron, SmartPort, hard disks (6/11); CPUs,
+memory, bus, debugger (2/9); Disk II, media pipeline, Disk Inspector (3/5);
+Sound cards and audio (4/13); Video, editors, user interface (6/12); Network,
+serial, ADTPro, printers (3/9); Sessions, SDK, libretro, CLI, settings (7/10);
+Documentation, build, CI, packaging, browser (6/20).
 
 ## Fixed, and what pins it
 
@@ -107,12 +108,14 @@ Ten more reviewers, read-only under the same brief: two re-read the fixes
 above, the other eight took what the first round had left uncovered. A finding
 was fixed only once it had been read again in the code.
 
-Read: Review of round one: core and storage; Review of round one: previews,
-printer, interface; Paint, Sprite, Text and SFX editors, Page Inspector; Render
-pipelines, keyboard, mouse, joystick, VDP; AI server, sockets, downloads,
-helpers; Printer exports, PostScript, NAT, W5100, CS8900A; Sound devices, MIDI,
-recording; Storage coordinator, ProDOS host folder, IWM; Threads, SDK, libretro,
-headless; Packaging, seldom-read docs, browser.
+Read (findings / doc corrections; 71 / 104 in all): Review of round one: core
+and storage (5/3); Review of round one: previews, printer, interface (6/3);
+Paint, Sprite, Text and SFX editors, Page Inspector (8/11); Render pipelines,
+keyboard, mouse, joystick, VDP (8/19); AI server, sockets, downloads, helpers
+(8/11); Printer exports, PostScript, NAT, W5100, CS8900A (8/14); Sound devices,
+MIDI, recording (5/8); Storage coordinator, ProDOS host folder, IWM (6/9);
+Threads, SDK, libretro, headless (7/6); Packaging, seldom-read docs, browser
+(10/20).
 
 ## Fixed, and what pins it
 
@@ -182,12 +185,13 @@ slices.
 Ten more reviewers under the same brief: two re-read round two, the others
 took what the first two rounds had listed as not covered.
 
-Read: Review of round two: core; Review of round two: host and interface; Z80
-core, CP/M cards and tools; Workstation, SCC, Saturn, accelerators, clocks,
-mouse; Profiles, slots, settings, command line, sessions; Display painters,
-video cards, kiosk; ADTPro, cassette, serial; Debugger, memory tools, recording,
-AY Keyboard; CPU, memory, //c paths, disk images and their saves; Documents
-against the code, CI, the browser.
+Read (findings / doc corrections; 59 / 73 in all): Review of round two: core
+(5/4); Review of round two: host and interface (4/3); Z80 core, CP/M cards and
+tools (8/6); Workstation, SCC, Saturn, accelerators, clocks, mouse (4/16);
+Profiles, slots, settings, command line, sessions (8/7); Display painters,
+video cards, kiosk (6/6); ADTPro, cassette, serial (9/4); Debugger, memory
+tools, recording, AY Keyboard (6/5); CPU, memory, //c paths, disk images and
+their saves (5/12); Documents against the code, CI, the browser (4/10).
 
 ## Fixed, and what pins it
 

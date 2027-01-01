@@ -18,7 +18,8 @@
 // a FIXED $Cn0A. Software that bypasses the ProDOS $CnFF indirection hardcodes
 // `JSR $Cn0A` with the ProDOS-style ZP param block at $42-$47: French Touch's
 // DIX (`boot_unidisk.a`: `modread JSR $C50A`) does. Without the entry, $Cn0A is
-// $00 = BRK and DIX freezes after its "FRENCH TOUCH" banner.
+// $00 = BRK and DIX freezes after its "FRENCH TOUCH" banner (with LC RAM read
+// enabled, the BRK vector comes out of cold Language-Card RAM: a BRK storm).
 //
 // Runs the card's slot ROM through a 6502: JSR $Cn0A with cmd=1 (read) must
 // reach the $Cn50 dispatch and fill the caller's buffer with the block.

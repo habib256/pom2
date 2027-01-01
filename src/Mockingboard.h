@@ -426,9 +426,10 @@ public:
     /// of the card mutex. Never assemble a panel from the accessors above:
     /// each locks `mtx`, which the realtime audio thread takes on every
     /// callback and the CPU thread on every MMIO access (51 locks per rendered
-    /// frame here, 82 on the Phasor), and the values would
-    /// come from different machine states (VIA1 and VIA2, or an AY bank and
-    /// the IFR that explains it, not of the same instant).
+    /// frame here: 9 per VIA, 16 per AY, one for the SSI263s; 82 on the
+    /// Phasor), and the values would come from different machine
+    /// states (VIA1 and VIA2, or an AY bank and the IFR that explains it, not
+    /// of the same instant).
     struct Diagnostics {
         struct Chip {
             uint8_t  via[16];      ///< indexed by VIA register number

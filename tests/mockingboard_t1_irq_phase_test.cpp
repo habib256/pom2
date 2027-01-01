@@ -44,7 +44,8 @@
 // A debug hook that is ATTACHED but never stops anything: what a step-over
 // leaves behind. `M6502::step` gates its interrupt-entry split on the hook
 // POINTER (testing an "armed" flag there costs 7.2 %), so an idle hook still
-// splits an IRQ entry into two `advanceCycles` calls.
+// splits an IRQ entry into two `advanceCycles` calls, which moves the
+// sub-instruction phase this test pins.
 // `EmulationController::runCpuSlice` detaches it once nothing is armed (pinned
 // by `debugger` case "idle hook detaches"); here, with it attached, the phase
 // read must be IDENTICAL.
@@ -109,6 +110,7 @@ static std::pair<uint8_t, uint8_t> phaseProbe(M6502DebugHook* hook)
 // A 6502 spends 7 bus cycles vectoring (push PCH/PCL/P + the two vector
 // fetches) BEFORE it fetches the handler's first opcode, so `M6502::step` must
 // publish them before that instruction reads T1, with or without a hook.
+// Published after it, the read comes out 7 too high (5 below, not 12).
 //
 // Delta the hardware gives for `LDA $C404` as handler[0]:
 //   7 (entry) + 4 (LDA abs, synced to its data cycle) + 1 (6522 read-back)

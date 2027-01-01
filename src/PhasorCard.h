@@ -350,7 +350,8 @@ private:
     /// EchoPlus, 2 in Phasor-native). The scale is a property of the
     /// TIMELINE, not of "now": the render cursor trails the producer by two
     /// 20 ms bursts, so reading `clockScale()` per fill would re-tune the
-    /// ~40 ms backlog an octave before the switch's own cycle.
+    /// ~40 ms backlog an octave before the switch's own cycle (measured:
+    /// 27.8 ms of a 1997 Hz tone at 3996 Hz).
     static constexpr uint8_t kRegClockScale = 0xFE;
     // Its queued value also carries Echo+ stereo routing in bit 7. Compat
     // and Echo+ have equal clocks, but their routing changes at the stamp.

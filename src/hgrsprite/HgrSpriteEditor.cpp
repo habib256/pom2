@@ -721,7 +721,8 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
             // derive the row length from the un-clipped wpx(): above the 40
             // bytes of a plane row the tables are garbage (from W = 21 bytes),
             // and the last row (y = 191, page offset $1FD0) reads past the
-            // 16 KB pair (from W = 25).
+            // 16 KB pair (from W = 25; up to 32 bytes past it at the UI maximum,
+            // W = 40 / H = 192).
             const int nPer = dhgrExportRowBytes(wpx());        // bytes per plane/row
             std::vector<uint8_t> auxB(static_cast<size_t>(nPer) * hRows_, 0);
             std::vector<uint8_t> mainB(auxB.size(), 0);

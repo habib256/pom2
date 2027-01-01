@@ -430,7 +430,8 @@ size_t IIcClassProfile::loadSnapshotState(const uint8_t* data, size_t n)
     if (extPort_) extPort_->reset();   // re-filled below when the blob has it
     // The live cursor is 32-byte aligned (starts at 0, advances by 0x20), so
     // the highest legal page is 0x7E0. Re-impose that rather than trust the
-    // blob: `& 0x7FF` alone would let page + 0x1F run past the 0x800 array.
+    // blob: `& 0x7FF` alone would let page + 0x1F run past the 0x800 array
+    // (0x7FF indexes up to 0x81E, over the members that follow migRam_).
     migPage_ = static_cast<uint16_t>(
         (static_cast<uint16_t>(data[4]) |
          static_cast<uint16_t>(data[5]) << 8) & 0x7E0);

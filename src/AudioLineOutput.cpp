@@ -142,10 +142,10 @@ bool AudioLineOutput::open(const std::string& name, uint32_t rate, std::string& 
     }
     d.haveDevice = true;
     d.rate = d.device.sampleRate;
-    // Sized at the device's real rate: an oversized ring lets a cancelled
-    // bootstrap play on. No callback has run yet: the device is stopped until
-    // ma_device_start (miniaudio.h, "After initializing the device it will be
-    // in a stopped state").
+    // Sized at the device's real rate: a ring sized for 192 kHz holds 4 s at
+    // 48 kHz, and a cancelled bootstrap plays on. No callback has run
+    // yet: the device is stopped until ma_device_start (miniaudio.h, "After
+    // initializing the device it will be in a stopped state").
     d.ring = std::make_unique<SampleRing>(static_cast<std::size_t>(kRingSeconds * d.rate));
     d.name = d.device.playback.name;
     d.lastCallbackMs.store(nowMs());

@@ -344,7 +344,7 @@ int main(int argc, char** argv)
     };
     // Integer options: reject what atoi() would silently turn into 0 (a
     // `--frames abc` would start the telnet listener), and range-check: the port
-    // is narrowed to uint16_t at the bind.
+    // is narrowed to uint16_t at the bind (70000 would bind 4464).
     auto parseInt = [&](const char* flag, const char* text, int lo, int hi,
                         int& out) -> bool {
         char* end = nullptr;
@@ -906,7 +906,9 @@ int main(int argc, char** argv)
     // Let an Autostart ROM boot by itself: its cold start sets the page-3
     // vectors, the text window and the cleared screen a DOS greeting relies on,
     // then jumps to $C600. Poking PC=$C600 skips that: DOS 3.3's boot1 survives
-    // it, DOS 3.2's does not (the ROM starts itself in tests/dos32_boot_trace).
+    // it, DOS 3.2's does not: a .d13 leaves the raw power-on pattern on screen
+    // (17 262 lit pixels, the same on two masters), yet boots to `]` in
+    // tests/dos32_boot_trace, where the ROM starts itself.
     //
     // hardReset() has just put PC on the reset vector, so that vector IS the
     // test: an Autostart ROM points into its cold start ($FA62 on the II+), the
@@ -948,7 +950,8 @@ int main(int argc, char** argv)
     // The SMOKE the release packages run: it proves the packaged binary found
     // its roms/, executed 6502 code and drew a frame, which --help cannot.
     // Deterministic: tickFrame() runs each frame's cycles INLINE, the WASM
-    // build's single-threaded path, with no wall-clock pacing.
+    // build's single-threaded path, with no wall-clock pacing: 300 frames take
+    // well under a second, not N/60 s.
     if (captureMode) {
         // With --load / --run, --until is a question about the PROGRAM: it is
         // armed in launch() below, or the ROM's own boot (COUT at $FDED, say)

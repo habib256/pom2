@@ -269,7 +269,8 @@ void hgrpaint::HgrPaintEditor::openImportPreview(const std::string& path)
 void hgrpaint::HgrPaintEditor::renderImportPreview()
 {
     // Once the dialog has closed (Apply, Cancel and Esc all land here next frame),
-    // free the decoded source (possibly tens of MB) and both GPU textures.
+    // free the decoded source (possibly tens of MB) and both GPU textures (the
+    // preview's, ~210 KB RGBA8, would stay resident for the rest of the session).
     // swap() reclaims capacity, not just size.
     if (!importPreviewOpen && !importSrcRgba.empty() &&
         !ImGui::IsPopupOpen("Import preview##hgr")) {

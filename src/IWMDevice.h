@@ -27,7 +27,7 @@
 //     flux transition stream from the disk image instead of the
 //     32-cycle nibble gate of the original Disk II.
 //
-// The //c+ alt firmware (bank 1, see docs/dev/storage-mount.md § The outgoing medium) drives this
+// The //c+ alt firmware (bank 1, see docs/dev/profile-iic-rom-mig.md § MIG (//c+ only)) drives this
 // controller for its Sony 3.5" drives (internal and on the rear port); the
 // 5.25" data path stays DiskIICard's, which keeps its own IWM mode and
 // handshake shadows. The Liron, the Apple II 3.5 Disk Controller Card and

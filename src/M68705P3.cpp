@@ -931,7 +931,8 @@ int M68705P3::run(int cycles)
     // Not the sum of step()'s returns: icount also holds the 11 cycles
     // `serviceInterrupt()` charges, as MAME's scheduler advances the device by
     // `cycles_running - m_icount` (`m6805_base_device::execute_run`). Without
-    // them the mouse MCU (÷1 timer) runs 4.3 % fast against the Apple clock.
+    // them the mouse MCU (÷1 timer) runs 4.3 % fast against the Apple clock
+    // (0.03 % at ÷128).
     return cycles - icount;
 }
 

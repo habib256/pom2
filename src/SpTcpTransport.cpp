@@ -210,7 +210,8 @@ bool SpTcpTransport::writeAll(const uint8_t* p, std::size_t n)
     // this runs on the CPU thread under the emulator's state mutex.
     //
     // It is the CALLER'S budget (`setWriteDeadlineMs`, SpTransport.h), capped
-    // at 2 s whatever timeout the user sets in the panel.
+    // at 2 s whatever timeout the user sets in the panel: a flat 2 s would add
+    // to the read timeout, up to 7 s of stalled CPU thread for one call.
     const int kWriteDeadlineMs = std::min(2000, writeDeadlineMs_.load());
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(kWriteDeadlineMs);

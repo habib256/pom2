@@ -17,13 +17,14 @@
 // MainWindow_RomOffer — first-launch offer and on-screen firmware recovery.
 //
 // A desktop package carries no firmware (packaging/bundle.manifest: every dump
-// is copyrighted), so the desktop build asks ONCE: the first launch that finds
-// catalogued dumps missing opens this modal, and either answer sets
-// `rom_download_offered`. "Download" opens ROM Status and starts its fetch
-// there (POM2's archive.org archive, RetroBIOS as the fallback: RomFetch.h),
-// where the user will look for progress, cancel and the outcome again. Never in the browser build (no helper processes, no
-// fetch) nor in a settings-read-only (kiosk) session, which could not
-// remember the answer.
+// is copyrighted), and a new user does not know that ROM Status exists, so the
+// desktop build asks ONCE: the first launch that finds catalogued dumps missing
+// opens this modal, and either answer sets `rom_download_offered`. "Download"
+// opens ROM Status and starts its fetch there (POM2's archive.org archive,
+// RetroBIOS as the fallback: RomFetch.h), where the user will look for
+// progress, cancel and the outcome again. Never in the browser build (no helper
+// processes, no fetch) nor in a settings-read-only (kiosk) session, which could
+// not remember the answer.
 
 #include "MainWindow.h"
 

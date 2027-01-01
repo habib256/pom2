@@ -26,7 +26,8 @@
 // Time is in TICKS at `tickRate` per second: 44 100 for a VGM (its sample
 // clock), the frame rate for a PT3 (50) or a YM (its header's rate). The
 // engine turns a tick into a device sample from the absolute tick, never by
-// accumulating a per-frame step, so nothing drifts.
+// accumulating a per-frame step, so a 50 Hz tune at 48 kHz (960 samples a
+// frame) and a 60 Hz one at 44.1 kHz (735) both play with no drift.
 
 #ifndef AYKEYS_AY_TIMELINE_H
 #define AYKEYS_AY_TIMELINE_H
