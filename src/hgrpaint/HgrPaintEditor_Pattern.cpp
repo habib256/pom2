@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// HgrPaintEditor_Pattern.cpp — the two-colour patterns (2026-12-16): the
+// HgrPaintEditor_Pattern.cpp — the two-colour patterns: the
 // primary pen's mix (each pattern cell takes the primary or the secondary
 // colour, or leaves the page when the secondary is "none"), the HGR plots a
 // mix needs, and the tool panel's pattern section with its live swatches.
@@ -95,9 +95,9 @@ hgrpaint::PenMix hgrpaint::HgrPaintEditor::currentPen() const
     p.shift = patternShift_;
     p.none = mixNone_;
     p.shade = activeShade();
-    // Greys counts only where its box is shown (a black/white mix read by
-    // dots): a tick left from such a mix made a hue mix a second, identical
-    // Recent entry (bug hunt pass 9, 2026-12-17).
+    // Greys counts only where its box is shown (a black/white mix read by dots):
+    // a tick left from such a mix would give a hue mix a second, identical
+    // Recent entry.
     HgrMix byDots = currentMix(color);
     byDots.pairCells = false;
     p.greys = !p.sixteen && greys_ && patternIdx != 0 && p.shade == 0 &&
@@ -206,18 +206,14 @@ void hgrpaint::HgrPaintEditor::applyShadePlot(int x, int y, const HgrMix& m)
 
 void hgrpaint::HgrPaintEditor::applyPlotPat(int x, int y, HgrColor c)
 {
-    // The second pens paint their own colour SOLID: the Eraser (black, as
-    // ever) and the right button (the secondary colour; until 2026-12-16 it
-    // went through the pattern with black gaps — now the pattern is the
-    // MIX of the two, and the right button the plain second pen).
+    // The second pens paint their own colour SOLID: the Eraser (black) and the
+    // right button (the secondary colour). The pattern is the MIX of the two.
     if (patternIdx == 0 || rmbErase || tool == Tool::Eraser) { applyPlot(x, y, c); return; }
     if (sixteenMode()) {
-        // One sample per CELL the plot lands on, as the 16-colour fills read
-        // it: the block (GR, DLGR: 7 dots x 4 lines) or the colour pixel
-        // (DHGR). Until 2026-12-17 GR and DLGR read it per canvas pixel, so a
-        // block took the bit of the last of its 28 pixels a shape visited
-        // (row 4·by+3): "H lines" brushed solid black, Rows solid secondary.
-        // A clear bit used to paint colour 0, which is the secondary's default.
+        // One sample per CELL the plot lands on, as the 16-colour fills: the block
+        // (GR, DLGR: 7 dots x 4 lines) or the colour pixel (DHGR). Read per canvas
+        // pixel, a block takes the bit of the last of its 28 pixels a shape visits
+        // (row 4·by+3): "H lines" brushes solid black, Rows solid secondary.
         const bool blocks = grMode || dlgrMode;
         const int cx = blocks ? (x >= 0 ? x / 7 : -1) : x, cy = blocks ? (y >= 0 ? y / 4 : -1) : y;
         const bool on = patternOn(cx + patternShift_, cy);
@@ -230,12 +226,11 @@ void hgrpaint::HgrPaintEditor::applyPlotPat(int x, int y, HgrColor c)
     const HgrMix m = currentMix(c);
     if (m.shade > 0) { applyShadePlot(x, y, m); return; }
     if ((mirrorX || mirrorY) && (hgrMixCell(m) == MixCell::Byte || patternIdx == kPatternRows)) {
-        // Each mirrored dot takes the cell where it LANDS, as applyShadePlot:
-        // a byte holds one hue group, and the source dot's colour written in
-        // a byte of the other mixed two bit 7s there (a blue dot and a white
-        // sliver out of violet and orange); Rows is anchored to the screen's
-        // lines (bug hunt pass 9, 2026-12-17). The other mixes mirror the
-        // stroke as before.
+        // Each mirrored dot takes the cell where it LANDS, as applyShadePlot: a
+        // byte holds one hue group, and the source dot's colour in a byte of the
+        // other mixes two bit 7s (a blue dot and a white sliver out of violet and
+        // orange); Rows is anchored to the screen's lines. The other mixes mirror
+        // the stroke.
         const bool mirX = mirrorX, mirY = mirrorY;
         const int mx = logicalW() - 1 - x, my = kHiresHeight - 1 - y;
         mirrorX = mirrorY = false;
@@ -257,10 +252,9 @@ void hgrpaint::HgrPaintEditor::applyPlotPat(int x, int y, HgrColor c)
     if (isPairHue(col) && col != m.primary && x >= 0 && x < kHiresWidth &&
         hgrMixYields(m, pattern, inByte ? hueDotInByte(x, col) : snapColumn(x | 1, col), y))
         col = HgrColor::Black;
-    // A white cell is that dot, as Fill writes it: the white pen's "a lone
-    // dot lit before the stroke gets its partner" read every white dot a
-    // FIRST pass of 25 % or 50 % left alone, so the same mix painted again
-    // in a new stroke turned it into white pairs (bug hunt 2026-12-17).
+    // A white cell is that one dot, as Fill writes it. With the white pen's rule
+    // (applyWhiteDot), painting a 25 % or 50 % mix again in a new stroke would
+    // turn its lone white dots into pairs.
     applyPlot(x, y, col, hgrMixWhiteGroup(m), inByte, /*whitePen=*/false);
 }
 
@@ -301,8 +295,8 @@ void hgrpaint::HgrPaintEditor::applyBytePalette(int x, int y, int group)
 
 // The pair the wells show. On a 16-colour page the HGR pens are left alone:
 // there `color` only tells the eraser (Black) from a pen (applyGrPlot), and
-// swapping in the default black secondary made the left button paint colour
-// 0 (bug hunt 2026-12-17; switchPage keeps the same rule).
+// swapping in the default black secondary would make the left button paint
+// colour 0 (switchPage keeps the same rule).
 void hgrpaint::HgrPaintEditor::swapColours()
 {
     if (sixteenMode()) std::swap(grColor, secondaryIndex_);

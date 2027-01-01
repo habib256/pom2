@@ -24,13 +24,11 @@ struct Entry {
 // are cut out on a transparent background and drawn square-cornered; the
 // photographs of people and scenes stay rectangles, their corners rounded.
 //
-// Sizes follow one rule so the credits roll at an even rhythm: about the
-// same AREA for every picture — a square one about 12 lines wide, a wide one
-// wider and lower (width ~ 12 x sqrt(aspect) lines), a logo a little less
-// (~9.5 x sqrt(aspect)), nothing taller than 13 lines. maxShare lets the
-// line limit decide in the default 640-pixel window and only narrows a
-// picture in a narrower one. Every file is about twice its drawn width in
-// pixels, so a 2x screen draws it 1:1 and a 1x screen halves it.
+// One size rule, for an even rhythm: about the same AREA for every picture —
+// width ~ 12 x sqrt(aspect) lines, a logo ~9.5 x sqrt(aspect), nothing taller
+// than 13 lines. maxShare only narrows a picture in a window narrower than the
+// default 640 pixels. Every file is about twice its drawn width in pixels, so
+// a 2x screen draws it 1:1.
 constexpr Entry kEntries[] = {
     // French Touch's original logo, 560x150 hi-res dots stored as 2x4
     // texels (1120x600): one texel is half a screen pixel, so a dot is one

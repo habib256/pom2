@@ -55,13 +55,11 @@ constexpr std::array<uint16_t, 128> makeBitDoubler()
 }
 constexpr std::array<uint16_t, 128> kBitDoubler = makeBitDoubler();
 
-// POM2 divergence from the POM1 original (2026-07-12): this used to be POM1
-// GraphicsCard's LUT, which turned out to be MAME's medium-color ROW 1 — while
-// POM2's ColorNTSC canvas decodes through ROW 0. Scoring candidates against a
-// different LUT than the display made the importer optimise for colours the
-// canvas never shows (~22 % of dots on random rows). Now verbatim
-// Apple2VideoDecode.h kArtifactColorLut[0] (MAME composite_color_mode = 0),
-// pinned equal to Apple2Display::renderHiRes in the dhgr_convert test.
+// Verbatim Apple2VideoDecode.h kArtifactColorLut[0] (MAME composite_color_mode
+// = 0), the row POM2's ColorNTSC canvas decodes through; pinned equal to
+// Apple2Display::renderHiRes in the dhgr_convert test. Do not take POM1
+// GraphicsCard's LUT (MAME's medium-color ROW 1): the importer would optimise
+// for colours the canvas never shows (~22 % of dots on random rows).
 constexpr uint8_t kArtifactColorLut[128] = {
     0x00,0x00,0x00,0x00,0x88,0x00,0x00,0x00,0x11,0x11,0x55,0x11,0x99,0x99,0xdd,0xff,
     0x22,0x22,0x66,0x66,0xaa,0xaa,0xee,0xee,0x33,0x33,0x33,0x33,0xbb,0xbb,0xff,0xff,
@@ -114,12 +112,10 @@ inline uint32_t avgRgba(Rgb a, Rgb b)
     return (uint32_t(0xFFu) << 24) | (bl << 16) | (g << 8) | r;
 }
 
-// Perceptual cost with the chroma axes weighted by `cw`. CAM16-UCS alone makes a
-// same-lightness colour "nearest" to a neutral mid-grey (e.g. bright magenta vs
-// 50% grey), so flat greys dither into magenta/green confetti instead of clean
-// black/white. Weighting chroma error makes inventing colour expensive, so
-// neutral targets dither black/white while real colours still match well. The
-// editor exposes `cw` as the "colour noise" slider.
+// Perceptual cost with the chroma axes weighted by `cw` (the editor's "colour
+// noise" slider). Unweighted CAM16-UCS makes a same-lightness colour "nearest"
+// to a neutral mid-grey, so flat greys dither into magenta/green confetti
+// instead of clean black/white; real colours still match well when weighted.
 inline float perceptualCost(const Cam16Ucs& rendered, const Cam16Ucs& want, float cw)
 {
     const float dJ = rendered.J - want.J;
@@ -129,15 +125,14 @@ inline float perceptualCost(const Cam16Ucs& rendered, const Cam16Ucs& want, floa
 }
 
 // ─── Branch-and-bound candidate search ────────────────────────────────────────
-// Searches the 256 byte candidates as a DFS over the 7 pattern bits (LSB→MSB,
-// palette bit outermost). Pixel k of a byte reads only pattern bits (k−2)..(k+2)
-// plus the palette bit (and, for the last two pixels, the right word), so fixing
-// bits in LSB order lets whole bit-suffixes SHARE their prefix pixels' cost and
-// in-candidate walk state: pixel 0 is evaluated at most 16 times instead of 256,
-// pixel 1 at most 32, … — and with the strict bound most subtrees die at depth
-// 3-4 after a warm seed. Pruning uses the same strict comparison as the flat
-// early abort and acceptance is lexicographic on (cost, candidate index), so the
-// result is bit-identical to the exhaustive scan (pinned in the smoke test).
+// DFS of the 256 byte candidates over the 7 pattern bits (LSB→MSB, palette bit
+// outermost). Pixel k reads only pattern bits (k−2)..(k+2) plus the palette bit
+// (and, for the last two pixels, the right word), so bit-suffixes SHARE their
+// prefix pixels' cost and walk state: pixel 0 is evaluated at most 16 times
+// instead of 256, and after a warm seed most subtrees die at depth 3-4.
+// Pruning is strict, like walkedCost's early abort, and acceptance is
+// lexicographic on (cost, candidate index), so the result is bit-identical to
+// the exhaustive scan (pinned in the smoke test).
 //
 // `LeafExtraFn(cand, wCur, budget) -> float` adds a caller cost on top of the
 // byte's own 7 pixels (the refinement passes score the two neighbour bytes
@@ -181,13 +176,14 @@ struct ByteSearcher {
 private:
     struct Fw { LinRgb f[4] = {}; };   // forward walk residuals for k+1..k+4
 
-    // Score pixel k. The in-candidate walk stays in LINEAR RGB — the same space
-    // as the committed diffusion (walking in CAM16 would systematically over-
-    // credit compensation of dark pixels and break tone conservation); the small
-    // walked offset is mapped into CAM16 for scoring via the local Jacobian:
-    // cam(want + d) ≈ cam(want) + J·d. Identical operations, in the same order,
-    // to walkedCost in imageToHgrPage — the warm/incumbent seeds rely on the
-    // floats matching.
+    // Score pixel k, then diffuse its residual into the SAME candidate's next
+    // pixels before they are scored (ii-pix apply_one_line), so a candidate is
+    // credited for compensating its own early error. The walk stays in LINEAR
+    // RGB, like the committed diffusion: in CAM16 it would over-credit
+    // dark-pixel compensation and break tone conservation.
+    // Scoring maps the offset by the local Jacobian: cam(want + d) ≈ cam(want) + J·d.
+    // Same operations, same order, as walkedCost in imageToHgrPage: the
+    // warm/incumbent seeds rely on the floats matching.
     void scorePixel(int k, uint32_t wCur, uint16_t wNext, float& cost, Fw& fw) const
     {
         const uint32_t win = (leftCtx | (wCur << 3)
@@ -332,13 +328,9 @@ struct OutputPalette {
 void imageToGrPage(const uint8_t* rgba, int srcW, int srcH,
                    const ImportOptions& opt, uint8_t* outPage)
 {
-    // GR (Apple II lo-res) has none of HGR's NTSC coupling: it is a flat grid of
-    // kGrCols×kGrRows blocks, each a single one-of-16 palette index (kPalette here
-    // is bit-identical to GraphicsCard::kApple2Palette). So the importer is the
-    // simple case — resample to block resolution, quantise each block to the
-    // nearest palette colour in CAM16-UCS, and Floyd-Steinberg / jarvis-mod
-    // diffuse the residual in linear RGB (same machinery + knobs as the TMS
-    // Multicolor path). Output is the 1 KB text-page layout via plotGrBlock.
+    // A flat grid of one-of-16 blocks, with none of HGR's NTSC coupling: see
+    // HgrConvert.h (imageToGrPage). kPalette is bit-identical to
+    // GraphicsCard::kApple2Palette.
     constexpr int W = kGrCols, H = kGrRows;
     std::fill(outPage, outPage + static_cast<size_t>(0x400), uint8_t{0});
     if (!rgba || srcW <= 0 || srcH <= 0) return;
@@ -349,9 +341,8 @@ void imageToGrPage(const uint8_t* rgba, int srcW, int srcH,
 
     std::vector<LinRgb> tlin;
     int ox0, oy0, ow, oh;
-    // A GR block is 7 canvas px wide and 4 tall, so one target pixel is 7/4 as
-    // wide as it is high. The resampler's 1.0 default called the 40x48 grid
-    // square and let a 4:3 photo out at 2.33 instead of 1.33 (bug hunt #7).
+    // A GR block is 7 canvas px wide and 4 tall → pixelAspect 7/4. The
+    // resampler's 1.0 default would let a 4:3 photo out at 2.33, not 1.33.
     resampleToLinearRgb(rgba, srcW, srcH, W, H, opt, tlin, ox0, oy0, ow, oh,
                         7.0 / 4.0);
 
@@ -401,11 +392,9 @@ void imageToGrPage(const uint8_t* rgba, int srcW, int srcH,
 void imageToDhgrPage(const uint8_t* rgba, int srcW, int srcH,
                      const ImportOptions& opt, uint8_t* outPair)
 {
-    // DHGR aligned block model = the GR quantiser at 140×192: a flat grid of
-    // 16-colour pixels (no NTSC coupling between aligned groups), quantised in
-    // CAM16-UCS with linear-RGB error diffusion. Fat pixels: each DHGR colour
-    // pixel covers 4 of 560 dots ≈ 2 HGR pixels, so 140×192 is the native
-    // sampling grid (the resampler letterboxes in that space).
+    // DHGR aligned block model = the GR quantiser at 140×192, with no NTSC
+    // coupling between aligned groups. Each colour pixel covers 4 of 560 dots,
+    // so 140×192 is the native sampling grid (the resampler letterboxes in it).
     constexpr int W = kDhgrWidth, H = 192;
     std::fill(outPair, outPair + static_cast<size_t>(kDhgrPairSize), uint8_t{0});
     if (!rgba || srcW <= 0 || srcH <= 0) return;
@@ -415,7 +404,7 @@ void imageToDhgrPage(const uint8_t* rgba, int srcW, int srcH,
     std::vector<LinRgb> tlin;
     int ox0, oy0, ow, oh;
     // A 140-model DHGR pixel is 4 of 560 dots = 2 HGR px wide, one scanline
-    // high: pixelAspect 2.0, not the square default (which gave 2.67).
+    // high: pixelAspect 2.0. The square default gives 2.67 for a 4:3 photo.
     resampleToLinearRgb(rgba, srcW, srcH, W, H, opt, tlin, ox0, oy0, ow, oh, 2.0);
 
     const KernelSpec& ker = kernelSpec(opt.kernel);
@@ -464,9 +453,8 @@ void imageToDhgrPage(const uint8_t* rgba, int srcW, int srcH,
 void imageToDlgrPage(const uint8_t* rgba, int srcW, int srcH,
                      const ImportOptions& opt, uint8_t* outPair)
 {
-    // Double lo-res: the GR quantiser at 80×48 (blocks are half as wide as GR
-    // blocks → pixelAspect 0.5 keeps the fit convention); plotDlgrBlock packs
-    // the aux/main interleave and the aux nibble rotation.
+    // Double lo-res: the GR quantiser at 80×48, blocks half as wide as GR's.
+    // plotDlgrBlock packs the aux/main interleave and the aux nibble rotation.
     constexpr int W = kDlgrCols, H = kGrRows;
     std::fill(outPair, outPair + static_cast<size_t>(kDlgrPairSize), uint8_t{0});
     if (!rgba || srcW <= 0 || srcH <= 0) return;
@@ -475,9 +463,8 @@ void imageToDlgrPage(const uint8_t* rgba, int srcW, int srcH,
 
     std::vector<LinRgb> tlin;
     int ox0, oy0, ow, oh;
-    // 7 dots wide in the 560-dot space = 3.5 HGR px, 4 px tall → 7/8. The old
-    // 0.5 was measured against GR's 1.0, which was itself wrong; both are
-    // relative to the 280-mode pixel, as HGR and the 560-dot path are.
+    // 7 dots wide in the 560-dot space = 3.5 HGR px, 4 px tall → 7/8, relative
+    // to the 280-mode pixel like every other pixelAspect here.
     resampleToLinearRgb(rgba, srcW, srcH, W, H, opt, tlin, ox0, oy0, ow, oh,
                         7.0 / 8.0);
 
@@ -527,20 +514,17 @@ void imageToDlgrPage(const uint8_t* rgba, int srcW, int srcH,
 // ─── DHGR 560-dot conversion (ii-pix "4-pixel colour" model) ─────────────────
 namespace {
 
-// POM2's exact ColorNTSC DHGR LUT = Apple2VideoDecode.h kArtifactColorLut[0]
-// (MAME composite_color_mode = 0). Since 2026-07-12 the HGR path's
-// kArtifactColorLut above carries the SAME row 0 (both paths now score what
-// the canvas shows), so this is an alias kept for the DHGR code's naming.
+// The ColorNTSC canvas decodes HGR and DHGR through the same LUT row: an alias
+// for the DHGR code's naming.
 constexpr const uint8_t* kDhgrNtscLut = kArtifactColorLut;
 
 // Score one dot of a 7-dot byte-column candidate. `w13` packs the 13-dot
 // neighbourhood LSB-first: bits 0..2 = left context (the previous column's
 // last 3 dots), 3..9 = the candidate's 7 dots, 10..12 = right context (the
 // next column's first 3 dots). Dot k's sliding window is bits k..k+6, and its
-// palette index is the MAME DHGR rotation rotl4b(lut, absX+1). The walk /
-// Jacobian arithmetic is identical (same ops, same order) to the HGR path's
-// scorePixel/walkedCost so the DFS, the flat walk and the seeds stay
-// float-identical to each other.
+// palette index is the MAME DHGR rotation rotl4b(lut, absX+1). Walk / Jacobian
+// arithmetic as in ByteSearcher::scorePixel. The DFS, the flat walk and the
+// seeds all call this, so they stay float-identical to each other.
 inline void dhgrScoreDot(int k, uint32_t w13, unsigned absX0,
                          const Cam16Ucs* camPal, const LinRgb* linPal,
                          const Cam16Ucs* wantCam, const LinRgb* wantLin,
@@ -575,14 +559,12 @@ inline void dhgrScoreDot(int k, uint32_t w13, unsigned absX0,
     }
 }
 
-// Branch-and-bound over a byte-column's 128 dot patterns, mirroring the HGR
-// ByteSearcher: bits fix LSB→MSB, and fixing bit d unlocks dot d−3 (whose
-// window then has all its bits), so bit-suffixes share their prefix dots' cost
-// and walk state. Dots 4..6 need the right context → scored at the leaf.
+// Branch-and-bound over a byte-column's 128 dot patterns, with ByteSearcher's
+// sharing and acceptance rules. Fixing bit d unlocks dot d−3 (whose window then
+// has all its bits); dots 4..6 need the right context → scored at the leaf.
 // Simpler than HGR: no palette bit, no bit-doubling, and the right context is
-// candidate-independent (no half-dot carry). Acceptance is lexicographic on
-// (cost, candidate) like the HGR search; `strictOnly` keeps the seed on ties
-// (refinement monotonicity).
+// candidate-independent (no half-dot carry). `strictOnly` keeps the seed on
+// ties (refinement monotonicity).
 template <typename LeafExtraFn>
 struct DhgrColSearcher {
     explicit DhgrColSearcher(LeafExtraFn fn) : leafExtra(fn) {}
@@ -982,9 +964,8 @@ void imageToDhgrPage560(const uint8_t* rgba, int srcW, int srcH,
                      srgb8ToLinearF(kPalette[i].b)};
     }
 
-    // Resample at the true 560-dot grid. pixelAspect = 0.5: a DHGR dot is half
-    // as wide as the 280-mode pixel the fit maths historically assumed, so the
-    // letterbox is computed in visual space (a square source fills the width).
+    // pixelAspect = 0.5: a DHGR dot is half as wide as the 280-mode pixel, so
+    // the letterbox is computed in visual space (a square source fills the width).
     std::vector<LinRgb> tlin;
     int ox0, oy0, ow, oh;
     resampleToLinearRgb(rgba, srcW, srcH, W, H, opt, tlin, ox0, oy0, ow, oh, 0.5);
@@ -1107,11 +1088,8 @@ void imageToDhgrPage560(const uint8_t* rgba, int srcW, int srcH,
             prevRowBits[col] = best;
 
             if (opt.dither) {
-                // COMMIT-time diffusion: redo the winner's sequential walk in
-                // linear RGB, emitting each dot's residual positionally —
-                // forward taps inside the column feed the walk itself, the
-                // crossing taps land on errRow[0], the below-row taps on
-                // errRow[1..2]. Mirrors the HGR commit walk.
+                // COMMIT-time diffusion, as in imageToHgrPage: taps inside the
+                // column feed the walk, the others land on errRow.
                 const uint32_t w13 = lCtx | (static_cast<uint32_t>(best) << 3)
                                           | (rCtx << 10);
                 LinRgb wl[7];
@@ -1389,7 +1367,7 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
 
     // ── 1. Resample to W×H in LINEAR RGB (shared resampler, ImportCommon.h) ───
     // ii-pix rationale: the bilinear average and the error diffusion both happen
-    // in linear light; averaging gamma-encoded values darkened thin bright detail.
+    // in linear light; averaging gamma-encoded values darkens thin bright detail.
     std::vector<LinRgb> tlin;
     int ox0 = 0, oy0 = 0, ow = W, oh = H;
     resampleToLinearRgb(rgba, srcW, srcH, W, H, opt, tlin, ox0, oy0, ow, oh);
@@ -1415,16 +1393,14 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
     const float walkScale = opt.dither ? opt.diffusion : 0.0f;
 
     // ── 3. Dither pass: per-byte analysis-by-synthesis, LTR only ──────────────
-    // (Serpentine is deliberately NOT honoured here: the NTSC half-dot carry +
-    // sliding window are physically left→right, so an RTL row would score every
-    // candidate against a fabricated left word. The refinement passes below fix
-    // the directional-smear problem serpentine used to paper over.)
+    // No serpentine, deliberately: the NTSC half-dot carry + sliding window are
+    // physically left→right, so an RTL row would score every candidate against a
+    // fabricated left word. The refinement passes fix the directional smear.
     //
-    // Error is carried in LINEAR RGB and clamped at the point of use — the
-    // effective target is want = clamp(target + err, 0, 1) — so out-of-gamut
-    // demands can't snowball into "worm" trails and diffusion = 1.0 is safe
-    // (ii-pix semantics). The clamped wants are converted to CAM16 once per byte
-    // (not per candidate) for perceptual scoring, and frozen for refinement.
+    // Error is carried in LINEAR RGB and clamped at the point of use, want =
+    // clamp(target + err, 0, 1), so out-of-gamut demands can't snowball into
+    // "worm" trails and diffusion = 1.0 is safe (ii-pix semantics). Wants go to
+    // CAM16 once per byte, not per candidate, and are frozen for refinement.
     std::vector<LinRgb> errRow[3];   // this row / next / next+1 (jarvis-mod needs y+2)
     for (auto& e : errRow) e.assign(W, LinRgb{0, 0, 0});
     // Frozen effective targets for the refinement passes: CAM16 + linear RGB per
@@ -1451,7 +1427,7 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
     };
 
     // Right-hand context guess for the dither pass only (refinement replaces it
-    // with the ACTUAL committed word). Linear luma 0.15 ≈ the old CAM16 J > 45
+    // with the ACTUAL committed word). Linear luma 0.15 ≈ a CAM16 J > 45
     // mid-lightness threshold.
     auto guessByte = [&](int y, int bb) -> uint8_t {
         if (bb >= 40) return 0;
@@ -1464,18 +1440,11 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
     };
 
     // Walked perceptual cost of one byte's 7 pixels, given its neighbour words.
-    // ii-pix apply_one_line semantics: pixel k's residual is diffused into the
-    // following pixels of the SAME candidate before they are scored, so a
-    // candidate is credited for compensating its own early error. The walk stays
-    // in LINEAR RGB (the space of the committed diffusion — walking in CAM16
-    // would over-credit dark-pixel compensation and break tone conservation);
-    // the walked offset is mapped into CAM16 for scoring via the local Jacobian.
-    // The cost accumulates pixel by pixel and bails out as soon as the partial
-    // sum EXCEEDS `bound` (strictly — a tying candidate must finish, so
-    // tie-breaking stays identical to the exhaustive search). The NTSC decode is
-    // fused into the loop (same maths as decodeBytePixels) so the abort skips
-    // the decode work of the remaining pixels too. Must stay float-identical to
-    // ByteSearcher::scorePixel (the warm/incumbent seeds rely on it).
+    // Must stay float-identical to ByteSearcher::scorePixel, which explains the
+    // walk: the warm/incumbent seeds rely on it. Bails out once the partial sum
+    // EXCEEDS `bound` (strictly: a tying candidate must finish, so ties break as
+    // in the exhaustive search). The NTSC decode is fused into the loop (same
+    // maths as decodeBytePixels) so the abort skips that work too.
     const float kInf = std::numeric_limits<float>::max();
     auto walkedCost = [&](uint16_t wp, uint16_t wc, uint16_t wn, int bcol,
                           const Cam16Ucs* wantC, const LinRgb* wantL,
@@ -1544,9 +1513,6 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
                 outPage[rowBase + b] = 0; wordRow[b] = 0; prevRowByte[b] = 0;
                 continue;
             }
-            // Effective per-pixel targets: clamp(target + err) in linear RGB,
-            // converted to CAM16 once per byte (NOT per candidate), plus the
-            // local Jacobian used to score walked offsets.
             LinRgb   wantLin[7];
             Cam16Ucs wantCam[7];
             const Cam16Jac* jac[7];
@@ -1560,14 +1526,11 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
                 jacPage[px] = jac[k];
             }
 
-            // The NTSC half-dot carry + sliding window are physically left→right:
-            // the left neighbour is committed (exact); the right one is guessed
+            // The left neighbour is committed (exact); the right one is guessed
             // here and corrected by the refinement passes below.
             const uint16_t wordPrev = (b == 0) ? 0 : wordRow[b - 1];
             const int carry = (wordPrev >> 13) & 1;
-            // guessByte(y,b+1) depends only on (y,b+1), not on the candidate — hoist
-            // it out of the 256-iteration loop; only buildWord's carry varies, so
-            // precompute both carry variants of the right word too.
+            // The candidate changes only the right word's carry: precompute both.
             const uint8_t aheadByte = (b < 39) ? guessByte(y, b + 1) : 0;
             const uint16_t wNextC[2] = {
                 (b == 39) ? uint16_t{0} : buildWord(aheadByte, 0),
@@ -1590,12 +1553,10 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
             search.wNextByCarry[1] = wNextC[1];
             search.carryIn = carry;
             search.prune = !opt.exhaustiveSearch;
-            // Warm start: the byte chosen at this column on the PREVIOUS row is
-            // usually near-optimal (images are vertically coherent), so seeding
-            // its cost lets the DFS prune most subtrees at depth 3-4. The seed
-            // never changes tie-breaking: acceptance is (cost, index)
-            // lexicographic, so a lower-index candidate tying the seed still wins
-            // — pinned bit-identical to the exhaustive search in the smoke test.
+            // Warm start: the PREVIOUS row's byte at this column is usually
+            // near-optimal (images are vertically coherent). The seed never
+            // changes tie-breaking: acceptance is (cost, index) lexicographic,
+            // so a lower-index candidate tying the seed still wins.
             if (!opt.exhaustiveSearch) {
                 const uint8_t warm = prevRowByte[b];
                 const uint16_t wWarm = buildWord(warm, carry);
@@ -1616,14 +1577,11 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
             decodeBytePixels(wordPrev, bestWord, wNextC[(bestWord >> 13) & 1], b, bestIdx);
 
             if (opt.dither) {
-                // COMMIT-time diffusion: redo the winning candidate's sequential
-                // walk in LINEAR RGB, emitting each pixel's residual to its
-                // positionally correct targets — forward taps that stay inside
-                // the byte feed the walk itself; taps crossing the byte boundary
-                // land on errRow[0] at px0+k+d (read by the next byte's wants);
-                // the below-row taps go to errRow[1..2]. This replaces the old
-                // uniform byteCarry/7 smear, which averaged the whole byte's
-                // forward error over the next byte's 7 pixels and blurred edges.
+                // COMMIT-time diffusion: redo the winner's walk in LINEAR RGB.
+                // Forward taps inside the byte feed the walk itself; taps past
+                // it land on errRow[0] (read by the next byte's wants), below-row
+                // taps on errRow[1..2]. Keep each residual positional: averaging
+                // the byte's error over the next 7 pixels blurs edges.
                 LinRgb wl[7];
                 for (int k = 0; k < 7; ++k) wl[k] = wantLin[k];
                 for (int k = 0; k < 7; ++k) {
@@ -1648,16 +1606,14 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
     }
 
     // ── 4. Cross-byte ICM refinement (replaces trusting the guessByte context) ─
-    // Each byte is re-chosen against the ACTUAL committed neighbours: the exact
-    // left word/carry AND the committed right byte's word, rebuilt per candidate
-    // because the candidate's half-dot carry feeds the right byte's palette-bit
-    // shift. A move is accepted only if it strictly lowers the summed walked cost
-    // of the 3 bytes whose pixels it can touch (the sliding window reaches ≤2 px
-    // into a neighbour; the carry only flips the right neighbour's own bit 0 and
-    // never propagates further), so the global frozen-target objective decreases
-    // monotonically (pinned in the smoke test). Targets are the dither pass's
-    // frozen effective wants, so refinement sharpens colour fringes at byte seams
-    // without undoing the dither density. A pass changing <0.5% of bytes ends it.
+    // Each byte is re-chosen against its ACTUAL committed neighbours; the right
+    // word is rebuilt per candidate, whose half-dot carry feeds its palette-bit
+    // shift. A move must strictly lower the summed walked cost of the 3 bytes it
+    // can touch (the sliding window reaches ≤2 px into a neighbour; the carry
+    // only flips the right neighbour's own bit 0 and never propagates further),
+    // so the global frozen-target objective decreases monotonically (pinned in
+    // the smoke test). Frozen targets let refinement sharpen colour fringes at
+    // byte seams without undoing the dither density.
     auto wordAt = [](const uint16_t* words, int b) -> uint16_t {
         return (b >= 0 && b < 40) ? words[b] : 0;
     };
@@ -1691,13 +1647,10 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
     const int refinableBytes =
         std::max(1, (rowActiveHi - rowActiveLo) * refinableBytesPerRow);
 
-    // Dirty tracking across passes: a move at byte b can only change the move
-    // objective of bytes within ±2 columns of it on the same row (the sliding
-    // window reads ≤2 px / 3 context bits into a neighbour and the half-dot
-    // carry only flips the right neighbour's own bit 0, whose context influence
-    // stops there); a byte whose context and frozen targets are unchanged since
-    // its last search would just re-pick its incumbent, so skipping it is
-    // EXACT — later passes only re-visit the neighbourhoods of actual changes.
+    // Dirty tracking across passes: by the reach above, a move at byte b only
+    // changes the move objective of bytes within ±2 columns on the same row. A
+    // byte whose context and frozen targets are unchanged since its last search
+    // would just re-pick its incumbent, so skipping it is EXACT.
     std::vector<uint8_t> dirty(static_cast<size_t>(H) * 40, 1);
     std::vector<uint8_t> dirtyNext(static_cast<size_t>(H) * 40, 0);
 
@@ -1722,14 +1675,12 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
                 const LinRgb* wantLRow = &wantLinPage[static_cast<size_t>(y) * W];
                 const Cam16Jac* const* jacRow = &jacPage[static_cast<size_t>(y) * W];
 
-                // The neighbour terms of the move objective depend on the
-                // candidate only through a couple of pattern bits: byte b−1's
-                // last two pixels read wCur bits 0..2 (⇐ palette, pat0, pat1) and
-                // byte b+1's decode reads wCur bits 11..13 + the carry-out
-                // (⇐ palette, pat5, pat6). Each term therefore takes at most 8
-                // values — precompute them per byte, shift both tables by their
-                // minimum (a constant offset can't change the argmin) so the DFS
-                // bound stays tight, and the leaf cost collapses to two lookups.
+                // Neighbour terms depend on the candidate through 3 bits each:
+                // byte b−1's last two pixels read wCur bits 0..2 (⇐ palette,
+                // pat0, pat1), byte b+1 reads wCur bits 11..13 + the carry-out
+                // (⇐ palette, pat5, pat6). Precompute the 8 values per side,
+                // shifted by their minimum (a constant offset can't change the
+                // argmin) so the DFS bound stays tight.
                 float nb0[8] = {}, nb1[8] = {};   // b−1 / b+1 terms by group key
                 if (b > 0)
                     for (int g = 0; g < 8; ++g) {
@@ -1774,8 +1725,6 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
                 search.carryIn = carryIn;
                 search.prune = !opt.exhaustiveSearch;
                 search.strictOnly = true;   // ties keep the incumbent → monotone
-                // The incumbent seeds the bound; only strict improvements are
-                // accepted, which is what makes the pass monotone.
                 const uint16_t wInc = buildWord(static_cast<uint8_t>(incumbent), carryIn);
                 const float ownInc = walkedCost(wPrev, wInc, wNextRC[(wInc >> 13) & 1],
                                                 b, wantRow + b * 7, wantLRow + b * 7,

@@ -113,8 +113,8 @@ void AdtProServerPanel::drawAutoStart(AdtMachineAccess& machine, const AdtMachin
     // ROM's RESET then warm-starts through ($3F2) into whatever DOS or program
     // is loaded ([C] the //e and //c RESET handler tests the power-up byte
     // $3F4) — never "nothing loaded", which ADTPro asks for ([B]
-    // bootstrap.apt:58-59 @ v_2_1_0). The three texts said F12 until
-    // 2026-12-22.
+    // bootstrap.apt:58-59 @ v_2_1_0). The same in drawTapeBoot and
+    // drawSpeediboot.
     step(1, "Get the ] prompt with nothing loaded on the Apple II in POM2: eject the disk of drive 1 "
             "(or be quick), cold-boot it (the power button on the toolbar) and press F11 - POM2's "
             "Ctrl-Reset - before a disk loads.");
@@ -202,8 +202,6 @@ void AdtProServerPanel::drawAutoStart(AdtMachineAccess& machine, const AdtMachin
     ImGui::PopID();
 }
 
-// Once a frame (render): the one button's sequence goes on whatever the
-// window shows, on the cable and slot it was started for.
 void AdtProServerPanel::stopAutoStart(AdtMachineAccess& machine, const std::string& why)
 {
     const bool cassette = autoStartKey_.rfind(std::to_string(static_cast<int>(Cable::Cassette)) + ":", 0) == 0;
@@ -216,6 +214,8 @@ void AdtProServerPanel::stopAutoStart(AdtMachineAccess& machine, const std::stri
     }
 }
 
+// Once a frame (prepare): the one button's sequence goes on whatever the
+// window shows, on the cable and slot it was started for.
 void AdtProServerPanel::followAutoStart(AdtMachineAccess& machine, const AdtMachinePort* port)
 {
     if (!autoStart_.running()) return;
@@ -396,11 +396,9 @@ void AdtProServerPanel::drawSpeediboot(AdtMachineAccess& machine, const AdtMachi
                   "prompt with nothing loaded. It needs 64 KB of memory.");
     step(3, "Type this on the Apple II:");
     ImGui::Indent(stepIndent());
-    // The //c's PRINTER port (slot 1) takes its commands with Ctrl-I, not
-    // Ctrl-A ([B] Apple IIc Technical Reference Manual ch. 7, archive.org
-    // OCR: "The serial port 1 command character is set as Control-I"; ch. 8:
-    // port 2's is Control-A. Not run here):
-    // the lines below are the modem port's.
+    // [B] Apple IIc Technical Reference Manual ch. 7-8: the //c's printer port
+    // (slot 1) takes Ctrl-I, not Ctrl-A (drawAutoStart has the quotation).
+    // The lines below are the modem port's.
     if (target_ == Target::Machine && port && port->builtIn && port->slot == 1)
         wrapped(colour(pal.warn),
                 "This is the //c's printer port. ADTPro is used on the modem port: choose \"//c modem "

@@ -3,35 +3,22 @@
 // SessionCardsNet — sessions for the cards wired to the outside world:
 // kinds 42 Uthernet I (CS8900A), 43 Uthernet II (W5100) and 44 FujiNet
 // relay, and the session form of the Super Serial Card (serial kind 7,
-// SessionIIc.cpp). docs/session-format.md § "The cable is unplugged".
+// SessionIIc.cpp).
 //
-// ── The cable is unplugged at restore (owner's ruling, 2026-11-29) ──────────
-// The card's bus-visible state round-trips. The host side of its cable — TCP
-// connections and listening sockets, the NAT's flows and DHCP lease, a telnet
-// peer, a VSDrive host, the FujiNet relay — is NOT in a session and is never
-// put back as though nothing had happened. A loaded card is what the guest
-// would find had the cable been pulled at the save and plugged back in at the
-// load, and "pulled" is what each device ALREADY shows when its link goes:
-// nothing here invents a register value.
-//
-// The transform is applied at CAPTURE, so the file is exactly the machine a
-// load gives: a recapture after a load is byte-identical, and a record that
-// claims a state no unplugged card can be in (a W5100 socket still
-// ESTABLISHED, to 127.0.0.1 or anywhere) is refused outright.
-//
-// ── Threads ─────────────────────────────────────────────────────────────────
-// Capture and restore run under stateMutex, the lock every register access of
-// these cards runs under (the CPU thread). The W5100's and the NAT's only
-// other threads are detached DNS lookups that post to mailboxes drained on the
-// CPU thread, and the Ethernet backends are polled there, so nothing else
-// touches chip state. The SSC's transport worker does — it delivers bytes and
-// connection edges under the card's own `bufferMtx` — so its capture reads
-// the registers, the RX ring and the edge state in ONE hold of that mutex.
-// The FujiNet's worker only acquires peers and enumerates; every SmartPort
-// call is a whole round trip inside one bus write. A capture opens, closes,
-// joins and waits on nothing. A restore closes the replaced card's host
-// sockets (non-blocking, as the rewind loader always has) and the W5100
-// reopens what a guest would have open lazily, from its own register path.
+// Record layouts, rules and threads: docs/session-format.md § "The cable is
+// unplugged (kinds 42-44, serial kind 7)". In short:
+//   * Owner's ruling, 2026-11-29: the host side of the cable is never in a
+//     session. A loaded card shows what the device ALREADY shows when its link
+//     goes; nothing here invents a register value.
+//   * The transform is applied at CAPTURE, so a recapture after a load is
+//     byte-identical, and a record no unplugged card can give is refused.
+//   * Capture and restore run under stateMutex; a capture opens, closes, joins
+//     and waits on nothing. The SSC's transport worker also touches its card,
+//     under `bufferMtx`: the capture reads registers, RX ring and edge state in
+//     ONE hold of that mutex. Nothing else touches chip state: the Ethernet
+//     backends are polled on the CPU thread, the detached DNS lookups post to
+//     mailboxes drained there, and the FujiNet's worker only acquires peers and
+//     enumerates.
 
 #include "SessionCards.h"
 
@@ -519,14 +506,13 @@ std::unique_ptr<SlotPeripheral> prepareNetSessionCard(const SessionArchive::Slot
 void wireNetSessionCard(EmulationController& c, SlotPeripheral* card)
 {
     // What every plug site gives these cards that is not a setting
-    // (MainWindow_SlotConfig.cpp, pom2_headless.cpp). Settings — the
-    // `ethernet_backend` choice, the loopback fence, virtual DNS, the FujiNet
-    // transport, an SSC listener — are the desktop's to apply on top (its
-    // session publish hook): here the backend is "none" and the fences are
-    // closed, the defaults of a card no setting has touched. The W5100's
-    // host sockets are given here (`uthernet_slirp_restricted` false) and
-    // configureUthernetII takes them away again on a restricted host, before
-    // the card's first access reopens the saved sockets.
+    // (MainWindow_SlotConfig.cpp, pom2_headless.cpp): backend "none", fences
+    // closed. The desktop applies its settings on top (its session publish hook):
+    // `ethernet_backend`, the loopback fence, virtual DNS, the FujiNet
+    // transport, an SSC listener.
+    // The W5100's host sockets are given here (`uthernet_slirp_restricted`
+    // false); configureUthernetII takes them away again on a restricted host,
+    // before the card's first access reopens the saved sockets.
     if (auto* u2 = dynamic_cast<UthernetIICard*>(card)) {
         setW5100HostAccess(u2->chip(), true);
         u2->setBackend(std::make_unique<NullNetworkBackend>());
@@ -538,9 +524,8 @@ void wireNetSessionCard(EmulationController& c, SlotPeripheral* card)
         fn->setCpu(&c.cpu());
     }
     if (auto* ssc = dynamic_cast<SuperSerialCard*>(card)) {
-        // The telnet keyboard, and a transport that opens nothing until started:
-        // a restored card used to come back with neither, and its "Start
-        // listener" could never work.
+        // The telnet keyboard, and a transport that opens nothing until started
+        // (without one "Start listener" cannot work).
         wireTelnetKeyboard(*ssc, c.memory());
         ssc->setTransport(makeSuperSerialTcpTransport(*ssc, ssc->getSlot()));
     }

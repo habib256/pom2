@@ -27,10 +27,9 @@
 // slotsMsx1ScreenOff, all 107; Text one per 6-clock character. A chart of the 9918: the 9918A
 // is taken to be the same (TI Table 2-2 agrees). [D] openMSX: Multicolor, the ticks' origin.
 //
-// Each table publishes the absolute tick positions (within a 1368-tick
-// scanline) where the VDP grants the CPU a VRAM access slot. The trailing
-// `1368+x` cyclic duplicates ensure a "next slot ≥ targetTick" search always
-// terminates without manual wrap-around for positions near tick 1300+.
+// Absolute tick positions, within a 1368-tick scanline, of the CPU's VRAM access
+// slots. The trailing `1368+x` duplicates let a "next slot ≥ targetTick" search
+// end without wrap-around.
 //
 // `slotsMsx1ScreenOff` — display blanked (R1.6=0)
 // `slotsMsx1Gfx12`     — Graphics I + II (sprites on or off: openMSX does
@@ -104,12 +103,8 @@ const char* slotTableName(const int16_t* data)
     return "?";
 }
 
-// Packed little-endian RGBA, byte-for-byte what ImGui's IM_COL32 produces —
-// which is what this palette used to be written with. Spelled out locally so
-// the VDP model owns its own pixel format instead of borrowing a UI toolkit's
-// macro: TMS9918.h is now ImGui-free (see Tms9918Diagnostics.h), and a chip
-// emulation pulling in imgui.h for a colour constant was the last thing
-// keeping the UI in the emulation core's include graph.
+// Packed little-endian RGBA, byte-for-byte ImGui's IM_COL32. Spelled out here
+// so the emulation core never includes imgui.h (see Tms9918Diagnostics.h).
 constexpr uint32_t rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
 {
     return r | (g << 8) | (b << 16) | (a << 24);
@@ -139,9 +134,6 @@ const uint32_t TMS9918::kPalette[16] = {
     rgba(255, 255, 255, 255),   // 15  White
 };
 
-// --------------------------------------------------------------------------
-// Construction / reset
-// --------------------------------------------------------------------------
 TMS9918::TMS9918()
 {
     reset();
@@ -150,14 +142,12 @@ TMS9918::TMS9918()
 void TMS9918::reset()
 {
     // Power-on VRAM. Two profiles:
-    //   - vramNoiseOnReset == false (default): [D] meisei vdp.c:212-217, "on my
-    //     MSX1s" — $FF on even, $00 on odd. MSX2 settles to
-    //     all-$FF. Preserved as default for backwards compatibility with
-    //     existing tests and recorded snapshots.
-    //   - vramNoiseOnReset == true: true mt19937 noise, which is what
-    //     the warm P-LAB DRAM actually shows on cold boot. Surfaces the
-    //     class of bugs from sketchs/doc/TMS9918-SPRITE_INIT.md §4.2 (uninit SAT,
-    //     ghost terminators, etc.) under POM1's silicon-strict mode.
+    //   - vramNoiseOnReset == false (default, tests and snapshots expect it):
+    //     [D] meisei vdp.c:212-217, "on my MSX1s" — $FF on even, $00 on odd.
+    //     MSX2 settles to all-$FF.
+    //   - vramNoiseOnReset == true: noise, what the warm P-LAB DRAM shows on
+    //     cold boot. Surfaces uninitialised-SAT bugs (ghost terminators…):
+    //     sketchs/doc/TMS9918-SPRITE_INIT.md §4.2 (POM1).
     if (vramNoiseOnReset) {
         std::random_device rd;
         std::mt19937 gen(rd());
@@ -182,9 +172,8 @@ void TMS9918::resetPin()
     // [B] TI TMS9918A Data Manual (Nov 1982) § 2.1.7: /RESET «clears VDP
     // registers 0 and 1» (the display blanks), § 2.3.1-2.3.3 F, C and 5S —
     // R2-R7 keep the program's values. [D] MAME device_reset @ dc524e15
-    // clears all eight; B outranks it. Until 2026-11-28 a Ctrl-Reset here
-    // whitened the backdrop and moved every table to $0000 (bug hunt). The
-    // white power-on backdrop ([A] Claudio's Replica-1, 2026-05-12) is reset().
+    // clears all eight; B outranks it. The white power-on backdrop ([A]
+    // Claudio's Replica-1, 2026-05-12) is reset().
     regs[0] = 0;
     regs[1] = 0;
     statusReg       = 0;
@@ -242,9 +231,9 @@ uint16_t TMS9918::vramMaskForRegs(const uint8_t*, bool) { return 0x3FFF; }
 // swapped; VDP.cc:1507 passes true for 16K) and meisei vdp.c:365-372 agree:
 // VRAM is kept in the current mode's order and a toggle moves its 64-byte
 // blocks; 4K address a sits in 16K cell P(a) = (a&$203F)|(a&$1000)>>6|
-// (a&$0FC0)<<1. To 16K new[P(a)] = old[a]; to 4K new[a] = old[P(a)]. Until
-// 2026-12-22 POM2 moved them the other way. [A] second-hand: C. MacDonald's table, tested on
-// a TMS9929A with eight 16Kx1 DRAMs, as on the E-Z Color (S. Young, TMS9918A notes 0.4.2 § 2.1).
+// (a&$0FC0)<<1. To 16K new[P(a)] = old[a]; to 4K new[a] = old[P(a)].
+// [A] second-hand: C. MacDonald's table, tested on a TMS9929A with eight 16Kx1
+// DRAMs, as on the E-Z Color (S. Young, TMS9918A notes 0.4.2 § 2.1).
 void TMS9918::remapVramForR1Bit7(bool to4k)
 {
     std::array<uint8_t, kVramSize> moved;
@@ -265,24 +254,19 @@ uint16_t TMS9918::liveVramMask() const
 // Slot-table model — faithful port of openMSX's CPU↔VRAM access path
 // (src/video/VDP.cc scheduleCpuVramAccess / executeCpuVramAccess).
 //
-// A data-port access ($CC00), or a $CC01 read-address-setup prefetch, is NOT
-// executed immediately: it is DEFERRED to the next free VRAM slot of the
-// active transmission zone (D28 prep + slot-table lookup) and run later by
-// executeCpuVramAccess(). An access that arrives while one still waits is "too
-// fast" and counted as a drop: the slot fires once, for the newer request
-// (`readAheadBuffer` is shared). What the pointer then does: TMS9918.h, owedIncrements.
+// A data-port access ($CC00) or a $CC01 read-setup prefetch is DEFERRED to the
+// next free VRAM slot (D28 prep + table lookup) and run by executeCpuVramAccess().
+// One that arrives while another waits is "too fast", counted as a drop: the slot
+// fires once, for the newer request (`readAheadBuffer` is shared). What the
+// pointer then does: TMS9918.h, owedIncrements.
 //
 // Sprites on or off, one table: [D] openMSX, and the TI chart draws one fixed CPU line. [F] TI's
 // patent US 4,243,984 (text) frees "a substantial number" of accesses for the CPU after the stop
 // code $D0. Settled by: a fast burst in Graphics I with a short SAT on a real chip.
 //
 // --------------------------------------------------------------------------
-// Precise transmission-zone detection — the single source of truth for which
-// CPU→VRAM access window is open. selectSlotTable / activeSlotTableId /
-// noteDroppedAccess all derive from this so the slot gating and the drop
-// accounting can never disagree about what zone a write landed in.
-//
-// Detection inputs (see TMS9918.h::TransmissionZone for the full table):
+// Transmission zone — the single source of truth for the slot gating AND the
+// drop accounting. Inputs (full table: TMS9918.h, TransmissionZone):
 //   • display-enable = R1 bit 6      -> Blanked when 0, regardless of line.
 //   • vertical retrace = from kActiveDisplayCycles ([F] free before F, a line later? TI
 //     says after) to kSpritePickCycles: the last line fetches line 0's sprites (TMS9918.h),
@@ -317,10 +301,8 @@ std::string_view TMS9918::zoneName(TransmissionZone z)
 
 TMS9918::SlotSpan TMS9918::selectSlotTable(int inFlight) const
 {
-    // The two FREE zones (Blanked, VBlank) ride the dense ScreenOff table:
-    // real silicon programs (Rogue, Galaga init) batch their VRAM uploads
-    // there and the chip accepts every byte. The mode-specific tables only
-    // apply while the visible raster is actually fetching.
+    // The two FREE zones ride the dense ScreenOff table: programs (Rogue,
+    // Galaga init) batch their uploads there and the chip accepts every byte.
     switch (transmissionZone(inFlight)) {
         case TransmissionZone::Blanked:
         case TransmissionZone::VBlank:
@@ -362,20 +344,16 @@ void TMS9918::noteDroppedAccess(char port, uint8_t value)
     const TransmissionZone zone = transmissionZone();
     const SlotTableId tbl = activeSlotTableId();
     ++d.byTable[tbl];
-    // Classify the drop by its TRANSMISSION ZONE, not by raw frame position: a
-    // write while the display is blanked rides the same free ScreenOff window
-    // as VBlank even in the active-line region, so it must count as a
-    // free-zone drop. inActive therefore means "gated active-display zone"
-    // (the only place drops are expected) and inVBlank "free zone
-    // (Blanked|VBlank)" — a drop there is anomalous (program out-paced even the
-    // ~2c window). The two still partition d.total, as the suite pins.
+    // By TRANSMISSION ZONE, not raw frame position: inActive = gated active
+    // display (where drops are expected), inVBlank = free zone (Blanked|VBlank),
+    // where a drop is anomalous (it out-paced even the ~2c window). The two
+    // partition d.total, as the suite pins.
     const bool freeZone = zoneIsFree(zone);
     if (freeZone) ++d.inVBlank; else ++d.inActive;
     ++d.byPc[lastAccessPc];
 
-    // First N drops also dump a single-line trace so devs see the problem
-    // without having to call dumpDropDiagnostics(). Trace cap survives the
-    // session — call resetDroppedWriteCount() to start a fresh window.
+    // The first drops also trace one line each. The cap lasts the session:
+    // resetDroppedWriteCount() starts a fresh window.
     if (droppedWriteTraceCount < 60) {
         const int posTicks = (frameCycleCounter * kVdpTicksPerCpuCycle) % kVdpTicksPerLine;
         const auto slots   = selectSlotTable();
@@ -424,7 +402,6 @@ void TMS9918::dumpDropDiagnostics(std::FILE* out, int topN) const
         std::fprintf(out, "    %-20s %llu\n", kTableNames[i],
                      (unsigned long long)d.byTable[i]);
     }
-    // Sort PC histogram, keep top N.
     std::vector<std::pair<uint16_t, uint64_t>> top(d.byPc.begin(), d.byPc.end());
     std::sort(top.begin(), top.end(),
               [](const auto& a, const auto& b) { return a.second > b.second; });
@@ -447,22 +424,18 @@ void TMS9918::dumpDropDiagnostics(std::FILE* out, int topN) const
 
 bool TMS9918::canAcceptAccess() const
 {
-    // openMSX: a fresh access can be scheduled only when no access is still
-    // pending (`if (pendingCpuAccess) { ... tooFastCallback }`). In tolerant
-    // mode the chip latches everything.
+    // openMSX: a pending access makes a fresh one too fast (`tooFastCallback`).
     return !siliconStrictMode || !pendingCpuAccess;
 }
 
 // Cycles from now to the next free VRAM slot of the current transmission zone.
-// openMSX `getAccessSlot(time, Delta::D28)` for MSX1: the chip needs the D28
-// prep delay, then waits for the next slot the active mode publishes. Pure
-// slot-table timing — NO artificial floor (decision: follow openMSX exactly).
-// Free zones (Blanked/VBlank) ride the dense ScreenOff table -> ~2c.
+// openMSX `getAccessSlot(time, Delta::D28)` for MSX1: the D28 prep delay, then
+// the next slot of the active mode. NO artificial floor (decision: follow
+// openMSX exactly; TMS9918.h, kMinActiveDrainCycles). Free zones: ~2c.
 int TMS9918::nextSlotDelayCycles(int inFlight) const
 {
-    // From the ACCESS cycle, as openMSX schedules from the access time
-    // (bug hunt 2026-12-17): frameCycleCounter stops at the instruction's
-    // first cycle, `inFlight` is how far in the bus access falls.
+    // From the ACCESS cycle, as openMSX: frameCycleCounter stops at the
+    // instruction's first cycle, `inFlight` is how far in the bus access falls.
     const int now        = frameCycleCounter + (inFlight > 0 ? inFlight : 0);
     const int posTicks   = (now * kVdpTicksPerCpuCycle) % kVdpTicksPerLine;
     const int targetTick = posTicks + kVdpDeltaD28Ticks;
@@ -574,21 +547,16 @@ uint8_t TMS9918::readData(int inFlightCycles)
 void TMS9918::writeControl(uint8_t value, int inFlightCycles)
 {
     fireDueAccess(inFlightCycles);            // it would use the old address
-    // The control port is an INTERNAL latch. Register writes,
-    // address setups and the byte flip-flop involve no VRAM cycle, so the
-    // chip accepts them at ANY rate — they are NEVER dropped ([D] openMSX VDP.cc:816-859
-    // @ a0a4f24199 applies them immediately; [B] TI Data Manual § 2.1.5 p. 2-4 (page
-    // image) gives a delay for VRAM transfers only). Only the read-address-setup's VRAM
-    // PREFETCH below is slot-scheduled, exactly as openMSX; data-port gating
-    // is unchanged (that IS a VRAM access).
+    // The control port is an INTERNAL latch, no VRAM cycle: it is NEVER dropped,
+    // at any rate ([D] openMSX VDP.cc:816-859 @ a0a4f24199 applies it immediately;
+    // [B] TI Data Manual § 2.1.5 p. 2-4 (page image) gives a delay for VRAM
+    // transfers only). Only the read setup's PREFETCH below is slot-scheduled.
     if (!latchIsSecond) {
-        // First byte. On the TMS99x8 there is NO latch on the low address
-        // byte — it lands in the address counter IMMEDIATELY, before the
-        // second byte arrives ([D] openMSX VDP.cc:850-856 @ a0a4f24199: "on MSX1 there
+        // First byte. The TMS99x8 has NO latch on the low address byte: it lands
+        // in the address counter IMMEDIATELY, so a data access after one byte
+        // sees it ([D] openMSX VDP.cc:850-856 @ a0a4f24199: "on MSX1 there
         // seems to be no latch used, but VDP address writes are done
-        // directly. Thanks to hap for finding this out."). A program that
-        // writes a single byte then touches the data port sees the updated
-        // low address bits, exactly as on silicon.
+        // directly. Thanks to hap for finding this out.").
         controlLatch  = value;
         vramAddr      = (uint16_t)((vramAddr & 0x3F00) | value);
         latchIsSecond = true;
@@ -611,9 +579,8 @@ void TMS9918::writeControl(uint8_t value, int inFlightCycles)
         // A register write ALSO loads the address counter: [B] TI Data Manual
         // § 2.1.2 NOTE p. 2-1 (page image), "The CPU address is destroyed by writing to the
         // VDP register"; [D] openMSX for which bits (Planet of the Epas /
-        // Utopia / Waves 1.2 depend on it). Note the cascade this implies: a still-
-        // pending data-port access will fire at the NEW address (openMSX
-        // executeCpuVramAccess uses the live pointer; so does ours).
+        // Utopia / Waves 1.2 depend on it). A still-pending data-port access
+        // therefore fires at the NEW address (the live pointer, as openMSX).
         vramAddr = (uint16_t)(((uint16_t)(value & 0x3F) << 8) | (vramAddr & 0xFF));
     }
     else if (value & 0x40) {
@@ -622,10 +589,8 @@ void TMS9918::writeControl(uint8_t value, int inFlightCycles)
     }
     else {
         // [B] TI TMS9918A Data Manual, CPU Interface, VRAM Read.
-        // Set VRAM read address + prefetch first byte into the read-ahead
-        // buffer. The address load is internal (immediate); the PREFETCH is a
-        // real VRAM read and rides the slot machinery like any data-port
-        // access: newest-wins if something is still pending (openMSX).
+        // Set the read address (immediate) + prefetch the first byte: a real
+        // VRAM read, slot-scheduled, newest-wins over a pending one (openMSX).
         vramAddr = ((uint16_t)(value & 0x3F) << 8) | controlLatch;
         if (!siliconStrictMode) {
             const uint16_t mask = liveVramMask();
@@ -652,9 +617,6 @@ uint8_t TMS9918::readControl()
     return result;
 }
 
-// --------------------------------------------------------------------------
-// Cycle counting — frame flag generation
-// --------------------------------------------------------------------------
 void TMS9918::advanceCycles(int cycles)
 {
     if (cycles <= 0) return;
@@ -698,19 +660,12 @@ void TMS9918::advanceFrameSlice(int cycles)
     renderUpToBeam(active, 0);
 
     if (prevCounter < kFrameFlagCycles && frameCycleCounter >= kFrameFlagCycles) {
-        // F flag rises (kFrameFlagCycles). Per-scanline scan above has already
-        // updated bits 5/6/0..4 progressively; if display was blanked the
-        // whole active period (no scanSpritesForLine work happened),
-        // scanSpritesForStatus runs as a fallback — silicon does walk the
-        // SAT during vertical retrace, but on POM1 the per-line path is
-        // strictly more accurate, so the fallback only fires when the
-        // per-line path stayed dormant.
+        // F rises. Fallback scan, only when the (more accurate) per-line path
+        // above stayed dormant; silicon does walk the SAT during retrace.
         if ((regs[1] & 0x50) == 0x40 && lastScanlineProcessed < kScreenHeight) {
             scanSpritesForStatus(vram.data(), regs.data(), siliconStrictMode, statusReg);
         }
-        // Hostile-silicon model: the frame flag never registers to the CPU, so
-        // an unbounded `BIT $CC01 / BPL` poll hangs (see setFrameFlagHostile).
-        // 5S/collision bits above still update — only F (bit 7) is withheld.
+        // Hostile model (setFrameFlagHostile): only F is withheld, 5S / C update.
         // A status read inside this slice already raised (and cleared) this
         // frame's F: syncFrameFlagToBeam.
         if (!frameFlagHostile && !frameFlagEarly)
@@ -720,30 +675,23 @@ void TMS9918::advanceFrameSlice(int cycles)
 
     if (frameCycleCounter == kCyclesPerFrame) {
         frameCycleCounter = 0;
-        lastScanlineProcessed = -1;               // reset per-line scan progress
+        lastScanlineProcessed = -1;
         scanSpritesForLine(0, true);              // line 0's sprites are picked on line 261
-        lastScanlineRendered  = -1;               // reset per-line render progress
-        beamRenderLine   = 0;                     // reset the sub-scanline render cursor
+        lastScanlineRendered  = -1;
+        beamRenderLine   = 0;
         beamRenderX      = 0;
         topBorderPainted    = false;
         bottomBorderPainted = false;
     }
 }
 
-// --------------------------------------------------------------------------
-// Snapshot
-// --------------------------------------------------------------------------
 void TMS9918::copySnapshot(Snapshot& out)
 {
-    // Status register changes on every frame tick, so always mirror it.
+    // The status changes without snapshotDirty: always mirror it.
     out.statusReg = statusReg;
     out.siliconStrictMode = siliconStrictMode;
     out.chipType = chipType;
-    // VRAM (16 KB) + register file + 288×216 framebuffer (~243 KB) only move
-    // when the card is actually touched by software — a dirty flag avoids
-    // unnecessary memcpy on idle frames. The framebuffer is the silicon-
-    // progressive raster — UI uploads it to GL directly without any further
-    // per-snapshot rendering.
+    // ~260 KB (VRAM + framebuffer): the dirty flag skips it on idle frames.
     if (snapshotDirty) {
         std::memcpy(out.vram.data(), vram.data(), vram.size());
         std::memcpy(out.regs.data(), regs.data(), regs.size());
@@ -753,23 +701,11 @@ void TMS9918::copySnapshot(Snapshot& out)
     }
 }
 
-// --------------------------------------------------------------------------
-// Top-level render — fills a kScreenWidth×kScreenHeight RGBA pixel buffer.
-// IM_COL32 byte order on little-endian is [R,G,B,A] which matches
-// GL_RGBA/GL_UNSIGNED_BYTE, so the buffer can be uploaded to an OpenGL
-// texture and displayed with nearest-neighbour filtering at any window size.
-// --------------------------------------------------------------------------
+// See TMS9918.h (renderToBuffer).
 void TMS9918::renderToBuffer(uint32_t* pixels, const Snapshot& snap)
 {
-    // Refactored 2026-05 to delegate to the per-line raw renderers
-    // (the same path used by renderActiveLine for live progressive
-    // rasterisation). Eliminates the previous divergence where the
-    // legacy snapshot path used its own mode dispatch (no meisei
-    // hybrid handling, 8/8 text borders) while the live path got
-    // the openMSX/meisei-correct dispatch. Keeps the 4 frame-at-a-
-    // time renderers (renderGraphicsI/II/Text/Multicolor/Sprites)
-    // intact for any direct callers but routes the snapshot entry
-    // through the line-raw path.
+    // Through the same per-line renderers and mode dispatch as the live raster;
+    // the frame-at-a-time renderGraphicsI/II/Text/Multicolor/Sprites are not used.
     // [B] TI Data Manual p. 2-16 (page image): a transparent backdrop "defaults to black".
     const uint8_t backdropIdx = snap.regs[7] & 0x0F;
     const uint32_t   backdrop    = (backdropIdx == 0) ? kPalette[1] : kPalette[backdropIdx];
@@ -791,7 +727,6 @@ void TMS9918::renderToBuffer(uint32_t* pixels, const Snapshot& snap)
 
     for (int line = 0; line < kScreenHeight; ++line) {
         uint32_t* lineBuf = &pixels[line * kScreenWidth];
-        // Backdrop pre-fill already done above.
         if (m3Hybrid) hybridRegs[4] = hybridLineR4(snap.regs[4], line, snap.chipType);
 
         switch (mode) {
@@ -808,27 +743,15 @@ void TMS9918::renderToBuffer(uint32_t* pixels, const Snapshot& snap)
     }
 }
 
-// --------------------------------------------------------------------------
-// renderToBufferWithBorder — 288×216 with R7-coloured borders.
-// Renders the 256×192 active rect at offset (kBorderLeft, kBorderTop).
-// Border pixels are painted with kPalette[regs[7] & 0x0F] regardless of
-// display blank state — silicon's "border colour" stays alive even when
-// R1 bit 6 = 0 (blanked active area).
-// --------------------------------------------------------------------------
+// See TMS9918.h. The border colour stays alive when R1 bit 6 = 0 (blanked).
 void TMS9918::renderToBufferWithBorder(uint32_t* pixels, const Snapshot& snap)
 {
     const uint8_t backdropIdx = snap.regs[7] & 0x0F;
     const uint32_t   border      = (backdropIdx == 0) ? kPalette[1] : kPalette[backdropIdx];
 
-    // Fill the entire 288×216 surface with the border colour first; the
-    // active 256×192 rect is overwritten below.
     for (int i = 0; i < kFullWidth * kFullHeight; ++i) pixels[i] = border;
 
-    // Render the active rect into a temporary 256×192 buffer, then blit
-    // it centred into the full frame. Reusing renderToBuffer keeps the
-    // display-mode dispatch logic in one place. The temp lives in static
-    // thread_local storage (~192 KB) — too big for stack, called every
-    // frame so reuse beats heap alloc.
+    // ~192 KB: too big for the stack, and called every frame.
     static thread_local uint32_t active[kScreenWidth * kScreenHeight];
     renderToBuffer(active, snap);
     for (int sy = 0; sy < kScreenHeight; ++sy) {
@@ -839,14 +762,9 @@ void TMS9918::renderToBufferWithBorder(uint32_t* pixels, const Snapshot& snap)
     }
 }
 
-// --------------------------------------------------------------------------
-// Per-line raw renderers — silicon-progressive rasterisation building blocks.
-// Each writes 256 pixels into `lineBuf` for scanline `line`, reading from
-// raw vram/regs pointers (live or snapshot — caller decides). Backdrop
-// pre-fill is the caller's responsibility; these renderers overwrite every
-// pixel of `lineBuf` they visit. Sprites are NOT included — call
-// renderSpritesLineRaw separately after the background pass.
-// --------------------------------------------------------------------------
+// Per-line raw renderers: 256 pixels of `line` into `lineBuf`, from live or
+// snapshot vram/regs. The caller pre-fills the backdrop and then calls
+// renderSpritesLineRaw.
 
 void TMS9918::renderGfxILineRaw(int line, uint32_t* lineBuf,
                                 const uint8_t* vram, const uint8_t* regs,
@@ -905,14 +823,8 @@ void TMS9918::renderTextLineRaw(int line, uint32_t* lineBuf,
                                 const uint8_t* vram, const uint8_t* regs,
                                 uint16_t vramMask, uint32_t backdrop)
 {
-    // Text mode: 240 pixels wide centred in 256 with ASYMMETRIC borders
-    // per [B] TMS9918A data manual Table 3-3 p. 3-8 and [D] meisei vdp.c:475-510:
-    //   left border  = 6 pixels of backdrop
-    //   text content = 40 cols × 6 px = 240 pixels
-    //   right border = 10 pixels of backdrop
-    // (NOT 8/8 symmetric — fixed 2026-05 to match silicon.)
-    // Caller already pre-filled lineBuf with backdrop, so we paint only
-    // the inner 240 px and leave the borders untouched.
+    // 40 cols × 6 px = 240 pixels with ASYMMETRIC borders, 6 left and 10 right,
+    // NOT 8/8: [B] TMS9918A data manual Table 3-3 p. 3-8, [D] meisei vdp.c:475-510.
     const uint16_t nameBase    = (uint16_t)(regs[2] & 0x0F) << 10;
     const uint16_t patternBase = (uint16_t)(regs[4] & 0x07) << 11;
     const uint8_t  fgIdx       = (regs[7] >> 4) & 0x0F;
@@ -941,7 +853,7 @@ void TMS9918::renderTextLineRaw(int line, uint32_t* lineBuf,
 void TMS9918::renderTextBarsLineRaw(int line, uint32_t* lineBuf,
                                     const uint8_t* regs, uint32_t backdrop)
 {
-    (void)line;                                  // pattern is identical every line
+    (void)line;
     const uint8_t fgIdx = (regs[7] >> 4) & 0x0F;
     const uint32_t   tc    = (fgIdx == 0) ? backdrop : kPalette[fgIdx];
     for (int x = 0; x < 40; ++x) {
@@ -1042,9 +954,7 @@ void TMS9918::renderSpritesLineRaw(int line, uint32_t* lineBuf,
 // in POM2 calls it: renderActiveLine() draws those modes from its own mode
 // dispatch.
 //
-// Note: the *cloning* effect (Bug N°8) does NOT depend on hybrid mode —
-// it depends on M3 + R4 (see isCloningActive below). The two predicates
-// are deliberately independent now.
+// Cloning (Bug N°8) does NOT depend on hybrid mode: isCloningActive below.
 // --------------------------------------------------------------------------
 bool TMS9918::isIllegalModeRegs(const uint8_t* regs)
 {
@@ -1056,35 +966,21 @@ bool TMS9918::isIllegalModeRegs(const uint8_t* regs)
 }
 
 // --------------------------------------------------------------------------
-// isCloningActive — [D] meisei vdp.c:592 condition. The TMS9918A NMOS
-// chip evaluates sprites 8..31 through the clone formula (spriteRow) when:
-//   1. M3 (R0 bit 1) is set, AND
-//   2. R4 bits 0-1 are NOT both set (i.e. R4 & 3 != 3 — the chip needs
-//      at least one pattern-table block-mask bit cleared for the leak
-//      path to expose itself)
-// Toshiba clones and Yamaha V9938+ have factory-fixed addressing and
-// never clone (the `chip` argument).
-//
-// Independence from isIllegalModeRegs: hap's MSX BASIC test
-// (openMSX issue #593) sets up Mode II perfectly legally (only M3
-// set) but with R4=0 → cloning fires. Conversely, M1+M2 hybrid
-// (without M3) is illegal but does NOT clone. So cloning has its own
-// predicate.
+// isCloningActive — [D] meisei vdp.c:571 + 592. The TMS9918A NMOS chip
+// evaluates sprites 8..31 through the clone formula (spriteRow) when:
+//   1. M1 (R1 bit 4) is clear: no sprite engine in a text-derived mode, AND
+//   2. M3 (R0 bit 1) is set, AND
+//   3. R4 bits 0-1 are NOT both set (the leak needs at least one
+//      pattern-table block-mask bit cleared).
+// Independent of isIllegalModeRegs: hap's MSX BASIC test (openMSX issue #593)
+// clones in a legal Mode II with R4=0; the illegal M1+M2 does NOT clone.
 // --------------------------------------------------------------------------
 bool TMS9918::isCloningActive(const uint8_t* regs, ChipType chip)
 {
-    // Toshiba clones (T7937A, T6950) factory-fixed the address routing
-    // that produces sprite cloning — they NEVER clone, regardless of
-    // R0/R4 ([D] meisei vdp.c:592 `!toshiba` guard). Yamaha V9938+
-    // also fixed the addressing but POM1 doesn't currently model V99x8.
+    // Toshiba clones have factory-fixed address routing and NEVER clone ([D]
+    // meisei vdp.c:592 `!toshiba` guard). Yamaha V9938+ too, not modelled.
     if (chip == ChipType::T7937A || chip == ChipType::T6950) return false;
 
-    // [D] Meisei vdp.c:571 + 592 conditions combined. Cloning fires when:
-    //   - M1 (R1 bit 4) is NOT set — sprite engine is gated on `~mode&1`
-    //     in meisei, so cloning (part of sprite preprocessing) is
-    //     inactive in any text-derived mode.
-    //   - M3 (R0 bit 1) IS set
-    //   - R4 bits 0-1 are NOT both set (`(R4 & 3) != 3`)
     return !(regs[1] & 0x10)             // M1 = 0
         && (regs[0] & 0x02)               // M3 = 1
         && ((regs[4] & 0x03) != 0x03);    // R4 condition
@@ -1163,19 +1059,15 @@ int TMS9918::spriteRow(int line, int slot, uint8_t y, const uint8_t* regs,
 }
 
 // --------------------------------------------------------------------------
-// renderLineToTemp — rasterise one active scanline into a 256-px temp buffer
-// using LIVE state (mode dispatch + sprites + cloning). No framebuffer commit:
-// the caller decides which horizontal slice to keep (full line, or a
-// [xStart,xEnd) segment for sub-scanline beam catch-up). Étape 0.
+// renderLineToTemp — one active scanline from LIVE state into a 256-px temp;
+// the caller commits the horizontal slice it wants.
 // --------------------------------------------------------------------------
 void TMS9918::renderLineToTemp(int line, uint32_t* lineBuf, uint8_t latchR0, uint8_t latchR1)
 {
-    // R7 (backdrop) is read LIVE — backdrop / table-base changes take effect
-    // immediately mid-line (Étape 0). The display mode (M1/M2/M3) and the blank
-    // bit (R1.6) are read from latchR0/latchR1, captured at the START of this
-    // line: the chip latches mode + blank splits until the line ends ("seamless"
-    // splits, Grauw/ARTRAG; Étape 2), so a mid-line R0/R1 mode/blank write only
-    // takes effect on the NEXT line.
+    // R7 and the table bases are read LIVE: a change shows mid-line. The mode
+    // (M1/M2/M3) and the blank bit (R1.6) come from latchR0/latchR1, captured at
+    // the START of the line: the chip defers those splits to the NEXT line
+    // ("seamless" splits, Grauw/ARTRAG).
     const uint8_t backdropIdx = regs[7] & 0x0F;
     const uint32_t   backdrop    = (backdropIdx == 0) ? kPalette[1] : kPalette[backdropIdx];
     for (int i = 0; i < kScreenWidth; ++i) lineBuf[i] = backdrop;
@@ -1218,10 +1110,8 @@ void TMS9918::renderLineToTemp(int line, uint32_t* lineBuf, uint8_t latchR0, uin
     if (!m1) renderSpritesLineRaw(line, lineBuf, vram.data(), regs.data(), mask, chipType);
 }
 
-// commitActiveSegment — blit lineBuf[xStart,xEnd) into the framebuffer active
-// row, plus the L/R border beamed alongside (left with the first segment,
-// right with the last) using the CURRENT R7 so a mid-line backdrop change
-// splits the border too. Étape 0.
+// Blit lineBuf[xStart,xEnd), plus the left border with the first segment and the
+// right one with the last, in the CURRENT R7: a mid-line change splits them too.
 void TMS9918::commitActiveSegment(int line, int xStart, int xEnd, const uint32_t* lineBuf)
 {
     if (line < 0 || line >= kScreenHeight) return;
@@ -1241,9 +1131,8 @@ void TMS9918::commitActiveSegment(int line, int xStart, int xEnd, const uint32_t
     snapshotDirty = true;
 }
 
-// renderActiveLine — full-line commit (mode dispatch + sprites + both
-// borders). Used by rebuildFramebufferFromVram and any direct caller; the
-// live progressive path goes through renderUpToBeam / commitActiveSegment.
+// Full-line commit for rebuildFramebufferFromVram; the live path goes through
+// renderUpToBeam.
 void TMS9918::renderActiveLine(int line)
 {
     if (line < 0 || line >= kScreenHeight) return;
@@ -1253,15 +1142,10 @@ void TMS9918::renderActiveLine(int line)
     commitActiveSegment(line, 0, kScreenWidth, lineBuf);
 }
 
-// --------------------------------------------------------------------------
-// renderUpToBeam — Étape 0 of the beam/CPU sync. Advance the (beamRenderLine,
-// beamRenderX) render cursor up to (targetLine, targetX), committing each
-// newly-beamed horizontal slice from LIVE state. advanceCycles calls it with
-// targetX = 0 (complete lines only); renderBeamCatchUp calls it with a
-// sub-line targetX so a register/VRAM write splits the scanline at the exact
-// beam pixel. With no mid-line change a line is committed in one slice —
-// byte-identical to the old per-line path, so the static golden image holds.
-// --------------------------------------------------------------------------
+// Advance the (beamRenderLine, beamRenderX) cursor to (targetLine, targetX),
+// committing each newly-beamed slice from LIVE state. advanceFrameSlice passes
+// targetX = 0 (complete lines); renderBeamCatchUp a sub-line targetX, so a
+// register/VRAM write splits the scanline at the beam pixel.
 void TMS9918::renderUpToBeam(int targetLine, int targetX)
 {
     if (targetLine < 0) return;
@@ -1278,9 +1162,7 @@ void TMS9918::renderUpToBeam(int targetLine, int targetX)
     while (beamRenderLine < targetLine ||
            (beamRenderLine == targetLine && beamRenderX < targetX)) {
         if (beamRenderLine >= kScreenHeight) break;
-        // Latch mode + blank (R0 M3, R1 M1/M2/blank) at the START of each line
-        // — a mid-line R0/R1 mode/blank write defers to the next line (Étape 2
-        // "seamless" splits). Captured once, on the first segment of the line.
+        // Mode + blank latch once, at the START of the line (renderLineToTemp).
         if (beamRenderX == 0) { lineLatchR0 = regs[0]; lineLatchR1 = regs[1]; }
         renderLineToTemp(beamRenderLine, lineBuf, lineLatchR0, lineLatchR1);
         const int xEnd = (beamRenderLine == targetLine) ? targetX : kScreenWidth;
@@ -1297,12 +1179,6 @@ void TMS9918::renderUpToBeam(int targetLine, int targetX)
     }
 }
 
-// renderBeamCatchUp — call from the MMIO write path BEFORE mutating regs/VRAM.
-// inFlightCycles = CPU cycles already accumulated for the in-flight instruction
-// (the write lands mid-instruction; advanceCycles books those cycles only
-// afterwards), giving sub-instruction beam accuracy — the same idiom the GEN2
-// video-event journal uses (Memory::gen2 pushVideoEventLocked). Maps the beam
-// cycle to (line, x) and commits the active slice beamed so far. Étape 0.
 pom2::tms::BeamGeometry TMS9918::beamGeometry() const
 {
     return pom2::tms::BeamGeometry{
@@ -1311,22 +1187,18 @@ pom2::tms::BeamGeometry TMS9918::beamGeometry() const
     };
 }
 
+// See TMS9918.h: call BEFORE mutating regs/VRAM.
 void TMS9918::renderBeamCatchUp(int inFlightCycles)
 {
     // No early return for a blanked display: its backdrop splits too (TMS9918.h).
     if (frameCycleCounter > kActiveDisplayCycles) return;   // VBlank — beam past active
 
     const int pos = frameCycleCounter + (inFlightCycles > 0 ? inFlightCycles : 0);
-    const pom2::tms::BeamPos bp = pom2::tms::beamPosAt(beamGeometry(), pos);   // shared BeamClock (Étape 3)
+    const pom2::tms::BeamPos bp = pom2::tms::beamPosAt(beamGeometry(), pos);
     renderUpToBeam(bp.line, bp.x);
 }
 
-// --------------------------------------------------------------------------
-// advanceSpriteScanTo — run the per-line sprite-status scan up to (but not
-// including) active line `activeNow`, latching 5S / collision / index. Nothing
-// resets at a new frame (see the body). Shared by
-// advanceCycles (beam cadence) and syncSpriteScanToBeam (read-time catch-up).
-// --------------------------------------------------------------------------
+// The per-line sprite-status scan, up to but not including line `activeNow`.
 void TMS9918::advanceSpriteScanTo(int activeNow)
 {
     if (activeNow <= lastScanlineProcessed) return;
@@ -1343,17 +1215,13 @@ void TMS9918::advanceSpriteScanTo(int activeNow)
     if (activeNow >= kScreenHeight) lastScanlineProcessed = kScreenHeight;
 }
 
-// syncSpriteScanToBeam — Étape 1. Call from the MMIO read path BEFORE returning
-// the status register so 5S / collision / index reflect the beam's scanline at
-// the exact read cycle (not merely as of the last advanceCycles). inFlightCycles
-// = CPU cycles accumulated for the in-flight instruction — the same
-// sub-instruction idiom as renderBeamCatchUp; the scan itself moves a line at
-// a time. A blanked line is passed, not scanned; a register write comes after this.
+// See TMS9918.h: call BEFORE returning the status. A blanked line is passed, not
+// scanned; a register write comes after this.
 void TMS9918::syncSpriteScanToBeam(int inFlightCycles)
 {
     if (frameCycleCounter > kActiveDisplayCycles) return;   // VBlank — scan already complete
     const int pos = frameCycleCounter + (inFlightCycles > 0 ? inFlightCycles : 0);
-    advanceSpriteScanTo(pom2::tms::beamPosAt(beamGeometry(), pos).line);  // shared BeamClock (Étape 3)
+    advanceSpriteScanTo(pom2::tms::beamPosAt(beamGeometry(), pos).line);
 }
 
 void TMS9918::paintTopBorder()
@@ -1376,11 +1244,8 @@ void TMS9918::paintBottomBorder()
     snapshotDirty = true;
 }
 
-// Repaint the WHOLE framebuffer from the current VRAM + regs in one shot.
-// The progressive raster builds the image scanline-by-scanline only while the
-// CPU runs; after a snapshot / rewind restore (often paused) the framebuffer
-// would otherwise keep the pre-restore image. renderActiveLine already paints
-// the per-line left/right borders, so we just add the top/bottom bands.
+// Whole-frame repaint: the progressive raster only runs with the CPU, so a
+// restore while paused would otherwise keep the old image.
 void TMS9918::rebuildFramebufferFromVram()
 {
     paintTopBorder();
@@ -1481,10 +1346,8 @@ void TMS9918::renderText(uint32_t* pixels, const Snapshot& s, uint32_t backdrop)
     uint8_t fgIdx = (s.regs[7] >> 4) & 0x0F;
     uint32_t fg = (fgIdx == 0) ? backdrop : kPalette[fgIdx];
 
-    // Text mode: 240 pixels wide with an ASYMMETRIC border, 6 px left and 10
-    // right ([B] TI Data Manual, Nov 1982, p. 3-8, Table 3-3: 19 / 25 against
-    // 13 / 15), as in renderTextLineRaw. A symmetric 8/8 border would shift
-    // the text two pixels right of what the card displays.
+    // ASYMMETRIC border, 6 px left and 10 right, as renderTextLineRaw ([B] TI Data
+    // Manual, Nov 1982, p. 3-8, Table 3-3: 19 / 25 against 13 / 15).
     for (int row = 0; row < 24; row++) {
         for (int col = 0; col < 40; col++) {
             uint8_t name = s.vram[(nameBase + row * 40 + col) & mask];
@@ -1544,18 +1407,10 @@ void TMS9918::renderMulticolor(uint32_t* pixels, const Snapshot& s, uint32_t /*b
 }
 
 // --------------------------------------------------------------------------
-// Sprites — per-scanline scan with 4-sprites-per-line hardware drop.
-//
-// Real TMS9918A scans the SAT against the active scanline; only the first
-// four sprites whose vertical band covers that line are drawn. The rest
-// vanish on that line (the source of authentic flicker). renderSprites
-// implements that visual rule. The status flags (collision bit 5, 5S bit 6
-// and index) are computed independently in scanSpritesForStatus on the
-// emulation thread (see advanceCycles).
-//
-// Within a scanline's visible-sprite list, sprite 0 has the highest priority
-// (drawn last, on top), so we emit in reverse-priority order. Legacy frame
-// renderer, called by nothing: normal Y rule only (no clones, spriteRow).
+// Sprites: the first four in SAT order that cover a line are drawn, the rest
+// vanish on it. Sprite 0 has the highest priority (drawn last). The status flags
+// are computed elsewhere (scanSpritesForLine). Legacy frame renderer, called by
+// nothing: normal Y rule only (no clones, spriteRow).
 // --------------------------------------------------------------------------
 void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
 {
@@ -1588,7 +1443,6 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
     }
 
     for (int sy = 0; sy < kScreenHeight; sy++) {
-        // Collect at most 4 sprites whose vertical band contains this scanline.
         int visible[4]; int nVisible = 0;
         for (int i = 0; i < spriteCount && nVisible < 4; i++) {
             const auto& spr = sprites[i];
@@ -1596,7 +1450,6 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
             visible[nVisible++] = i;
         }
 
-        // Render in reverse-priority order so sprite 0 paints last (on top).
         for (int k = nVisible - 1; k >= 0; k--) {
             const auto& spr = sprites[visible[k]];
             if (spr.color == 0) continue; // visually transparent — but still in slot count
@@ -1606,7 +1459,6 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
             if (doubleSize) patName &= 0xFC;
 
             int rowInSpr = (sy - spr.y) / mag; // 0..7 or 0..15
-            // Fetch left half (8 bits), then right half if 16-wide.
             int halves = doubleSize ? 2 : 1;
             for (int half = 0; half < halves; half++) {
                 uint16_t addr;
@@ -1683,14 +1535,10 @@ void TMS9918::scanSpritesForLine(int line, bool picking)
     const int  mag          = magnified  ? 2  : 1;
     const int  spriteH      = sprPixelSize * mag;
 
-    // Collision mask covers the VISIBLE area [0, 256) only — per
-    // [D] openMSX SpriteChecker.cc:193-197 @ 998806a748dc: "Sprites that are partially
-    // off-screen position can collide, but only on the in-screen
-    // pixels. In other words: sprites cannot collide in the left or
-    // right border, only in the visible screen area."
-    // meisei vdp.c:587-589 implements the same semantics via guard
-    // bytes set to 0x80 (no collision bit) on either side of the
-    // 256-byte sprite line buffer.
+    // The collision mask covers the VISIBLE area [0, 256) only, so a sprite partly
+    // off-screen collides on its in-screen pixels: [D] openMSX
+    // SpriteChecker.cc:193-197 @ 998806a748dc (two readings, above); meisei
+    // vdp.c:587-589 the same, by guard bytes 0x80 around its line buffer.
     constexpr int kMaskBytes = kScreenWidth / 8;  // 256 / 8 = 32 bytes
     uint8_t mask[kMaskBytes];
     bool maskInUse = false;
@@ -1761,10 +1609,7 @@ void TMS9918::scanSpritesForLine(int line, bool picking)
                 const int baseX = x + (half * 8 + bit) * mag;
                 for (int mx = 0; mx < mag; ++mx) {
                     const int sx = baseX + mx;
-                    // Bug N°4 (corrected mai 2026 to match openMSX):
-                    // collisions only count in visible [0, 256). Pixels
-                    // in the left/right border (sprites partially off-
-                    // screen) are silently dropped from the mask.
+                    // Bug N°4: border pixels do not collide (above).
                     if (sx < 0 || sx >= kScreenWidth) continue;
                     const uint8_t bm = (uint8_t)(0x80 >> (sx & 7));
                     uint8_t& cell = mask[sx >> 3];
@@ -1789,11 +1634,9 @@ void TMS9918::scanSpritesForLine(int line, bool picking)
 }
 
 // --------------------------------------------------------------------------
-// scanSpritesForStatus — legacy 1×/frame VBlank-edge fallback. Used only
-// when no per-line work happened during the active period (e.g. display
-// blanked the whole frame). Walks every line and applies the same logic
-// as scanSpritesForLine but in one shot, with the normal Y rule only (no
-// Bug N°8 clones, spriteRow). Idempotent.
+// scanSpritesForStatus — legacy 1×/frame VBlank-edge fallback, for a frame with
+// no per-line work. scanSpritesForLine's logic in one shot, with the normal Y
+// rule only (no Bug N°8 clones, spriteRow). Idempotent.
 // --------------------------------------------------------------------------
 void TMS9918::scanSpritesForStatus(const uint8_t* vram, const uint8_t* regs,
                                    bool strict, uint8_t& statusOut)
@@ -1856,15 +1699,13 @@ void TMS9918::scanSpritesForStatus(const uint8_t* vram, const uint8_t* regs,
             }
             visible++;
 
-            // Skip per-pixel work when both flags are already sticky for the
-            // rest of the frame — index/collision can't change.
+            // Both flags sticky: nothing more can change this frame.
             if (collisionAlreadyLatched && fiveAlreadyLatched) continue;
 
             uint8_t patName = spr.name;
             if (doubleSize) patName &= 0xFC;
             int rowInSpr = (sy - spr.y) / mag;
 
-            // Build a 16-bit pattern row (left half then optional right half).
             uint8_t patLeft = 0, patRight = 0;
             if (!doubleSize) {
                 patLeft = vram[(sprPatternBase + (uint16_t)patName * 8 + rowInSpr) & vramMask];
@@ -1903,9 +1744,8 @@ void TMS9918::scanSpritesForStatus(const uint8_t* vram, const uint8_t* regs,
         }
     }
 
-    // Bug N°6: when 5S never latched, bits 0..4 = last SAT slot the chip
-    // walked (terminator index, or 31 without terminator) — openMSX
-    // checkSprites1: `status = (status & 0x20) | min(sprite, 31)`.
+    // Bug N°6, as scanSpritesForLine — openMSX checkSprites1:
+    // `status = (status & 0x20) | min(sprite, 31)`.
     if (!fiveAlreadyLatched) {
         statusOut = (uint8_t)((statusOut & 0xE0) | (lastWalked & 0x1F));
     }
@@ -1962,8 +1802,8 @@ bool TMS9918::loadState(const uint8_t* p, std::size_t len)
         if (!pendingCpuAccess) pendingDrainCycles = 0; }
     irqStrapped           = *p++ != 0;
     { const uint8_t v = *p++; chipType = (v <= 6) ? static_cast<ChipType>(v) : ChipType::TMS9918A; }
-    // Re-seat the beam-render cursor at the restored frame position, then
-    // rebuild the (unsnapshotted) framebuffer from VRAM — POM1's comments.
+    // Re-seat the render cursor at the restored beam, then rebuild the
+    // framebuffer, which the state does not carry.
     {
         const int totalScanlineNow = pom2::tms::rawLineAt(beamGeometry(), frameCycleCounter);
         beamRenderLine = std::min(totalScanlineNow, (int)kScreenHeight);

@@ -97,7 +97,7 @@ bool mountSmartPortUnitAs(
         // A boot goes through the first bay and gives it the disk's kind. The
         // empty drive that stood there takes the place of an empty one of the
         // new kind, when there is one: a machine with a 3.5" drive and a hard
-        // disk keeps both (it ended with two of the same, 2026-12-24).
+        // disk keeps both, not two of the same.
         auto outgoing = card.setUnit(index, std::move(replacement));
         for (int other = 0; outgoing && !outgoing->isLoaded() && other < card.unitCount(); ++other) {
             const auto* spare = card.unit(static_cast<std::size_t>(other));
@@ -181,12 +181,8 @@ StorageCoordinator::Disk35Snapshot StorageCoordinator::captureDisk35(
                 target.motorOn = drives[drive]->isMotorOn();
                 target.track = drives[drive]->track();
                 target.side1 = drives[drive]->side1();
-                // No writeProtected line here: `copyDisk35ImageState` above
-                // already took it from the medium, and re-reading it off the
-                // drive used to overwrite that with a cache the drive only
-                // refreshed on mount/reset (bug hunt 4 #17). The drive asks
-                // the image now, so the two agree — and the image is the one
-                // that answers first.
+                // No writeProtected here: `copyDisk35ImageState` took it from
+                // the medium, which is the authority (the drive asks it too).
             }
         }
     }
@@ -310,7 +306,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::ejectDisk35(
             smartPortSlot = cards.primarySmartPort->getSlot();
         }
     }
-    // The bay command's three phases: unit->eject() saved 800 KB under the lock.
+    // The bay command's three phases: unit->eject() would save 800 KB under the lock.
     if (smartPortSlot >= 0)
         return ejectMediaBay(controller, settings, smartPortSlot, drive);
 

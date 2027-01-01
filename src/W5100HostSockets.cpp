@@ -14,8 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// The production W5100 socket factory. Every line of hardening here was moved
-// out of W5100Device.cpp rather than rewritten: each one exists because of a
+// The production W5100 socket factory. Each line of hardening answers a
 // specific failure, recorded at its site.
 
 #include "W5100HostSockets.h"
@@ -86,8 +85,6 @@ public:
         if (errInProgress(e) || errWouldBlock(e))
             return W5100ConnectResult::InProgress;
         // Report WHY here: this is the only layer that still has the errno.
-        // The device above it deliberately names no host type, so a bare
-        // "connect() failed" was all the guest's owner could see.
         if (warned_->first(WarnedReasons::kConnect, e))
             log().warn("W5100", "connect() failed: " + socketErrorText(e) + kSaidOnce);
         return W5100ConnectResult::Failed;
@@ -117,22 +114,16 @@ public:
 
     bool bind(uint16_t port) override
     {
-        // NO BIND POLICY AT ALL on this path, and that is the fix rather than
-        // an omission. setListenerBindPolicy() used to run here, which on
-        // POSIX is SO_REUSEADDR — and SO_REUSEADDR on a UDP socket bound to
-        // INADDR_ANY is not the harmless TIME_WAIT courtesy it is on a TCP
-        // listener. On the BSDs (macOS included) it lets this socket share a
-        // port a HOST program already holds, and the kernel then hands the
-        // datagrams to one of the two arbitrarily: the guest could quietly
-        // siphon another program's traffic just by writing that port into
-        // Sn_PORT. This is a client socket claiming its own port, not a
-        // listener recovering one, so the option buys nothing to weigh
-        // against that.
+        // NO BIND POLICY on this path, on purpose: setListenerBindPolicy() is
+        // SO_REUSEADDR on POSIX. That is a harmless TIME_WAIT courtesy on a TCP
+        // listener, but on the BSDs (macOS included) it lets a UDP socket bound
+        // to INADDR_ANY share a port a HOST program already holds, the kernel
+        // handing the datagrams to one of the two arbitrarily: the guest could
+        // siphon another program's traffic.
         //
-        // INADDR_ANY stays: the guest's replies come back from the LAN, not
-        // from loopback, so binding 127.0.0.1 here would break every DHCP,
-        // NTP and TFTP exchange the claim exists to serve. WHICH ports may be
-        // claimed is decided one layer up (W5100Device::localPortAllowed).
+        // INADDR_ANY: the guest's replies (NTP, TFTP) come back from the LAN,
+        // not from loopback. WHICH ports may be claimed is decided one layer
+        // up (localPortAllowed, W5100Device.cpp).
         sockaddr_in local{};
         local.sin_family      = AF_INET;
         local.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -142,11 +133,9 @@ public:
             return true;
 
         // Not fatal, and deliberately not a close: the guest can still talk
-        // OUTBOUND from the ephemeral port the kernel will pick, which is
-        // every request/response exchange it is likely to attempt. Only
-        // unsolicited inbound traffic is lost, and that is what the log line
-        // is for — the alternative, refusing the OPEN, would break working
-        // configurations because some unrelated host program holds port 68.
+        // OUTBOUND from the ephemeral port the kernel picks; only unsolicited
+        // inbound traffic is lost. Refusing the OPEN would break working
+        // configurations because an unrelated host program holds the port.
         const int e = lastSocketError();
         if (warned_->first(WarnedReasons::kBind, e))
             log().warn("W5100", "could not bind local port " +
@@ -167,20 +156,17 @@ public:
         local.sin_port = hostToNet16(port);
 #ifndef _WIN32
         // On BSD and macOS, SO_REUSEADDR lets 127.0.0.1:P bind beside a host
-        // service listening on 0.0.0.0:P — and the more specific socket then
-        // takes that service's loopback clients: a guest LISTEN siphoning a
-        // local dev server's connections (bug hunt 2026-10-23). The option
-        // stays, because a guest server re-LISTENs on its port after every
-        // connection and TIME_WAIT would refuse it; what is refused instead
-        // is a port where something on this host already answers.
+        // service listening on 0.0.0.0:P, and the more specific socket then
+        // takes that service's loopback clients. The option stays, because a
+        // guest server re-LISTENs on its port after every connection and
+        // TIME_WAIT would refuse it; refused instead is a port where something
+        // on this host already answers.
         //
-        // The probe is BOUNDED (NET-3, bug hunt 2026-11-01 round 2). It runs
-        // on the CPU thread under stateMutex, and a blocking connect() to a
-        // listener whose accept backlog is full is not refused — the SYN is
-        // dropped and the kernel retries for tens of seconds, the machine and
-        // the window frozen together. Non-blocking, one short wait: a refusal
-        // (nobody there) answers at once on loopback; no answer within the
-        // bound is a listener that cannot take us, so the port is taken too.
+        // The probe is BOUNDED (NET-3): it runs on the CPU thread under
+        // stateMutex, and a blocking connect() to a listener whose accept
+        // backlog is full has its SYN dropped and retried for tens of seconds.
+        // A refusal (nobody there) answers at once on loopback; no answer
+        // within the bound is a listener that cannot take us: taken too.
         {
             constexpr int kProbeMs = 50;
             socket_t probe = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -216,7 +202,7 @@ public:
             // Nobody waiting, or a failure that says nothing about the
             // LISTENING socket (errTransientAccept: the client left, no
             // descriptor to spare): it stays in LISTEN and the next poll
-            // looks again. Failed closed the guest's server for it.
+            // looks again. Failed would close the guest's server.
             const int e = lastSocketError();
             return errWouldBlock(e) || errInterrupted(e) || errTransientAccept(e)
                        ? W5100ConnectResult::InProgress : W5100ConnectResult::Failed;
@@ -286,13 +272,10 @@ public:
             destination.sin_port = port;
             // sendToSocket, not ::sendto: MSG_NOSIGNAL where the platform has
             // it, paired with the SO_NOSIGPIPE armed at creation where it does
-            // not. SIGPIPE is fatal by default, and this socket writes to a
-            // peer that can vanish at any moment — sendData deliberately keeps
-            // sending in CLOSE_WAIT, so the ordinary HTTP/1.0 or IRC shape
-            // (server answers, server closes, guest sends again) has the peer
-            // answer RST and the next send kill the whole POM2 process: no log
-            // line, no dialog, the emulated machine and any un-written-back
-            // disk state simply gone.
+            // not. SIGPIPE is fatal by default, and sendData keeps sending in
+            // CLOSE_WAIT: in the ordinary HTTP/1.0 or IRC shape the peer
+            // answers RST and the next send would kill the whole POM2 process,
+            // un-written-back disk state included.
             const auto once = [&] {
                 return sendToSocket(fd_, data, size,
                                     reinterpret_cast<const sockaddr*>(&destination),
@@ -342,9 +325,7 @@ public:
     {
 #if !POM2_HAS_SOCKETS
         (void)kind;
-        // Emscripten has no usable BSD-socket API, so these modes stay CLOSED.
-        // The register model, the RX/TX rings and MACRAW/IPRAW (which go
-        // through NetworkBackend, not through sockets) are unaffected.
+        // Emscripten has no usable BSD-socket API: these modes stay CLOSED.
         return nullptr;
 #else
         ensureSocketStack();   // Winsock needs WSAStartup; no-op elsewhere

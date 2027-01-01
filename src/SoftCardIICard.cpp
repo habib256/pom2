@@ -136,9 +136,7 @@ void SoftCardIICard::z80IoWrite(uint16_t /*port*/, uint8_t v)
 // that comes (or changes) lands wherever the stream is: in the middle of a
 // call, or on what is left of one it watched before it went. Either way the
 // next bytes are not known to start a call, so the decoder starts lost
-// (loseStep) and prints from the first call it reads whole. Until 2026-12-22
-// it carried on in step, and switching the trace on printed "out of step"
-// lines or a call that never happened.
+// (SoftCard2Protocol::loseStep).
 bool SoftCardIICard::feedTrace()
 {
     pom2::Z80Observer* const o = z80_.observer();
@@ -206,15 +204,10 @@ void SoftCardIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
     if (n > kMaxReplay || len < kFixed + n + 0x10000)
         return;
     tOwed_ = 0.0;   // the Z80's debt: not in the blob (ApplicardCard's note)
-    // The OS-call trace's decoder stood where the run it watched had got to,
-    // not where the restored card stands: a rewind, a Step Back's replays
-    // and an abandoned one all come through here, and left as it was it
-    // read the next call's bytes as the tail of another. The blob does not
-    // record a call in flight, so the decoder cannot know whether the
-    // restored moment falls inside one: it starts lost (loseStep), prints
-    // nothing while the bytes may be the tail of a call it never saw, and
-    // prints again from the call after the first one that fits whole. Only
-    // the trace sees this; nothing the guest reads depends on the decoder.
+    // The OS-call trace's decoder is host-side: the blob does not record a
+    // call in flight, so after any restore (a rewind, Step Back's replays, an
+    // abandoned one) it starts lost (SoftCard2Protocol::loseStep). Nothing
+    // the guest reads depends on it.
     proto_.loseStep();
     const uint8_t flags = *p++;
     booting_     = (flags & 1) != 0;

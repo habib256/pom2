@@ -14,28 +14,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// A console-only build that brings up the same core (Memory + M6502 +
-// SlotBus + DiskIICard + SuperSerialCard) without GLFW or ImGui. The
-// SSC's TCP listener is the user-facing terminal: telnet to the port,
-// type Apple II keystrokes, see PRINT output.
+// The same core without GLFW or ImGui, in two modes (usage() lists the flags):
+// - interactive: the SSC's TCP listener is the terminal. A booted disk does not
+//   know the SSC exists, so a setup sequence (`PR#2` / `IN#2`) is pasted once it
+//   has had time to spin up. Exits cleanly on SIGINT.
+// - capture: a bounded, deterministic run (no listener, no worker thread).
 //
-// Boot/post-boot keyboard injection: a real disk boots into Applesoft
-// without knowing the SSC exists, so the emulator pastes a small setup
-// sequence (`PR#2 / IN#2`) once the disk has had time to spin up. After
-// that, every byte the telnet client sends is fed via the SSC into the
-// Apple II's input vector, and every PRINTed byte comes back out on the
-// SSC's TX path.
-//
-// Designed for headless self-test: launch in the background, telnet in,
-// type DOS 3.3 commands, observe behaviour. Exits cleanly on SIGINT.
-//
-// CP/M: `--softcard <slot>` plugs the Microsoft SoftCard (Z80) — or `--als
-// <slot>` the ALS CP/M Card (CP/M Plus), or `--softcard2 <slot>` the
-// SoftCard II (Z80 on its own 64 KB) — and drops the
-// BASIC setup paste; the SSC then stays a serial line (no keyboard sink), so
-// a CP/M program's RDR:/PUN: traffic is what the telnet client sees. The
-// console is typed with `--type <sec>:<text>`, at an emulated second, in
-// both modes; `--screen-text` prints Apple text rows after a capture run.
+// CP/M (--softcard, --als, --softcard2): no setup paste, and the SSC stays a
+// serial line with no keyboard sink, so the telnet client sees the program's
+// RDR:/PUN: traffic. The console is typed with --type, in both modes.
 
 #include "SuperDriveGcrCard.h"
 #include "scsi/AppleScsiCard.h"
@@ -102,15 +89,10 @@ bool fileExists(const std::string& p)
     return std::filesystem::is_regular_file(pom2::fsPath(p), ec);
 }
 
-// Resolve a bundled asset. Tries POM2's real resolver first — the one the GUI
-// uses, which knows the INSTALLED layouts (`<exe>/../share/POM2/...`, the macOS
-// `Contents/Resources`, `$XDG_DATA_HOME`) — then falls back to the historic
-// CWD-relative probes for a plain source checkout.
-//
-// Going through findResource is what lets the release jobs run the boot capture
-// against the PACKAGED binary: inside an AppImage the ROMs live at
-// usr/share/POM2/roms, which no amount of "../roms" ever finds. That also makes
-// the smoke test the package's asset resolution, not just its CPU core.
+// Resolve a bundled asset: the GUI's resolver first (it knows the INSTALLED
+// layouts), then CWD-relative probes for a source checkout. The release jobs
+// run the boot capture against the PACKAGED binary (an AppImage keeps its ROMs
+// at usr/share/POM2/roms), so the smoke also tests the package's resolution.
 std::string findAsset(const std::string& rel,
                       std::initializer_list<const char*> legacy = {})
 {
@@ -253,8 +235,7 @@ void usage(const char* prog)
         prog);
 }
 
-// Binary PPM (P6). Chosen over PNG because it needs no encoder: the point of
-// this format is that a CI step can parse it in three lines of Python.
+// Binary PPM (P6): no encoder needed, and a CI step parses it in three lines.
 bool writePpm(const std::string& path, int w, int h, const uint32_t* rgba)
 {
     std::ofstream f(pom2::fsPath(path), std::ios::binary);
@@ -273,15 +254,10 @@ bool writePpm(const std::string& path, int w, int h, const uint32_t* rgba)
     return static_cast<bool>(f);
 }
 
-// How much of the frame differs from its top-left pixel, and how many distinct
-// colours it holds. Zero differing pixels = one flat colour = the machine never
-// drew anything, which is the failure this capture mode exists to catch (a ROM
-// that failed to load, a CPU that never ran, a display that produced nothing).
-//
-// Deliberately content-agnostic: it makes no claim about WHAT is on screen.
-// Note the counts are of COLOURS, not bytes — POM2's Apple II text screen is
-// legitimately two colours, so a byte-value count would have almost no room
-// between "booted" and "blank".
+// How much of the frame differs from its top-left pixel, and its distinct
+// colours. Zero differing = the machine never drew anything (ROM not loaded, CPU
+// never ran, display produced nothing). Content-agnostic on purpose. COLOURS, not byte values: a text
+// screen is legitimately two colours, too close to "blank" to count bytes.
 struct FrameStats { size_t colours = 0; size_t differing = 0; };
 
 FrameStats frameStats(int w, int h, const uint32_t* rgba)
@@ -322,9 +298,8 @@ std::string unescape(const std::string& in)
 int main(int argc, char** argv)
 {
     pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
-    // The SSI 263's chip model when roms/ssi263a.bin is there, as the desktop
-    // app (AudioCoordinator::refreshSsi263Voice): a --wav take of a speech
-    // card used to be the recordings whatever the ROMs.
+    // The SSI 263's chip model when roms/ssi263a.bin is there, else the
+    // recordings, as the desktop app does (AudioCoordinator::refreshSsi263Voice).
     (void)pom2::Ssi263::refreshVoice(pom2::findResource(pom2::Ssi263NativeVoice::kRomPath), "auto");
     std::string romArg, promArg, diskArg, setupOverride, shotPath;
     std::string superDriveImage, scsiImage, profileImage;
@@ -361,18 +336,15 @@ int main(int argc, char** argv)
     // --type: text to type at an emulated second, in the order given.
     struct TypedKeys { int atSecond; std::string text; bool sent; };
     std::vector<TypedKeys> typed;
-    // A flag written last, with its value missing, used to fall through every
-    // `&& i+1 < argc` arm to the final else and be reported as an "unknown
-    // arg" — a misdiagnosis that sends the reader looking for a typo in a
-    // flag that is spelled correctly. Recognise the name first, then complain
-    // about the missing value.
+    // A flag written last without its value would fall through every
+    // `&& i+1 < argc` arm and be reported as "unknown arg": recognise the name
+    // first. Every flag that takes a value must be in the list below.
     auto needsValue = [&](const std::string& flag) {
         std::fprintf(stderr, "%s requires an argument\n", flag.c_str());
     };
-    // Integer options: reject what atoi() would silently turn into 0.
-    // `--frames abc` used to DISABLE capture mode (frames = 0) and start a
-    // telnet listener instead, and `--port 70000` bound port 4464 while the
-    // banner printed 70000 — the narrowing to uint16_t happens at the bind.
+    // Integer options: reject what atoi() would silently turn into 0 (a
+    // `--frames abc` would start the telnet listener), and range-check: the port
+    // is narrowed to uint16_t at the bind.
     auto parseInt = [&](const char* flag, const char* text, int lo, int hi,
                         int& out) -> bool {
         char* end = nullptr;
@@ -408,7 +380,7 @@ int main(int argc, char** argv)
             a == "--load" || a == "--run" || a == "--mockingboard" || a == "--ay-voicing" ||
             a == "--vgm" || a == "--ym" || a == "--wav" || a == "--trace-file" ||
             a == "--trace-format" || a == "--profile" || a == "--symbols" ||
-            a == "--pal-monitor" || a == "--cross-colour") {   // --speed: was "unknown arg" (2026-11-17)
+            a == "--pal-monitor" || a == "--cross-colour") {
             if (i + 1 >= argc) { needsValue(a); usage(argv[0]); return 1; }
         }
         if      (a == "--rom"   && i+1 < argc) romArg   = argv[++i];
@@ -547,7 +519,7 @@ int main(int argc, char** argv)
         }
         else if (a == "--cycles" && i+1 < argc) {
             char* end = nullptr;
-            errno = 0;   // strtoll saturates at LLONG_MAX: a run that never ends (2026-11-17)
+            errno = 0;   // strtoll saturates at LLONG_MAX: a run that never ends
             const long long v = std::strtoll(argv[++i], &end, 10);
             if (end == argv[i] || *end != '\0' || v <= 0 || errno == ERANGE) {
                 std::fprintf(stderr, "--cycles expects a positive integer, got: %s\n", argv[i]);
@@ -559,22 +531,15 @@ int main(int argc, char** argv)
         else if (a == "--screenshot" && i+1 < argc) shotPath = argv[++i];
         else if (a == "--no-setup") doSetup = false;
         else if (a == "--version") {
-            // The release workflow greps this to prove the package's version
-            // is the tag's — a binary that announces a stale number makes every
-            // bug report unattachable to a release.
-            // kVersionString already carries the leading 'v'. Same shape as
-            // the GUI banner ("POM2: v0.8"), which the release workflow greps.
+            // The release workflow greps this (same shape as the GUI banner) to
+            // prove the package's version is the tag's. kVersionString already
+            // carries the leading 'v'.
             std::printf("POM2 headless: %s\n", pom2::kVersionString);
             return 0;
         }
         else if (a == "-h" || a == "--help") { usage(argv[0]); return 0; }
         else { std::fprintf(stderr, "unknown arg: %s\n", a.c_str()); usage(argv[0]); return 1; }
     }
-    // Capture mode: run a fixed number of frames and photograph the screen.
-    // This is the SMOKE the release packages run — it proves the packaged
-    // binary found its bundled roms/, executed 6502 code and drew a frame,
-    // which `--help` cannot. Deterministic by construction: no worker thread
-    // (tickFrame drives the CPU inline), no sleeps, no TCP listener.
     if ((softcardSlot != 0) + (alsSlot != 0) + (sc2Slot != 0) > 1) {
         std::fprintf(stderr, "--softcard, --als and --softcard2: one Z80 card at a time\n");
         return 1;
@@ -590,9 +555,8 @@ int main(int argc, char** argv)
     }
     if (cardBoot && !setupGiven) doSetup = false;
     if (z80Slot && !setupGiven) doSetup = false;
-    // A stop address, a cycle budget and a register dump are all questions
-    // about a run that ENDS, so each of them selects capture mode.
-    // A loaded program and the test port are runs that end too.
+    // A stop address, a cycle budget, a register dump, a loaded program and the
+    // test port are all runs that END, so each selects capture mode.
     const bool launches    = !loads.empty() || runAddr >= 0;
     const bool scripted    = untilAddr >= 0 || cycleBudget > 0 || launches ||
                              testPortSlot != 0;
@@ -672,9 +636,8 @@ int main(int argc, char** argv)
     const std::string promPath = promArg == "pom2" ? std::string()
         : !promArg.empty() ? promArg : findAsset(
         "roms/disk2.rom", { "../roms/disk2.rom", "../../roms/disk2.rom" });
-    // This legacy DOS master probe resolves only in a development library.
-    // Packages ship named curated images under bundled_disks/ instead;
-    // pass --disk explicitly to select one of those for this frontend.
+    // The DOS master resolves only in a development library: packages ship
+    // curated images under bundled_disks/, to be named with --disk.
     std::string diskPath = !diskArg.empty() ? diskArg : cardBoot ? std::string() : findAsset(
         "disks_5.4/dos33_master.dsk", { "../disks_5.4/dos33_master.dsk",
                                         "../../disks_5.4/dos33_master.dsk" });
@@ -684,8 +647,7 @@ int main(int argc, char** argv)
         return 1;
     }
     // A .zip, a .7z, a .gz or a URL: its local image, as the GUI's positional does
-    // (MediaSource.h). It used to reach insertDisk raw and be refused by size.
-    // The cache is the user's, shared with any POM2 window open beside this
+    // (MediaSource.h). The cache is shared with any POM2 window open beside this
     // run, whose drives this process cannot see: an older POM2's copies are
     // served where they stand, never moved from under one of them.
     if (!diskPath.empty() && pom2::needsMediaResolve(diskPath)) {
@@ -699,10 +661,9 @@ int main(int argc, char** argv)
                      got.note.c_str(), got.localPath.c_str());
         diskPath = got.localPath;
     }
-    // Outside capture mode the disk IS the point (the telnet console drives
-    // DOS 3.3), so its absence stays fatal. In capture mode the machine boots
-    // the ROM to the Applesoft prompt on its own. Packages omit the legacy
-    // DOS master; requiring it would make their no-argument smoke fail.
+    // Fatal only outside capture mode, where the telnet console drives DOS 3.3.
+    // A capture boots the ROM to the Applesoft prompt: packages omit the DOS
+    // master, and their no-argument smoke must pass.
     // No disk2.rom is not fatal: the card boots with POM2's own PROM.
     if (!captureMode && diskPath.empty() && !cardBoot) {
         std::fprintf(stderr, "missing disk; try --help\n");
@@ -713,19 +674,19 @@ int main(int argc, char** argv)
         romPath.c_str(), promPath.empty() ? "(POM2 boot PROM)" : promPath.c_str(),
         diskPath.c_str(), port);
 
-    // II/II+ mode is enough for DOS 3.3, so that stays the default; --rom changes
-    // the file, not the machine's memory mode. --iie changes the mode.
-    // --wav mixes OFFLINE: no host device, the sample count follows the
-    // emulated cycles, so the file does not depend on the host's timing.
     // A disk the run's end cannot save goes to a rescue copy beside its
     // image, or under user data when that folder cannot take it; stderr says
     // where (MediaRescue.h). No next launch to show a notice at.
     pom2::setMediaRescueFallbackDir(pom2::utf8(pom2::userDataDir() / "unsaved-media"));
+    // --wav mixes OFFLINE: no host device, the sample count follows the
+    // emulated cycles, so the file does not depend on the host's timing.
     EmulationController controller(wavPath.empty() ? AudioDevice::OutputMode::Host
                                                    : AudioDevice::OutputMode::Offline);
-    // Everything from here to `controller.start()` below runs before the
-    // CPU worker exists, so the raw accessor is correct: there is no second
-    // thread to race. The one access inside the run loop takes lockState().
+    // Everything from here to `controller.start()` runs before the CPU worker
+    // exists, so the raw accessors race with nothing; the run loop after it
+    // takes lockState().
+    // II/II+ mode is the default: enough for DOS 3.3. --rom changes the file,
+    // not the memory mode; --iie changes the mode.
     // setIIEMode BEFORE loadAppleIIRom: the loader only splits a //e dump into
     // the internal $C100-$CFFF ROM when the mode is already on (pom2_bench,
     // MainWindow::applyProfile).
@@ -741,10 +702,8 @@ int main(int argc, char** argv)
         controller.cpu().setCpuMode(M6502::CpuMode::NMOS);
     // The character generator of that machine, as a profile switch picks it
     // (ProfileSwitch.cpp step 6, loadProfileCharRom): a //e's 4 KB set with
-    // MouseText and lower case, a ][+'s 2 KB one. None was loaded before
-    // 2026-12-16, so every capture drew POM2's built-in font: a //e banner in
-    // capitals, MouseText as inverse letters. No usable dump: the built-in
-    // font, as before.
+    // MouseText and lower case, a ][+'s 2 KB one. No usable dump: POM2's
+    // built-in font (capitals only, MouseText drawn as inverse letters).
     {
         const pom2::ProfileCharRom set = pom2::loadProfileCharRom(
             !iie ? pom2::SystemProfile::AppleIIPlus
@@ -800,19 +759,16 @@ int main(int argc, char** argv)
         controller.memory().slotBus().plug(7, std::move(card));
     }
     DiskIICard* diskRaw = nullptr;
-    // A Disk II with an EMPTY drive is worse than no Disk II at all for the
-    // capture smoke: the II+ autostart ROM hands control to the boot PROM,
-    // which spins forever waiting for a disk that is never coming, and the
-    // capture is the uninitialised text page. With no controller the same ROM
-    // falls through to Applesoft and draws its banner — which is what we want
-    // to photograph. Packages omit the legacy default disk, so this is the
-    // normal path without an explicit --disk there.
+    // No Disk II rather than an EMPTY one in a capture: the autostart ROM hands
+    // control to the boot PROM, which waits forever for a disk, and the capture
+    // is the uninitialised text page. Without the card the ROM falls through to
+    // the Applesoft banner. The normal path in a package with no --disk.
     const bool plugDiskII = (!captureMode && !cardBoot) || !diskPath.empty();
     if (plugDiskII) {
         auto disk = std::make_unique<DiskIICard>();
-        // As every other host does: without the CPU an access is stamped at
-        // its instruction's start, and POM2's own sequencer (no P6 PROM) then
-        // dropped a bit of every byte written (2026-12-14).
+        // Required: without the CPU an access is stamped at its instruction's
+        // start, and POM2's own sequencer (no P6 PROM) then drops a bit of
+        // every byte written.
         disk->setCpu(&controller.cpu());
         if (!promPath.empty() && !disk->loadBootRom(promPath)) {
             std::fprintf(stderr, "PROM load failed\n");
@@ -826,11 +782,9 @@ int main(int argc, char** argv)
                                         "../../roms/diskii_p6.rom" });
             if (!lss.empty()) (void)disk->loadLssRom(lss);
         }
-        // …and the 13-sector pair (341-0009 boot + 341-0010 LSS), exactly as
-        // SlotCardFactory does for the GUI. Without them the card cannot flip
-        // to serving13_, so every DOS 3.1/3.2/3.2.1 image mounted here hung
-        // at the boot PROM — and the card's own warning blamed
-        // `roms/disk2_13.rom` for being missing while it ships in the tree.
+        // …and the 13-sector pair (341-0009 boot + 341-0010 LSS), as
+        // SlotCardFactory does. Without them the card cannot flip to serving13_
+        // and every DOS 3.1/3.2/3.2.1 image hangs at the boot PROM.
         {
             const std::string boot13 = findAsset(
                 "roms/disk2_13.rom", { "../roms/disk2_13.rom",
@@ -849,9 +803,8 @@ int main(int argc, char** argv)
         controller.memory().slotBus().plug(6, std::move(disk));
     }
 
-    // No TCP listener in capture mode: it is the one part of this binary that
-    // can fail for reasons that have nothing to do with the package (a busy
-    // port on a shared CI runner), and nothing in capture mode talks to it.
+    // No TCP listener in capture mode: nothing there talks to it, and a busy
+    // port on a shared CI runner would fail the package smoke.
     if (!captureMode) {
         auto ssc = std::make_unique<SuperSerialCard>(SuperSerialCard::kDefaultSlot);
         // Apple's EPROM when it is there, as SlotCardFactory does for the GUI.
@@ -946,28 +899,19 @@ int main(int argc, char** argv)
         controller.memory().slotBus().plug(testPortSlot, std::move(tp));
     }
 
-    // Hard reset loads the motherboard reset vector; reset the slot bus
-    // as well so DiskIICard can re-arm its trace flags. Autostart firmware
-    // initializes the machine before scanning slots and entering $C600;
-    // the original monitor needs the explicit fallback below.
+    // The slot bus too, so DiskIICard re-arms its trace flags.
     controller.cpu().hardReset();
     controller.memory().slotBus().reset();
     if (diskRaw) diskRaw->seekTrack0();
-    // Let the ROM's own Autostart cold-start do the booting when it HAS one.
-    // It sets up the page-3 vectors, the text window and the screen clear
-    // that a DOS greeting relies on, and it jumps to $C600 by itself.
-    // Poking PC=$C600 unconditionally, as this used to, skips all of that:
-    // DOS 3.3's boot1 survives it, DOS 3.2's does not — every .d13 here left
-    // the screen on the raw power-on pattern (17 262 lit pixels, byte for
-    // byte the same on two different masters) while the same disk booted to
-    // `]` in tests/dos32_boot_trace, which lets the ROM start itself.
+    // Let an Autostart ROM boot by itself: its cold start sets the page-3
+    // vectors, the text window and the cleared screen a DOS greeting relies on,
+    // then jumps to $C600. Poking PC=$C600 skips that: DOS 3.3's boot1 survives
+    // it, DOS 3.2's does not (the ROM starts itself in tests/dos32_boot_trace).
     //
     // hardReset() has just put PC on the reset vector, so that vector IS the
-    // test: an Autostart ROM points it into its own cold-start ($FA62 on the
-    // II+), the original Apple ][ monitor (apple2o.rom) points it at $FF59 —
-    // no autostart, no boot, and there the poke is the only way in. With no
-    // Disk II plugged (capture mode without a selected disk), $C600 holds
-    // nothing, so never poke.
+    // test: an Autostart ROM points into its cold start ($FA62 on the II+), the
+    // original ][ monitor (apple2o.rom) at $FF59, where the poke is the only way
+    // in. With no Disk II plugged $C600 holds nothing: never poke.
     if (diskRaw && controller.cpu().getProgramCounter() >= 0xFF00)
         controller.cpu().setProgramCounter(0xC600);
     controller.setMode(EmulationController::Mode::Running);
@@ -994,21 +938,21 @@ int main(int argc, char** argv)
         controller.setOsCallTrace(trace);
     }
 
-    // ─── Capture mode ──────────────────────────────────────────────────────
-    // tickFrame() runs one frame's cycles INLINE — the same single-threaded
-    // path the WASM build uses. No worker thread and no wall-clock pacing, so
-    // the run is deterministic and takes as long as the host needs rather than
-    // N/60 seconds: 300 frames land in well under a second on any runner.
-    // The video standard, in both modes: set only in capture mode, --pal
-    // left the interactive (telnet) mode on NTSC with no word (bug hunt
-    // 2026-12-09).
+    // The video standard, for both modes and with the cards plugged: it is what
+    // hands every card the crystal clock (setStandardClock), as the GUI's
+    // applyProfile does. Without it the Disk II has none, and this tool cannot
+    // see a clock-ratio defect the GUI shows (STORAGE-015).
     controller.setVideoStandard(pal ? VideoStandard::PAL : VideoStandard::NTSC);
     controller.setCyclesPerFrame(pom2VideoTiming(controller.getVideoStandard()).cyclesPerFrame);
+    // ─── Capture mode ──────────────────────────────────────────────────────
+    // The SMOKE the release packages run: it proves the packaged binary found
+    // its roms/, executed 6502 code and drew a frame, which --help cannot.
+    // Deterministic: tickFrame() runs each frame's cycles INLINE, the WASM
+    // build's single-threaded path, with no wall-clock pacing.
     if (captureMode) {
         // With --load / --run, --until is a question about the PROGRAM: it is
-        // armed when the program starts (launch() below), or the ROM's own
-        // boot — COUT at $FDED, say — stopped the run before it began and
-        // blamed the launch (bug hunt 2026-11-19).
+        // armed in launch() below, or the ROM's own boot (COUT at $FDED, say)
+        // would stop the run before the program began.
         if (untilAddr >= 0 && runAddr < 0) {
             // The run-control debugger is what stops a machine at an address;
             // arming it puts the CPU on its debugged loop for this run.
@@ -1016,18 +960,11 @@ int main(int argc, char** argv)
             controller.debugger().addBreakpoint(static_cast<uint16_t>(untilAddr));
             controller.syncDebugHook();
         }
-        // --load / --run: the program goes in once the ROM has finished its
-        // cold start and waits for a key — [C] every Apple II Monitor reads
-        // the keyboard through KSW, which a cold start points at KEYIN $FD1B.
-        // Not at reset: the ROM's cold start (and a disk's boot sector at
-        // $0800) would overwrite a program loaded before it, and the program
-        // finds the machine a user would — screen, vectors, DOS if booted.
         // --trace-file / --profile: armed at the start of the run, or at the
         // launch of a --load program (the ROM's boot is not the question).
         pom2::InstructionTrace trace;
         trace.setSymbols(symbols);
-        // The run is already bounded by --frames / --cycles: no line cap
-        // here, the user asked for the whole of it.
+        // No line cap: --frames / --cycles already bound the run.
         trace.setMaxLines(0);
         bool instrumented = false;
         auto instrument = [&]() -> bool {
@@ -1050,6 +987,12 @@ int main(int argc, char** argv)
             instrumented = true;
             return true;
         };
+        // --load / --run: the program goes in once the ROM has finished its
+        // cold start and waits for a key — [C] every Apple II Monitor reads
+        // the keyboard through KSW, which a cold start points at KEYIN $FD1B.
+        // Not at reset: the cold start (and a disk's boot sector at $0800) would
+        // overwrite it, and the program would not find the machine a user
+        // would (screen, vectors, DOS if booted).
         constexpr uint16_t kLaunchAt = 0xFD1B;
         bool launchPending = runAddr >= 0;
         bool instrumentFailed = false;
@@ -1078,8 +1021,7 @@ int main(int argc, char** argv)
                 launchPending = false;
             }
             // A trace file that cannot be created ends the run as a usage
-            // error, as it does without --load — it used to be ignored and
-            // took --profile down with it (bug hunt 2026-11-19).
+            // error, as it does without --load.
             if (!instrument()) instrumentFailed = true;   // takes the lock itself
             // The breakpoint parked the machine (noteDebuggerStop); resume it.
             controller.setMode(EmulationController::Mode::Running);
@@ -1089,11 +1031,6 @@ int main(int argc, char** argv)
         else
             std::fprintf(stderr, "[POM2 headless] capture: running %d frames\n", frames);
 
-        // The video standard, as the GUI's applyProfile always sets it, with
-        // the cards plugged: it is what hands every card the crystal clock
-        // (setStandardClock). Without it the Disk II never had one, so this
-        // tool could not see a clock-ratio defect the GUI showed (STORAGE-015).
-        // (Set before this branch, for the interactive mode too.)
         // --speed: exactly what the GUI's speed menu does (MainWindow_Chrome
         // speed.2x ... speed.8x): the frame's cycle budget times N.
         if (speedMul > 1)
@@ -1118,10 +1055,9 @@ int main(int argc, char** argv)
         // Samples owed = the emulated time run so far at the device rate,
         // mixed after every frame: the cycles decide, not the host clock.
         // The clock the speaker is GIVEN once the run starts (the standard's,
-        // times the speed menu) — not emulatedCpuClockHz() here, which before
-        // the first frame still derives from the NTSC frame budget: under
-        // --pal or --speed the WAV came out too long and slow (bug hunt
-        // 2026-11-19).
+        // times the speed menu) — not emulatedCpuClockHz(), which before the
+        // first frame still derives from the NTSC frame budget: under --pal or
+        // --speed the WAV would be too long and slow.
         const double wavClock = pom2VideoTiming(controller.getVideoStandard()).cpuClockHz * speedMul;
         uint64_t wavMixed = 0;
         std::vector<float> wavBuf;
@@ -1307,15 +1243,9 @@ int main(int argc, char** argv)
             }
             std::fprintf(stderr, "[POM2 headless] wrote %s\n", shotPath.c_str());
         }
-        // A single flat colour means the machine never drew anything — a ROM
-        // that failed to load, a CPU that never ran, a display that produced
-        // nothing. That is precisely the class of failure a packaged binary
-        // hits and `--help` sails straight past, so it is an ERROR here, not a
-        // remark. Distinct exit code: a CI log should say which check failed.
-        //
-        // Not when the run was scripted: a program stopped at an address, or
-        // after a counted number of cycles, need not have drawn anything, and
-        // the caller asked a different question.
+        // One flat colour is an ERROR with its own exit code (frameStats), except
+        // in a scripted run: a program stopped at an address, or after a counted
+        // number of cycles, need not have drawn anything.
         if (scripted) return scriptedExit;
         if (halted) return scriptedExit;
         if (st.differing == 0) {
@@ -1332,9 +1262,6 @@ int main(int argc, char** argv)
     std::signal(SIGTERM, onSignal);
     pom2::stopOnHangup<onSignal>();
 
-    // Boot wait loop. Each iteration sleeps 100 ms, tracks emulated
-    // seconds via cycleCounter, and once enough time has elapsed sends
-    // the setup paste once (so the SSC slot is wired to BASIC's CSW/KSW).
     bool pasted = !doSetup;
     // Order matters: PR#2 patches the CHARACTER OUTPUT vector (CSWL/CSWH)
     // first, so the BASIC prompt and any echo go straight to the SSC. The
@@ -1357,13 +1284,10 @@ int main(int argc, char** argv)
 
     while (!g_quit) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        // The cycle counter is plain (non-atomic) machine state that the CPU
-        // worker writes on every Memory::advanceCycles, so sampling it needs
-        // stateMutex — same as MainWindow::renderStatusBar's achieved-clock
-        // readout and AiControlServer's /status. Reading it bare here was a
-        // real data race (caught by a ThreadSanitizer run of this binary);
-        // benign on x86-64, but it is still UB and the wrong example to set.
-        // `pasteText` below takes the keyboard's own lock (`Keyboard::mtx_`), so it stays outside.
+        // The cycle counter is plain (non-atomic) state the CPU worker writes on
+        // every Memory::advanceCycles: reading it without stateMutex is a data
+        // race. `pasteText` below takes the keyboard's own lock
+        // (`Keyboard::mtx_`), so it stays outside.
         uint64_t cycles = 0;
         {
             auto st = controller.lockState();

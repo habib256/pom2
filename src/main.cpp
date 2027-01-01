@@ -40,9 +40,8 @@
 #include "WindowCapture.h"
 #include "WindowFit.h"
 #include "Version.h"
-// MainWindow.h now forward-declares EmulationController and Apple2Display
-// to keep its include cone lean. main.cpp dereferences both via
-// MainWindow::emul() / displayRef() so it needs the full types.
+// MainWindow.h only forward-declares these two; MainWindow::emul() /
+// displayRef() are dereferenced here.
 #include "Apple2Display.h"
 #include "EmulationController.h"
 #include "CassetteDevice.h"
@@ -181,9 +180,8 @@ static void glfw_char_callback(GLFWwindow* w, unsigned int codepoint)
 {
     ImGui_ImplGlfw_CharCallback(w, codepoint);
     if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w))) {
-        // Skip the codepoint when ImGui is capturing keyboard (a text
-        // input field, a focused editor, etc.). Otherwise the Apple II eats
-        // every keystroke even when the user is editing a control widget.
+        // ImGui has the keyboard (a text field, a focused editor): the
+        // keystroke is not the Apple II's.
         // (The Alt → Apple-key rule is NOT this gate: HostAltKeys.h.)
         if (!ImGui::GetIO().WantCaptureKeyboard) mw->onChar(codepoint);
     }
@@ -210,25 +208,22 @@ static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mo
 #endif
     ImGui_ImplGlfw_KeyCallback(w, key, sc, action, mods);
 
-    // Alt-F4 = quit, handled by POM2 itself rather than relying on the
-    // window manager. This matters in exclusive full-screen kiosk, which
-    // has no menu / toolbar / close button and where some WMs don't
-    // intercept the combo. Requesting close here feeds the normal
-    // clean-shutdown path (the main loop watches glfwWindowShouldClose),
-    // so pending saves / tape dumps still run. Routed before the
-    // MainWindow forward and independent of ImGui keyboard capture.
+    // Alt-F4 = quit, handled here rather than left to the window manager:
+    // exclusive full-screen kiosk has no close button and some WMs don't
+    // intercept the combo. Requesting a close feeds the normal clean
+    // shutdown, so pending saves / tape dumps still run. Independent of
+    // ImGui keyboard capture.
     if (key == GLFW_KEY_F4 && action == GLFW_PRESS && (mods & GLFW_MOD_ALT)) {
         glfwSetWindowShouldClose(w, GLFW_TRUE);
         return;
     }
 
     if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w))) {
-        // Caps-lock is reported in `mods` on every key event (we asked for
-        // GLFW_LOCK_KEY_MODS in main), so latch it here — before the
-        // ImGui-capture gate in MainWindow::onKey, which would otherwise miss the toggle
-        // whenever a text field has focus. The status bar surfaces it: a
-        // stuck caps-lock is a classic "why won't this game take my input"
-        // trap on the Apple II.
+        // Latched here, before the ImGui-capture gate in MainWindow::onKey,
+        // which would miss the toggle whenever a text field has focus. In
+        // `mods` on every key event because main asks for
+        // GLFW_LOCK_KEY_MODS. The status bar shows it: a stuck caps-lock is
+        // a classic "why won't this game take my input" trap.
         mw->setHostCapsLock((mods & GLFW_MOD_CAPS_LOCK) != 0);
 
         // MainWindow routes global shortcuts, tool focus and guest releases.
@@ -238,11 +233,9 @@ static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mo
 
 static void glfw_cursor_pos_callback(GLFWwindow* w, double x, double y)
 {
-    // Forward to ImGui first so it tracks the cursor for hover detection.
     ImGui_ImplGlfw_CursorPosCallback(w, x, y);
-    // Then route to the Apple II Mouse Card. MainWindow gates on
-    // whether the cursor is inside the Apple II Screen widget rect —
-    // outside, this is a no-op and ImGui handles the cursor normally.
+    // Then the Apple II Mouse Card: a no-op when the cursor is outside the
+    // Apple II Screen widget rect (MainWindow gates on it).
     if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w))) {
         mw->onMouseMove(x, y);
     }
@@ -252,11 +245,9 @@ static void glfw_mouse_button_callback(GLFWwindow* w, int button, int action, in
 {
     ImGui_ImplGlfw_MouseButtonCallback(w, button, action, mods);
     if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w))) {
-        // Always forward to MainWindow — it does its own
-        // cursor-in-screen-rect check (same gate as the cursor-position
-        // callback). The `WantCaptureMouse` gate is too coarse: the
-        // Apple II Screen is itself an ImGui window, so clicks inside
-        // the screen widget would otherwise be swallowed by ImGui.
+        // Always forwarded: MainWindow does its own cursor-in-screen-rect
+        // check. A `WantCaptureMouse` gate is too coarse — the Apple II
+        // Screen is itself an ImGui window, its clicks would be swallowed.
         mw->onMouseButton(button, action);
     }
 }
@@ -277,9 +268,8 @@ static void glfw_window_focus_callback(GLFWwindow* w, int focused)
 
 static void glfw_drop_callback(GLFWwindow* w, int count, const char** paths)
 {
-    // Honour the README's "drop a .woz/.dsk on the window" promise: route
-    // the dropped image(s) through MainWindow, which classifies each one
-    // (Disk II / SmartPort 3.5" / ProDOS HDV) and boots it.
+    // MainWindow classifies each image (Disk II / SmartPort 3.5" / ProDOS
+    // HDV) and boots it.
     if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w))) {
         mw->onFileDrop(count, paths, true);
     }
@@ -293,10 +283,10 @@ namespace {
 MainWindow* gPersistTarget = nullptr;
 bool gPageHidden = false;
 bool gResumeAfterVisibility = false;
-/// Seconds between two heartbeat persists. The desktop writes this state once,
-/// at exit; the browser has no exit, so it writes it on a clock. Long enough
-/// that an idle tab is doing nothing measurable, short enough that a visitor
-/// who changes something and closes the tab a moment later keeps it.
+/// Seconds between two heartbeat persists: the desktop writes this state at
+/// exit, the browser has no exit. Long enough that an idle tab does nothing
+/// measurable, short enough that a visitor who changes something and closes
+/// the tab a moment later keeps it.
 constexpr double kBrowserPersistSeconds = 10.0;
 } // namespace
 
@@ -370,10 +360,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE int pom2_browser_running()
 static void saveRecordingsAtQuit(MainWindow& mainWindow, const pom2::CliPlan& plan)
 {
     // ── A recording of host input still running at quit is saved ────────
-    // Stop (File menu) and a recording that ended by itself
-    // (MainWindow::pollInputRecording) were its only savers: quitting
-    // mid-recording threw it away. Same folder and name as Stop's. The
-    // worker is parked first, so the recording ends on a slice boundary.
+    // Same folder and name as Stop's (File menu; the other saver is
+    // MainWindow::pollInputRecording). The worker is parked first, so the
+    // recording ends on a slice boundary.
     {
         EmulationController& emul = mainWindow.emul();
         if (emul.inputJournalMode() == EmulationController::InputJournalMode::Recording ||
@@ -394,14 +383,9 @@ static void saveRecordingsAtQuit(MainWindow& mainWindow, const pom2::CliPlan& pl
     }
 
     // ── --save-tape: dump the cassette before anything is torn down ─────
-    // The flag and --save-tape-format were parsed, documented in the usage
-    // and in the README, and then consumed by nobody: resolveSaveTapePath()
-    // had zero callers, so a session recorded with --rec and --save-tape
-    // exited with the recording still only in RAM. This is the clean-shutdown
-    // point — MainWindow is still alive, and the commit goes through the same
-    // atomic write-back the deck's Save uses. The worker is still running
-    // here (~MainWindow stops it), so stop it first: cycles recorded after
-    // the copy were dropped from the saved tape.
+    // The commit goes through the same atomic write-back the deck's Save
+    // uses. The worker is still running here (~MainWindow stops it), so stop
+    // it first: cycles recorded after the copy would be missing from the tape.
     if (!plan.saveTapePath.empty()) {
         mainWindow.emul().stop();
         const std::string out =
@@ -436,8 +420,7 @@ static void saveAtSessionEnd(GLFWwindow* w)
 
 /// Set by the SIGINT handler installed around the pre-window TNFS fetch, and
 /// polled by it between chunks. File-scope because a signal handler cannot
-/// capture: it is the hook a future UI (a Cancel button on a progress panel)
-/// sets instead, without the fetch learning anything new.
+/// capture; a future UI's Cancel button could set it instead.
 static std::atomic<bool> g_tnfsAbort{false};
 
 int main(int argc, char* argv[])
@@ -452,8 +435,8 @@ int main(int argc, char* argv[])
     auto plan = pom2::parseCli(argc, argv, helpRequested);
 #ifdef __EMSCRIPTEN__
     // In the browser the argv is a link's parameters: a refusal is said on
-    // the page (shell.html pom2StartFailed), not only on the console where
-    // the splash hid it (bug hunt 2026-12-10).
+    // the page (shell.html pom2StartFailed), not only on the console, which
+    // the splash hides.
     if (helpRequested || !plan) {
         EM_ASM({ if (globalThis.pom2StartFailed)
                      pom2StartFailed("the link's parameters were refused (see the console)"); });
@@ -471,13 +454,11 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    // Clear yesterday's crash debris out of the config directory before
-    // anything writes there. Every atomic commit in POM2 goes through a
-    // sibling `*.pom2tmp`, and a process killed between the write and the
-    // rename leaves one behind for good: the name carries the dead pid, so no
-    // later run picks it up again. Nothing else ever removes them. 24 h of
-    // slack so a second POM2 writing in the same directory RIGHT NOW is never
-    // the file we delete. Best effort, and silent unless something went.
+    // Clear crash debris out of the config directory before anything writes
+    // there: a process killed between an atomic commit's write and its rename
+    // leaves a `*.pom2tmp` named after the dead pid, which nothing else ever
+    // removes. 24 h of slack, so a second POM2 writing in the same directory
+    // RIGHT NOW never loses its file. Best effort.
     if (const std::filesystem::path cfgDir = pom2::userConfigDir();
         !cfgDir.empty()) {
         if (const std::size_t swept = pom2::sweepStaleTempSiblings(cfgDir))
@@ -528,16 +509,13 @@ int main(int argc, char* argv[])
 
 #if POM2_GL_ES
     // GLES 3.0 tier — WebGL2 in the browser, Mesa V3D on a Raspberry Pi.
-    //
-    // WebGL2 ≈ OpenGL ES 3.0. ImGui's OpenGL3 backend selects shader
-    // source variant from the GLSL version string — desktop "#version
-    // 150" produces shaders WebGL2 can't compile, so ImGui silently
-    // draws nothing (CPU + audio keep running → black canvas symptom).
-    // CMake forces -sUSE_WEBGL2 / MIN=MAX=2 so the actual context is
-    // always WebGL2 regardless of these hints; we still set them so
-    // GLFW's Emscripten port doesn't fight us. GLFW_ALPHA_BITS=0 → the
-    // canvas is opaque, otherwise the page background bleeds through
-    // wherever we don't draw.
+    // ImGui's OpenGL3 backend picks its shader variant from this string: the
+    // desktop "#version 150" gives shaders WebGL2 can't compile and ImGui
+    // silently draws nothing (CPU + audio keep running → black canvas).
+    // CMake forces -sUSE_WEBGL2 / MIN=MAX=2, so the browser's context is
+    // always WebGL2; the hints only keep GLFW's Emscripten port in step.
+    // GLFW_ALPHA_BITS=0 → opaque canvas, otherwise the page background
+    // bleeds through wherever we don't draw.
     const char* glsl_version = "#version 300 es";
     glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
@@ -548,9 +526,8 @@ int main(int argc, char* argv[])
     // out a GLES context when the X server advertises
     // GLX_EXT_create_context_es2_profile, and V3D — the Pi's driver, the whole
     // reason this tier exists — does not. Without this hint GLFW picks GLX by
-    // default on Linux and context creation fails, which looks exactly like the
-    // desktop-GL failure this tier was added to avoid. Emscripten's GLFW port
-    // has no such knob (and needs none), hence the guard.
+    // default on Linux and context creation fails. Emscripten's GLFW port has
+    // no such knob, hence the guard.
     glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
 #  endif
 #else
@@ -631,8 +608,7 @@ int main(int argc, char* argv[])
         window = glfwCreateWindow(kDefaultWindowWidth, kDefaultWindowHeight,
                                   kWindowTitle, nullptr, nullptr);
 #ifndef __EMSCRIPTEN__
-        // The default is wider than a 1366x768 laptop: the first launch opened
-        // with its right and bottom edges off the screen. Keep it inside the
+        // The default is wider than a 1366x768 laptop. Keep it inside the
         // work area, title bar included — the one rule every placement of the
         // window follows (WindowFit.h). A saved geometry is applied later
         // (MainWindow::setGlfwWindow, MainWindow_Geometry.cpp) and replaces
@@ -650,7 +626,7 @@ int main(int argc, char* argv[])
     }
     if (!window) {
         // A PC with no graphics driver, or a remote or virtual one, has no
-        // OpenGL 3.2. POM2 used to exit there without a word.
+        // OpenGL 3.2: say so rather than exit without a word.
         pom2::reportStartupFailure(
             "This computer did not give POM2 an OpenGL window.\n\n"
 #if POM2_GL_ES
@@ -668,9 +644,7 @@ int main(int argc, char* argv[])
     // The canvas fills the browser page (wasm/shell.html), and the GLFW
     // window — so ImGui's main viewport and the DockSpace over it — follows
     // its CSS size: a wider browser window is width the panels can dock
-    // into. It used to stay 1125x825 and the page letterboxed it, leaving
-    // black bars nothing could use. Not GLFW_SCALE_TO_MONITOR: the backing
-    // store stays in CSS pixels, as it was.
+    // into. Not GLFW_SCALE_TO_MONITOR: the backing store stays in CSS pixels.
     {
         auto fitCanvas = [](int, const EmscriptenUiEvent*, void* w) -> EM_BOOL {
             double cssW = 0.0, cssH = 0.0;
@@ -692,62 +666,42 @@ int main(int argc, char* argv[])
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
 
-    // Docking. POM2 ships ~33 free-floating panels; without docking they pile
-    // up on top of each other and of the Apple II screen, and the user spends
-    // the session dragging windows out of the way. `MainWindow::render()`
-    // hosts a DockSpace over the viewport work area and seeds a curated
-    // default layout the first time (see applyDockLayout).
-    //
-    // Multi-viewport is deliberately NOT enabled: it would move panels into
-    // separate OS windows, which means per-viewport GL contexts and a
-    // different render loop. Docking alone is the part that pays here.
+    // Docking: `MainWindow::render()` hosts a DockSpace over the viewport work
+    // area and seeds a curated default layout the first time (applyDockLayout).
+    // Multi-viewport is deliberately NOT enabled: panels in separate OS
+    // windows mean per-viewport GL contexts and a different render loop.
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     // Dock by dragging a tab/title bar as usual — no modifier. The screen
     // window's own NoMove flag keeps it from being dragged out by accident.
     io.ConfigDockingWithShift = false;
     // Leave `ConfigDpiScaleFonts` off: it would silently overwrite
     // `style.FontScaleDpi`, which Pom2Theme owns (monitor scale × user zoom).
-    // Two writers on one field is how the zoom control would start fighting
-    // the monitor scale.
     io.ConfigDpiScaleFonts     = false;
     io.ConfigDpiScaleViewports = false;
-    // Note: ImGui's global `ConfigWindowsMoveFromTitleBarOnly` would be
-    // the obvious knob to make the Apple II Screen content-area click-
-    // through, but the user wants only THAT window restricted (others
-    // keep the comfort of drag-from-anywhere). We instead apply
-    // `ImGuiWindowFlags_NoMove` to the Apple II Screen and roll our
-    // own title-bar drag inside `MainWindow::renderScreenWindow`.
-    // Persist ImGui window positions / sizes / docking state to
-    // userConfigDir()/imgui.ini, beside the normal state.cfg. MainWindow
-    // seeds the initial docking layout; subsequent launches restore the
-    // user's placement. With no configuration directory, use
-    // $HOME/.pom2_imgui.ini, or cwd imgui.ini when HOME is absent.
-    // Kiosk keeps a deterministic startup layout and must not restore or
-    // overwrite the user's desktop window placement. WASM used to be lumped
-    // in with it for the same reason — but "deterministic" there meant "the
-    // browser build cannot remember anything", which is the bug, not the
-    // policy. It now persists like the desktop, into the IDBFS mount; a
-    // visitor who drags the panels into a mess still has View → Layout to
-    // get back to a curated one.
+    // Not the global `ConfigWindowsMoveFromTitleBarOnly`: only the Apple II
+    // Screen is restricted, the other windows drag from anywhere. It gets
+    // `ImGuiWindowFlags_NoMove` and its own title-bar drag
+    // (`MainWindow::renderScreenWindow`).
+    //
+    // ImGui's layout persists to userConfigDir()/imgui.ini, beside state.cfg
+    // (in the browser, on the IDBFS mount). With no configuration directory:
+    // $HOME/.pom2_imgui.ini, or cwd imgui.ini when HOME is absent. Kiosk keeps
+    // a deterministic startup layout and must not restore or overwrite the
+    // user's desktop window placement.
     static std::string iniPath;
     if (plan->kiosk) {
         io.IniFilename = nullptr;
     } else {
         namespace fs = std::filesystem;
-        // Same directory as state.cfg, from the same function — the copy of
-        // the platform dance that used to live here drifted from Settings's
-        // under Emscripten, which is how the browser build ended up writing
-        // its layout to a filesystem that does not survive a reload.
+        // Same directory as state.cfg, from the same function: a second copy
+        // of the platform rules would drift from Settings's.
         if (const fs::path dir = pom2::userConfigDir(); !dir.empty()) {
             iniPath = pom2::utf8(dir / "imgui.ini");
             // Up to v0.8.5 this file lived at ~/.config/POM2/imgui.ini on
             // every Unix (macOS included) and in the launch directory on
-            // Windows, while state.cfg already used the per-platform
-            // directory. Moving it under userConfigDir() would have left
-            // every existing user's dock layout behind, with nothing to
-            // re-seed it (ui_dock_seeded stays true in state.cfg) — every
-            // panel floating on the first launch after upgrade. Carry the
-            // old file over, once, when the new place is empty.
+            // Windows. Carry the old file over, once, when the new place is
+            // empty: nothing would re-seed the layout (ui_dock_seeded stays
+            // true in state.cfg) and every panel would float after an upgrade.
             std::error_code ec;
             if (!fs::exists(pom2::fsPath(iniPath), ec)) {
                 std::vector<fs::path> legacy;
@@ -772,25 +726,24 @@ int main(int argc, char* argv[])
             iniPath = "imgui.ini";
         }
 #ifdef __EMSCRIPTEN__
-        // Manual ini handling in the browser. Not a style preference: with
-        // `IniFilename` set, ImGui writes the file from inside NewFrame and
-        // tells nobody, and a write to the IDBFS mount that nobody hears
-        // about is a write that never reaches IndexedDB (PersistentFs.h).
-        // Driving load and save ourselves gives us the one thing the
-        // automatic path withholds — the moment the file changed.
+        // Manual ini handling: with `IniFilename` set, ImGui writes the file
+        // from inside NewFrame and tells nobody, and a write to the IDBFS
+        // mount that nobody hears about never reaches IndexedDB
+        // (PersistentFs.h).
         io.IniFilename = nullptr;
 #else
-        // The desktop drives it too (saveImguiIni): ImGui's own writer is a
-        // plain fopen("wt") every 5 s, and a kill or a power loss during it
-        // left an empty or torn layout; two windows on one config directory
-        // interleaved their writes (bug hunt 2026-12-09). Written through
-        // the atomic commit every other config file uses.
+        // The desktop drives it too, through an atomic commit (saveImguiIni):
+        // ImGui's own writer is a plain fopen("wt") every 5 s, so a kill or a
+        // power loss tears the layout, and two windows on one config
+        // directory interleave their writes.
         io.IniFilename = nullptr;
 #endif
         // The layout is read HERE, on every host, through the window renames
         // (UserLayouts.h renameLegacyWindows): a window POM2 has renamed keeps
         // the place its old name had. ImGui does not read the file again once
-        // settings were loaded from memory, and IniFilename is null on every host: POM2 writes the file itself (saveImguiIni on the desktop, SaveIniSettingsToDisk in the browser loop).
+        // settings were loaded from memory. IniFilename is null on every host:
+        // POM2 writes the file itself (saveImguiIni on the desktop,
+        // SaveIniSettingsToDisk in the browser loop).
         {
             std::error_code ec;
             if (std::filesystem::exists(pom2::fsPath(iniPath), ec) && !ec) {
@@ -804,14 +757,11 @@ int main(int argc, char* argv[])
             }
         }
     }
-    // POM2's own style, replacing bare StyleColorsDark(). The headline change
-    // is that every window background is opaque — the stock dark theme's 0.94
-    // alpha made panels unreadable over a running HGR game.
-    //
-    // Applied here at 1:1 so the font-loading code below sees a valid style;
-    // the real scale (monitor DPI × the user's persisted zoom) is applied by
-    // `mainWindow.setDpiScale()` once the GLFW backend is initialised — the
-    // content-scale query below needs it.
+    // POM2's own style: every window background is opaque (the stock dark
+    // theme's 0.94 alpha is unreadable over a running HGR game). Applied here
+    // at 1:1 so the font loading below sees a valid style; the real scale
+    // (monitor DPI × the user's persisted zoom) comes with
+    // `mainWindow.setDpiScale()`, once the GLFW backend is initialised.
     pom2::applyTheme(pom2::UiAccent::Amber, 1.0f, 1.0f);
 
     // Report the caps-lock *lock* state (not the key press) in the modifier
@@ -831,12 +781,10 @@ int main(int argc, char* argv[])
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
 #ifdef __EMSCRIPTEN__
-    // The Emscripten GLFW port doesn't feed wheel events to ImGui, so
-    // io.MouseWheel stayed 0 in the browser (3D voxel zoom did nothing).
-    // Register a DOM wheel handler that feeds ImGui directly, with the same
-    // delta scaling as ImGui's own backend handler. We do this surgically
-    // rather than ImGui_ImplGlfw_InstallEmscriptenCallbacks() so its canvas-
-    // resize / fullscreen hooks don't fight wasm/shell.html's own sizing.
+    // The Emscripten GLFW port doesn't feed wheel events to ImGui: this DOM
+    // handler does, with the delta scaling of ImGui's own backend handler.
+    // Not ImGui_ImplGlfw_InstallEmscriptenCallbacks(): its canvas-resize /
+    // fullscreen hooks would fight wasm/shell.html's own sizing.
     emscripten_set_wheel_callback("#canvas", nullptr, false,
         [](int, const EmscriptenWheelEvent* e, void*) -> EM_BOOL {
             // A wheel with ctrlKey is a trackpad PINCH in Chrome / Firefox /
@@ -865,14 +813,11 @@ int main(int argc, char* argv[])
 
     // ── A boot disk that lives on a TNFS server ──────────────────────────
     // `POM2 tnfs://host/path/image.po` pulls the image into a local cache and
-    // then becomes an ordinary positional disk — so classifyDiskForSlot picks
-    // the drive, the two-phase mount moves it in off the state mutex, and
-    // writes land on the local copy. TNFS is served read-only here, and a
-    // local copy is the only honest place for a write to go.
+    // then becomes an ordinary positional disk. TNFS is served read-only
+    // here: writes land on the local copy.
     //
-    // Done HERE, before the window loop rather than inside the boot
-    // countdown: the fetch is seconds of blocking network I/O, and the boot
-    // countdown runs between frames on the UI thread.
+    // Done HERE, before the window loop: the fetch is seconds of blocking
+    // network I/O, and the boot countdown runs between frames on the UI thread.
     //
     // The `tnfs://` scheme is REQUIRED for the positional. parseTnfsUrl also
     // accepts a bare host/path — convenient in a text field — but a bare
@@ -889,25 +834,18 @@ int main(int argc, char* argv[])
                 (store.has_parent_path() ? store.parent_path()
                                          : std::filesystem::path("."))
                 / "tnfs_cache";
-            // Ctrl+C is the ONLY user interface that exists at this point —
-            // the fetch runs before the window loop, so there is no button to
-            // press and no frame being painted. Wire it to the limits' abort
-            // flag: the transfer checks it between chunks, gives up with a
-            // message naming how far it got, and the machine still comes up.
-            // Without this, SIGINT during a fetch killed the process outright.
-            //
-            // The handler writes one atomic<bool>; it is lock-free on every
-            // platform POM2 builds for, which is what makes it legal from a
-            // signal handler (a lock-free atomic is async-signal-safe).
+            // Ctrl+C is the ONLY user interface at this point. Wired to the
+            // limits' abort flag (a bare SIGINT would kill the process): the
+            // transfer checks it between chunks, gives up with a message
+            // naming how far it got, and the machine still comes up. The
+            // handler writes one lock-free atomic<bool>, async-signal-safe.
             static_assert(std::atomic<bool>::is_always_lock_free,
                           "the TNFS abort flag is set from a signal handler");
             g_tnfsAbort.store(false);
             const auto previousSigint = std::signal(SIGINT, [](int sig) {
-                // A SECOND Ctrl+C is the user telling us the first one did
-                // not work. Nothing in a fetch is interruptible faster than
-                // one per-request timeout, so rather than appear to swallow
-                // the interrupt, restore the default disposition and re-raise:
-                // the process then dies the way the terminal expects.
+                // A SECOND Ctrl+C: nothing in a fetch is interruptible faster
+                // than one per-request timeout, so restore the default
+                // disposition and re-raise rather than seem to swallow it.
                 // `signal` and `raise` are both async-signal-safe.
                 if (g_tnfsAbort.exchange(true)) {
                     std::signal(sig, SIG_DFL);
@@ -923,9 +861,8 @@ int main(int argc, char* argv[])
             if (got.ok) {
                 plan->bootDiskPath = got.localPath;
             } else {
-                // Same shape as a positional disk that will not mount: say so
-                // and carry on to a usable machine, rather than exiting and
-                // leaving the user with no way to look at anything.
+                // Like a positional disk that will not mount: say so and
+                // carry on to a usable machine.
                 pom2::log().error("CLI", "TNFS: " + got.error);
                 plan->bootDiskPath.clear();
             }
@@ -951,10 +888,9 @@ int main(int argc, char* argv[])
         }
     }
 
-    // A positional path that simply is not there used to reach the classifier
-    // and come back as "unrecognised disk image (extension/size)" — which
-    // sends the user checking the format of a file they mistyped the name of.
-    // Say what actually happened, before anything looks at the extension.
+    // A missing file is named as such before the classifier sees it: it would
+    // answer "unrecognised disk image (extension/size)", which sends the user
+    // checking the format of a file they mistyped the name of.
     if (!plan->bootDiskPath.empty()) {
         std::error_code existEc;
         if (!std::filesystem::exists(pom2::fsPath(plan->bootDiskPath), existEc)) {
@@ -976,11 +912,10 @@ int main(int argc, char* argv[])
     // Heap-owned, not a plain local, so its lifetime can END BEFORE the GL /
     // GLFW / ImGui teardown at the bottom of main(). ~MainWindow deletes GPU
     // objects — the About and keyboard textures, the paint/sprite editors'
-    // textures, and (through its members) Voxel3DRenderer's FBO + program.
-    // As a local it was destroyed after glfwTerminate(), i.e. every one of
-    // those glDelete* calls hit a context that no longer existed: undefined
-    // behaviour, and a driver-dependent crash at exit. See the `reset()`
-    // next to captureWindowGeometryNow() below.
+    // textures, and (through its members) Voxel3DRenderer's FBO + program —
+    // and a glDelete* after glfwTerminate() is undefined behaviour, a
+    // driver-dependent crash at exit. See the `reset()` next to
+    // captureWindowGeometryNow() below.
     auto mainWindowOwner = std::make_unique<MainWindow>(plan->forceIIPlus);
     MainWindow& mainWindow = *mainWindowOwner;
     if (plan->forceIIPlus) {
@@ -993,9 +928,6 @@ int main(int argc, char* argv[])
     // changes its desired video mode). The flag makes setGlfwWindow skip
     // the restore.
     mainWindow.setKioskMode(plan->kiosk);
-    // Hand the GLFW window to MainWindow BEFORE any applyProfile() call so
-    // the profile-driven title update (step 13 in applyProfile) sees a
-    // valid handle even when --preset triggers the switch.
     // FujiNet relay, armed BEFORE the machine boots so the autostart slot
     // scan finds a FujiNet on its first pass rather than falling through to
     // the Disk II and needing a manual reboot.
@@ -1015,11 +947,9 @@ int main(int argc, char* argv[])
             pom2::log().error("CLI", "--fujinet: the selected //c-class "
                                       "profile has no physical expansion slots");
         } else if (plan->preset != pom2::CliPreset::Default) {
-            // The live machine may still be a saved //c. Plugging now
-            // refuses, leaves cliFujiNetSlot_ at 0, and applyProfile
-            // below never installs the card on the slotted machine the
-            // user asked for (hunt #21). Remember the request; step 7
-            // of applyProfile plugs it on the new bus (and relocates
+            // The live machine may still be a saved //c, where plugging now
+            // would be refused and the request lost. Remember it; step 7 of
+            // applyProfile plugs the card on the new bus (and relocates it
             // if slot 7 holds the Chat Mauve).
             mainWindow.rememberCliFujiNet(slot, plan->fujiNetSlotExplicit,
                                           serial, plan->fujiNetSerialPath,
@@ -1041,20 +971,18 @@ int main(int argc, char* argv[])
         }
     }
 
+    // BEFORE any applyProfile() call, so the window-title update at
+    // its end sees a valid handle even with --preset.
     mainWindow.setGlfwWindow(window);
     // Re-applies the theme with the settings-restored accent + user zoom on
-    // top of the monitor scale. The ctor can't do it: it loads `state.cfg`
-    // but has no way to know the display's content scale.
-    //
-    // Use the BACKEND's helper, not `glfwGetWindowContentScale` directly.
-    // They differ exactly where it matters: on macOS, Wayland, Emscripten and
-    // Android the framebuffer is already larger than the window, so ImGui's
-    // DisplayFramebufferScale path handles HiDPI and the helper returns 1.0f.
-    // Querying GLFW ourselves would report 2.0 there and scale the UI twice.
-    // It also preserves the 0.0 that virtual/accessibility monitors report
-    // (imgui #7902) — `setDpiScale` clamps that back to 1.
+    // top of the monitor scale, which the ctor cannot know.
+    // Use the BACKEND's helper, not `glfwGetWindowContentScale`: on macOS,
+    // Wayland, Emscripten and Android the framebuffer is already larger than
+    // the window, ImGui's DisplayFramebufferScale handles HiDPI and the helper
+    // returns 1.0f; GLFW would say 2.0 and scale the UI twice. It also keeps
+    // the 0.0 that virtual/accessibility monitors report (imgui #7902) —
+    // `setDpiScale` clamps that back to 1.
     mainWindow.setDpiScale(ImGui_ImplGlfw_GetContentScaleForWindow(window));
-    // (setKioskMode already ran above, before setGlfwWindow — see there.)
 #ifdef __EMSCRIPTEN__
     mainWindow.setBrowserResetBootImage(plan->bootDiskPath);
 #endif
@@ -1087,8 +1015,7 @@ int main(int argc, char* argv[])
     // In rounds, until a round takes none: a flag refused because a card it
     // moves is still in the slot a LATER flag empties (`--slot 4=grappler
     // --slot 1=empty`) is tried again once that one ran, so the result does
-    // not depend on the order the flags were written in (bug hunt
-    // 2026-12-17: that order left no Grappler at all, and saved it so).
+    // not depend on the order the flags were written in.
     {
         std::vector<std::pair<int, std::string>> pending(plan->slotCards.begin(),
                                                          plan->slotCards.end());
@@ -1112,8 +1039,7 @@ int main(int argc, char* argv[])
                                   ": " + errors[i]);
     }
     // The verdict the preset's rebuild deferred: was the --fujinet card
-    // plugged once every --slot override ran? (Before 2026-12-04 the rebuild
-    // warned "not restored" and the next --slot rebuild then plugged it.)
+    // plugged once every --slot override ran?
     mainWindow.setCliSlotOverridesPending(false);
     if (plan->preset != pom2::CliPreset::Default && !plan->slotCards.empty() &&
         plan->fujiNet != pom2::CliPlan::FujiNetTransport::None &&
@@ -1154,8 +1080,8 @@ int main(int argc, char* argv[])
     glfwSetDropCallback       (window, glfw_drop_callback);
 #ifdef __EMSCRIPTEN__
     // emscripten's libglfw.js stores the focus callback and never calls it,
-    // so onWindowFocus — held keys AND a held mouse button released — never
-    // ran in the browser (bug hunt 2026-11-07). The page's blur does it.
+    // so the page's blur runs onWindowFocus (held keys AND a held mouse
+    // button released).
     emscripten_set_blur_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, window, false,
         [](int, const EmscriptenFocusEvent*, void* user) -> EM_BOOL {
             auto* w = static_cast<GLFWwindow*>(user);
@@ -1165,7 +1091,7 @@ int main(int argc, char* argv[])
             holdRightAlt(false);
             return EM_FALSE;
         });
-    // …and the page's focus takes it back: without it one Alt-Tab left the
+    // …and the page's focus takes it back: without it one Alt-Tab leaves the
     // keyboard joystick and the velocity paddles dead until a reload.
     emscripten_set_focus_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, window, false,
         [](int, const EmscriptenFocusEvent*, void* user) -> EM_BOOL {
@@ -1182,7 +1108,7 @@ int main(int argc, char* argv[])
             if (mw && e && !e->isActive) mw->setMouseGrab(false);
             return EM_FALSE;
         });
-    // Refused: without this the menus stayed dead, the mouse held by nobody.
+    // Refused: without this the menus stay dead, the mouse held by nobody.
     emscripten_set_pointerlockerror_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, window, false,
         [](int, const void*, void* user) -> EM_BOOL {
             auto* w = static_cast<GLFWwindow*>(user);
@@ -1194,8 +1120,7 @@ int main(int argc, char* argv[])
     // ─── Phase B: apply boot-time overrides on the live emulator ─────────
     // `--speed` and `--cpu-max` set the same knob. Applied in THIS order
     // regardless of the order they were typed, so `--speed N` always wins —
-    // it is the specific request, `--cpu-max` the blanket one. Say so when
-    // both are present rather than letting one silently evaporate.
+    // it is the specific request, `--cpu-max` the blanket one.
     if (!plan->configProfile.empty() && plan->preset == pom2::CliPreset::Default)
         mainWindow.restoreConfigProfileSpeed();
     if (plan->watchDisks) mainWindow.watchRebuiltDisksForThisRun();
@@ -1269,11 +1194,10 @@ int main(int argc, char* argv[])
     }
     auto mount35Cli = [&](int idx, const std::string& path, const char* flag) {
         if (path.empty()) return;
-        // Documented contract: --35-disk1/2 drive the //c+ on-board Sony 3.5"
-        // hub, which only exists on the //c+ profile. On any other profile
-        // mount35() would silently write into a hub the machine can't read,
-        // so warn and ignore (CliDispatcher.h). Slot SmartPort 3.5" cards on
-        // //e/II+ are mounted through the GUI/Library, not this flag.
+        // These flags drive the //c+ on-board Sony 3.5" hub (CliDispatcher.h);
+        // on any other profile mount35() would silently write into a hub the
+        // machine can't read. Slot SmartPort 3.5" cards on //e/II+ are
+        // mounted through the GUI/Library, not this flag.
         if (mainWindow.currentProfile() != pom2::SystemProfile::AppleIIcPlus) {
             pom2::log().warn("CLI", std::string(flag) +
                 " ignored: 3.5\" disks require the //c+ profile (--preset iic+)");
@@ -1315,30 +1239,19 @@ int main(int argc, char* argv[])
     if (waitsForRom && (!plan->deferredActions.empty() || !plan->prodosFolderPath.empty() || !plan->mounts.empty()))
         pom2::log().info("CLI", "no Apple II ROM is installed: the command line's actions wait for one");
 
-    // ─── Phase C deferred actions: kick off in a background thread that
-    // sleeps briefly (let the worker thread + first render frame land)
-    // then runs every action in order. The thread is TRACKED (not
-    // detached) so we can join before MainWindow goes out of scope —
-    // otherwise a fast-quit user could close the window in <250 ms and
-    // the lambda would dereference a destroyed EmulationController. The
-    // `deferredCancelled` flag lets fast-quit skip the actions entirely
-    // (sleep loop polls it every 10 ms) so shutdown stays snappy.
+    // ─── Phase C deferred actions: a background thread sleeps briefly (the
+    // worker thread + first render frame land), then runs every action in
+    // order. TRACKED, not detached: it must be joined before MainWindow dies,
+    // or a quit within 250 ms leaves it a destroyed EmulationController.
+    // `deferredCancelled`, polled every 10 ms, lets a fast quit skip them.
     std::atomic<bool>  deferredCancelled{false};
-    // Ordering gate vs the positional-disk boot below. The deferred
-    // actions (--run / --paste / --step …) are meant to act on the BOOTED
-    // machine, but the two used to be paced independently: this thread
-    // slept a fixed 250 ms while the boot fired on a frame countdown, so
-    // the order flipped with the monitor's refresh rate (30 frames is
-    // ~500 ms at 60 Hz but ~208 ms at 144 Hz — the actions then ran
-    // against a machine the boot was about to reset out from under them).
-    // Pre-set when there is no positional disk, so the no-disk path keeps
-    // its old timing exactly.
-    // "No positional disk" is not enough: --prodos-folder, --blank-disk and
-    // --mount run in the same frame-30 step (cliBootCountdown below), and
-    // left ungated they landed AFTER a --session-load at 60 Hz (frame 30 is
-    // ~500 ms, the actions start at 250 ms) and before it at 144 Hz — a
-    // --mount then replaced the session's restored disk, or was replaced by
-    // it, depending on the monitor. The same four conditions as the countdown.
+    // Ordering gate: the deferred actions (--run / --paste / --step …) act on
+    // the BOOTED machine. This thread's 250 ms against the boot's frame
+    // countdown would flip the order with the monitor's refresh rate (30
+    // frames is ~500 ms at 60 Hz, ~208 ms at 144 Hz). Pre-set when the
+    // frame-30 step has nothing to do — the same four conditions as
+    // cliBootCountdown below: --prodos-folder, --blank-disk and --mount run
+    // there too, and must not land after a --session-load.
     std::atomic<bool>  bootDiskSettled{plan->bootDiskPath.empty() &&
                                        plan->prodosFolderPath.empty() &&
                                        plan->blankDiskPath.empty() &&
@@ -1351,11 +1264,9 @@ int main(int argc, char* argv[])
         // it starts now, not after the window's first quiet frames.
         mainWindow.powerOnNow();
         // guardedThread, not a bare std::thread: an exception escaping a
-        // thread callable calls std::terminate() — the process dies with no
-        // log line. The barrier used to wrap only runDeferredActions, leaving
-        // the two wait loops above it (and the lambda's own captures)
-        // unguarded. CLAUDE.md § Every long-lived thread wears an exception
-        // barrier.
+        // thread callable calls std::terminate(), with no log line, and these
+        // actions touch user-named files (CLAUDE.md: every long-lived thread
+        // wears an exception barrier).
         deferredThread = pom2::guardedThread("CLI",
             [actions = plan->deferredActions,
              emu     = &mainWindow.emul(),
@@ -1380,9 +1291,6 @@ int main(int argc, char* argv[])
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 }
                 if (cancel->load(std::memory_order_acquire)) return;
-                // Deferred actions touch user-named files, so an I/O or alloc
-                // failure must not crash the whole emulator — the barrier is
-                // the guardedThread above.
                 pom2::runDeferredActions(actions, *emu);
             });
     }
@@ -1403,20 +1311,18 @@ int main(int argc, char* argv[])
         const char* abEnv = std::getenv("POM2_AUTO_BOOT_HDV");
         const char* aqEnv = std::getenv("POM2_AUTO_QUIT");
         if (abEnv || aqEnv) {
-            // strtol, clamped to a day: atoi of a large value was undefined,
-            // and `sec * 10` below overflowed an int (bug hunt 2026-12-09).
+            // strtol, clamped to a day: atoi of a large value is undefined,
+            // and `sec * 10` below would overflow an int.
             const auto seconds = [](const char* text) {
                 const long v = std::strtol(text, nullptr, 10);
                 return static_cast<int>(std::clamp<long>(v, 0, 86400));
             };
             const int abDelay = abEnv ? seconds(abEnv) : -1;
             const int aqDelay = aqEnv ? seconds(aqEnv) : -1;
-            // Both delays count from PROGRAM START — the documented
-            // contract is "after N seconds", so the quit timer waits the
-            // REMAINDER after the boot timer fired, not aqDelay on top of
-            // it. Sliced 100 ms sleeps + a cancel flag (same pattern as
-            // deferredThread) so closing the window early doesn't stall
-            // shutdown in join() for the rest of the delays.
+            // Both delays count from PROGRAM START: the quit timer waits the
+            // REMAINDER after the boot timer fired. Sliced 100 ms sleeps + a
+            // cancel flag so closing the window early doesn't stall shutdown
+            // in join().
             autoBootThread = pom2::guardedThread("CLI",
                                             [&, abDelay, aqDelay]() {
                 auto sleepSeconds = [&](int sec) {
@@ -1459,10 +1365,9 @@ int main(int argc, char* argv[])
         MainWindow*         mainWindow;
         std::string         bootDiskPath;
         std::string         prodosFolderPath;
-        /// `--blank-disk`: mounted AFTER the positional boot disk, so a
+        /// `--blank-disk`: mounted AFTER the positional boot disk, so
         /// `POM2 dos33.dsk --blank-disk new.dsk` comes up booted with an
-        /// unformatted diskette waiting in drive 2 — which is the whole
-        /// point of the flag.
+        /// unformatted diskette waiting in drive 2.
         std::string         blankDiskPath;
         int                 blankDiskDrive;
         /// `--mount sNdM:path`: after the boot disk and the blank one, so a
@@ -1497,7 +1402,7 @@ int main(int argc, char* argv[])
         /// A page that named its drives (?sNdM=) or embeds the machine
         /// (?embed=1 → --kiosk) asked for THAT setup: the automatic resume
         /// of the visitor's saved machine must not replace it, and its
-        /// checkpoints must not overwrite it (bug hunt 2026-11-19).
+        /// checkpoints must not overwrite it.
         bool skipBrowserResume = false;
 #endif
     } frameCtx{
@@ -1529,10 +1434,8 @@ int main(int argc, char* argv[])
         glfwPollEvents();
         if (c.mainWindow->savedForSessionEnd()) return;   // stopped and saved: only the quit is left
 #ifdef __EMSCRIPTEN__
-        // Single-threaded build: drive the CPU from the render loop
-        // since there's no worker thread on this host. Run one frame's
-        // worth of cycles before drawing so input → CPU → display
-        // pipeline still updates every frame.
+        // No worker thread on this host: run one frame's worth of cycles
+        // before drawing.
         c.mainWindow->emul().tickFrame();
 #endif
 
@@ -1564,14 +1467,10 @@ int main(int argc, char* argv[])
         } else if (c.cliBootCountdown == 0) {
             c.cliBootCountdown = -1;
             std::string err;
-            // A boot HDV and the folder both wanted drive 1 of the same HDV
-            // card, and the boot disk — mounted second — replaced the folder
-            // (bug hunt 2026-10-16). Boot the HDV first; the folder takes
-            // drive 2, which ProDOS lists as S<n>,D2.
-            // An 800K boot disk is the same story on a SmartPort card: the
-            // folder took unit 1 and the 3.5" replaced it (bug hunt
-            // 2026-10-23). Mounted after the boot disk, the folder takes the
-            // card's next empty unit.
+            // A boot HDV and the folder both want drive 1 of the same HDV
+            // card. Boot the HDV first; the folder takes drive 2, which ProDOS
+            // lists as S<n>,D2. Likewise an 800K boot disk on a SmartPort
+            // card: mounted after it, the folder takes the next empty unit.
             const bool folder = !c.prodosFolderPath.empty();
             const DiskSlotClass bootClass = c.bootDiskPath.empty()
                 ? DiskSlotClass::Unknown : classifyDiskForSlot(c.bootDiskPath);
@@ -1586,9 +1485,8 @@ int main(int argc, char* argv[])
             if (c.skipBoot) {
                 // Nothing to boot; its path still decides the folder's drive.
             } else if (c.bootDiskPath.empty()) {
-                // Only true when there WAS a folder: `--blank-disk` alone
-                // also runs this step now, and used to log a mount that
-                // never happened.
+                // Only when there WAS a folder: `--blank-disk` alone also
+                // runs this step.
                 if (folder)
                     pom2::log().info("CLI", "ProDOS host folder mounted without boot disk");
             } else if (pom2::fsPath(c.bootDiskPath).extension() == ".pom2rec") {
@@ -1721,9 +1619,8 @@ int main(int argc, char* argv[])
         // save whose content is unchanged costs a map comparison and stops
         // there (Settings::save).
         {
-            // The browser's own clock rather than glfwGetTime(): this loop is
-            // driven by requestAnimationFrame, and the wall-clock question
-            // "has it been ten seconds" has nothing to do with GLFW.
+            // The browser's own clock, not glfwGetTime(): a wall-clock
+            // interval, in a loop requestAnimationFrame drives.
             const double now = emscripten_get_now() / 1000.0;
             if (now - c.lastPersistSeconds >= kBrowserPersistSeconds) {
                 c.lastPersistSeconds = now;
@@ -1765,10 +1662,8 @@ int main(int argc, char* argv[])
     }
 #endif
 
-    // Stop the deferred-actions worker before any destructors run.
-    // Signal cancellation so a thread still in its 250 ms wakeup window
-    // exits promptly instead of running actions on the about-to-be-
-    // destroyed emulator.
+    // Stop the deferred-actions worker before any destructors run; cancelled
+    // first, so a thread still in its 250 ms wakeup window exits promptly.
     deferredCancelled.store(true, std::memory_order_release);
 #ifndef __EMSCRIPTEN__
     autoBootCancelled.store(true, std::memory_order_release);
@@ -1781,25 +1676,16 @@ int main(int argc, char* argv[])
     saveRecordingsAtQuit(mainWindow, *plan);
 #endif
 
-    // Record where the window ended up WHILE GLFW is still alive.
-    // The capture cannot live in ~MainWindow: glfwGetWindowPos/Size bail on
-    // the un-init check, zero their out-params, and the geometry write is
-    // silently dropped. (~MainWindow no longer runs after glfwTerminate() —
-    // `mainWindowOwner.reset()` a few lines below destroys it while the GL
-    // context, the GLFW window and the ImGui context are all still alive —
-    // but the capture stays here anyway: it is the one call that must happen
-    // before ANY teardown, and moving it back into the destructor would put
-    // it after the panels' own GL cleanup for no gain.)
+    // Record where the window ended up before ANY teardown: once GLFW is
+    // terminated, glfwGetWindowPos/Size bail on the un-init check, zero their
+    // out-params, and the geometry write is silently dropped.
     mainWindow.captureWindowGeometryNow();
 
     // Destroy the window object HERE, while the GL context, the GLFW window
-    // and the ImGui context are all still alive — ~MainWindow issues
-    // glDeleteTextures / glDeleteProgram (About + keyboard photos, the paint
-    // and sprite editors, Voxel3DRenderer's FBO and shader). Running that
-    // after glfwTerminate(), as the old plain-local lifetime did, is a call
-    // into a torn-down context. The GLFW callbacks below all go through
-    // glfwGetWindowUserPointer, so clear it first: no event dispatched
-    // during glfwDestroyWindow can reach the freed object.
+    // and the ImGui context are all still alive (see mainWindowOwner). The
+    // GLFW callbacks all go through glfwGetWindowUserPointer, so clear it
+    // first: no event dispatched during glfwDestroyWindow can reach the
+    // freed object.
     glfwSetWindowUserPointer(window, nullptr);
 #ifndef __EMSCRIPTEN__
     const auto restartProfile = mainWindow.configProfileRestart();

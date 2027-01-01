@@ -70,7 +70,7 @@ bool decodeImageFile(const std::string& path, int& w, int& h,
     // handling. stb_image rewinds it after reading the header.
     // A deleter of our own, not `decltype(&std::fclose)`: glibc declares
     // fclose with attributes, and GCC refuses to carry them into a template
-    // argument (-Werror=ignored-attributes) — Linux CI stopped here.
+    // argument (-Werror=ignored-attributes).
     struct CloseFile { void operator()(std::FILE* f) const { if (f) std::fclose(f); } };
     const std::unique_ptr<std::FILE, CloseFile> file(pom2::fopenUtf8(path, "rb"));
     if (!file) { err = "cannot open image file"; return false; }

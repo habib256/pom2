@@ -77,13 +77,11 @@ void drawChannel(const char* label, const char* idSuffix, Channel& channel, bool
         ImGui::SetNextItemWidth(panW);
         float& pan = *channel.pan;
         const std::string panId = std::string("##p") + idSuffix;
-        // Build the whole readout ourselves: ImGui takes this string
-        // as a printf FORMAT applied to the value, and one with no
-        // conversion specifier is printed literally — which is how
-        // the "centre" case works, and it saves showing a signed
-        // number the user would have to decode. Keep it free of any
-        // '%' for that reason: a literal one would have to be
-        // doubled or snprintf reads past the end of the format.
+        // ImGui takes this string as a printf FORMAT applied to the value;
+        // one with no conversion specifier is printed literally, which lets
+        // the readout say L / R / centre instead of a signed number. Keep
+        // it free of any '%': a literal one would have to be doubled, or
+        // snprintf reads past the end of the format.
         char fmt[24];
         if (pan < -0.005f)
             std::snprintf(fmt, sizeof fmt, "L %.2f", -pan);

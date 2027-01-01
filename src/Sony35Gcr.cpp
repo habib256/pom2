@@ -14,10 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Sony35Gcr — see the header. Moved here verbatim from `Sony35Drive.cpp`
-// (2026-08-18) so the WOZ loader in `Disk35Image` reads flux with the same
-// tables and the same checksum walk the drive does, rather than a second
-// transcription of MAME's decoder.
+// Sony35Gcr — see the header. One decoder for the drive (`Sony35Drive`) and
+// the WOZ loader (`Disk35Image`).
 
 #include "Sony35Gcr.h"
 
@@ -27,11 +25,8 @@ namespace pom2 {
 namespace sony35 {
 namespace {
 
-// The GCR tables. The write side is in Sony35Drive.cpp (`kGcr6fw`).
-//
-// `kGcr6bw[]` is its inverse ([B] Apple 699-0452-A 800K ERS (1986) App. B, sheet 42).
-// Indexed by an 8-bit disk byte; returns the 6-bit value, or 0 for
-// invalid encodings.
+// Disk byte → 6-bit value, 0 for an invalid encoding: the inverse of
+// Sony35Drive.cpp's `kGcr6fw` ([B] Apple 699-0452-A 800K ERS (1986) App. B, sheet 42).
 constexpr uint8_t kGcr6bw[0x100] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -124,9 +119,7 @@ int blockIndexFor(int track, int head, int sector)
 //   1. Align: walk the whole stream, jumping 8 cells from each 1-bit; where
 //      that lands after the wrap is the byte boundary.
 //   2. Read 8 cells (with wrap), emit a byte, skip the zero cells after it.
-//   3. Terminate when `pos < 8` after the skip — meaning we've
-//      wrapped past cell 0, so the byte we just emitted closes the
-//      revolution.
+//   3. Stop when `pos < 8` after the byte: it wrapped past cell 0.
 std::vector<uint8_t> nibblesFromCells(const std::vector<uint8_t>& cells)
 {
     std::vector<uint8_t> out;
@@ -147,10 +140,8 @@ std::vector<uint8_t> nibblesFromCells(const std::vector<uint8_t>& cells)
     }
     while (pos >= n) pos -= n;
     while (pos < n && !cells[pos]) ++pos;
-    if (pos == n) return out;   // alignment wrap landed in an all-zero tail;
-                                // without this, the found: reader dereferences
-                                // cells[n] (1-byte heap over-read). Mirrors the
-                                // guard on the goto-found path above.
+    if (pos == n) return out;   // the wrap landed in an all-zero tail: the
+                                // reader below would dereference cells[n]
  found:
 
     out.reserve(static_cast<size_t>(n) / 8 + 8);
@@ -243,12 +234,9 @@ int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
         uint8_t sdata[524];
         std::memset(sdata, 0, sizeof(sdata));
         uint8_t ca = 0, cb = 0, cc = 0;
-        // No early-out here on purpose: `gcr6Decode` maps every one of the
-        // 256 possible nibbles through `kGcr6bw`, so there is no "invalid
-        // byte" for it to report — a corrupt group decodes to garbage and is
-        // caught below by the running checksum plus the DE AA epilogue.
-        // (This loop used to carry a `decodeOk` flag that nothing ever
-        // cleared, which read as if bad GCR were rejected here. It wasn't.)
+        // No early-out on purpose: `kGcr6bw` maps all 256 nibbles, so a corrupt
+        // group decodes to garbage and is caught below by the running checksum
+        // plus the DE AA epilogue.
         for (int i = 0; i < 175; ++i) {
             uint8_t e0 = nib[wrap(pos)]; pos = wrap(pos + 1);
             uint8_t e1 = nib[wrap(pos)]; pos = wrap(pos + 1);

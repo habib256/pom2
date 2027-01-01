@@ -22,10 +22,7 @@
 #include "IconsFontAwesome6.h"
 #include "Pom2Theme.h"
 #include "imgui.h"
-// BeginViewportSideBar is declared in imgui_internal.h (it is what
-// BeginMainMenuBar itself is built on). We use it so the toolbar reserves its
-// height in the viewport work area — see the comment in render(). MainWindow
-// already depends on imgui_internal.h for the same family of helpers.
+// For BeginViewportSideBar (why: see render()).
 #include "imgui_internal.h"
 
 #include <algorithm>
@@ -36,15 +33,12 @@ namespace pom2 {
 
 namespace {
 
-// Convenience: icon + text fallback in one place. When `fa-solid-900.ttf`
-// failed to load the icon glyph renders as `?`; the tooltip carries the
-// long label either way.
+// When `fa-solid-900.ttf` failed to load the icon glyph renders as `?`; the
+// tooltip carries the long label either way.
 //
-// `tint` colours the GLYPH, not the button face. A row of fully coloured
-// buttons reads as decoration; a neutral face with a coloured icon reads as
-// meaning — and it's what lets power-off (destructive) stop looking exactly
-// like single-step (harmless), which was the toolbar's core legibility
-// problem. 0 = inherit the normal text colour.
+// `tint` colours the GLYPH, not the button face: a coloured icon on a neutral
+// face reads as meaning, so power-off (destructive) does not look like
+// single-step (harmless). 0 = inherit the normal text colour.
 struct Btn {
     const char* icon;
     const char* id;
@@ -69,11 +63,8 @@ bool iconButton(const Btn& b, bool enabled = true) {
     return clicked;
 }
 
-// Width for a combo that must never clip its widest entry. The old toolbar
-// hardcoded pixel widths (86 / 90 / 110), which broke the moment the theme
-// grew FramePadding — "//e PAL" clipped to "//e PA" — and would break again
-// at any UI zoom. Measuring the widest label plus the frame chrome makes the
-// control self-sizing at every scale.
+// Width for a combo that must never clip its widest entry: measured, because
+// a hardcoded pixel width breaks with the theme's FramePadding or a UI zoom.
 float comboWidth(const char* widest) {
     return ImGui::CalcTextSize(widest).x
          + ImGui::GetStyle().FramePadding.x * 2.0f
@@ -141,16 +132,11 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
 {
     Result r;
 
-    // A viewport side bar rather than a hand-positioned window (changed when
-    // docking landed). Two reasons: `BeginViewportSideBar` *reserves* its
-    // height in the viewport work area, so the DockSpace below it — and any
-    // window that positions from `WorkPos` — automatically starts underneath;
-    // and the reservation follows the bar's real height, so a UI zoom that
-    // makes the toolbar taller no longer lets the dockspace slide under it.
-    //
-    // The height has to be computed rather than measured: side bars take
-    // their axis size up front. One frame of content = frame height + the
-    // window padding we push below.
+    // A viewport side bar rather than a hand-positioned window: it *reserves*
+    // its height in the viewport work area, so the DockSpace below it — and
+    // any window that positions from `WorkPos` — starts underneath, at any UI
+    // zoom. Side bars take their axis size up front, so the height is computed:
+    // frame height + the window padding pushed below.
     ImGuiViewport* vp = ImGui::GetMainViewport();
     const float barPadY  = 4.0f;
     const float barHeight = ImGui::GetFrameHeight() + barPadY * 2.0f;
@@ -174,19 +160,15 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
                                           snap.machineCpuHz, vt.cpuClockHz, snap.timeSeconds);
 
     // ── Profile selector ─────────────────────────────────────────────
-    // Short-label combo. Switching = full cold reset under the hood
-    // (the host calls `applyProfile()`), so the user picks rarely.
+    // Switching = full cold reset (the host calls `applyProfile()`).
     char profileBuf[16];
     std::snprintf(profileBuf, sizeof(profileBuf),
                   ICON_FA_COMPUTER " %s", profileShortLabel(snap.activeProfile));
     ImGui::SetNextItemWidth(comboWidth(ICON_FA_COMPUTER " //e-U PAL"));
     if (ImGui::BeginCombo("##POM2ToolbarProfile", profileBuf)) {
         for (SystemProfile p : pom2::allProfiles()) {
-            // std::string, not a fixed char[32]: five of the nine profile
-            // display names are longer than that ("Apple //e Enhanced PAL
-            // (50 Hz)" alone is 31 chars before the short label and the
-            // parentheses), so the rows were truncated mid-word — and two
-            // of them truncated to the SAME text.
+            // std::string, not a small fixed buffer: a truncated row can read
+            // the SAME as another profile's.
             const std::string rowBuf =
                 std::string(profileShortLabel(p)) + "  (" +
                 std::string(pom2::profileConfig(p).displayName) + ")";
@@ -203,12 +185,9 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     verticalRule();
 
     // ── Char ROM (locale) selector ───────────────────────────────────
-    // Hot swap: changing the locale calls Memory::loadCharRom(path)
-    // immediately — no profile-switch / cold-reset. Apple2Display
-    // re-reads `mem.charRom()` on every frame so the new glyph table
-    // shows up at the next refresh. The dropdown filters entries by
-    // active profile so a II+ user doesn't see a German //e font
-    // (which would render as garbage on a 2 KB-expecting profile).
+    // Hot swap, no cold reset: see Toolbar_ImGui.h (Snapshot::charRomLocale).
+    // Entries are filtered by active profile: a //e font would render as
+    // garbage on a 2 KB-expecting profile (][+).
     {
         const CharRomEntry& active = charRomEntry(snap.charRomLocale);
         char buf[40];
@@ -349,11 +328,10 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     // "custom" with no checkmark. The buckets follow the active video
     // standard (1× = one video frame: 17030 NTSC, 20280 PAL) so "1×" is real
     // time on both; 2×, 4× and 8× pace the WHOLE machine (HostPacing.h).
-    // 1× is the profile's stock budget. Every profile's is the stock clock
-    // now — the //c Plus's 4 MHz is its built-in accelerator (a ZipChip the
-    // ROM drives, Esc at reset for 1 MHz), which multiplies on top of this
-    // like a //e's Zip Chip does; until 2026-10-21 it was a 68180 budget and
-    // "1×" meant 4.09 MHz on that machine only.
+    // 1× is the profile's stock budget, the stock clock on every profile: the
+    // //c Plus's 4 MHz is its built-in accelerator (a ZipChip the ROM drives,
+    // Esc at reset for 1 MHz), which multiplies on top of this like a //e's
+    // Zip Chip does.
     const int kSpeed1x  = pom2::profileConfig(snap.activeProfile).defaultCyclesPerFrame;
     const int kSpeed2x  = kSpeed1x * 2;
     const int kSpeed4x  = kSpeed1x * 4;
@@ -400,7 +378,7 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
         ImGui::EndCombo();
     }
     // Before the clock label: SetTooltip overrides the previous one, and the
-    // "last item" below would be the label (bug hunt 2026-11-25).
+    // "last item" below would be the label.
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Speed of the whole machine — CPU, cards, drives, printer and sound\n"
                           "together; the program cannot tell. An accelerator (Zip Chip,\n"
@@ -409,8 +387,8 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
                           "F4 switches between 1× and the last non-normal speed.");
     // The machine's own clock, when it is not the stock one or the machine
     // has an accelerator on board: "1×" is the pacing, and a //c Plus at "1×"
-    // runs at 4 MHz. Without this the Esc-at-reset switch to 1 MHz was
-    // invisible (a //c Plus user reported "still too fast", 2026-10-20).
+    // runs at 4 MHz. Without this the Esc-at-reset switch to 1 MHz is
+    // invisible.
     {
         const double stockHz = vt.cpuClockHz;
         const bool plus = snap.activeProfile == SystemProfile::AppleIIcPlus;
@@ -434,10 +412,9 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
 
     ImGui::SameLine();
     // Sound, right after the emulation speed (owner, 2026-11-29: the two
-    // controls one reaches for while the machine runs; it sat at the far end
-    // of the tooling group before). The whole bus at once — the same switch as the mixer's Master
-    // mute, so the two always agree. Lit while muted, like the other
-    // toggles: the unusual state is the one that shows.
+    // controls one reaches for while the machine runs). The same switch as the
+    // mixer's Master mute, so the two always agree. Lit while muted, like the
+    // other toggles: the unusual state is the one that shows.
     {
         ToggleStyle t;
         t.begin(snap.audioMuted);
@@ -453,9 +430,8 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     verticalRule();
 
     // ── Display color / monochrome toggle ────────────────────────────
-    // One-click flip between color and B&W phosphor. The host remembers
-    // the specific submode on each side (e.g. Mono Green ↔ Color 4-bit).
-    // Tinted active when a mono mode is showing.
+    // The host remembers the specific submode on each side (e.g. Mono Green ↔
+    // Color 4-bit).
     {
         ToggleStyle t;
         t.begin(snap.displayIsMono);
@@ -477,11 +453,9 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
         r.requestScreenshot = true;
     }
     ImGui::SameLine();
-    // Full screen = kiosk. Deliberately NOT a ToggleStyle button: the
-    // toolbar is never drawn in kiosk (renderFrame early-outs before the
-    // menu bar), so an "on" state is unreachable here and painting one
-    // would be a lie. ICON_FA_EXPAND matches the View menu item, which is
-    // the same action under a different name.
+    // Full screen = kiosk, the View menu item's action and icon. Deliberately
+    // NOT a ToggleStyle button: the toolbar is never drawn in kiosk
+    // (renderFrame early-outs before the menu bar), so "on" is unreachable.
     if (iconButton({ ICON_FA_EXPAND, "Kiosk",
                      "Full screen (kiosk) — no UI chrome  (Ctrl+Alt+F)" })) {
         r.requestKioskToggle = true;

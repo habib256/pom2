@@ -161,9 +161,9 @@ bool budget(std::size_t& total, std::size_t add, std::string& error)
     error = "session media expansion exceeds 128 MiB"; return false;
 }
 // A block record counted from its header BEFORE its loader allocates the
-// image (SessionMediaBudget.h): counted after, a 14-byte sparse record
-// allocated 32 MiB past the 128 MiB cap before it was refused (bug hunt
-// 2026-12-22). 64-bit, so a crafted block count cannot wrap the sum.
+// image (SessionMediaBudget.h): counted after, a 14-byte sparse record could
+// allocate 32 MiB past the 128 MiB cap before its refusal. 64-bit, so a
+// crafted block count cannot wrap the sum.
 bool budgetBlocksBefore(std::size_t& total, const Blob& media, std::string& error)
 {
     const uint64_t add = sessionBlockMediaBytes(media);
@@ -287,9 +287,9 @@ std::unique_ptr<SlotPeripheral> build(const SessionArchive::Slot& r, int slot, s
 // both kinds before the file decides), and the EMPTY 3.5" image behind a
 // Sony mechanism decides its write-protect sense (Sony35Drive::
 // isWriteProtected, an unloaded image answering !writeBackEnabled_), which
-// the LIR2 mechanism blob carries. Left to the process default, a bay whose
-// opt-in differed from it (POM2_MEDIA_WRITE_DEFAULT, a settings restore)
-// came back with the other sense and its own session refused to load.
+// the LIR2 mechanism blob carries: left to the process default, a bay whose
+// opt-in differs from it (POM2_MEDIA_WRITE_DEFAULT, a settings restore) comes
+// back with the other sense and its own session is refused.
 uint8_t emptyOptIn(const LironCard& card, int bay)
 {
     const Disk35Image& image = card.sessionImage(bay);

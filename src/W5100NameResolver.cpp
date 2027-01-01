@@ -14,9 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Moved out of W5100Device, not rewritten. The bounded wait, the in-flight
-// cap and the shared mailbox each exist because of a specific failure; the
-// comments recording those moved with the code.
+// W5100NameResolver — see the header. The bounded wait, the in-flight cap and
+// the shared mailbox each answer a specific failure, recorded at its site.
 
 #include "W5100NameResolver.h"
 
@@ -185,13 +184,11 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
         generation = mailbox->generation;
     }
 
-    // ONE detached worker per lookup, and nothing on this side that can
-    // wait for it beyond `waitMs`. This was std::async plus a second
-    // thread to collect a timed-out answer; when that second thread could
-    // not be created, the std::async future died in this frame and its
-    // destructor JOINED the lookup — getaddrinfo's whole timeout, on the
-    // CPU thread, under stateMutex (audit of 2026-11-11). A lookup
-    // that throws is a failed lookup; the barrier keeps it off this thread.
+    // ONE detached worker per lookup, and nothing on this side that can wait
+    // for it beyond `waitMs`. Not std::async: its future's destructor JOINS
+    // the lookup — getaddrinfo's whole timeout, on the CPU thread, under
+    // stateMutex. A lookup that throws is a failed lookup; the barrier keeps
+    // it off this thread.
     auto job    = std::make_shared<Job>();
     auto lookup = lookup_;
     try {

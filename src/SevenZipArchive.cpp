@@ -82,11 +82,9 @@ SRes memorySeek(ISeekInStreamPtr pp, Int64* pos, ESzSeek origin)
 //
 // `cap` bounds ONE allocation. While the directory is being read
 // (SzArEx_Open) a second bound applies to their SUM: the SDK sizes four
-// per-file arrays by the header's file count before open() can check that
-// count, so a 716-byte archive naming 32 million empty files took about
-// 530 MB and was only then refused as "too many files" (bug hunt
-// 2026-12-08, reproduced). Counted cumulatively, frees ignored: simple, and
-// the budget is far above what a directory of `maxEntries` files needs.
+// per-file arrays by the header's file count before open() can check it, and
+// a 716-byte archive naming 32 million empty files would take about 530 MB.
+// Cumulative, frees ignored: the budget is far above what `maxEntries` needs.
 struct CappedAlloc {
     ISzAlloc vt;
     std::size_t cap = 0;
@@ -191,13 +189,12 @@ struct SevenZipArchive::Impl {
         blockIndex = 0xFFFFFFFFu;
     }
 
-    // Block `block` decoded into a buffer of its own, which becomes the
-    // cache only once the decode succeeded: a failed one leaves no half-
-    // written block behind for the next member to be read from. The SDK's
-    // SzArEx_Extract does the same work (7zArcIn.c) but records the block as
-    // cached before decoding it, and then a CRC failure of one member could
-    // not be told from a damaged block. The previous block goes first, as
-    // there: one block in memory. Counted once the buffer is had.
+    // The buffer becomes the cache only once the decode succeeded, so no half-
+    // written block is left for the next member. Not the SDK's SzArEx_Extract
+    // (7zArcIn.c): it records the block as cached BEFORE decoding it, and a
+    // member's CRC failure could not be told from a damaged block. The
+    // previous block goes first: one block in memory. Counted in `decoded` only
+    // once the buffer is had: a refused allocation did no work.
     SRes decode(UInt32 block, std::size_t size)
     {
         flush();
@@ -331,26 +328,22 @@ bool SevenZipArchive::extract(std::size_t index, std::vector<std::uint8_t>& out,
     if (unsupported) *unsupported = false;
     if (!impl_ || index >= entries_.size()) { err = "no such member in the archive"; return false; }
     const Entry& entry = entries_[index];
-    // Nothing to read, and the SDK is not asked: for an entry outside every
-    // block it frees the cached one (7zArcIn.c, SzArEx_Extract), so an empty
-    // file listed between two reads of one block made the second decode it
-    // all again.
+    // Nothing to read, and the cached block must stay: an empty file listed
+    // between two members of one block must not make it decode twice (the
+    // SDK's SzArEx_Extract, 7zArcIn.c, frees the cache here).
     if (entry.directory || entry.block == kNoBlock) return true;
     if (entry.size > maxBytes) { err = entry.name + " is too large"; return false; }
     Impl& s = *impl_;
-    // A block that failed to decode fails again: refused as it failed, and
-    // not decoded and counted once more — counted, a damaged block of a few
-    // members could spend the reader's whole ceiling, every other block then
-    // refused as more than POM2 allows, and a block this decoder cannot
-    // unpack was reported so where the truth is "unsupported". Lack of
-    // memory is not recorded: another try may find it.
+    // A block that failed to decode is refused with the same error, not
+    // decoded and counted again: a damaged block of a few members could spend
+    // the reader's whole ceiling, and every later refusal would then hide the
+    // real reason. Lack of memory is not recorded: another try may find it.
     if (const SRes failed = s.failedBlocks[entry.block]; failed != SZ_OK) {
         if (unsupported) *unsupported = failed == SZ_ERROR_UNSUPPORTED;
         err = describe(failed);
         return false;
     }
-    // The block is decoded again whenever the cache is not this block's:
-    // that is the work counted, every time, before it is done.
+    // Every decode counts against the ceiling, checked before it is done.
     if (s.outBuffer == nullptr || s.blockIndex != entry.block) {
         if (entry.blockBytes > s.decodeLimit - std::min(s.decoded, s.decodeLimit)) {
             err = "the archive unpacks to more than POM2 allows";

@@ -22,7 +22,7 @@ WatchFrame captureWatches(EmulationController& ctrl, const std::vector<WatchEntr
             const bool word = entries[i].format == WatchEntry::Format::Word;
             frame.values[i].lo = mem.peekCpuView(at.addr);
             // For every entry, not only a word: the references keep `hi`, and
-            // a row switched from byte to word was shown as changed against
+            // a row switched from byte to word would show as changed against
             // a high byte never read (peekCpuView has no side effect).
             frame.values[i].hi = mem.peekCpuView(hiAddr);
             // Both bytes of a word must be in the bank asked for, or the

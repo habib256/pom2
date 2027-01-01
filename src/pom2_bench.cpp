@@ -14,21 +14,18 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// subject.
+// pom2_bench — deterministic headless benchmark / profiling subject.
 // Copyright (C) 2026
 //
-// WHY THIS EXISTS, and why it is NOT pom2_headless.
-//
-// `pom2_headless` is an interactive telnet console: it starts the worker
-// thread, paces to wall-clock, opens an audio device and waits for a human.
-// None of that can be profiled or compared run-to-run. This target is the
-// opposite — a *closed* run with no threads, no audio device, no sockets and
-// no wall-clock pacing:
+// NOT pom2_headless, an interactive telnet console: that one starts the worker
+// thread, paces to wall-clock, opens an audio device and waits for a human, so
+// it cannot be profiled or compared run-to-run. This is a *closed* run with no
+// threads, no audio device, no sockets and no wall-clock pacing:
 //
 //     one call to run()  →  exactly N frames of `cyclesPerFrame` cycles
 //
-// so two invocations retire the SAME number of instructions. That property is
-// what makes the two uses below work at all:
+// so two invocations retire the SAME number of instructions. Two uses rest on
+// that:
 //
 //   1. **callgrind subject** — `Ir` (instructions retired) is stable to the
 //      instruction, which compares two builds far more reliably than wall
@@ -181,10 +178,9 @@ int main(int argc, char** argv)
     int  readWatch      = -1;        // --read-watch, or none
     bool heatmap        = false;     // --heatmap: the Memory Heatmap window open
 
-    // Numbers are checked, as pom2_headless checks them (bug hunt 2026-11-01
-    // round 3, CLI-1): atoi turned `--cycles-per-frame abc` into the default
-    // budget and strtol turned `--read-watch zzz` / `10000` into a watchpoint
-    // at $0000 — in the binary whose contract is reproducibility.
+    // Numbers are checked, as pom2_headless checks them: a mistyped value must
+    // not become the default budget or a watchpoint at $0000 in the binary
+    // whose contract is reproducibility.
     auto parseNum = [](const char* flag, const char* text, int base, long lo,
                        long hi, int& out) -> bool {
         char* end = nullptr;
@@ -254,10 +250,10 @@ int main(int argc, char** argv)
     Memory mem;
     // setIIEMode BEFORE loadAppleIIRom: the loader only splits a 16/32 KB
     // //e dump into the internal $C100-$CFFF I/O ROM when iieMode is already
-    // on (same ordering rule as MainWindow::applyProfile step 4/5). With
-    // the two swapped the //e booted into an empty $C300, executed BRK ($00)
-    // forever, and every "//e" measurement — and PGO training run — was of
-    // a BRK loop. `--dump-text` exists to catch exactly that.
+    // on (same ordering rule as MainWindow::applyProfile, steps 4 and 5 in
+    // ProfileSwitch.cpp). With the two swapped the //e boots into an empty
+    // $C300 and executes BRK ($00) forever: the run measures, or trains PGO
+    // on, a BRK loop. `--dump-text` exists to catch exactly that.
     mem.setIIEMode(iie);
     if (!mem.loadAppleIIRom(romPath.c_str())) {
         std::fprintf(stderr, "loadAppleIIRom(%s) failed\n", romPath.c_str());
@@ -265,12 +261,11 @@ int main(int argc, char** argv)
     }
     mem.setVideoStandard(pal ? VideoStandard::PAL : VideoStandard::NTSC);
 
-    // 17045 / 20313: the worker's per-tick budget until 2026-11-07, when it
-    // became exactly one video frame (17030 / 20280, CpuClock.h). The bench
-    // keeps the old figures ON PURPOSE — they define its workloads, and
-    // tools/check_bench_identity.sh and every number in docs/PERFORMANCE.md
-    // compare runs of those workloads across versions. 0.1-0.2 % more cycles
-    // per "frame" than the emulator now runs changes no conclusion drawn here.
+    // 17045 / 20313 are the worker's old per-tick budget, not today's video
+    // frame (17030 / 20280, CpuClock.h). Kept ON PURPOSE: they define the
+    // bench's workloads, which tools/check_bench_identity.sh and every number
+    // in docs/PERFORMANCE.md compare across versions. 0.1-0.2 % more cycles
+    // per "frame" than the emulator runs changes no conclusion drawn here.
     if (cyclesPerFrame <= 0) cyclesPerFrame = pal ? 20313 : 17045;
 
     // ── Optional Disk II in slot 6 ────────────────────────────────────────

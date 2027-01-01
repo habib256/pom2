@@ -268,20 +268,20 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             if (diskSize(length) || ArchiveCatalog::looksLikeArchive(data)) { image = std::move(data); ownBytes = false; }
         }
     }
-    // An archive is tried before the filesystems — but BinSCII (`text`) only
-    // after them: its signature is a line of text, and a ProDOS volume whose
-    // first file is a BinSCII text was listed as an archive of one file, its
-    // catalog hidden and the disk no longer writable (bug hunt 2026-12-19).
+    // An archive is tried before the filesystems, but BinSCII (`text`) only
+    // after them: its signature is a line of text, so a ProDOS volume whose
+    // first file is a BinSCII text would be listed as a one-file archive, its
+    // catalog hidden and the disk not writable.
     const auto openArchive = [&](bool text) {
         ArchiveCatalog archive;
         if (archive.open(image, path, error, text, budget)) {
             const auto files = std::count_if(archive.members.begin(), archive.members.end(),
                                              [](const ArchiveCatalog::Member& m) { return !m.directory; });
-            // A disk archive (.sdk) holding one disk is that disk.
-            // One it cannot read is listed as a record instead, to be extracted.
-            // The record is copied, as it is listed if it does not open: what
-            // the levels below may expand to shrinks by its size.
-            // So is a zip, gzip or 7z file of one disk image, by its name.
+            // A disk archive (.sdk) holding one disk is that disk; so is a zip,
+            // gzip or 7z file of one disk image, by its name. One that cannot
+            // be read or does not open is listed as a record, to be extracted:
+            // hence the copy, whose size comes off what the levels below may
+            // expand to.
             const auto found = std::find_if(archive.members.begin(), archive.members.end(),
                                             [](const ArchiveCatalog::Member& m) { return !m.directory; });
             const bool hostArchive = archive.format == "Zip" || archive.format == "Gzip" || archive.format == "7z";
@@ -592,8 +592,8 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     auto& files = candidate.files_;
     const auto byPath = [](const File& a, const File& b) { return a.path < b.path; };
     // Catalogs decorated with repeated title lines are common (Beagle Bros,
-    // MacroWorks): refusing the disk for them hid every real file. The first
-    // entry of a name keeps it, the next ones are numbered and only listed.
+    // MacroWorks) and must not refuse the disk: the first entry of a name
+    // keeps it, the next ones are numbered and only listed.
     std::set<std::string> taken;
     std::map<std::string, int> nextSuffix;   // not from 2 each time: quadratic
     for (auto& f : files) {

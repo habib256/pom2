@@ -199,13 +199,12 @@ uint16_t notePeriod(int table, int version, int note)
     if (note > 95) note = 95;
     // [D] zxtune vortex.cpp GetFreqTable (lines 403-421) @ 736bf600: version
     // 3.3 or older takes the 3.3 tables; 3.4 and later take the 3.4-3.5 ones.
-    // ST has a single table. Table 4 is Vortex Tracker's "IvanRochin NATURAL
-    // Cmaj/Am" ([C] Vortex Tracker II trfuncs.pas:514-519, 566-575 @ 5be961f6;
-    // zxtune TABLE_NATURAL_SCALED, the same 96 values). A number past 4 is no
+    // ST has a single table. Table 4 is NATURAL (kNatural above; [C] Vortex
+    // Tracker II trfuncs.pas:514-519 @ 5be961f6). A number past 4 is no
     // table: zxtune (protracker3_compiled.cpp:337-344) plays table 0, and so
     // does POM2 (the caller says so); Vortex Tracker's GetNoteFreq would play
     // NATURAL for any value >= 4 (trfuncs.pas:710-718) — the two readings
-    // differ only there. Until 2026-12-22 table 4 played as table 0 too.
+    // differ only there.
     const bool old = version <= 3;
     switch (table) {
     case 1:  return kSt[note];

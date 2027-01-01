@@ -59,9 +59,8 @@ std::string humanSize(std::uint64_t n)
 
 RomStatus_ImGui::~RomStatus_ImGui()
 {
-    // Ask first, then join. A bare join here made quitting POM2 block behind
-    // whatever curl was doing — up to 90 seconds per remaining catalog entry,
-    // with the window already gone and nothing on screen to explain it.
+    // Ask first, then join: a bare join would block the quit behind curl, up to
+    // 90 seconds per remaining catalog entry.
     fetchCancel_.store(true);
     if (fetchThread_.joinable()) fetchThread_.join();
 }
@@ -91,12 +90,9 @@ void RomStatus_ImGui::startRetroBiosFetch()
     fetchRunning_.store(true);
     const fs::path dest = pom2::writableRomsDir();
     const bool started = pom2::startGuardedThread(fetchThread_, "RomFetch", [this, dest] {
-        // RAII, not a pair of stores at the end of the body: `fetchRunning_`
-        // gates the Download button, and anything that threw on the way out
-        // (readAll's SIZE_MAX resize did exactly this) left it true forever —
-        // the button stayed disabled for the rest of the session and no
-        // message anywhere said why. ThreadGuard catches the exception; this
-        // makes sure the flag comes down with it.
+        // RAII: `fetchRunning_` gates the Download button and must come down
+        // even when the body throws (ThreadGuard catches the exception), or the
+        // button stays disabled for the rest of the session.
         struct DoneGuard {
             RomStatus_ImGui* p;
             ~DoneGuard()
@@ -194,8 +190,7 @@ void RomStatus_ImGui::renderTable(const char* id, std::vector<Probe>& rows,
         ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX;
     if (!ImGui::BeginTable(id, 4, kFlags)) return;
 
-    // The part column carries the Apple part number, which is the whole
-    // point of the row — give it the room and hover for the full string.
+    // The part column carries the Apple part number: give it the room.
     ImGui::TableSetupColumn("Part / profile", ImGuiTableColumnFlags_WidthStretch, 0.44f);
     ImGui::TableSetupColumn("File used",      ImGuiTableColumnFlags_WidthStretch, 0.27f);
     ImGui::TableSetupColumn("Size",           ImGuiTableColumnFlags_WidthStretch, 0.10f);
@@ -358,10 +353,8 @@ void RomStatus_ImGui::renderTable(const char* id, std::vector<Probe>& rows,
 void RomStatus_ImGui::render(bool* open, const std::string& activeProfileName,
                              const std::string& virtualIISoundPath)
 {
-    // Reap a finished fetch worker even when the panel is CLOSED. This is the
-    // only place the thread is ever joined, and closing the window while a
-    // download runs is the natural thing to do — the joinable std::thread then
-    // outlived the panel with nobody left to notice it had finished.
+    // Reap a finished fetch worker even when the panel is CLOSED: closing it
+    // while a download runs is the natural thing to do.
     pollFetchJoin();
     if (!open || !*open) return;
     if (virtualIIPath_ != virtualIISoundPath) {
@@ -429,9 +422,8 @@ void RomStatus_ImGui::render(bool* open, const std::string& activeProfileName,
             startRetroBiosFetch();
         ImGui::EndDisabled();
         if (busy) {
-            // The first-launch notice has always pointed here for Cancel, and
-            // there was none: a download on a dead network held Download,
-            // Import and Reload ROM disabled until the user quit.
+            // The first-launch notice points here for Cancel; a download on a
+            // dead network holds Download, Import and Reload ROM disabled.
             ImGui::SameLine();
             const bool stopping = fetchCancel_.load();
             ImGui::BeginDisabled(stopping);
@@ -547,8 +539,8 @@ void RomStatus_ImGui::render(bool* open, const std::string& activeProfileName,
         renderTable("##virtualii", inventory_.virtualII, std::string());
     }
     if (ImGui::CollapsingHeader("Peripheral cards")) {
-        // The catalogue is already grouped; draw one table per group so the
-        // Disk II PROM quartet doesn't read as four unrelated lines.
+        // The catalogue is already grouped: one table per group, so the Disk II
+        // PROM quartet reads as one set.
         std::string current;
         std::vector<Probe> bucket;
         auto flush = [&] {

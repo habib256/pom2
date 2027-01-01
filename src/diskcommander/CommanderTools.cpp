@@ -598,8 +598,8 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
         else ImGui::TextDisabled("%s",d.hex?"Hex bytes, separated by whitespace":
             s.host()?"Text · the file's line endings are kept":"Text · Apple line endings on disk");
         // ImGui's Escape puts back the text as it was when the field took the
-        // focus, which lost everything typed. Here Escape asks to close, with
-        // the "Discard unsaved edits?" question below, and the text stays.
+        // focus, losing everything typed. Here the text stays and Escape asks
+        // to close, with the "Discard unsaved edits?" question below.
         const bool escaped=ImGui::IsKeyPressed(ImGuiKey_Escape,false);
         const bool wasDirty=d.dirty;
         const auto typed=escaped?d.editor:std::vector<char>{};

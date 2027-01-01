@@ -71,9 +71,8 @@ bool WorkstationCard::loadRom(const std::string& path)
     if (!f.good()) return false;
 
     // One byte over, so an OVERSIZED file is refused as well as a short
-    // one: the first 64 KiB of a larger file is not the card's EPROM, and it
-    // would be handed to the card's own 65C02 to execute (bug hunt
-    // 2026-11-18 round 2).
+    // one: the first 64 KiB of a larger file is not the card's EPROM, and
+    // the card's own 65C02 would execute it.
     std::vector<uint8_t> image(kRomBytes + 1, 0);
     f.read(reinterpret_cast<char*>(image.data()),
            static_cast<std::streamsize>(image.size()));
@@ -96,10 +95,9 @@ bool WorkstationCard::installRom(std::vector<uint8_t> image)
 }
 
 // The card's CPU is a second `M6502` over a private `Memory` switched into
-// foreign-bus mode. `Memory` is what `M6502` reaches memory through, and
-// giving the CPU a bus abstraction of its own would have cost the Apple II's
-// hot path 7-16 % (PERFORMANCE §§ 8.2 / 8.5) — so the card borrows the
-// mechanism that already exists and pays nothing for it.
+// foreign-bus mode: a bus abstraction inside `M6502` would cost the Apple
+// II's hot path 7-16 % (PERFORMANCE §§ 8.2 / 8.5).
+// See docs/dev/card-workstation.md § Foreign bus (`Memory::ForeignBus`)
 void WorkstationCard::startCardCpu()
 {
     if (!romLoaded_) return;
@@ -111,7 +109,7 @@ void WorkstationCard::startCardCpu()
     cardCpu_->setDiagnostics(false);   // the env traces are the Apple's CPU's
     // [C] 341-0358-A: the card is a 65C02 board, its firmware is full of STZ / BRA / TSB.
     cardCpu_->setCpuMode(M6502::CpuMode::CMOS);
-    // The board carries a G65SC02P-3 (docs/audits/reset-wiring-2026-11-29.md):
+    // The board carries a G65SC02P-3 (docs/archive/reset-wiring-2026-11-29.md):
     // no Rockwell or WDC opcodes ([B] GTE 1987 data book p. 1-11).
     cardCpu_->setNcr65C02(true);
     // Plugging a card is powering it: its RAM starts from the power-on
@@ -127,7 +125,7 @@ void WorkstationCard::onPlug()
 }
 
 // THE BUS RESET, and only what it reaches (audit
-// docs/audits/reset-wiring-2026-11-29.md § 1).
+// docs/archive/reset-wiring-2026-11-29.md § 1).
 //
 // [A] markadev AppleII-RevEng, Apple-II-Workstation-Card/Schematic.pdf
 //     @ c36f316b (a trace of a real 820-0204-B), sheet 1 "Reset": edge pin
@@ -141,9 +139,8 @@ void WorkstationCard::onPlug()
 //     vector at $01FB, a bad one the cold path at $C106, which writes the
 //     vector ($C118) and the mark. It also saves $084E and $0AE4 on the
 //     stack around its RAM test ($C13C-$C143, restored $C176-$C17B): two
-//     bytes meant to outlive a reset of the card. Until 2026-11-29 this
-//     function zeroed all 28 KiB, so every reset was a cold start and those
-//     bytes were lost; the wipe now belongs to onPowerCycle alone.
+//     bytes meant to outlive a reset of the card. So the RAM wipe belongs
+//     to onPowerCycle alone, never here.
 // [B] TI TL77xxA data sheet SLVS028K § 8.3.2: the supervisor holds its
 //     output td = 1.3e4 × CT after RESIN rises, CT = C19 0.1 µF → 1.3 ms.
 //     NOT modelled: the card CPU restarts with the host. Add the delay only
@@ -325,11 +322,10 @@ void WorkstationCard::updateIrqLine()
 
 void WorkstationCard::setCpuClock(double hz)
 {
-    // The card runs standardClockHz_ / cpuClockHz_ of its own cycles per
-    // host cycle, so a clock no machine runs at is refused and the last one
-    // kept, as on the Z80 cards (ApplicardCard::setCpuClock): at 1 Hz (a
-    // damaged recording's clock entry) one host cycle owed a million card
-    // cycles, and below 1 Hz the integer clock was 0, a division by zero.
+    // A clock no machine runs at is refused and the last one kept, as on the
+    // Z80 cards (ApplicardCard::setCpuClock): this is a divisor in
+    // advanceCycles. At 1 Hz (a damaged recording's clock entry) one host
+    // cycle would owe a million card cycles; below 1 Hz it truncates to 0.
     if (hz >= 1e5 && hz <= 1e9) cpuClockHz_ = static_cast<uint64_t>(hz);
 }
 
@@ -342,28 +338,24 @@ void WorkstationCard::advanceCycles(int cycles)
 {
     if (!cardCpu_ || cycles <= 0) return;
 
-    // THE CARD'S CLOCK (2026-12-17). The 65C02 runs at Q3, twice Φ0:
-    // [A] the 820-0204-B trace (kCardCyclesPerBusCycle, in the header), and
-    // [C] the firmware's LocalTalk transmit loop cannot keep up at Φ0. Q3
-    // alone is too fast for the POST, though: its 255-character SCC
-    // loopback in 8000 polls closes only below about 1.99 × Φ0 on NTSC, so
-    // something on the board stretches the card's cycles. POM2 charges
-    // kSccAccessWaitCycles per SCC access — [F] in size and mechanism, [C]
-    // bracketed 1..4 by the POST and the transmit loop; what would settle it
-    // is in the header. The timer counts the bus clock (kTimerPeriodCycles,
-    // [C] the $EDBD cascade).
+    // THE CARD'S CLOCK. The 65C02 runs at Q3, twice Φ0: [A] the 820-0204-B
+    // trace, [C] the LocalTalk transmit loop cannot keep up at Φ0
+    // (kCardCyclesPerBusCycle, in the header). Each SCC access costs
+    // kSccAccessWaitCycles more — [F] in size and mechanism, [C] bracketed
+    // 1..4 by the POST and the transmit loop; the header has what would
+    // settle it. The timer counts the bus clock (kTimerPeriodCycles, [C] the
+    // $EDBD cascade).
     //
     // THE SLICE IS NOT AN OPTIMISATION KNOB. The slot bus hands out one host
-    // instruction's cycles (2-7) at a time — up to 4096 in a test harness —
-    // and running the CPU for a long span before the SCC
-    // moves at all makes the chip stand still for four byte-times while the
-    // firmware burns its poll budget waiting — the self-test then fails on
-    // a timeout that no real card would see (the 4096-cycle grain, before
-    // slicing). A kSliceCycles slice is 24 card cycles at Q3, under one
-    // 31-cycle poll iteration. How wide it may grow was not measured: under
-    // a 0.2 MHz host (a FASTChip at its slowest) a slice is ~120 card
-    // cycles, a fraction of one byte time, and the POST still passes
-    // (`workstation_card_smoke`, 2026-12-22).
+    // instruction's cycles (2-7) at a time — up to 4096 in a test harness.
+    // A long CPU span before the SCC moves makes the chip stand still for
+    // four byte-times while the firmware burns its poll budget, and the
+    // self-test fails on a timeout no real card would see (it does at a
+    // 4096-cycle grain). A kSliceCycles
+    // slice is 24 card cycles at Q3, under one 31-cycle poll iteration. How
+    // wide it may grow was not measured: under a 0.2 MHz host (a FASTChip at
+    // its slowest) a slice is ~120 card cycles, a fraction of one byte time,
+    // and the POST still passes (`workstation_card_smoke`, 2026-12-22).
     int remaining = cycles;
     while (remaining > 0) {
         const int slice = remaining < kSliceCycles ? remaining : kSliceCycles;
@@ -372,29 +364,25 @@ void WorkstationCard::advanceCycles(int cycles)
         // The card's own 65C02 and timer do not run off the host's
         // accelerated clock: the card takes the bus's Q3 (see above), which
         // no accelerator touches, so under a 4 MHz Zip or TransWarp the host
-        // hands out ~2 cycles per card cycle. Running the card off the host's
-        // cycles ran it ~4x fast against its SCC (which is scaled below), and
-        // the POST's loopback poll failed, halting the card at $C174 (bug
-        // hunt 2026-10-23).
+        // hands out ~2 cycles per card cycle. Run off the host's cycles, the
+        // card goes ~4x fast against its SCC (scaled below) and the POST's
+        // loopback poll fails, halting it at $C174.
         cardAcc_ += static_cast<uint64_t>(slice) * standardClockHz_ *
                     kCardCyclesPerBusCycle;
         const int cardSlice = static_cast<int>(cardAcc_ / cpuClockHz_);
         cardAcc_ %= cpuClockHz_;
 
-        // A WAI-parked core must keep being stepped: step()'s halted branch
-        // is what wakes it when the timer or the SCC raises IRQ. Skipping it
-        // left the card asleep for good. STP (code 1) stays parked.
+        // A WAI-parked core (code 2) must keep being stepped: step()'s halted
+        // branch is what wakes it when the timer or the SCC raises IRQ. STP
+        // (code 1) stays parked.
         if (!cardCpu_->isHalted() || cardCpu_->haltCode() == 2) {
-            // `run(n)` finishes the instruction it is inside, so it returns
-            // n..n+6; the surplus is DEBT against the next slice, not free
-            // card time. Dropping it made the card's clock a function of the
-            // caller's granularity — and the caller is `M6502::step()`, one
-            // call per host instruction. See `cpuDebt_` in the header.
-            // The SCC waits the run incurs (busRead/busWrite) are card time
-            // too, owed like the overshoot. The clamp only bites on a clock
-            // pair no machine runs (host clock far below the standard one):
-            // it keeps the debt inside what a session and a rewind frame
-            // accept (loadReplayPacing).
+            // `run(n)` returns n..n+6; the surplus is DEBT against the next
+            // slice, or the card's clock depends on the caller's granularity
+            // (`cpuDebt_` in the header). The SCC waits the run incurs
+            // (busRead/busWrite) are card time too, owed like the overshoot.
+            // The clamp only bites on a clock pair no machine runs (host clock
+            // far below the standard one): it keeps the debt inside what a
+            // session and a rewind frame accept (loadReplayPacing).
             const int want = cardSlice - cpuDebt_;
             if (want > 0) {
                 busStall_ = 0;
@@ -580,16 +568,13 @@ void WorkstationCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     byteio::Reader r(data, len);
     if (!r.has(5)) return;
     if (r.u32() != kSnapshotMagic) return;
-    // Version gate, not an equality test — same shape as `TranswarpCard`
-    // (`:315-316`) and `NoSlotClock` (`:231-232`). A NEWER blob is refused
-    // because its tail is unknown; anything at or below the current version
-    // is read, because the fixed part below has never changed shape (the
-    // card shipped at v2 and has written nothing else). Strict equality
-    // meant that the day someone appends a field and bumps the constant,
-    // every blob already in the rewind ring would be dropped *silently* —
-    // the card would come back with stale RAM and a stale 65C02 while the
-    // rest of the machine rewound. Any future field must be gated on
-    // `version >= 3` here, the way Transwarp gates `displaced_`.
+    // Version gate, not an equality test, as in `TranswarpCard` and
+    // `NoSlotClock`. A NEWER blob is refused because its tail is unknown;
+    // anything at or below the current version is read: the fixed part below
+    // has never changed shape (the card shipped at v2). Strict equality would
+    // drop older blobs *silently* after a bump, leaving stale RAM and a stale
+    // 65C02. Gate any future field on `version >= 3`, as Transwarp does
+    // `displaced_`.
     const uint8_t version = r.u8();
     if (version == 0 || version > kSnapshotVersion) return;
     constexpr std::size_t kFixedBytes = kRamBytes + 2 + 5 + 1 + 16 + 4 + 4 + 3 + 1 + 8;
@@ -617,21 +602,17 @@ void WorkstationCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     for (auto& v : latch_) v = r.u8();
     romBase_ = r.u32();
     if (romBase_ != 0x0000 && romBase_ != 0x8000) romBase_ = 0x8000;
-    // Clamp: `timerAcc_` is consumed by `while (timerAcc_ >= period)
-    // timerAcc_ -= period;`. A restored NEGATIVE value (the field is signed
-    // and the blob is a raw u32) never satisfies that test, so the card's
-    // ~1 ms tick — and with it the LocalTalk timer IRQ — stalled for good.
-    // (A blob saved while the period was 1020 holds a value below 2048, so
-    // it loads as it is.)
-    // An absurdly large one spins that loop for millions of iterations
-    // inside one advanceCycles.
+    // Clamp: the blob is a raw u32 and the field is signed. A NEGATIVE value
+    // stalls the card's ~1 ms tick (the LocalTalk timer IRQ); an absurdly
+    // large one spins advanceCycles' subtract loop for millions of turns.
+    // (A blob saved while the period was 1020 is below 2048: it loads as is.)
     timerAcc_   = static_cast<int>(r.u32());
     if (timerAcc_ < 0 || timerAcc_ >= kTimerPeriodCycles) timerAcc_ = 0;
     // Not in the blob: it is at most one instruction of card time plus one
     // slice's SCC waits (kMaxCpuDebt), and the format is frozen at v2. A
-    // file starts it at zero; a session puts its own back after this, and a rewind frame the one it recorded
-    // (loadReplayPacing), so a replay runs the card's 65C02 as the run it
-    // repeats did.
+    // file starts it at zero; a session puts its own back after this, and a
+    // rewind frame the one it recorded (loadReplayPacing), so a replay runs
+    // the card's 65C02 as the run it repeats did.
     cpuDebt_    = 0;
     timerFlag_  = r.u8() != 0;
     entropy_    = r.u8();
@@ -639,10 +620,8 @@ void WorkstationCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 
     (void)r.u8(); // legacy redundant SCC line; the chip's restored output wins
     sccInt_ = restoredSccInt;
-    // Same shape: the live invariant is `sccAcc_ < cpuClockHz_` (it is a
-    // remainder, `sccAcc_ %= cpuClockHz_`). A blob carrying more than that
-    // makes the very next `sccAcc_ / cpuClockHz_` hand the SCC a tick count
-    // in the billions.
+    // Same clamp: a remainder, always below cpuClockHz_. More would hand the
+    // SCC a tick count in the billions on the next slice.
     sccAcc_ = r.u64();
     if (cpuClockHz_ == 0 || sccAcc_ >= cpuClockHz_) sccAcc_ = 0;
     updateIrqLine();

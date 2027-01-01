@@ -103,16 +103,16 @@ bool AdtServer::serve(const Config& config, const std::atomic<bool>& stop,
 
         // The loader at the bootstrap speed, the rest at the run speed.
         // Decided AFTER take(): a loader started from another thread between
-        // an earlier look and take() had its first line written at the run
-        // speed (bug hunt 2026-12-08). loaderSending() stays true through
-        // the loader's last pause, so its last line is covered too.
+        // an earlier look and take() would have its first line written at the
+        // run speed. loaderSending() stays true through the loader's last
+        // pause, so its last line is covered too.
         const bool loader = engine_.loaderSending();
         const int want = loader ? config.bootBaud : config.baud;
         if (want != speed) {
             // What was written leaves at the old speed — unless the line has
             // stopped taking it (RTS/CTS on and the Apple not listening):
-            // drain() then gives up and drops it instead of waiting forever,
-            // which used to freeze Stop, and the window with it.
+            // drain() then gives up and drops it; waiting forever would
+            // freeze Stop, and the window with it.
             if (!port.drain(kDrainStallMs, &stop) && !stop.load(std::memory_order_relaxed) && log)
                 log("the Apple II stopped taking data before the speed change: " + port.lastError());
             if (stop.load(std::memory_order_relaxed)) return true;

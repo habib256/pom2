@@ -29,20 +29,20 @@
 // **The host name carries the type** (`HostFileTag.h`, the convention the
 // ProDOS host folder already uses): `get` names the file it writes
 // `HELLO.bas`, `NOTES.txt`, or `GAME#062000` when no extension can say it,
-// and `put` reads the type and a B file's load address back off that name.
-// Before 2026-11-01 `get` dropped a B file's load address on the floor and
-// `put` guessed `.txt → T, else B at $2000`, so `get GAME` then `put GAME`
-// silently relocated the file to $2000.
+// and `put` reads the type and a B file's load address back off that name,
+// so `get GAME` then `put` of the file it wrote does not relocate GAME.
 //
 // `-t T|A|B|I` and `-a ADDR` override what the name says, and the type -t
 // gives is the one that decides whether a listing is tokenized; an explicit
 // HOSTFILE / NAME argument is taken verbatim. `--raw` on get keeps the
 // file's own bytes (header and DOS text included). `--no-unwrap` on put
-// stores an AppleSingle file as the bytes it is; a tagged name does too. The image is committed through the same
-// durable temp + rename as every POM2 write-back; a write-protected image
-// (host read-only bit, the notch — MediaNotch.h) is refused. Do not edit an
-// image a running POM2 has mounted: the running machine never sees your edit,
-// and what its guest writes next is saved to a `.guest-…` copy beside it.
+// stores an AppleSingle file as the bytes it is; a tagged name does too.
+//
+// The image is committed through the same durable temp + rename as every
+// POM2 write-back; a write-protected image (host read-only bit, the notch —
+// MediaNotch.h) is refused. Do not edit an image a running POM2 has mounted:
+// the running machine never sees your edit, and what its guest writes next
+// is saved to a `.guest-…` copy beside it.
 
 #include "AppleSingle.h"
 #include "ApplesoftListing.h"
@@ -183,14 +183,11 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "%s: the catalog is in %s order, whatever the extension says\n",
                      imagePath.c_str(), disk.order() == SectorOrder::Dos ? "DOS" : "ProDOS");
 
-    // Say the destination cannot take a write BEFORE doing the work, not
-    // after. The idea is `CHECK_WRITABLE` from the Host File Transfer Card
-    // (sbabcoc/ReplicApple2Plus, § 4.1), which checks the destination before
-    // it even asks which files to transfer — but NOT its implementation,
-    // which probes by writing a block back unchanged. POM2 already knows the
-    // answer without touching the medium: the notch is the host read-only
-    // bit (MediaNotch.h). `commit` asks again, because the bit can change in
-    // between and that last gate is the one that matters.
+    // Checked BEFORE the work, not after — `CHECK_WRITABLE` from the Host
+    // File Transfer Card (sbabcoc/ReplicApple2Plus, § 4.1), without its
+    // write-a-block-back probe: the notch is the host read-only bit
+    // (MediaNotch.h), read without touching the medium. `commit` asks again:
+    // the bit can change in between, and that last gate is the one that matters.
     auto writable = [&]() -> bool {
         if (!pom2::mediaFileIsReadOnly(imagePath)) return true;
         std::fprintf(stderr, "%s: write-protected\n", imagePath.c_str());
@@ -242,8 +239,7 @@ int main(int argc, char** argv)
         uint16_t loadAddress = 0;
         std::vector<uint8_t> out;
         if (cmd == "list") {
-            // A (Applesoft) and I (Integer BASIC) — the ][ Original's BASIC
-            // is Integer, and `list` used to refuse it.
+            // A (Applesoft) and I (Integer BASIC, the ][ Original's BASIC).
             if (type != 0x02 && type != 0x01) {
                 std::fprintf(stderr,
                     "%s: not a BASIC program (A or I)\n", args[2].c_str());
@@ -270,7 +266,7 @@ int main(int argc, char** argv)
             out = Dos33Disk::payload(type, file, &loadAddress);
             // An A file's header holds no address: its line links tell it, else
             // $0801, the one `.bas` carries (HostFileImport.h). With 0 here
-            // `get HELLO` wrote `HELLO#FC0000`, not the documented HELLO.bas.
+            // `get HELLO` would write `HELLO#FC0000`, not HELLO.bas.
             if (type == 0x02) loadAddress = pom2::applesoftLoadAddress(out);
             if (type == 0x00 && std::find(out.begin(), out.end(), uint8_t(0)) != out.end())
                 std::fprintf(stderr, "%s: random-access text: its records are kept, "
@@ -303,9 +299,9 @@ int main(int argc, char** argv)
         }
         // A DOS 3.3 name may hold '/' or ':' (and a disk may hold anything):
         // the name chosen for the user must not become a path, or `get` of a
-        // catalog name like A/../../X wrote outside the current directory
-        // (bug hunt 2026-11-17), and C:X on Windows wrote to drive C (bug
-        // hunt 2026-12-09). An explicit HOSTFILE is the user's path.
+        // catalog name like A/../../X writes outside the current directory,
+        // and C:X on Windows writes to drive C. An explicit HOSTFILE is the
+        // user's path.
         if (args.size() != 4 && pom2::hostNameWouldBePath(dst)) {
             std::fprintf(stderr, "%s: the name holds a path separator; "
                                  "give the host file name: get NAME HOSTFILE\n",
@@ -335,9 +331,9 @@ int main(int argc, char** argv)
         // is the DOS file `HELLO.BAS`), and an Applesoft file that is a typed
         // LISTING is tokenized instead of being stored as ASCII under type A.
         // -t is passed in, not applied after: the type it names is the one
-        // that decides whether a listing is tokenized (`-t T` on a `.bas`
-        // listing stored the tokenized program as T; `-t A` on a `.txt`
-        // stored ASCII as an A program).
+        // that decides whether a listing is tokenized (applied after, `-t T`
+        // on a `.bas` listing would store the tokenized program as T, and
+        // `-t A` on a `.txt` ASCII as an A program).
         pom2::ImportOptions options;
         options.tokenizeListings  = tokenize;
         options.dropResourceFork  = dataForkOnly;
@@ -359,9 +355,9 @@ int main(int argc, char** argv)
         const uint16_t prodosAux  = imported.aux;
         std::string name = args.size() == 4 ? args[3] : base;
         // The DOS type: -t wins, else what the host name said. A ProDOS type
-        // with no DOS equivalent (and a typeless host file) is binary, as
-        // before. S / R / new-A / new-B survive a round trip here although
-        // -t cannot ask for them.
+        // with no DOS equivalent (and a typeless host file) is binary. S / R /
+        // new-A / new-B survive a round trip here although -t cannot ask for
+        // them.
         FileType type = FileType::Binary;
         if (typeArg == 'T') type = FileType::Text;
         else if (typeArg == 'A') type = FileType::Applesoft;

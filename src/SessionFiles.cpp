@@ -23,21 +23,16 @@
 
 namespace pom2 {
 namespace {
-// The rule (SessionDebugger.h): replace when asked, or when the running
-// debugger holds nothing — otherwise keep it, and say so.
-// The files the record names, screened before the Debugger window sees them
-// (it re-reads them from disk): a share or an automount never, on any load
-// (SessionMedia.h, HostPathShape::Network — a session is data anyone can
-// hand over, and on Windows merely probing "\\host\x" sends the user's
-// NTLM credentials); then the caller's gate (the HTTP path fence). A refused
-// path is dropped — the window then keeps what it has — and named in a note.
-// EVERY shape but a native absolute path is refused here, from the recorded
-// text, before the gate: a relative "../../net/host/x" is not a network
-// SPELLING, and a gate that canonicalises would stat it (and dial out); and
-// a relative path is what a save never records. This is the only screen:
-// the window (Debugger_ImGui::applySessionUi) takes the gate's canonical
-// form as it comes, which under a working directory on a share reads as a
-// share itself.
+// The files the record names, screened before the Debugger window re-reads them
+// from disk: a share or an automount never, on any load (why: SessionMedia.h,
+// HostPathShape::Network), then the caller's gate (the HTTP path fence). A
+// refused path is dropped — the window keeps what it has — and named in a note.
+// EVERY shape but a native absolute path is refused from the recorded text,
+// BEFORE the gate: a relative "../../net/host/x" is not a network SPELLING, and
+// a gate that canonicalises would stat it (and dial out); a save never records
+// a relative path. This is the only screen: Debugger_ImGui::applySessionUi takes
+// the gate's canonical form as it comes, which under a working directory on a
+// share reads as a share itself.
 void screenSessionDebuggerFiles(SessionDebuggerUi& ui, const SessionLoadOptions& options,
                                 std::vector<std::string>& notes)
 {
@@ -65,6 +60,8 @@ void screenSessionDebuggerFiles(SessionDebuggerUi& ui, const SessionLoadOptions&
     for (auto& file : ui.extraSymbols) screen(file.path, "symbols");
     screen(ui.sourceMapPath, "source map");
 }
+// The rule (SessionDebugger.h): replace when asked, or when the running
+// debugger holds nothing — otherwise keep it, and say so.
 void restoreSessionDebugger(EmulationController& ctrl, SessionDebuggerRecord record,
                             DebuggerRestore mode, const SessionLoadOptions& options)
 {
@@ -261,12 +258,11 @@ bool loadSessionFile(EmulationController& ctrl, const std::string& path, std::st
     const bool parked = runState == SessionRunState::Stopped && before != EmulationController::Mode::Stopped;
     if (parked) ctrl.stop();
     // A DEBUGGER record to apply: the machine is held from before the swap
-    // until its breakpoints are in, then given back as it was. Without the
-    // hold the restored program ran at least one chunk — over HTTP a whole
-    // UI frame, the time debuggerUiHoldsState waits for the window — with no
-    // breakpoint of its own, or with the OLD program's still armed (bug hunt
-    // 2026-12-22, round 3). A hold rather than stop(): a rebuild's start()
-    // then leaves the worker parked and owes the run to the hold.
+    // until its breakpoints are in, or the restored program would run a chunk
+    // (over HTTP a whole UI frame, while debuggerUiHoldsState waits for the
+    // window) without them, or with the OLD program's still armed. A hold rather
+    // than stop(): a rebuild's start() then leaves the worker parked and owes
+    // the run to the hold.
     const bool applyDebugger = haveDebugger && options.debugger != DebuggerRestore::Keep;
     MachineHold debuggerHold(ctrl);
     if (applyDebugger && !parked) debuggerHold.engage();

@@ -117,8 +117,7 @@ Command Kiosk::update(Host& host, const Input& input, double now)
         foldersLoaded_ = true;
     }
     Command command = Command::None;
-    // ── SELECT: open/close the keyboard band directly, even mid-game ─────
-    // (Back/Select toggles the live keyboard without pausing).
+    // ── SELECT: open/close the live keyboard band, mid-game, no pause ────
     if (input.select) {
         if (open_ && page_ == Page::Keys) {
             open_ = false;

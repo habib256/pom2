@@ -199,10 +199,8 @@ void HgrSpriteEditor::floodFill(int x, int y, HgrColor c)
 {
     const int W = wpx(), H = hRows_;
     if (x < 0 || x >= W || y < 0 || y >= H) return;
-    // RAW BITS, not artifact colour — the same rule the transforms follow:
-    // colorAt() calls a pixel lit alone "Violet"/"Green", and a flood by colour
-    // would stop there (bug hunt #11).
-    // The pure flood lives in HgrSpriteBlit so hgr_sprite_blit pins it.
+    // RAW BITS, not artifact colour, as the transforms: see HgrSpriteBlit.h
+    // (floodFillMono), pinned by hgr_sprite_blit.
     auto before = snapshotRegion();
     if (hgrsprite::floodFillMono(scratch.data(), W, H, x, y, c != HgrColor::Black) == 0)
         return;
@@ -338,13 +336,9 @@ void HgrSpriteEditor::transformRotateCW()
 
 // ── Live-card actions + files ───────────────────────────────────────────────
 
-// ── Sprite bytes: mono shape (×1) or single-colour doubled clock pattern (×2) ─
-//
-// The sprite is authored as a MONOCHROME shape in `scratch` (white pixels). At
-// ×2 the whole sprite takes a single chosen colour `color_`: each lit pixel is
-// doubled into a 2-aligned NTSC colour clock (light one column of the pair + the
-// palette high bit), so the doubled sprite reads as that one artifact colour
-// instead of the solid white two-adjacent-dots would otherwise give.
+// Mono shape (×1) or single-colour doubled clock pattern (×2): see
+// HgrSpriteEditor.h (buildSpriteBytes). At ×2 a hue lights only one column of
+// each pair (+ the palette high bit): two adjacent dots would read solid white.
 void HgrSpriteEditor::buildSpriteBytes(std::vector<uint8_t>& out, int& wB, int& hR) const
 {
     rasterize(scratch, wBytes_, hRows_, mag2_, color_, palGroup1_, out, wB, hR);
@@ -670,10 +664,9 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
         // labelled, self-describing form.
         std::vector<uint8_t> spr; int wB = 0, hR = 0;
         buildSpriteBytes(spr, wB, hR);
-        // Through the host's commit (temp + rename, fsync on POM2): fopen("wb")
-        // truncated the user's previous sprite before the first byte was
-        // written, and neither fwrite's count nor fclose's return was checked,
-        // so a full disk still said "Saved sprite".
+        // Through the host's commit (temp + rename, fsync on POM2), never
+        // fopen("wb"): a failed write must neither truncate the user's
+        // previous sprite nor report "Saved sprite" on a full disk.
         if (!host) { status = "Cannot write file: no host"; return false; }
         std::string err;
         const bool ok = host->saveBytes(fullPath, spr.data(), spr.size(), err);
@@ -694,13 +687,11 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
         std::vector<uint32_t> full(static_cast<size_t>(hgrpaint::kHiresWidth) *
                                    hgrpaint::kHiresHeight, 0);
         host->renderHgrPage(pg.data(), full.data(), false, false);
-        // Clip to the page the host just rendered. `stamp` above already
-        // dropped every byte past column kByteCols / row kRows (byteAddr
-        // returns -1), and renderHgrPage's contract is exactly
-        // kHiresWidth x kHiresHeight — so cropping to the UNCLIPPED sprite
-        // size walked off the end of `full`: a ×2 sprite wider than 20 bytes
-        // stitched the next scanline into its right edge, and one taller than
-        // 96 rows read past the buffer outright (ASan, bug hunt #7).
+        // Clip to the page the host rendered: `stamp` dropped every byte past
+        // kByteCols / kRows, and renderHgrPage's contract is exactly
+        // kHiresWidth x kHiresHeight. Cropped to the UNCLIPPED size, a ×2
+        // sprite wider than 20 bytes takes the next scanline into its right
+        // edge, and one taller than 96 rows reads past `full`.
         const int W = std::min(wB * 7, hgrpaint::kHiresWidth);
         const int H = std::min(hR, hgrpaint::kHiresHeight);
         std::vector<uint32_t> rgba(static_cast<size_t>(W) * H, 0);
@@ -724,16 +715,13 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
         if (dhgrTarget_) {
             std::vector<uint8_t> pair;
             buildDhgrPair(pair, 0);
-            // One lit shape pixel rasterises to ONE DHGR colour pixel, and a DHGR
-            // line holds only kDhgrWidth (140) of them — buildDhgrPair already
-            // drops the rest (plotDhgrPixel range-checks x). The export has to
-            // clip with it, which is what dhgrExportRowBytes does. Deriving the
-            // row length from the un-clipped wpx() here instead put it above the
-            // 40 bytes a plane row actually has, so every row read on past its
-            // own end (garbage tables from W = 21 bytes up), and on the last
-            // row — y = 191, page offset $1FD0 — it ran past the end of
-            // the 16 KB pair itself: a heap over-read from W = 25 bytes, up to 32
-            // bytes at the UI maximum W = 40 / H = 192.
+            // One lit shape pixel is ONE DHGR colour pixel, and a line holds only
+            // kDhgrWidth (140): buildDhgrPair drops the rest (plotDhgrPixel
+            // range-checks x), dhgrExportRowBytes clips the row with it. Never
+            // derive the row length from the un-clipped wpx(): above the 40
+            // bytes of a plane row the tables are garbage (from W = 21 bytes),
+            // and the last row (y = 191, page offset $1FD0) reads past the
+            // 16 KB pair (from W = 25).
             const int nPer = dhgrExportRowBytes(wpx());        // bytes per plane/row
             std::vector<uint8_t> auxB(static_cast<size_t>(nPer) * hRows_, 0);
             std::vector<uint8_t> mainB(auxB.size(), 0);
@@ -762,7 +750,8 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
             return ok;
         }
         // Write the dev-catalogue ca65 format — parseable back by the host's
-        // dev-sprite library loader (round-trip pinned by sprite_asm_export_smoke).
+        // dev-sprite library loader (round-trip pinned by hgr_sprite_undo;
+        // POM1: sprite_asm_export_smoke).
         // Regime-aware: mono ×1 (48 B for a 3×16), or the doubled single-colour ×2
         // block (4× the bytes) whose colour is baked into the colour-clock +
         // palette bit. The ×2 form gets a `_x2` label + a colour/parity/mode note.
@@ -887,11 +876,10 @@ void HgrSpriteEditor::renderFileBrowser()
         ImGui::SameLine();
         if (ImGui::Button("Save", ImVec2(70, 0)) && browserSaveName[0]) {
             const std::string full = pom2::utf8(pom2::fsPath(browserDir) / pom2::fsPath(browserSaveName));
-            // Ask before replacing somebody's file. The native dialog asks by
-            // itself; this browser is the only picker in the browser build and
-            // on a Linux box with no zenity/kdialog, and it wrote straight over
-            // an existing sprite, PNG or .asm. (No name is retargeted here,
-            // unlike the paint editor's NAME#06xxxx: what is typed is written.)
+            // Ask before replacing somebody's file: the native dialog asks by
+            // itself, this one (the only picker in the browser build and on
+            // Linux with no zenity/kdialog) must. What is typed is written: no
+            // name is retargeted, unlike the paint editor's NAME#06xxxx.
             std::error_code ec;
             if (fs::exists(pom2::fsPath(full), ec)) {
                 browserOverwritePath = full;
@@ -1216,10 +1204,8 @@ void HgrSpriteEditor::renderLeftBar()
 
     ImGui::Separator();
 
-    // The sprite is MONOCHROME: a single chosen colour for the whole shape, and
-    // it only reads as colour at ×2 (two adjacent ×1 dots make white — see the
-    // colour view). So this group picks the sprite's one colour and is active
-    // only in ×2 mode; the shape itself is drawn in black & white.
+    // One colour for the whole shape, live at ×2 only: two adjacent ×1 dots
+    // make white. The shape itself is drawn in black & white.
     groupCaption(kColourCaption, kColourTip, mag2_);
     ImGui::BeginDisabled(!mag2_);
     const float swW = ImGui::GetContentRegionAvail().x;    // full-width swatches
@@ -1243,9 +1229,8 @@ void HgrSpriteEditor::renderLeftBar()
     }
     ImGui::EndDisabled();
 
-    // ×1 palette group (Woz's bit 7): the ONLY colour lever at ×1 — it flips the
-    // whole sprite's artifact family Violet/Green ↔ Blue/Orange. Active in ×1.
-    // Each swatch shows both hues of its pair.
+    // ×1 palette group (Woz's bit 7): the ONLY colour lever at ×1. Each swatch
+    // shows both hues of its pair.
     ImGui::Separator();
     groupCaption(kPaletteCaption, kPaletteTip, !mag2_);
     ImGui::BeginDisabled(mag2_);
@@ -1388,9 +1373,9 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
                                            kByteCols - 1, "%d", ImGuiSliderFlags_AlwaysClamp); })) {
         clampGeom();
     }
-    // ×2 colour is parity-locked: EVEN byte columns keep the chosen hue, ODD ones
-    // flip it. We DON'T force even (advanced placement stays possible) — instead
-    // the colour view reflects the live parity and an odd column is flagged.
+    // ×2 colour is parity-locked (tooltip). Even is NOT forced, so advanced
+    // placement stays possible: the colour view reflects the live parity and
+    // an odd column is flagged.
     if (mag2_ && ImGui::IsItemHovered())
         ImGui::SetTooltip("\xC3\x97""2 colour is parity-locked: EVEN byte columns keep the\n"
                           "chosen hue; ODD columns flip Violet\xE2\x86\x94Green / Blue\xE2\x86\x94Orange.\n"
@@ -1441,8 +1426,8 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
 
 // Files row under the canvases: Load / Save / PNG and the ca65 export. Each
 // item wraps to the next line when it would not fit, so nothing is cut. (A
-// Flow decides BEFORE the SameLine: SameLine-then-NewLine, the first form,
-// left the line's content one spacing wider than its last item.)
+// Flow decides BEFORE the SameLine: SameLine-then-NewLine leaves the line's
+// content one spacing wider than its last item.)
 void HgrSpriteEditor::renderFilesRow()
 {
     const float rowW = ImGui::GetContentRegionAvail().x;
@@ -1528,17 +1513,14 @@ void HgrSpriteEditor::renderCanvas()
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hov = ImGui::IsItemHovered();
 
-    // Pixels — strictly black & white (the shape). Colour is a whole-sprite
-    // attribute shown in the colour view, not per pixel here.
-    //
-    // One black rect for the ground, then one white rect per horizontal RUN of
-    // lit pixels — not a quad per pixel. A draw list is addressed with 16-bit
-    // indices and the browser build's renderer (WebGL2) has no vertex offset,
-    // so one window gets 65536 vertices, 16384 quads; the largest sprite is
-    // 280 x 192 = 53 760 pixels. Runs alone do not bound it — a full-size
-    // checkerboard is 140 x 192 = 26 880 of them — so past kCanvasQuadBudget
-    // the shape is ONE textured quad (same pixels, nearest filtering). A host
-    // with no textures (headless) draws the runs that fit.
+    // Black ground, then one white rect per horizontal RUN of lit pixels, not
+    // a quad per pixel: a draw list has 16-bit indices and the browser build's
+    // renderer (WebGL2) no vertex offset, so one window gets 65536 vertices,
+    // 16384 quads; the largest sprite is 280 x 192 = 53 760 pixels. Runs alone
+    // do not bound it (a full-size checkerboard has 140 x 192 = 26 880), so
+    // past kCanvasQuadBudget the shape is ONE textured quad (same pixels,
+    // nearest filtering). A host with no textures (headless) draws the runs
+    // that fit.
     constexpr size_t kCanvasQuadBudget = 12000;   // 48 000 vertices; the grid, the
                                                   // tools and the rest keep 17 000
     dl->AddRectFilled(p0, ImVec2(p0.x + sz.x, p0.y + sz.y), IM_COL32(0,0,0,255));
@@ -1709,10 +1691,9 @@ void HgrSpriteEditor::renderColorCanvas()
         // decode through the host NTSC pipeline (identical to the live card).
         std::vector<uint8_t> bytes; int wB = 0, hR = 0;
         buildSpriteBytes(bytes, wB, hR);
-        // Honest preview: stamp at the SAME column parity as the live Byte X
-        // (byte col 0 when even, 1 when odd) so the NTSC decode shows the real
-        // artifact hue — an odd Byte X flips Violet↔Green / Blue↔Orange exactly as
-        // it will on the page, instead of the always-even (colour-perfect) lie.
+        // Stamp at the SAME column parity as the live Byte X (byte col 0 when
+        // even, 1 when odd): an odd Byte X flips Violet↔Green / Blue↔Orange, and
+        // the preview must show the hue the page will.
         const int parityCol = destByteCol_ & 1;
         std::vector<uint8_t> pg(hgrpaint::kHiresSize, 0);
         stamp(bytes.data(), wB, hR, parityCol, 0,
@@ -1812,7 +1793,7 @@ void HgrSpriteEditor::render(const std::vector<uint8_t>& memory,
                                                    kZoomMin, kZoomMax, zoomFit_ ? 0 : zoom_);
     if (zoomFit_) zoom_ = plan.fit.cell;
     // Wide: the canvas pane fills the column's room (the files row at its
-    // foot, as before). Narrow: it is as tall as the canvases, so the Stamp
+    // foot). Narrow: it is as tall as the canvases, so the Stamp
     // pane sits right under them. Fit grows it past the room rather than
     // shrink the canvases below the minimum cell; the column then scrolls.
     const float paneH = std::max(ImGui::GetFrameHeight() * 3.0f,

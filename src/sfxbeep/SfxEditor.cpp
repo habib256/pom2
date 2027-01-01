@@ -41,8 +41,8 @@ void SfxEditor::takeBankCue(int index) {
     if (host_) host_->previewSfx(model_.steps());   // audition on click
 }
 
-// There is no undo here and the editor holds one sound: a click in the bank
-// used to replace unsaved work without a word.
+// No undo here and the editor holds one sound: a click in the bank must ask
+// before it replaces unsaved work.
 void SfxEditor::renderReplacePrompt() {
     static const char* const kTitle = "Replace your sound?##sfxbeep";
     if (pendingCue_ < 0) return;

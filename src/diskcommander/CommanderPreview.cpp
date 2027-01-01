@@ -436,8 +436,8 @@ void DiskCommander_ImGui::State::CatalogPane::renderCatalogPreview()
         }
         ImGui::SameLine();
         int displayed = player.frame + 1;
-        // Ctrl+click types a number: without the clamp a frame past the last
-        // one read beyond the delays and the pixels.
+        // Ctrl+click types a number: without the clamp, a frame past the last
+        // one would read beyond the delays and the pixels.
         if (ImGui::SliderInt("Frame", &displayed, 1, frames, "%d", ImGuiSliderFlags_AlwaysClamp)) {
             player.seek(std::clamp(displayed, 1, frames) - 1, now);
             player.playing = false;
@@ -535,8 +535,8 @@ void DiskCommander_ImGui::State::CatalogPane::extractCatalogFile(int index, cons
         return;
     }
     ec.clear();
-    // A save dialog's "Replace?" answered yes was then refused ("File
-    // exists"): only the typed path keeps the no-overwrite rule.
+    // A save dialog has already asked "Replace?": only the typed path keeps
+    // the no-overwrite rule.
     if (!writeFileAtomic(fsPath(destination), bytes.data(), bytes.size(), ec, replace))
         catalogError_ = "Extraction failed: " + ec.message();
     else

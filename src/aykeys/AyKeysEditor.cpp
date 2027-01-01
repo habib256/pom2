@@ -15,19 +15,10 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // AyKeysEditor — see the header. The window is one instrument, drawn with
-// the primitives of AySynthPanel.h. Top to bottom:
-//   1. the panel, sections packed into rows that wrap with the width:
-//      TUNE (the display: title, position, seek bar, format, chip clock),
-//      PLAYER (Load, Play/Pause, Stop, Loop), CHIP (8910 | 8913), TARGET
-//      CLOCK (Mockingboard | Atari ST | Spectrum | As written - greyed
-//      until a tune is loaded), KEYS VOICE (channel, tone, noise, envelope),
-//      NOISE / LEVEL / ENVELOPE (three knobs and the shape), KEYBOARD
-//      (octave, layout, panic), CHANNEL MONITOR (each chip decoded, LED
-//      level bars), REGISTERS (each chip raw), INFORMATION (the clock the
-//      tune was written for and where that came from, the rescale in
-//      effect, the loader's notes, the status line)
-//   2. the piano, the full width, kept at the bottom of the window: the
-//      panel scrolls above it when the window is too short
+// the primitives of AySynthPanel.h: a panel of sections packed into rows
+// that wrap with the width (renderPanel; one section*() function each), and
+// the piano, kept at the bottom of the window while the panel scrolls above.
+// What each section holds: docs/dev/audio-aykeys.md § AY Keyboard window
 
 #include "aykeys/AyKeysEditor.h"
 
@@ -945,7 +936,7 @@ void AyKeysEditor::sectionInfo(ImVec2 o, ImVec2 s)
     ImGui::PopStyleVar();
 }
 
-// ── 4. keyboard ────────────────────────────────────────────────────────
+// ── the piano and the PC keys ──────────────────────────────────────────
 
 void AyKeysEditor::sendKeyRegisters(bool writeR13)
 {
@@ -1063,8 +1054,7 @@ void AyKeysEditor::handlePcKeys()
 
 void AyKeysEditor::renderKeyboard(float width, float whiteHeight)
 {
-    // As many octaves as fit at a playable key width, all eight when the
-    // window is wide; the view keeps the PC keys' two octaves in sight.
+    // The view keeps the PC keys' two octaves in sight.
     const PianoGeometry g = pianoGeometry(width);
     const int octaves = g.octaves;
     const int viewOct = std::clamp(octave_ - (octaves - 2) / 2, 0, 8 - octaves);

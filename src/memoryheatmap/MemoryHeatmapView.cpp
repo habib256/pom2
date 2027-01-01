@@ -201,10 +201,10 @@ uint32_t compose(const HeatCell& c, const Style& style)
         const unsigned red = w | bg | d, green = x | (r >> 1) | bg | (d * 3 / 4), blue = r | bg;
         return 0xFF000000u | (blue << 16) | (green << 8) | red;
     }
-    // POM2: a dim, slightly cool background under hues that ADD, so two
-    // kinds on one byte mix (write + read = magenta, as on FT's rails), and
-    // the freshest accesses flash toward white. Integer tables: this runs
-    // for every byte of every column every frame.
+    // POM2: hues that ADD over a dim, slightly cool background, so two kinds
+    // on one byte mix (write + read = magenta, as on FT's rails); the freshest
+    // accesses flash toward white. Integer tables: this runs for every byte
+    // of every column every frame.
     struct Tables {
         std::array<std::array<uint16_t, 3>, 256> bg{};
         std::array<std::array<std::array<uint16_t, 3>, 256>, HeatData::kKinds> kind{};
@@ -275,8 +275,8 @@ void maxPool(const std::vector<HeatCell>& src, int rows, int outW, int outH,
     // partition), and the pixel keeps the hottest byte per kind.
     // BACKGROUND: a box filter over what the pixel covers — and never less
     // than two bytes, the Nyquist width. An integer mean, or a box of one
-    // pixel at 1.1 bytes, aliases: a $00 / $FF fill (POM2's power-on RAM)
-    // came out as a moire of 0-to-60 stripes nine pixels apart.
+    // pixel at 1.1 bytes, turns a $00 / $FF fill (POM2's power-on RAM) into
+    // a moire (0-to-60 stripes nine pixels apart).
     // The filter window of output i over a source of n: [lo, lo + width).
     auto window = [](int i, float f, bool pooled, int n, float& lo, float& width) {
         width = pooled ? std::min(static_cast<float>(n), std::max(f, 2.0f)) : 1.0f;

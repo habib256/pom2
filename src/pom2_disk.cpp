@@ -163,8 +163,8 @@ bool writeImage(const std::string& path, const std::vector<uint8_t>& bytes, bool
 /// that saves one — so what this tool makes is what the emulator would.
 /// `volume` goes into the address fields of those two; a sector container
 /// has no place for it. The sectors reach the model inside a 2IMG, whose
-/// flags word states a volume (TwoImg.h): until 2026-12-23 a bare .dsk did,
-/// and every address field said 254 whatever --volume asked.
+/// flags word states a volume (TwoImg.h): through a bare .dsk every address
+/// field would say 254 whatever --volume asked.
 bool wrap(const std::vector<uint8_t>& dosOrdered, const std::string& ext,
           std::vector<uint8_t>& out, std::string& error, uint8_t volume = 254)
 {
@@ -474,7 +474,7 @@ int commandRecover(const std::vector<std::string>& args, bool force)
 {
     if (args.size() != 2) { usage(); return 1; }
     // By FILE, not by spelling: `a.woz` and `./a.woz` (or a hard link, or a
-    // symlink) are the same file, and --force would have overwritten it.
+    // symlink) are the same file, and --force would overwrite it.
     if (sameHostFile(args[0], args[1])) {
         // The damaged file is the evidence; it is never the output.
         std::fprintf(stderr, "recover writes a COPY: give another name for the healthy file\n");

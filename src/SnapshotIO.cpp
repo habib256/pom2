@@ -15,9 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // SnapshotIO — see SnapshotIO.h for format documentation. Ported from
-// POM1 (magic constant and namespace renamed); POM2 has since added the
-// in-memory backends, the machine-identity word and the per-call temp name
-// (bug hunt #9).
+// POM1; the in-memory backends, the machine-identity word and the per-call
+// temp name are POM2's.
 
 #include "SnapshotIO.h"
 
@@ -37,10 +36,9 @@ namespace {
 class VectorOutBuf final : public std::streambuf
 {
 public:
-    // REPLACES the sink's contents, it does not append: writing starts at
-    // pos_ == 0, so a reused buffer (the rewind ring's capture scratch) kept
-    // whatever tail the previous, longer snapshot had left past the new
-    // length — and the reader rejects the blob as trailing garbage.
+    // REPLACES the sink's contents, it does not append: a reused buffer (the
+    // rewind ring's capture scratch) would keep the tail of a longer previous
+    // snapshot, and the reader rejects trailing garbage.
     explicit VectorOutBuf(std::vector<uint8_t>& v) : vec_(v) { vec_.clear(); }
 
 protected:
@@ -142,13 +140,10 @@ SnapshotWriter::SnapshotWriter(const std::string& path,
                                std::uint32_t machineId)
     : out(nullptr)
     , targetPath_(pom2::fsPath(path))
-    // Unique per process AND per call — `<path>.tmp` was the name EVERY POM2
-    // instance derived, so two of them saving a snapshot to one path (a
-    // second window, a headless run, two /snapshot/save calls) opened the
-    // same temp with trunc: whoever renamed first published the OTHER one's
-    // bytes and still reported success, and the loser's finish() failed. Same
-    // rule, and the same swept `.pom2tmp` suffix, as every other write-back
-    // in the tree (bug hunt #9).
+    // Unique per process AND per call: two savers of one path (a second
+    // window, a headless run, two /snapshot/save calls) sharing a temp name
+    // would publish each other's bytes. Same rule, and the same swept
+    // `.pom2tmp` suffix, as every other write-back in the tree.
     , tempPath_(pom2::tempSiblingPath(pom2::fsPath(path)))
     , fileBacked_(true)
     , machineId_(machineId)
@@ -210,11 +205,9 @@ void SnapshotWriter::emitHeader()
 {
     out.write(kSnapshotMagic, sizeof(kSnapshotMagic));
     writeU32(kSnapshotVersion);
-    // Machine identity, not a reserved zero. The version number alone says
-    // nothing about WHICH Apple this state came from, and every section
-    // restores unconditionally, so without this a //e snapshot loaded on a
-    // //c puts PC and 64 KB of RAM against a different ROM and memory map.
-    // 0 stays legal on the wire and means "not recorded".
+    // Machine identity: sections restore unconditionally, so this is what
+    // stops a //e snapshot from landing on a //c's ROM and memory map.
+    // 0 is legal on the wire and means "not recorded".
     writeU32(machineId_);
 }
 

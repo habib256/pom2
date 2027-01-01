@@ -165,8 +165,7 @@ std::size_t findHeader(const std::string& ini, std::string_view header, std::siz
 // ImGui's text, cut into lines and sections the way ImGui's reader cuts it
 // (LoadIniSettingsFromMemory and ImHashStr @ b334d19b). The dock-tree checks
 // must see every node ImGui will: read more strictly, a damaged tree under
-// lone CRs or `[Docking] [Data]` passed as sound and hung or crashed the
-// launch (2026-12-23).
+// lone CRs or `[Docking] [Data]` passes as sound and hangs or crashes the launch.
 
 /// One line: `text` as ImGui's handlers see it, `raw` with its line end.
 struct IniLine { std::string_view text, raw; };

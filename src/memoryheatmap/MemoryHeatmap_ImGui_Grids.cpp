@@ -21,39 +21,25 @@
 // is kept as he draws it, and where POM2 differs, is tabled in DEV.md
 // § Memory heatmap and in MemoryHeatmap.h.
 
-// Memory Heatmap, the magnified grids. The ROM & I/O column has nothing
-// below $C000, and at the overview the three pages a demo coder watches most
-// are one row of pixels each: the I/O page ($C000-$C0FF, the soft switches
-// and every card's $C0nX registers), the zero page and the stack. So the
-// empty box holds them, 16 x 16, a cell a byte — as PART OF THE MAP:
+// Memory Heatmap, the magnified grids: the I/O page, the zero page and the
+// stack (one row of pixels each at the overview), 16 x 16, a cell a byte, in
+// the ROM & I/O column's empty box below $C000. They are PART OF THE MAP:
 //
-//   * WHERE: laid out once in map units (heatview::layoutMagGridsOnMap,
-//     GL-free, pinned by the `memory_heatmap` test) at the fit transform's
-//     proportions — so at the fit each cell is a whole number of pixels —
-//     and again only when the fit changes (a resize, a column shown or
-//     hidden, the UI scale), never on a zoom. Then drawn through the view's
-//     transform like every byte: they zoom (a zoom on them makes the cells
-//     large, with the byte's value in each once it fits, as on the map), pan
-//     and clip with the map, and the minimap draws them in their place.
-//   * WHICH: one arrangement, stacked — I/O, zero page, stack — each as wide
-//     as the column, the tick gutter inside it, the cells ending on its
-//     right edge; the height shared equally, cells never taller than wide;
-//     short of height the top ticks go, then the stack, then the zero page.
-//     A grid whose cells are drawn smaller than ~0.42 em is skipped.
-//   * WHAT: each cell is the map's own colour for that byte (heatview::
-//     compose over the column's cells, so the mode, the fade, the four
-//     kinds' filters and a frozen picture all hold), through liftForGrid —
-//     a visible base for a never-touched byte, a floor under every access. The zero page and the
-//     stack are the cells the CPU addresses now (ALTZP, and the Premium
-//     SoftCard //e's A15 flip that takes them to aux $8000-$81FF: read
+//   * laid out in map units at the fit (heatview::layoutMagGridsOnMap, pinned
+//     by the `memory_heatmap` test), again only when the fit changes, never
+//     on a zoom; then drawn through the view's transform like every byte.
+//     The arrangement and what goes when short of room: MemoryHeatmapView.h
+//     (layoutMagGrids).
+//   * a cell has the map's own colour for its byte (heatview::compose, so the
+//     mode, the fade, the filters and a frozen picture hold), via liftForGrid.
+//   * the zero page and the stack are the cells the CPU addresses NOW (ALTZP,
+//     and the Premium SoftCard //e's A15 flip to aux $8000-$81FF): read
 //     through MemoryHeatmap::cellNow under the lock in refresh(), aimed by
-//     heatview::aimMagGrids); in aux, the bank the
-//     AUX column shows (RamWorks). With MAIN (or AUX) hidden,
-//     the grid reads a page source instead (pageCols_, _Show.cpp).
-//   * HOW: a cell is its byte — the pointer on it is the pointer on the map
-//     (status line, inspector, crosshair), a click selects it, a double
-//     click opens the listing, the right-click menu is the map's. A jump (Go
-//     to, Back, the hottest bytes) still lands on the byte's own row.
+//     heatview::aimMagGrids; in aux, the bank the AUX column shows. With
+//     MAIN (or AUX) hidden, the grid reads a page source (pageCols_, _Show.cpp).
+//   * a cell is its byte: hover, click, double click and the right-click menu
+//     are the map's. A jump (Go to, Back, the hottest bytes) still lands on
+//     the byte's own row while its column is shown.
 
 #include "MemoryHeatmap_ImGui.h"
 
@@ -236,11 +222,9 @@ void MemoryHeatmap_ImGui::drawGrids(ImDrawList* dl, const LabelFn& labelOf)
                                   g.y0 + cs.y + 2.0f});
         }
 
-        // Ticks, always: $00..$F0 down the gutter (every row when the text
-        // fits a row, else every other, else every fourth), +0..+F across
-        // when the layout kept their row (the bare digit when "+F" is wider
-        // than a cell, every other one when even that is); the hovered
-        // byte's row and column lit.
+        // Ticks: $00..$F0 down the gutter, thinned to what fits; +0..+F
+        // across when the layout kept their row (the bare digit when "+F" is
+        // wider than a cell); the hovered byte's row and column lit.
         const int rowStep = g.cellH >= mm.tickFont ? 1 : 2.0f * g.cellH >= mm.tickFont ? 2 : 4;
         for (int r = 0; r < 16; r += rowStep) {
             char t[8];
@@ -267,9 +251,7 @@ void MemoryHeatmap_ImGui::drawGrids(ImDrawList* dl, const LabelFn& labelOf)
         }
 
         // The cells on the canvas colour, so the seams read as hairlines
-        // (from 6 px in that direction), in a 1 px frame. Each is lit as the
-        // map lights its byte, lifted for the grid (liftForGrid: a visible
-        // base, a floor under every access).
+        // (from 6 px in that direction), in a 1 px frame.
         dl->AddRectFilled(ImVec2(g.cellX, g.cellY), ImVec2(g.cellX + sideW, g.cellY + sideH), kCellGap);
         const float seamX = g.cellW >= 6.0f ? 1.0f : 0.0f, seamY = g.cellH >= 6.0f ? 1.0f : 0.0f;
         // Zoomed in until a value fits, each cell shows its byte as the map's

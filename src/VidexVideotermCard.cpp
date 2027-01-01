@@ -151,9 +151,9 @@ void VidexVideotermCard::onReset()
 
 void VidexVideotermCard::onPowerCycle()
 {
-    // A cold boot kept the last screen and R0-R17: with the monitor switch
-    // on the card, the picture from before power-off stayed up until the
-    // firmware ran (bug hunt 2026-11-18). [F] real power-on VRAM is noise.
+    // The last screen and R0-R17 must go: with the monitor switch on the
+    // card, the picture from before power-off would stay up until the
+    // firmware runs. [F] real power-on VRAM is noise.
     vram_.fill(0);
     eightDots_ = false;
     bank_ = 0;       // [F] a 4013 powers up either way; the ROM selects a page

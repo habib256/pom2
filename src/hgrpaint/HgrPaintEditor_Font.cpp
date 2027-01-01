@@ -385,9 +385,8 @@ bool hgrpaint::HgrPaintEditor::takesFontPictureDrop(bool atPointer, float x, flo
     return atPointer ? (x >= winX0_ && x < winX1_ && y >= winY0_ && y < winY1_) : winFocused_;
 }
 
-// The font of the last session, read at the tool's first use. A file that
-// has gone is said ONCE, under the list, and forgotten — it used to fail
-// quietly at every launch (issue #28 review).
+// The font of the last session, read at the tool's first use. A file that has
+// gone is said ONCE, under the list, and forgotten (issue #28).
 void hgrpaint::HgrPaintEditor::resolvePendingFont()
 {
     if (!fontPending) return;
@@ -438,8 +437,8 @@ void hgrpaint::HgrPaintEditor::restoreTextFont(const std::string& saved)
     fontThreshold = f.threshold;
     fontSheet = f.sheet;
     if (f.source == FontSource::Builtin) {
-        // The 2026-12-03 string kept the file loaded beside the built-in
-        // font: it goes to the recent ones, where the list shows it now.
+        // A settings string in the 2026-12-03 format keeps a file loaded beside the
+        // built-in font: it goes to the recent ones.
         if (!f.path.empty() && recentFonts.size() < kMaxRecentFonts &&
             std::none_of(recentFonts.begin(), recentFonts.end(),
                          [&](const FontSettings& r) { return r.path == f.path; })) {

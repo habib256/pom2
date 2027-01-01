@@ -94,7 +94,8 @@ float checkboxWidth(const char* label)
 
 void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
 {
-    // "Show $xxxx in the listing", asked from another window: come forward.
+    // A new stop brings the panel forward; so does "Show $xxxx in the
+    // listing" asked from another window (showRequest_, below).
     const auto stops = ctrl.debuggerStops();
     if (stops != seenStops_) {
         seenStops_ = stops;
@@ -158,9 +159,8 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     // event the user was waiting for.
     // "Follow PC" is the user's switch and nothing else writes it: the wheel,
     // Go to and the other ways of looking elsewhere only SUSPEND it
-    // (listing_.lookingAround), until the next step, stop, run or Tab. They used to
-    // untick the box — one brush of a trackpad and it was off ("Follow PC
-    // does not hold", 2026-11-25).
+    // (listing_.lookingAround), until the next step, stop, run or Tab: one
+    // brush of a trackpad must not untick the box.
     if (wasRunning_ != snap.running) listing_.lookingAround = false;
     if (!snap.running && (selectPc_ || wasRunning_ || cursorCycles_ != snap.cycles)) {
         listing_.goTo(listing_.cursorAddr = snap.pc);
@@ -224,8 +224,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     // sections under it leave — measured for THIS frame: a folded header is
     // one row, the open breakpoint list its own height, the open tool the
     // height it last drew at. Below about eight lines of code the window
-    // scrolls instead of squashing the listing. (It used to reserve six
-    // header rows whatever their state, and showed ten lines in a tall panel.)
+    // scrolls instead of squashing the listing.
     // The open states are read as they stood when the frame began: a click
     // below the listing takes effect on the next frame, which is the one
     // sized for it.
@@ -787,8 +786,8 @@ void Debugger_ImGui::drawStopBanner(const Snapshot& snap)
 // ── The command row ──────────────────────────────────────────────────────
 // ONE row, wrapping only when the panel is too narrow: the run state, the
 // six verbs as icons (each tooltip names it and its key), Rec, Run To
-// Cursor, Follow PC, then Go to and the keys' help (drawNavigation). It
-// used to take three rows and a line of its own for an idle "Stopped.".
+// Cursor, Save state here, Follow PC, then Go to and the keys' help
+// (drawNavigation).
 
 void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& snap)
 {
@@ -1145,9 +1144,9 @@ void Debugger_ImGui::trackLastRun(const Snapshot& snap)
 // ── The state in TWO rows (the default) ──────────────────────────────────
 // Registers, the beam and the cycles since the mark, then the video switches
 // (owner, 2026-11-29: they stay visible). The banks and the rest are a hover
-// away, and "more" brings the five detailed rows back. Grouik (French Touch), 2026-11-29: "the more
-// code is visible, the better" — on a laptop each row here is a line of
-// listing.
+// away, and "more" brings the five detailed rows back. Each row here costs a
+// line of listing on a laptop (Grouik, French Touch, 2026-11-29: "the more
+// code is visible, the better").
 
 void Debugger_ImGui::drawStateRow(const Snapshot& snap)
 {
@@ -1216,7 +1215,7 @@ void Debugger_ImGui::drawStateRow(const Snapshot& snap)
     // beam-synchronised program is about. Bright = on; every name keeps its
     // width, so the row does not move when the program flips one.
     const Memory::DisplayState& v = snap.video;
-    // (No NewLine: "more" ended the row above; one here left a blank line.)
+    // (No NewLine: "more" ended the row above; one here adds a blank line.)
     g_rowIndent = ImGui::GetCursorPosX();
     token(kOn, "%-9s", v.textMode ? "TEXT" : "GRAPHICS");
     token(v.textMode ? kDimColour : kOn, "%-6s", v.hiRes ? "HIRES" : "LORES");
@@ -1733,7 +1732,7 @@ void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
     };
 #ifndef __EMSCRIPTEN__
     // Not in the browser: ~20-25 MB an emulated second, in the page's memory,
-    // with nowhere to stream it (bug hunt 2026-11-19).
+    // with nowhere to stream it.
     if (!trace_ || !trace_->isOpen()) {
         if (ImGui::Button("Trace to file...")) {
             const std::string path = pick("Save instruction trace", "txt", "pom2-trace.txt");

@@ -202,11 +202,10 @@ void TextEditor::endEdit(bool mergeWithLast)
 // page 1. A step is replayed only where the page still holds what the edit
 // left. Something else wrote there since (the guest, the Paint editor): the
 // first Ctrl+Z is refused with a word, the second undoes the cells nothing
-// has touched and leaves the others. Until the bug hunt of 2026-12-20 the
-// recorded bytes went back whatever the page held now. "The second" is a
-// fresh press: the key's auto-repeat is off while a refusal is pending
-// (handleKeys), and a new edit, a page switch or a machine restart clears
-// the pending refusal (endEdit, switchPage, render) — 2026-12-22.
+// has touched and leaves the others. "The second" is a fresh press: the key's
+// auto-repeat is off while a refusal is pending (handleKeys), and a new edit,
+// a page switch or a machine restart clears the refusal (endEdit, switchPage,
+// render).
 bool TextEditor::replayHistory(const std::vector<Edit>& ops, bool forward, bool force)
 {
     // What each cell held before the edit, and what the edit left there.
@@ -346,8 +345,7 @@ void TextEditor::placeCursor(int x, int y)
 // One key's edit at the cursor, in the typing run's undo step. A key that
 // wrote nothing (a space over a space) pushes no step and does NOT start a
 // run: the next key's merge would otherwise land in whatever step came
-// before — a Pencil stroke, a Clear page (review, 2026-12-05;
-// TextPageModel.h typingRunAfterKey).
+// before — a Pencil stroke, a Clear page (TextPageModel.h typingRunAfterKey).
 void TextEditor::writeAtCursor(uint8_t code)
 {
     beginEdit(true);
@@ -450,8 +448,7 @@ void TextEditor::handleKeys()
     // (the file browser, the import dialog, "Replace?"); only then is a key
     // the PAGE's. The wider one, pop-ups included, only holds the keyboard:
     // a key typed into one of those dialogs must reach neither the guest nor
-    // the page (a review found 'a' 'b' typed in Import picture poked two
-    // bytes, and Esc there turned the Text tool into Pencil).
+    // the page (nor Esc there leave the Text tool).
     const bool ownFocus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows |
                                                  ImGuiFocusedFlags_NoPopupHierarchy);
     if (cursorOn && !ownFocus) {
@@ -459,18 +456,14 @@ void TextEditor::handleKeys()
         typingRun = false;
     }
     if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
-    // THE RULE (both editors, DEV.md): a focused editor window owns its own
-    // keys — the ones it handles (typed text, Ctrl+Z/Y/C/X/V, Del, the tool
-    // letters) never also reach the guest, where Ctrl+C would break a BASIC
-    // program and Ctrl+V paste the host clipboard (r5 textedit 1). POM2's
-    // GLFW callbacks give a key or a character to the guest only while
-    // ImGui does not capture the keyboard (main.cpp glfw_char_callback,
-    // keychord::routeHostKey) and still pass the global chords — F11/F12,
-    // Ctrl+Alt+F/G, the quick slots (which stop only for WantTextInput,
-    // left false here). To type to the Apple II, click its screen.
+    // THE RULE (both editors): a focused editor window owns its own keys —
+    // the ones it handles never also reach the guest, where Ctrl+C would break
+    // a BASIC program and Ctrl+V paste the host clipboard (r5 textedit 1). The
+    // global chords still pass (keychord::routeHostKey): F11/F12, Ctrl+Alt+F/G,
+    // and the quick slots, which stop only for WantTextInput, left false here.
+    // To type to the Apple II, click its screen.
+    // See docs/dev/ui-text-editor.md § Text editor: page, tools, files.
     holdKeyboard();
-    // A pop-up of the editor has the focus: the keyboard is held (above),
-    // and no key reaches the page, the tools or the history.
     if (!ownFocus) return;
     // With the Text tool the keys are TEXT this frame (PaintLayout.h
     // keysAreText): the host's Alt keys then do not press the guest's Apple
@@ -479,8 +472,8 @@ void TextEditor::handleKeys()
     if (tool == Tool::Type) hgrpaint::layout::keysAreText();
     // A drag in progress (a Pencil / Eraser stroke, a right-drag erase) owns
     // the open undo step: a key that closed it would leave the rest of the
-    // drag written to RAM with no step to undo it (review, 2026-12-05). The
-    // keys wait for the release.
+    // drag written to RAM with no step to undo it. The keys wait for the
+    // release.
     if (painting || erasingRmb) return;
     ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput) return;   // one of the editor's own fields has them
@@ -514,8 +507,8 @@ void TextEditor::handleKeys()
     // The Text tool with no cursor on: a printable key TYPES — it places the
     // cursor (under the mouse when the mouse is over the page, else where it
     // last was, else the top-left cell) and goes on below. Not a tool
-    // shortcut: "PRESS" typed before a click used to pick Pencil, Eraser and
-    // Select, and the next click erased.
+    // shortcut: "PRESS" typed before a click would pick Pencil, Eraser and
+    // Select, and the next click erase.
     if (tool == Tool::Type && !cursorOn && !pasting) {
         bool key = false;
         for (const ImWchar c : io.InputQueueCharacters) key = key || printable(c);
@@ -900,13 +893,12 @@ void TextEditor::render(const std::vector<uint8_t>& memory, const std::vector<ui
     flashOn = host && host->textFlashPhase();
     const bool has80 = host && host->supportsDhgr();
     // The window opens on the page the Apple II shows — page and width —
-    // unless a page button was pressed since POM2 started: typing into
-    // $0400 in 40 columns while the screen showed page 2, or 80 columns,
-    // changed nothing visible (or every other character). Only on a TRUE
-    // open (noteWindowOpen: the open flag false -> true), never when a tab
-    // comes back to the front, and never over an undo history (a switch
-    // clears it). The page opened on is a transient (`openedOn`), not the
-    // saved preference (page2Wanted / col80Wanted).
+    // unless one was picked by hand since POM2 started: typing into a page
+    // not on screen changes nothing visible (into 40 columns under an 80-column
+    // screen, every other character). Only on a TRUE open
+    // (noteWindowOpen), never when a tab comes back to the front, and never
+    // over an undo history (a switch clears it). The page opened on is a
+    // transient (`openedOn`), not the saved preference.
     if (justOpened && liveKnown) {
         justOpened = false;
         if (!pickedByHand && undo.empty() && redo.empty()) {

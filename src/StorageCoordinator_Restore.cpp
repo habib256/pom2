@@ -54,17 +54,12 @@ StorageCoordinator::restoreMediaFromSettings(
                 drive == 0 && isPrimary
                     ? settings.getString("disk_path", "") : std::string());
             const std::string found = resolvePersistedMediaPath(saved);
-            // A persisted path that no longer names a file is NOT a silent
-            // non-event: the mount vanishes here. The key is reported in
-            // unresolvedPathKeys so the caller holds it (an unplugged drive
-            // must not have its configured disk written over with "" at
-            // quit), and the warning says why the drive is empty — the
-            // commonest cause is a RELATIVE path saved from one
-            // working directory and reloaded from another (`POM2
-            // disks_5.4/x.dsk` launched from the repo, relaunched from the
-            // desktop). The SmartPort and generic-bay loops below have always
-            // said so; these three did not, which is the difference between a
-            // user who moves the file back and a user who reports nothing.
+            // A persisted path that names no file is never silent, here or in
+            // the loops below. The key goes in unresolvedPathKeys so the
+            // caller holds it (an unplugged drive must not have its configured
+            // disk written over with "" at quit), and the warning says why the
+            // drive is empty — most often a RELATIVE path saved from one
+            // working directory and reloaded from another.
             if (!saved.empty() && found.empty()) {
                 result.unresolvedPathKeys.push_back(
                     diskIIPathSettingKey(card->getSlot(), drive));
@@ -210,11 +205,10 @@ StorageCoordinator::restoreMediaFromSettings(
                 settings.getBool(base + "_writeback", pom2::mediaWritableByDefault());
             media->setBayWriteBack(bay, legacyWriteBack);
             const std::string path = settings.getString(base + "_path", "");
-            // The migration runs whatever happens below: an empty bay, a
-            // missing file or a failed mount used to `continue` past it and
-            // keep the legacy `false` on the bay for good (bug hunt
-            // 2026-09-29). With nothing mounted the flag simply reverts; a
-            // successful mount re-runs it with the file to notch.
+            // The migration runs whatever happens below — an empty bay, a
+            // missing file, a failed mount — or the legacy `false` would stay
+            // on the bay for good. With nothing mounted the flag simply
+            // reverts; a successful mount runs it with the file to notch.
             if (path.empty()) {
                 media->setBayWriteBack(bay, migrateLegacyWriteBack(
                     legacyWriteBack, {}, result.warnings));
@@ -307,8 +301,8 @@ void StorageCoordinator::restoreRebuildSnapshot(
                 restored = card->loadImage(medium.path);
         }
         if (!restored && card->isImageLoaded()) (void)card->ejectImage();
-        // Preserve the historical ordering for mounted CFFA images: apply
-        // the opt-in after loading. Empty live state still owns the policy.
+        // After loading, for a mounted CFFA image. Empty live state still owns
+        // the policy.
         card->setWriteBackEnabled(medium.writeBackEnabled);
     }
     pom2::dropDuplicateMounts(bus, nullptr);   // warned in the log only: no result here

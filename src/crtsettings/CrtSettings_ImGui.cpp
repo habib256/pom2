@@ -97,9 +97,8 @@ void renderCrtSettingsWindow(CrtSettingsView& v, bool* open, const Palette& pal)
         ImGui::PopStyleColor();
     }
 
-    // Master ON/OFF for the glass pass. Tint the face at low alpha and put
-    // the full-strength colour on the text: a saturated full-width slab was
-    // the loudest thing in the UI.
+    // Master ON/OFF for the glass pass. The face is tinted at low alpha and
+    // the text takes the full colour: a saturated full-width slab is too loud.
     {
         const ImVec4 col = u32(v.crtEffects ? pal.ok : pal.danger);
         ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(col.x, col.y, col.z, 0.20f));
@@ -132,10 +131,8 @@ void renderCrtSettingsWindow(CrtSettingsView& v, bool* open, const Palette& pal)
                           lay.why(Control::MonitorFrame) ? lay.why(Control::MonitorFrame) : "");
 
     if (lay.shaderWarning) {
-        // Only on the GPU mode, and only once its shader was asked for and
-        // failed (NtscPostProcessor::failed): the warning used to show for a
-        // shader nobody had used yet, and named both OpenEmulator modes when
-        // the CPU one has no shader at all.
+        // Only on the GPU mode (the CPU one has no shader), and only once its
+        // shader was asked for and failed (NtscPostProcessor::failed).
         ImGui::PushStyleColor(ImGuiCol_Text, u32(pal.warn));
         ImGui::TextWrapped("The OpenEmulator GPU shader could not be built: most frames are "
                            "shown through the NTSC colour table instead. "
@@ -146,9 +143,8 @@ void renderCrtSettingsWindow(CrtSettingsView& v, bool* open, const Palette& pal)
     }
 
     // Labels lead, controls fill the rest of the row: ImGui's native
-    // SliderFloat puts its label on the RIGHT, which made the panel read
-    // "bar → number → name" and clipped the longest label. Measured from the
-    // widest label rather than hardcoded so it survives the UI zoom.
+    // SliderFloat puts its label on the RIGHT and clips the longest one.
+    // Measured from the widest label, not hardcoded: it survives the UI zoom.
     float labelW = 0.0f;
     for (const char* s : {"Cable bandwidth", "Colour sharpness", "Glow threshold",
                           "Phosphor gamma", "Luminance gain", "Cross-colour"})

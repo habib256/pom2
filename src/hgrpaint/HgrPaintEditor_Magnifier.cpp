@@ -15,12 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // HgrPaintEditor_Magnifier.cpp — the views that show the WHOLE page beside a
-// zoomed canvas: the Navigator thumbnail of the tool panel, and the magnifier
-// (2026-12-28), which splits the canvas area into the zoomed canvas, where one
-// draws, and the page at a whole number of points a dot. Both show the
-// canvas's own texture with the visible part framed, and a click or a drag
-// there moves the canvas. Nothing is drawn on the page from here: the tools
-// know one canvas.
+// zoomed canvas: the Navigator thumbnail of the tool panel, and the magnifier,
+// which splits the canvas area into the zoomed canvas, where one draws, and the
+// whole page, at a whole number of points a dot whenever it fits. Both show the
+// canvas's own texture. Nothing is drawn on the page from here: the tools know
+// one canvas.
 //
 // Portable (shared with POM1): ImGui and the host seam only.
 
@@ -47,8 +46,8 @@ float hgrpaint::HgrPaintEditor::clampMagnifierSplit(float share)
 void hgrpaint::HgrPaintEditor::pageOverview(const char* id, float w, float h)
 {
     const ImVec2 lo = ImGui::GetCursorScreenPos();
-    // InvisibleButton (not Dummy): it captures the mouse so a click/drag pans the
-    // view instead of moving the editor window (same fix as the canvas).
+    // InvisibleButton, not Dummy: it captures the mouse, so a drag pans the view
+    // instead of moving the editor window (as renderCanvas).
     ImGui::InvisibleButton(id, ImVec2(w, h));
     const bool active = ImGui::IsItemActive();
     const ImVec2 hi(lo.x + w, lo.y + h);

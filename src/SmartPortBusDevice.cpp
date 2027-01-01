@@ -78,12 +78,9 @@ bool decodeContents(const uint8_t* p, std::size_t avail, uint8_t oddCount,
     body.clear();
     // The odd section is the remainder of a 7-byte grouping, so 0..6 — and
     // the high-bits marker only carries six of them (bit 6 down to bit 1).
-    // A header claiming more is not a packet this bus can carry, and taking
-    // it at its word shifted `high` by up to 127 places: undefined behaviour
-    // on the int promotion, reachable from any guest that writes a header
-    // byte of its own to $C0nD. Refuse the frame (no ACK: onPacketComplete);
-    // the sender's retry loop handles a rejected packet, which is the right
-    // recovery for a garbled one anyway (bug hunt #9).
+    // A guest can write any header byte to $C0nD, and a larger count would
+    // shift `high` by up to 127 places (undefined behaviour). Refuse the frame
+    // (no ACK: onPacketComplete); the sender's retry loop handles it.
     if (oddCount > 6) return false;
     std::size_t i = 0;
     if (oddCount) {
@@ -154,10 +151,8 @@ bool SmartPortBusDevice::unitHasMedia(int index) const
 
 SmartPortBusUnit* SmartPortBusDevice::unitFor(uint8_t chainNumber) const
 {
-    // `ids_[i] == 0` means "this slot was never assigned a number". A packet
-    // addressed to device 0 is not a thing on the wire (0 is the host's own
-    // number — see buildReply's header) but a match on it would hand out a
-    // unit nobody named.
+    // `ids_[i] == 0` means "this slot was never assigned a number": never
+    // match it. 0 is the host's own number on the wire (buildReply's header).
     SmartPortBusUnit* u = nullptr;
     for (int i = 0; i < unitCount_ && !u; ++i)
         if (ids_[static_cast<std::size_t>(i)] != 0 &&
@@ -197,9 +192,8 @@ void SmartPortBusDevice::reset()
 void SmartPortBusDevice::busReset()
 {
     // The wire's own reset (PH0 + PH2 high, PH1 + PH3 low; $C9E5 in the Liron
-    // dump): the
-    // chain forgets its numbers because the host is about to re-run the INIT
-    // scan that assigns them.
+    // dump): the chain forgets its numbers because the host is about to re-run
+    // the INIT scan that assigns them.
     ids_.fill(0);
     assigned_ = 0;
     abortTransaction();
@@ -207,13 +201,10 @@ void SmartPortBusDevice::busReset()
 
 void SmartPortBusDevice::abortTransaction()
 {
-    // Protocol state only — the chain NUMBERS survive. They are the host's
-    // assignment and only a real bus reset followed by a fresh INIT scan can
-    // change them. Dropping them here made `unitFor` fall through to its
-    // "count from 1" guess, which is right for a Liron or a //c and wrong for
-    // a //c+, whose external chain starts at 2 (its MIG drive is device 1):
-    // a media change in the OTHER bay silently re-pointed device 2 at the
-    // second unit, so the next WRITE landed on the wrong disk.
+    // Protocol state only — the chain NUMBERS survive: only a bus reset and a
+    // fresh INIT scan change them. Without them `unitFor` guesses "count from
+    // 1", wrong for a //c+, whose external chain starts at 2 (its MIG drive is
+    // device 1): the next WRITE would land on the wrong disk.
     rx_.clear();
     discardUntilReqLow_ = false;
     reply_.clear();
@@ -234,10 +225,8 @@ bool SmartPortBusDevice::active() const
 {
     // A partial frame counts only while REQ carries it. The drive that keeps
     // one (reqChanged) is stuck in its own receive loop; it does not hold
-    // the host's bus. Counted whatever REQ said, a frame cut short left the
-    // //c's rear port claiming every $C0E0-$C0EF access: the Disk II read
-    // $FF and its data writes fed this buffer instead of the 5.25" disk,
-    // until a later frame completed it or a RESET came (bug hunt 2026-12-03).
+    // the host's bus. Otherwise a frame cut short would leave the //c's rear
+    // port claiming every $C0E0-$C0EF access, and the Disk II dead behind it.
     return (!rx_.empty() && req_) || replyArmed_ || replyExposed_ || pendingWrite_ ||
            !sense_;
 }
@@ -313,11 +302,10 @@ void SmartPortBusDevice::reqChanged(bool high)
     //     the drive inside that loop; the retry's sync bytes and packet are
     //     swallowed as the rest of the old one, the checksum fails ($EAFD),
     //     no ACK is given ($88 to the port is the success path only, $EAD5),
-    //     and the attempt after that is clean. That is this responder's
-    //     behaviour (the missing ACK since 2026-12-19: onPacketComplete). (Grade C: the device's own firmware, read,
-    //     not a capture — but the UniDisk IS that firmware. A "fix" of
-    //     2026-12-03 cleared the frame here, on an [F]; it was taken back the
-    //     same day once the ROM was read.)
+    //     and the attempt after that is clean. This responder does the same
+    //     (the missing ACK: onPacketComplete): do not clear the frame here.
+    //     (Grade C: the device's own firmware, read, not a capture — but the
+    //     UniDisk IS that firmware.)
     // What must NOT follow from a kept frame is the BUS: see active().
     sense_ = true;
     if (trace()) std::fprintf(stderr, "[SPBUS] REQ low -> ready%s\n",
@@ -327,9 +315,8 @@ void SmartPortBusDevice::reqChanged(bool high)
 void SmartPortBusDevice::hostWrote(uint8_t wire)
 {
     // Between the end marker and REQ dropping the sender writes one more
-    // byte ($C933 stores the drained handshake). Nothing after a completed
-    // frame belongs to it — and that includes the reply just armed for it,
-    // which an earlier draft threw away here.
+    // byte ($C933 stores the drained handshake). It belongs to no frame, and
+    // must not throw away the reply just armed.
     if (!sense_ && rx_.empty()) return;
     // A refused frame: the drive looks at nothing until REQ falls ($EA69).
     if (discardUntilReqLow_) return;
@@ -405,11 +392,10 @@ void SmartPortBusDevice::onPacketComplete()
     // -> $EA69, which waits for REQ low and restarts the receiver; the ACK
     // ($EAD5, $88 to the port) is on the success path only. The host's
     // sender then times out ([C] Liron ROM $C936-$C946) and $CA8A sends the
-    // same packet again. Until the bug hunt of 2026-12-19 the ack was given
-    // before this test: the host believed the send, read no reply five
-    // times and failed the call with $06 where the real drive recovers.
-    // Serving the frame instead would let one spliced from two transactions
-    // write a block of garbage.
+    // same packet again. An ack given before this test would make the host
+    // believe the send, read no reply five times and fail the call with $06;
+    // serving the frame would let one spliced from two transactions write a
+    // block of garbage.
     if (got != checksum) ++progress_.badChecksums;
     // [C] UniDisk ROM $EA46-$EA74 and $ED05: only the addressed
     // receiver acknowledges, and only in the expected phase. A drive
@@ -454,17 +440,14 @@ void SmartPortBusDevice::onPacketComplete()
 void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
                                       const std::vector<uint8_t>& body)
 {
-    // An accepted command ends what came before it. The HDV is holding
-    // one transaction, not two: the packet in its hands wins, and any data
-    // packet it was still expecting is gone. Only the data packet and a bus
-    // reset used to clear `pendingWrite_`, so a WRITE whose data packet never
-    // arrived (a guest driving the bus by hand; the Liron firmware itself, [C]
-    // $CA67-$CA72, sends a data packet five times and then resets the bus and
-    // rescans ($CDED), which ends the WRITE that way) latched `active()` for ever, and
-    // the //c external port then claimed every $C0E0-$C0EF access with the
-    // Disk II dead behind it until the next machine reset. The stale unit,
-    // command and block go with it, so a later stray data packet cannot land
-    // on the block a long-abandoned WRITE named.
+    // An accepted command ends what came before it. The HDV holds one
+    // transaction, not two: a WRITE whose data packet never arrived (a guest
+    // driving the bus by hand) would otherwise latch `active()` for ever, and
+    // the //c external port would claim every $C0E0-$C0EF access with the Disk
+    // II dead behind it. Its unit, command and block go too, so a stray data
+    // packet cannot land on the block it named. ([C] Liron ROM $CA67-$CA72
+    // itself sends a data packet five times, then resets the bus and rescans
+    // ($CDED), which ends the WRITE that way.)
     pendingWrite_ = false;
     staleWrite_   = false;
     pendingMedia_ = 0;
@@ -529,24 +512,15 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         // $CE34 on a Liron). The count the host keeps is what it later
         // checks every unit number against ($CCD1). The number itself is
         // the host's: a //c+ starts at 2, its MIG drive being device 1.
-        // Never take chain number 0. Zero is the HOST's own number on this
-        // wire (see `buildReply`'s header and `unitFor`, which documents
-        // that `ids_[i] == 0` means "never assigned" and refuses to match
-        // it), so recording it burns a chain slot on a number no packet can
-        // ever address — the unit is unreachable until the next bus reset.
-        // It is also the one live state this card's snapshot cannot carry:
-        // `loadSnapshotState` reads `ids_[assigned_ - 1] == 0` as a
-        // truncated id table and renumbers from scratch, so a rewind across
-        // such an INIT came back with `assigned_ == 0` and answered the
-        // host's next scan differently from the chain that was captured
-        // (bug hunt #13). A real host never sends it; a guest driving the
-        // bus by hand can.
+        // Never take chain number 0, the HOST's own (see `unitFor`): the unit
+        // would be unreachable until the next bus reset, and the snapshot
+        // cannot carry it (`loadSnapshotState` reads `ids_[assigned_ - 1] ==
+        // 0` as a truncated table and renumbers). A real host never sends it;
+        // a guest driving the bus by hand can.
         //
         // A slot that is no drive at this INIT (`joinsChainAtInit` false: a
         // Liron bay with no disk) is skipped, so the drives behind it take
-        // the next numbers — the rule `SmartPortCard::ensureChain` applies
-        // to its own list (2026-12-02). Where every slot joins, this is the
-        // old `ids_[assigned_++]` exactly.
+        // the next numbers, as `SmartPortCard::ensureChain` does.
         int next = assigned_;
         while (next < unitCount_ && !joins(next)) ++next;
         // [C] UniDisk ROM $E892+5, $E947-$E94B: INIT takes a count of 2, else
@@ -593,8 +567,7 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         }
         // General status byte ([B] Apple IIc Technical Reference, 2nd ed., p. 217): block device,
         // read allowed, format allowed; write allowed unless protected; online iff media (bit 4 —
-        // the
-        // firmware's own $CD93 test, which returns $2F without it).
+        // the firmware's own $CD93 test, which returns $2F without it).
         uint8_t gen = 0x80 | 0x20 | 0x08;
         if (media) gen |= 0x10;
         if (media && !u->writeProtected()) gen |= 0x40;
@@ -613,8 +586,8 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
             // type, subtype, firmware version. The unit says what it is —
             // UniDisk 3.5 #5 (type $01, subtype $00) or a hard disk (type
             // $02, bit 5 = not removable): [B] Apple IIc Technical Reference, 2nd ed., pp. 218-219,
-            // and SmartPort Technical Note #7. Guessing from block count / empty
-            // made an ejected HDV answer as a UniDisk.
+            // and SmartPort Technical Note #7. Never guess it from the block
+            // count: an ejected HDV is still a hard disk.
             const bool floppy = u->isUnidisk35();
             // "DISK 3.5" is the UniDisk 3.5's own name (TN SmartPort #7:
             // the UniDisk 3.5 and the Apple 3.5 Drive both answer it).
@@ -668,11 +641,8 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         break;
     }
     case kCmdFormat: {
-        // Same gate as a WRITE, and for the same reason: a FORMAT is a write
-        // of the whole medium. Answering $00 on an empty bay told the
-        // firmware a disk that is not there had just been formatted, and
-        // answering it on a write-protected one broke the promise the STATUS
-        // byte had already made (bit 2 set).
+        // Same gate as a WRITE: a FORMAT is a write of the whole medium. No
+        // $00 on an empty bay, nor on a disk STATUS says is protected (bit 2).
         SmartPortBusUnit* u = unitFor(dev);
         if (!u)                  { buildReply(kErrBadUnit, nullptr, 0, false); break; }
         if (!u->hasMedia())      { buildReply(kErrOffline, nullptr, 0, false); break; }
@@ -778,7 +748,7 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
     // reply keeps the handshake going; silence would hang the host.
     // `mediaChanged` only sees a drive going empty or full; a disk swapped
     // for another between two polls — or a snapshot FILE restored over a
-    // different disk (bug hunt 2026-10-16) — shows only in the identity.
+    // different disk — shows only in the identity.
     if (stale || (pendingMedia_ != 0 && u->mediaIdentity() != pendingMedia_))
                                            { buildReply(kErrIo, nullptr, 0, false); return; }
     // [C] UniDisk ROM $E8B2-$E8BA, run: protection ($E5F0) is tested before
@@ -857,14 +827,11 @@ void SmartPortBusDevice::buildReply(uint8_t status, const uint8_t* contents,
 }
 
 namespace {
-// 'SPB1' ended in a FIXED FOUR-entry id table (kMaxUnits was 4 until
-// 2026-09-08). The section is documented as self-delimiting and every owner
-// hands the loader the whole remainder of ITS blob (LironCard::loadSnapshotState,
-// IIcExternalSmartPort::applySnapshotState), so a loader that reads "up to kMaxUnits ids
-// while bytes remain" cannot stop at the end of an old one: it swallowed four
-// bytes of the owner's tail, put them in ids_[4..7] and returned an offset
-// four bytes too far. 'SPB2' carries the table's LENGTH, so both shapes are
-// delimited by the blob itself.
+// The section must delimit itself: every owner hands the loader the whole
+// remainder of ITS blob (LironCard::loadSnapshotState,
+// IIcExternalSmartPort::applySnapshotState), so reading "up to kMaxUnits ids
+// while bytes remain" would swallow the owner's tail.
+// 'SPB1' ends in a FIXED FOUR-entry id table; 'SPB2' carries its LENGTH.
 // 'SPB3' appends the pending WRITE's medium identity (8 bytes) after the
 // table. A v1/v2 blob restored with a WRITE pending cannot prove its disk is
 // the one in the drive, so that WRITE comes back stale.
@@ -878,7 +845,7 @@ constexpr int     kBusBlobV1Ids      = 4;
 // The longest frame `hostWrote` can be holding: up to 16 sync bytes kept
 // ahead of the begin marker, the marker, 7 header bytes, an odd section
 // (1 + 127 — the header's count is 7 bits) and 127 groups of 8, then two
-// check bytes and the end mark. 1024 refused a snapshot taken inside a
+// check bytes and the end mark. Less would refuse a snapshot taken inside a
 // guest-built frame that `hostWrote` had accepted.
 constexpr std::size_t kMaxBlobFrame  = 16 + 1 + 7 + (1 + 127) + 127 * 8 + 3;
 void put16(std::vector<uint8_t>& o, std::size_t v)
@@ -934,20 +901,14 @@ std::size_t SmartPortBusDevice::loadSnapshotState(const uint8_t* data, std::size
     const std::size_t rxLen = get16(data + i); i += 2;
     if (rxLen > kMaxBlobFrame || !need(rxLen)) return 0;
     rx_.assign(data + i, data + i + rxLen); i += rxLen;
-    // busReset() again on every later failure, not a bare `return 0`. The
-    // header promises "state is left reset" on a malformed blob, and the
-    // two vector assigns above have already happened by the time the reply
-    // framing can fail: a blob truncated right after the rx_ payload left
-    // the device holding the FILE's half-received frame on top of an
-    // otherwise reset chain, so the next host byte was appended to a packet
-    // from another timeline (bug hunt #13).
+    // busReset() again on every later failure, not a bare `return 0`: the
+    // header promises "state is left reset", and rx_ already holds the FILE's
+    // half-received frame, which the next host byte would extend.
     if (!need(2)) { busReset(); return 0; }
     const std::size_t replyLen = get16(data + i); i += 2;
     if (replyLen > kMaxBlobFrame || !need(replyLen)) { busReset(); return 0; }
     reply_.assign(data + i, data + i + replyLen); i += replyLen;
-    // A v1 blob's id table is four entries; a v2 blob states its own length.
-    // Either way the count is known BEFORE the table is read, so the section
-    // ends where it ends and the owner's tail starts where it should.
+    // From v2 on, one more byte: the id table's length (see the magics above).
     if (!need(2 + 1 + 1 + 1 + 4 + 1 + (v1 ? 0 : 1))) { busReset(); return 0; }
     replyPos_ = get16(data + i); i += 2;
     if (replyPos_ > reply_.size()) replyPos_ = reply_.size();

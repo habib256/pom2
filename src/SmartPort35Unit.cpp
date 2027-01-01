@@ -24,8 +24,7 @@ SmartPort35Unit::~SmartPort35Unit() { SmartPort35Unit::rescueUnsavedMedia(); }
 
 void SmartPort35Unit::rescueUnsavedMedia()
 {
-    // Best-effort write-back on destruction (e.g. card unplugged).
-    // No-op when write-back is off or nothing is dirty.
+    // Best effort; a no-op when write-back is off or nothing is dirty.
     (void)img_.saveDirty();
     // The unit is the medium's last owner: what that save could not put in
     // the file goes to a rescue copy (MediaRescue.h).
@@ -51,8 +50,7 @@ bool SmartPort35Unit::writeBlock(uint32_t idx, const uint8_t* in)
 
 bool SmartPort35Unit::loadImage(const std::string& path)
 {
-    // Auto-save the outgoing image's dirty blocks so a user-driven
-    // swap doesn't quietly lose mid-session writes (same UX as
+    // Save the outgoing image first, so a swap loses no guest write (as
     // DiskIICard::insertDisk).
     if (!img_.saveDirty()) {
         lastError_ = img_.lastError();
@@ -85,12 +83,9 @@ bool SmartPort35Unit::adoptImage(Block512Backing::PreparedImage&& p)
 
 bool SmartPort35Unit::eject()
 {
-    // Save-on-eject, same policy as SmartPortHdvUnit::eject():
-    // Disk35Image::eject() clears blocks_ + dirty_ unconditionally, so
-    // skipping the flush silently destroyed every un-flushed guest write
-    // of the session ("Write-back (save on eject)" checkbox lied).
-    // saveDirty() is already a guarded no-op when write-back is off or
-    // nothing is dirty.
+    // Save first, as SmartPortHdvUnit::eject(): Disk35Image::eject() clears
+    // blocks_ + dirty_ unconditionally, and every unsaved guest write would
+    // be lost. A no-op when write-back is off or nothing is dirty.
     if (!img_.saveDirty()) {
         lastError_ = img_.lastError();
         return false;

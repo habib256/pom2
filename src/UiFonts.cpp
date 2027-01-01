@@ -14,9 +14,6 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Moved out of main.cpp unchanged (2026-11-28), so a probe loads the same
-// fonts as the app. See UiFonts.h.
-
 #include "UiFonts.h"
 
 #include "IconsFontAwesome6.h"
@@ -31,50 +28,31 @@ namespace pom2 {
 
 ImFont* loadUiFonts(ImGuiIO& io)
 {
-    // Base UI font — Proggy Clean (ImGui's default) is a bitmap that
-    // only covers ASCII, so anything past U+007F (em-dash "—", en-dash
-    // "–", curly quotes, accented letters used in POM2's localised
-    // strings, ellipsis "…") renders as '?'. Try to load a real TTF
-    // with Latin-1 Supplement + a handful of General Punctuation
-    // glyphs so the menus / status text / tooltips read properly.
-    //
-    // Probe order: the bundled fonts/DejaVuSans.ttf, then a few common
-    // distribution paths for DejaVu Sans (Debian/Ubuntu, Fedora,
-    // Arch). Last resort = AddFontDefault → users see '?' for the
-    // missing glyphs but the rest of the UI still works.
-    //
-    // The explicit SizePixels matters: since ImGui added the
-    // ImFontFlags_ImplicitRefSize check, merging FontAwesome (which
-    // requests 14.0f below) into a destination that uses implicit
-    // ref size hard-asserts at AddFont. Both branches here pick an
-    // explicit size for that reason.
+    // A real TTF, because ImGui's default font is ASCII only: anything past
+    // U+007F renders as '?'.
+    // The explicit SizePixels, in both branches, matters: merging FontAwesome
+    // (14.0f below) into a font of implicit ref size hard-asserts at AddFont
+    // (ImFontFlags_ImplicitRefSize).
     {
         const char* baseCandidates[] = {
             // POM2-bundled (drop a TTF into fonts/ to override).
             "fonts/DejaVuSans.ttf",
             "../fonts/DejaVuSans.ttf",
             "../../fonts/DejaVuSans.ttf",
-            // System locations seen in the wild.
+            // System locations (Debian/Ubuntu, Fedora, Arch, macOS, Windows).
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
             "/Library/Fonts/Arial Unicode.ttf",
             "C:\\Windows\\Fonts\\segoeui.ttf",
         };
-        // findResource resolves the bundled "fonts/…" entries against the
-        // executable-relative / FHS roots too (so an installed binary finds
-        // its TTF), and returns the absolute system paths verbatim when
-        // they exist. See ResourcePaths.h.
+        // findResource returns an existing absolute path as it is.
         std::string basePath;
         for (const char* c : baseCandidates) {
             std::string r = findResource(c);
             if (!r.empty()) { basePath = r; break; }
         }
-        // Latin-1 Supplement + selected General Punctuation. Listed
-        // pair-by-pair (ImGui ranges are inclusive [from, to] pairs
-        // terminated with 0). Covers: ASCII printables + accented
-        // letters (é, à, ç, ü, ö, …), en/em dash, curly single + double
-        // quotes, ellipsis, non-breaking space.
+        // Inclusive [from, to] pairs, terminated with 0.
         static const ImWchar baseRanges[] = {
             0x0020, 0x00FF,   // Basic Latin + Latin-1 Supplement
             0x2013, 0x2014,   // – (en dash) — (em dash)
@@ -86,14 +64,10 @@ ImFont* loadUiFonts(ImGuiIO& io)
         };
         if (!basePath.empty()) {
             ImFontConfig baseCfg;
-            // The icon font owns its code points. DejaVu Sans has glyphs of
-            // its own in the private-use area the icons live in (U+F001 among
-            // them), and since ImGui 1.92 loads glyphs on demand from the
-            // FIRST source that has one, the text font answered for those
-            // icons: the music note of the Mockingboard, Phasor and AY
-            // Keyboard rows drew as DejaVu's placeholder ("88"). Excluding
-            // the icon range from the text font hands every icon to the icon
-            // font (found 2026-11-29 on a capture of the Tools menu).
+            // The icon font owns its code points. DejaVu Sans has glyphs of its own
+            // in the icons' private-use area (U+F001, the music note, draws as
+            // "88"), and ImGui 1.92 takes a glyph from the FIRST source that has
+            // one: exclude the icon range from the text font.
             static const ImWchar iconsOnly[] = { ICON_MIN_FA, ICON_MAX_16_FA, 0 };
             baseCfg.GlyphExcludeRanges = iconsOnly;
             baseCfg.SizePixels    = 14.0f;
@@ -102,8 +76,6 @@ ImFont* loadUiFonts(ImGuiIO& io)
             baseCfg.PixelSnapH    = false;
             if (!io.Fonts->AddFontFromFileTTF(basePath.c_str(), 14.0f,
                                               &baseCfg, baseRanges)) {
-                // TTF load failure → fall back to default so the UI
-                // still comes up.
                 ImFontConfig defCfg;
                 defCfg.SizePixels = 13.0f;
                 io.Fonts->AddFontDefault(&defCfg);
@@ -147,10 +119,9 @@ ImFont* loadUiFonts(ImGuiIO& io)
                 "POM2: fa-solid-900.ttf not found in fonts/ — deck icons will render as '?'\n");
         }
     }
-    // The fixed-pitch font for the debugger's columns (address, bytes,
-    // mnemonic). Added AFTER the icon merge so the merge lands in the UI
-    // font, and registered with Pom2Theme so a panel reaches it through
-    // ScopedMonoFont. Missing → null, and those panels keep the UI font.
+    // The debugger's fixed-pitch font. Added AFTER the icon merge, which lands in
+    // the last font added; a panel reaches it through ScopedMonoFont (Pom2Theme).
+    // Missing → null, and those panels keep the UI font.
     {
         const char* monoCandidates[] = {
             "fonts/DejaVuSansMono.ttf",

@@ -400,10 +400,10 @@ void DiskInspectorWindow::render(const inspector::Host& host, bool& open,
                                  const OpenContents& openContents)
 {
     auto& pane = pane_;
-    // Not shown — closed, collapsed, or a docked tab behind another: stop
-    // recording block maps (drawn every frame, so this runs the frame it
-    // stops showing). No pane shows a block device then, and on "Drive in
-    // use" every loaded one was observed, 512 KiB a 32 MiB volume.
+    // Not shown (closed, collapsed, or a docked tab behind another): stop
+    // recording block maps, no pane shows a block device then. "Drive in use"
+    // observes every loaded volume, 512 KiB for a 32 MiB one. render() runs
+    // every frame, shown or not, so this happens the frame it stops showing.
     const auto release = [&host, &pane] {
         if (!pane.observing) return;
         if (host.stopObserving) host.stopObserving();
@@ -452,9 +452,8 @@ void DiskInspectorWindow::render(const inspector::Host& host, bool& open,
 
     uint32_t now = 0;
     auto drives = host.gather ? host.gather(pane, look.showHead, now) : std::vector<DriveView>{};
-    // A gap the window did not draw (closed, collapsed, a docked tab behind
-    // another) ran at rates it never saw: count it at the machine's, not at
-    // this frame's — opened during a disk turbo, 60 s were shown as 1.2 s.
+    // A gap the window did not draw ran at rates it never saw: count it at the
+    // machine's rate, not this frame's (a disk turbo would show 60 s as 1.2 s).
     const int frame = ImGui::GetFrameCount();
     time_.advance(now, advancedAt_ == frame - 1 ? host.clockScale : 1.0);
     advancedAt_ = frame;

@@ -94,9 +94,9 @@ void Tms5220::write(uint8_t value)
         s_.m_fifo_tail = (s_.m_fifo_tail + 1) & 15;
         ++s_.m_fifo_count;
         update_fifo_status_and_ints();
-        // MAME :688-712 — the edge that raises SPEN also zeroes the frame
-        // it will interpolate from. A late refill used to resume from the
-        // half-parsed frame of the phrase that ran dry. Not taken: MAME's
+        // MAME :688-712 — the edge that raises SPEN also zeroes the frame it
+        // interpolates from, or a late refill would resume from the half-parsed
+        // frame of the phrase that ran dry. Not taken: MAME's
         // FAST_START_HACK (TALK with SPEN), which "does not match the patent".
         // A refill during STOP interpolation still belongs to the ending phrase.
         if (!s_.m_SPEN && !s_.m_TALKD && wasLow && !s_.m_buffer_low) {
@@ -107,8 +107,8 @@ void Tms5220::write(uint8_t value)
     }
     // [D] MAME tms5220.cpp @ mame0289: every command enters the command
     // register (:1395) and all but a held one leave it NOCOMMAND (:1428,
-    // :1505, :1535). Keeping it here let a Read Byte held before a later
-    // $50/$60 fire when THAT utterance ended: the next status read gave $FF.
+    // :1505, :1535). Otherwise a Read Byte held before a later $50/$60 fires
+    // when THAT utterance ends, and the next status read gives $FF.
     // [B] TI TMS5220 VSP Data Manual (June 1981, page image) § 6 p. 6: a
     // command written while another executes is not accepted until the
     // first completes (/READY holds the CPU). Not modelled: the Echo+ write
@@ -122,8 +122,8 @@ void Tms5220::write(uint8_t value)
         break;
     case 0x10:
         // Read Byte while talking is HELD in the command register and run when
-        // talk status falls ([D] MAME tms5220.cpp:1395-1415, :794-807 @ mame0289). Executed at
-        // once, it made the next status read return $FF mid-utterance.
+        // talk status falls ([D] MAME tms5220.cpp:1395-1415, :794-807 @ mame0289); at
+        // once, the next status read would return $FF mid-utterance.
         if (talk_status()) { s_.m_command_register = value; break; }
         s_.m_read_byte_register = 0xFF; s_.m_RDB_flag = true; break;
     case 0x30: case 0x40: break; // No VSM fitted on Echo+.

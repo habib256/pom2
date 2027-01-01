@@ -21,13 +21,9 @@
 // is kept as he draws it, and where POM2 differs, is tabled in DEV.md
 // § Memory heatmap and in MemoryHeatmap.h.
 
-// Memory Heatmap, the toolbar: one row when the window is wide, as many as
-// it needs when not (heatview::wrapToolbar: its groups move whole to the
-// next row, the Go to field shrinks first) — the mode as a segmented control,
-// the four kinds as coloured chips (they are the legend), the fade, Clear /
-// Freeze / PNG, a View popup holding every other choice, Go to with Back /
-// Forward and Fit. Also the keys, and the jumps (Go to, the hottest list,
-// the history) that all land the same way.
+// Memory Heatmap: the toolbar (its rows: heatview::wrapToolbar), the View
+// popup, the keys, and the jumps (Go to, the hottest list, the history),
+// which all land the same way.
 
 #include "MemoryHeatmap_ImGui.h"
 

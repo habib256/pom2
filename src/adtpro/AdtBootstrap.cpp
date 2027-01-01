@@ -37,9 +37,9 @@ bool readAll(const fs::path& p, std::vector<uint8_t>& out, std::uintmax_t maxByt
 std::shared_ptr<const AdtBootstrapFiles> loadAdtBootstrapFiles(std::string& error)
 {
     // Found by the LOADER's file, not by the folder's name: on a
-    // case-insensitive file system (macOS, Windows) the folder of disks
-    // the user data holds answered to "adtpro" too, and the lookup, which
-    // tries the user data first, took it (adt_speediboot, 2026-12-08).
+    // case-insensitive file system (macOS, Windows) a folder of disks named
+    // "ADTPro" in the user data, which the lookup tries first, answers to
+    // "adtpro" too (adt_speediboot).
     const std::string loader = findFirstResource({"adtpro/grub2.dmp", "packaging/adtpro/grub2.dmp"});
     if (loader.empty()) {
         error = "The ADTPro files are missing (adtpro/ beside POM2).";

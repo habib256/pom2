@@ -55,7 +55,7 @@ void DiskCommander_ImGui::State::CatalogPane::saveCatalogPreview(const std::stri
         int height = 0;
         pictureForSaving(pixels, catalogPreview_.width, catalogPreview_.height, catalogPreview_.aspect, shaped, height);
         // A typed path never replaces: the publish itself refuses an existing
-        // file. A check before it left a window another program could fill.
+        // file (a check before it would leave a window another program could fill).
         ok = writeRgbaPng(fsPath(destination), shaped.data(), catalogPreview_.width, height, ec, replace);
     } else if (kind == PreviewSaveKind::Text || kind == PreviewSaveKind::Worksheet) {
         const std::string text = kind == PreviewSaveKind::Text ? catalogPreview_.text
@@ -105,7 +105,6 @@ void DiskCommander_ImGui::State::CatalogPane::renderCatalogSaveAs()
         if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             ImGui::CloseCurrentPopup();
         } else if ((enter || save) && catalogSaveOutput_[0] != 0) {
-            // A typed path never replaces a file, as Extract's does not.
             saveCatalogPreview(catalogSaveOutput_.data(), false);
             ImGui::CloseCurrentPopup();
         }

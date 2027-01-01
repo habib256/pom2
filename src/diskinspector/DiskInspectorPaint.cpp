@@ -54,8 +54,7 @@ std::string ages(const diskview::TrailTime& time, const HeadTrail::View& t, int 
     return s;
 }
 
-// The trail as rings, read under write, each fading with its age; the track
-// under a turning head is drawn as now.
+// See DiskInspectorPaint.h (drawTrail).
 void drawTrail(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, int side,
                diskview::Rgb read, diskview::Rgb write, const diskview::TrailTime& time)
 {
@@ -130,8 +129,7 @@ float volumeLegendHeight(const diskview::BlockVolumeMap& map, float width)
     return (1 + (entries + columns - 1) / columns) * ImGui::GetTextLineHeightWithSpacing();
 }
 
-// What the colours stand for, with the number of blocks of each, in as many
-// columns as `width` holds.
+// See DiskInspectorPaint.h (drawVolumeLegend).
 void drawVolumeLegend(const diskview::BlockVolumeMap& map, bool finished, bool color, float width)
 {
     if (!map.prodos) {
@@ -174,7 +172,7 @@ void drawVolumeLegend(const diskview::BlockVolumeMap& map, bool finished, bool c
     }
 }
 
-// "Directory of /VOL/DIR", "/VOL/FILE, byte $1A00": what block `b` holds.
+// See DiskInspectorPaint.h (holds).
 std::string holds(const diskview::BlockVolumeMap& map, uint32_t b)
 {
     if (b >= map.use.size()) return {};

@@ -85,7 +85,7 @@ void TrailTime::advance(uint32_t now, double rate)
         return;
     }
     // No machine time (paused, or under a stamp at slow motion): nothing to
-    // record. A knot a frame here grew the list without bound while paused —
+    // record. A knot a frame would grow the list without bound while paused:
     // the drop below only counts shown time, which a pause never advances.
     if (now == knots_.back().at) return;
     const Knot last = knots_.back();
@@ -179,17 +179,12 @@ int slotAtRadius(float r, int slots)
 // sides, format, checksum, two slip bytes; "5-10 bytes sync"; D5 AA AD,
 // sector, the data, checksum, DE AA FF.
 //
-// The INTERLEAVE and the format byte are the format's, not the drive's, and
-// differ by machine: an Apple II disk is 4:1, a Macintosh one 2:1. The image
-// decides (Disk35Image::gcrFormat → sony35::formatFor, Sony35Gcr.h, where the
-// sources are — [B] Apple II Tech Note UniDisk 3.5 #4, [B] Apple's 3.5"
-// drive specification 699-0285-A App. B, [B] IIGS Firmware Reference
-// pp. 140-148, [C] the UniDisk 3.5 and //c Plus ROMs, [A] flux captures of
-// Mac 400K / 800K and IIgs 800K disks), and the Sony
-// drive's encoder asks the same question, so the picture and the synthesised
-// track cannot disagree. The slot order is sony35::sectorInSlot, the
-// formatters' own table: 4:1 on 12 sectors puts 0 3 6 9 1 4 7 10 2 5 8 11
-// around the track.
+// The INTERLEAVE and the format byte are the format's, not the drive's.
+// [B] Apple II Tech Note UniDisk 3.5 #4: 4:1 on an Apple II disk, 2:1 on a
+// Macintosh one (the other sources, [A] to [C], are in Sony35Gcr.h). The image
+// decides (Disk35Image::gcrFormat → sony35::formatFor), and the Sony drive's
+// encoder asks the same question, so the picture and the synthesised track
+// cannot disagree. The slot order is sony35::sectorInSlot.
 //
 // MFM (1.44 MB): [B] ECMA-125 (1st edition, December 1987) § 10 "Track
 // layout", pp. 29-32 — index gap "at least 32 and at most 146 bytes"; per
@@ -210,11 +205,10 @@ int slotAtRadius(float r, int slots)
 // [B] Apple II 3.5 Disk Controller Card Owner's Guide (1991) p. 37: ProDOS
 // "1440K 2:1" is the default ("Make sure that the default interleave option
 // of 2:1 is highlighted"), "1440K 1:1" the other choice. The interleave this
-// picture uses comes from the image (sony35::formatFor, Sony35Gcr.h): 2:1
-// for ProDOS and anything unrecognised, 1:1 for a FAT boot sector or a Mac
-// volume — [A] flux captures of two Mac HFS and one PC FAT 1.44 MB disk, IDs
-// 1..18 in order on every track, and [C] MS-DOS 4.0 FORMAT's track table;
-// sources, and the one [F] left (the Mac's own MFM formatter), there.
+// picture uses comes from the image (sony35::formatFor): 2:1 for ProDOS and
+// anything unrecognised, 1:1 for a FAT boot sector or a Mac volume ([A] flux
+// captures of three disks, [C] MS-DOS 4.0 FORMAT; details, and the one [F]
+// left, the Mac's own MFM formatter, in Sony35Gcr.h).
 namespace {
 constexpr int kSonyCellNumerator = 60 * 489600;
 constexpr std::array<int, 5> kRpm{{394, 429, 472, 525, 590}};

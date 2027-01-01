@@ -41,9 +41,8 @@ namespace fs = std::filesystem;
 // (byte) 205: // "M": Multiple Nibble send`, `case (byte) 206: // "N": Put
 // Nibble Disk`. doc/src/site/apt/protocolwide.apt's table says $CD for
 // Nibble and $CC for Multiple — against its own letters ('N'|$80 = $CE) and
-// against both programs: the table is wrong, and POM2 followed it until
-// 2026-12-08 (a single nibble send got no answer, and every disk of a
-// batch landed in ONE file, each over the one before).
+// against both programs: the table is wrong. Followed, a single nibble send
+// gets no answer and every disk of a batch lands in ONE file.
 constexpr uint8_t kEnvelope = 0xC1;   // 'A'
 constexpr uint8_t kVsDrive  = 0xC5;   // 'E'
 constexpr uint8_t kCmdBatch = 0xC2, kCmdCd = 0xC3, kCmdDir = 0xC4, kCmdFile = 0xC6,
@@ -176,9 +175,8 @@ fs::path findInFolder(const fs::path& dir, const std::string& name)
 /// (this engine's own VSDrive volumes, by their opened names), a file an
 /// ADT server of this process serves, one a drive holds, or a side file a
 /// drive or a diverted VSDrive saves into (`.guest-…`, `.recovered.woz`:
-/// heldMediaSideFiles). Without the last, a Put named after a diverted
-/// volume's copy replaced the guest's writes (bug hunt 2026-12-09).
-/// File I/O: the worker's thread.
+/// heldMediaSideFiles): a Put named after a diverted volume's copy would
+/// replace the guest's writes. File I/O: the worker's thread.
 bool inUseHere(const std::string& target, const std::array<std::string, 2>& volumes)
 {
     std::error_code ec;
@@ -290,9 +288,8 @@ bool AdtEngine::open(const Config& config, std::string& error, Log log)
     close();
     {
         // The window reads these every frame (vsDrivePath, vsDriveReadOnly)
-        // under mtx_: written under it too, or a Start raced them (bug hunt
-        // 2026-12-09). vs_ itself is opened below with vsOpen_ false, which
-        // keeps every reader off it until it is ready.
+        // under mtx_: written under it too. vs_ itself is opened below with
+        // vsOpen_ false, which keeps every reader off it until it is ready.
         std::lock_guard<std::mutex> lk(mtx_);
         config_ = config;
         vsOpen_ = false;
@@ -393,7 +390,7 @@ void AdtEngine::close()
         // `.guest-…` copy when a write had to be diverted. vsOpen_ falls in
         // the same lock, so no reader reaches vs_ while it closes (serve()
         // ending on its own — an unplugged adapter — closes with the window
-        // still polling; bug hunt 2026-12-09).
+        // still polling).
         std::lock_guard<std::mutex> lk(mtx_);
         wasOpen = vsOpen_;
         if (wasOpen)
@@ -403,7 +400,7 @@ void AdtEngine::close()
         // open_ falls in the same lock, BEFORE vs_.close(): a feed() racing
         // the close (the Ethernet Stop runs on the UI thread while the CPU
         // thread still feeds the backend) must not reach vs_ while it clears
-        // its images (bug hunt 2026-12-17).
+        // its images.
         open_ = false;
     }
     if (wasOpen) vs_.close();
@@ -468,7 +465,7 @@ void AdtEngine::runWorker()
             if (stop_) {
                 // This drive's volume goes whole to a copy, its queued
                 // writes included. The other drive's stay queued: its image
-                // may well take them (both were rescued until 2026-12-24).
+                // may well take them.
                 writes_.erase(std::remove_if(writes_.begin(), writes_.end(),
                                              [&p](const Pending& q) { return q.drive == p.drive; }),
                               writes_.end());
@@ -476,15 +473,15 @@ void AdtEngine::runWorker()
                 vs_.rescueUnsaved(p.drive, "the ADTPro server stopped while its writes still "
                                            "could not be saved");
                 lk.lock();
-                // Not `break`: the jobs still queued run first (the save of
-                // a disk that arrived whole was dropped here).
+                // Not `break`: the jobs still queued run first (one may be
+                // the save of a disk that arrived whole).
                 continue;
             }
             // A commit that keeps failing must not hold the jobs back: one
-            // posted job leaves `waiting_` set, every later byte waits in
-            // the inbox, and the whole server stood still until the image's
-            // disk had room again (bug hunt 2026-12-08). One job, then the
-            // commit is tried again; the second's wait only with none left.
+            // posted job leaves `waiting_` set, every later byte waits in the
+            // inbox, and the whole server would stand still until the image's
+            // disk has room again. One job, then the commit is tried again;
+            // the second's wait only with none left.
             if (jobs_.empty()) {
                 cv_.wait_for(lk, std::chrono::seconds(1), [this] { return stop_ || !jobs_.empty(); });
                 if (jobs_.empty()) continue;
@@ -516,7 +513,7 @@ void AdtEngine::feed(const uint8_t* bytes, std::size_t count)
     // Closed to input as soon as close() begins (stop_ is set under mtx_
     // before the join): a VSDrive write finishing after the worker was joined
     // would be acknowledged to the guest and queued on `writes_`, which no
-    // worker commits any more (bug hunt 2026-12-17).
+    // worker commits any more.
     if (!open_ || stop_) return;
     status_.bytesIn += count;
     // [D] ADTPro's Speediboot worker flushes what it received while it typed
@@ -542,10 +539,10 @@ void AdtEngine::take(std::vector<uint8_t>& out, std::size_t room, double seconds
         if (pause_ <= 0.0) loaderTail_ = false;
         // Silence counts once everything owed to the Apple has left: a long
         // packet at a slow speed is not the client going quiet. Nor is an
-        // interval in which something was heard: WHEN in it is not known. All
-        // of it was charged to the bytes just fed, so a host stall longer than
-        // kStaleEnvelopeSeconds dropped half a request that had only then
-        // arrived (2026-12-29).
+        // interval in which something was heard (WHEN in it is not known):
+        // charged to the bytes just fed, a host stall longer than
+        // kStaleEnvelopeSeconds would drop half a request that had only then
+        // arrived.
         const bool heard = heard_;
         heard_ = false;
         if (outbox_.empty() && !waiting_ && !heard) {
@@ -749,7 +746,7 @@ void AdtEngine::byteLocked(uint8_t b)
         // loop treats an unknown byte (`commandLoop` default).
         break;
     case Parse::VsDrive: {
-        // VSDrive closed mid-packet: never touch vs_ again (bug hunt 2026-12-17).
+        // VSDrive closed mid-packet: never touch vs_ again.
         if (!vsOpen_) { resetParseLocked(); break; }
         std::vector<uint8_t> replies;
         vs_.feed(&b, 1, replies);
@@ -906,9 +903,8 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
     }
     // Any other command starts something new: what was in hand is over. A
     // send or a listing left un-ACKed is ordinary (no log line), but its
-    // image and its bar go with it: a Get of a 32 MB HDV interrupted by a
-    // DIR kept the image in memory and its bar on screen under "Waiting for
-    // the Apple II" (bug hunt 2026-12-09).
+    // image (up to 32 MB) and its bar are dropped here, or they would stay
+    // in memory and on screen under "Waiting for the Apple II".
     if (ctx_ == Context::Put || ctx_ == Context::Nibble) {
         cancelLocked("the Apple II sent a new command");
     } else if (ctx_ != Context::None) {
@@ -1145,22 +1141,17 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
             }
             // Refused NOW, as ADTPro's server does — [D] `receiveDiskWide` /
             // `receiveNibbleDiskWide` @ 3580637b open the output file before
-            // they answer, and say 0x02 when that throws. POM2 answered
-            // "ready" on the name alone and found out after the last block:
-            // a 20-minute copy ACKed packet by packet, then dropped with one
-            // log line while the client showed success. And a file whose
-            // host read-only bit is set — POM2's write-protect notch,
-            // MediaNotch.h — was replaced by a writable one (bug hunt
-            // 2026-12-08).
+            // they answer, and say 0x02 when that throws. Found out after the
+            // last block, a 20-minute copy is lost while the client shows
+            // success. A file whose host read-only bit is set (the
+            // write-protect notch, MediaNotch.h) is never replaced.
             std::string refusal;
             if (target.empty()) {
                 refusal = dosDeviceName(name) ? "a Windows device name, refused on every host"
                                               : "no folder to write it in, or a bad name";
             } else if (std::error_code dirEc; fs::is_directory(fsPath(target), dirEc)) {
-                // A folder of that name: the probe beside it would pass, the
-                // copy be ACKed block by block, and the final rename fail
-                // after the last block (bug hunt 2026-12-22). ADTPro's server
-                // opens the output file first and says 0x02 when that throws.
+                // A folder of that name: the probe beside it would pass, and
+                // the final rename fail after the last block.
                 refusal = "a folder of that name is in the disk folder";
                 target.clear();
             } else if (fs::exists(fsPath(target), ec) && mediaFileIsReadOnly(target)) {
@@ -1168,8 +1159,8 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
                 target.clear();
             } else if (inUseHere(target, config_.volumes)) {
                 // One image, one writer: the disk would replace a file this
-                // server serves as a VSDrive volume (which then diverted to
-                // a `.guest-…` copy and blamed "another program"), one
+                // server serves as a VSDrive volume (which would then divert
+                // to a `.guest-…` copy and blame "another program"), one
                 // another ADTPro server of this POM2 serves, or one a drive
                 // of the emulator holds.
                 refusal = "a file of that name is a VSDrive volume being served, or is in a drive of "
@@ -1386,8 +1377,8 @@ bool AdtEngine::saveReceived(std::string& target, const std::vector<uint8_t>& di
 // (ethproto.asm:575-600) — while this server already expects the next track.
 // [D] ADTPro's own server ACKs any packet with another number than the one it
 // expects, and counts this one's bytes into the next track
-// (CommsThread.receivePacketWide, receiveNibbleTrackWide). POM2 answered NAK
-// until 2026-12-24.
+// (CommsThread.receivePacketWide, receiveNibbleTrackWide). POM2 repeats the
+// track's own answer instead (lastReply_).
 
 void AdtEngine::trackEndedLocked(std::vector<uint8_t> replyToRepeat)
 {
@@ -1430,7 +1421,7 @@ void AdtEngine::dataPacketLocked()
         // The 3 is the server's alone (D).
         // Whole blocks only: the envelope accepts any whole number of PAGES,
         // and an odd page count stored here would shift every later block by
-        // 256 bytes and lengthen the file — refused (bug hunt 2026-12-17).
+        // 256 bytes and lengthen the file.
         if (good && dataBlock_ == next_ && blocks > 0 && blocks <= blocks_ - next_ &&
             dataBytes_.size() % kBlock == 0) {
             image_.insert(image_.end(), dataBytes_.begin(), dataBytes_.end());
@@ -1495,8 +1486,8 @@ void AdtEngine::dataPacketLocked()
         if (trackBytes_.size() < adt::kNibbleCaptureBytes) return;
         // [D] `receiveNibbleDiskWide`: analyse; under 0.9, ask for the track
         // again (ENQ) and keep the better of the two reads. Not of an
-        // Ethernet client (Config::datagrams): it went on to the next track,
-        // which was taken for the second read, and the whole copy was lost.
+        // Ethernet client (Config::datagrams): it goes on to the next track,
+        // which would be taken for the second read and lose the whole copy.
         const adt::NibbleTrack t = adt::analyzeNibbleCapture(trackBytes_);
         trackBytes_.clear();
         if (t.accuracy > bestAccuracy_) {

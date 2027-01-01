@@ -12,11 +12,9 @@
 //   pom2_prodos disk.po rm GAMES/HELLO                  a file, or an EMPTY directory
 //   pom2_prodos disk.po mkdir GAMES
 //
-// "In place" is the point. POM2 could already build a volume FROM a folder
-// (ProDOSVolume.h) and serve a folder AS a volume; neither changes one file
-// on an existing disk without rebuilding the rest, and a disk that carries a
-// boot block, a system the user installed, or files this tool does not
-// understand has to keep every block it did not ask to change.
+// "In place": every block the command did not ask to change is kept (boot
+// block, installed system, files this tool does not understand), where
+// ProDOSVolume.h builds a whole volume from a folder.
 //
 // **The host file says its own type** (HostFileImport.h, the same decision
 // pom2_dos33 makes): an AppleSingle wrapper first, else the host name by the
@@ -243,8 +241,8 @@ int main(int argc, char** argv)
         return 1;
     }
     // What `put` and `mkdir` create is dated now, as ProDOS dates a file it
-    // creates; the library takes no clock of its own (ProDOSDiskFs.h). Left
-    // at 0 every file read "<NO DATE>" in a CATALOG (bug hunt 2026-11-07).
+    // creates; the library takes no clock of its own (ProDOSDiskFs.h), and a
+    // date of 0 reads "<NO DATE>" in a CATALOG.
     {
         const std::time_t now = std::time(nullptr);
         std::tm local{};
@@ -380,8 +378,8 @@ int main(int argc, char** argv)
         }
         // The lookup accepts any printable ASCII name (A2osX), so a hostile
         // image may name a file A\..\X or C:X: the name chosen for the user
-        // must not become a path (bug hunt 2026-12-09, the same rule as
-        // pom2_dos33). An explicit HOSTFILE is the user's path.
+        // must not become a path (the same rule as pom2_dos33). An explicit
+        // HOSTFILE is the user's path.
         if (args.size() != 4 && pom2::hostNameWouldBePath(dst)) {
             std::fprintf(stderr, "%s: the name holds a path separator; "
                                  "give the host file name: %s NAME HOSTFILE\n",
@@ -409,9 +407,8 @@ int main(int argc, char** argv)
             return 1;
         }
         // -t and -a are passed in, not applied after: the type -t names is
-        // the one that decides whether a listing is tokenized. The tool used
-        // to switch tokenizing off whenever -t was given, so `-t BAS` stored a
-        // listing as ASCII under type BAS (with aux $0000).
+        // the one that decides whether a listing is tokenized (`-t BAS` must
+        // not store ASCII under type BAS).
         pom2::ImportOptions options;
         options.tokenizeListings  = tokenize;
         options.dropResourceFork  = dataForkOnly;
@@ -428,8 +425,8 @@ int main(int argc, char** argv)
         // -t and -a win over what the file said of itself. An untagged
         // `GAME.bin` is BIN with aux $0000 — NOT a guessed $2000: that is the
         // pair `get` writes under that name (HostFileTag.h), and guessing
-        // here would relocate a file across a get / put round trip, the bug
-        // pom2_dos33 had until 2026-11-01. Say -a 2000 to mean it.
+        // would relocate a file across a get / put round trip. Say -a 2000
+        // to mean it.
         const uint8_t type = typeGiven ? typeArg : imported.type;
         const uint16_t aux = auxGiven ? static_cast<uint16_t>(auxArg) : imported.aux;
         std::vector<uint8_t> payload = std::move(imported.data);

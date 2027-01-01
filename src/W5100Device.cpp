@@ -35,11 +35,9 @@
 #include "NetworkValues.h"
 
 #if POM2_HAS_SOCKETS
-// Under Emscripten there is no usable BSD-socket API, so the TCP/UDP paths
-// compile out and those socket modes stay CLOSED — the register model, the
-// RX/TX rings and MACRAW/IPRAW (which go through the NetworkBackend, not
-// through sockets) are unaffected. Same treatment SuperSerialCard gives its
-// telnet listener.
+// Under Emscripten there is no usable BSD-socket API: the TCP/UDP paths
+// compile out and those modes stay CLOSED. The register model, the rings and
+// MACRAW/IPRAW (through the NetworkBackend) are unaffected.
 #include <chrono>
 #endif
 
@@ -55,11 +53,9 @@ constexpr int kEthMinimumSize = 6 + 6 + 2;
 #if POM2_HAS_SOCKETS
 /// Scratch size for one recvfrom on a TCP/UDP socket. Deliberately the
 /// whole 8 KB RX region rather than an MTU: a single socket may own all of
-/// it (RMSR $FF), and a datagram is read WHOLE or not at all. Sizing it
-/// this way also makes truncation unstageable by construction — a datagram
-/// long enough to fill this buffer cannot pass ringHasRoomFor(), whose
-/// ceiling is the same 8 KB minus the in-band header, so a truncated read
-/// is always dropped instead of being stamped with a wrong length.
+/// it (RMSR $FF), and a datagram is read WHOLE or not at all. A datagram long
+/// enough to fill this buffer cannot pass ringHasRoomFor() (8 KB minus the
+/// header), so a truncated read is always dropped, never staged.
 constexpr size_t kMaxDatagram = kW5100MemSize - kW5100RxBase;   // 8 KB
 #endif
 
@@ -76,10 +72,10 @@ uint8_t indexByte(uint16_t value, unsigned shift)
 /// reads `size` even though both masked pointers coincide.
 ///
 /// [E] Tolerated: a driver writing back `(wr + len) & (size - 1)`; none known.
-/// After wrap, rd = $07C0 and wr = $0064 give $F8A4 unmasked. Clamping
-/// sent a whole 2048-byte ring for 164 staged bytes, leaving Sn_TX_FSR
-/// at zero and stalling the guest. Keep any possible count and use the
-/// modulo difference only when the unmasked count exceeds the ring.
+/// After wrap, rd = $07C0 and wr = $0064 give $F8A4 unmasked for 164 staged
+/// bytes. Do not clamp that to the ring size (it would send the whole ring and
+/// leave Sn_TX_FSR at zero, stalling the guest): keep any possible count and
+/// use the modulo difference only when the unmasked one exceeds the ring.
 uint16_t stagedTxBytes(uint16_t rd, uint16_t wr, uint16_t size)
 {
     const uint16_t unmasked = static_cast<uint16_t>(wr - rd);
@@ -93,21 +89,15 @@ uint16_t stagedTxBytes(uint16_t rd, uint16_t wr, uint16_t size)
 // ── Virtual-DNS name hygiene (POM2, not the datasheet) ────────────────
 //
 // The hostname the guest stages at socket offset $2A-$FF is RAW GUEST BYTES,
-// and until this check they went straight to the host's getaddrinfo() and, on
-// failure, straight into the log. Two problems in one:
+// bound for the host's getaddrinfo() and, on failure, the log. Hence this check:
+//   * every lookup is a DNS query that leaves the machine, so a name such as
+//     `<32-hex-bytes>.attacker.example` is an exfiltration channel.
+//     W5100NameResolver bounds the rate; this bounds what can be spelled.
+//   * control bytes must not reach a log line read in a terminal.
 //
-//   * every lookup is a DNS query the host resolver sends out, so a guest can
-//     spell anything it likes into a name and watch it leave the machine —
-//     `<32-hex-bytes>.attacker.example` is an exfiltration channel with a
-//     resolver doing the transmitting. Rate-limiting (W5100NameResolver) bounds
-//     the bandwidth; this bounds what can be spelled.
-//   * control bytes reach the log through the failure message. A log line is
-//     read in a terminal.
-//
-// The grammar is the one a hostname is allowed to be (RFC 1123 §2.1 as
-// amended by RFC 952): letters, digits, '-' and '.', labels of 1-63 octets,
-// 253 octets total. Anything else is not a name that could have resolved, so
-// refusing it costs the guest nothing.
+// The grammar is a hostname's (RFC 1123 §2.1 as amended by RFC 952): letters,
+// digits, '-' and '.', labels of 1-63 octets, 253 octets total. Nothing else
+// could have resolved, so refusing it costs the guest nothing.
 constexpr std::size_t kMaxHostname = 253;
 constexpr std::size_t kMaxLabel    = 63;
 
@@ -133,20 +123,14 @@ bool isValidHostname(const std::string& name)
 #if POM2_HAS_SOCKETS
 // ── Destination policy (POM2, not the datasheet) ──────────────────────
 //
-// The W5100's TCP and UDP sockets are HOST sockets. That is the feature — it
-// is why the Uthernet II works with no libslirp and no privileges — and it is
-// also the one place where guest software reaches past the emulated machine.
-// A program on the emulated Apple II can write any 32-bit address into Sn_DIPR
-// and CONNECT, and until this gate existed the only address refused was
-// 0.0.0.0. 127.0.0.1 was therefore reachable, and POM2's own AI control server
-// listens there and treats a loopback client with no Origin header as native:
-// /mem, /cpu, /keyboard, /reset, /snapshot/save and /disk (mount any file under
-// the cwd and read it back through the emulated Disk II) were all one CONNECT
-// away from a guest program.
+// The W5100's TCP and UDP sockets are HOST sockets, and the guest writes any
+// 32-bit address into Sn_DIPR. Ungated, 127.0.0.1 would reach POM2's own AI
+// control server, which treats a loopback client with no Origin header as
+// native: /mem, /cpu, /keyboard, /reset, /snapshot/save and /disk (mount any
+// file under the cwd and read it back) would be one CONNECT away.
 //
-// RFC 1918 stays allowed — a LAN peer is a legitimate destination and the whole
-// point of a period IRC or FTP client — so the block list is only the addresses
-// that cannot mean anything to an Apple II program:
+// RFC 1918 stays allowed (a LAN peer is the point of a period IRC or FTP
+// client); blocked are only the addresses that mean nothing to an Apple II:
 //
 //   127.0.0.0/8      the HOST's own services (the escape route above)
 //   0.0.0.0/8        "this network"; connect(INADDR_ANY) reaches 127.0.0.1
@@ -197,18 +181,17 @@ std::string dottedQuad(uint32_t addressNetworkOrder)
 // ── Local-port policy for Sn_PORT (POM2, not the datasheet) ───────────
 //
 // Sn_PORT is claimed on the host socket so unsolicited datagrams can reach the
-// guest (a DHCP offer to port 68, an NTP or TFTP reply). That means the guest
-// chooses a port on the HOST, on every interface — so it may not choose one
-// that would let it stand in front of, or siphon from, something else on this
-// machine.
+// guest (an NTP or TFTP reply; not DHCP, see openSystemSocket). The guest thus
+// chooses a port on the HOST, on every interface: never one that would let it
+// stand in front of, or siphon from, something else on this machine.
 bool localPortAllowed(uint16_t port, const std::vector<uint16_t>& ownPorts)
 {
     // Privileged ports: an emulated Apple II has no business owning one, and
     // on a machine where POM2 can bind them it would be shadowing a real
     // service (53, 67/68 as a server, 123, 137-139…).
     if (port < 1024) return false;
-    // POM2's own listeners, as CONFIGURED (setOwnListenerPorts; the defaults
-    // alone until 2026-12-04, so a guest could LISTEN on a moved AI port).
+    // POM2's own listeners, as CONFIGURED (setOwnListenerPorts), not the
+    // defaults alone: a guest must not LISTEN on a moved AI port.
     return std::find(ownPorts.begin(), ownPorts.end(), port) == ownPorts.end();
 }
 
@@ -472,8 +455,8 @@ void W5100Device::setSocketStatus(size_t i, uint8_t status)
 // (software arms IMR — $EF at $0016 — and CLIs) and p. 47 schematic (/INT →
 // IC3 1G07 → slot IRQ; printed pp. 47-48, PDF 50-51, page image); [B]
 // W5100 data sheet v1.2.8 § 4.1 IR p. 22: /INT stays low while any unmasked
-// IR bit is set. Driven since 2026-12-22: interruptAsserted() →
-// UthernetIICard::updateIrq (audit parite-uthernet2-2026-11-01, constat 4).
+// IR bit is set. Driven by interruptAsserted() →
+// UthernetIICard::updateIrq (docs/archive/parite-uthernet2-2026-11-01.md, constat 4).
 void W5100Device::raiseSocketIrq(size_t i, uint8_t bits)
 {
     sockets_[i].interrupt = static_cast<uint8_t>(sockets_[i].interrupt | bits);
@@ -527,27 +510,21 @@ void W5100Device::openSystemSocket(size_t i, W5100SocketKind kind,
     // OPEN command ([B] W5100 data sheet v1.2.8 § 4.2 "Sn_PORT" p. 31: "the
     // set-up needs to be made before executing the OPEN Command").
     // Claiming it on the host socket is what the chip does: an NTP or TFTP
-    // reply comes back to the port the guest named, and an unbound host
-    // socket listened on an ephemeral one, so the guest timed out. Zero means "any", which is what
-    // an unbound socket already is. (Not DHCP: port 68 is privileged and a
-    // broadcast destination is fenced, so a W5100 DHCP client cannot run —
-    // localPortAllowed / checkDestination, by design.)
+    // reply comes back to the port the guest named, not to an ephemeral one.
+    // Zero means "any", which is what an unbound socket already is. (Not DHCP:
+    // port 68 is privileged and a broadcast destination is fenced, so a W5100
+    // DHCP client cannot run — localPortAllowed / checkDestination, by design.)
     //
-    // DATAGRAM SOCKETS ONLY. Nothing unsolicited can reach a TCP CLIENT — the
-    // 4-tuple is fixed by the connect() — so binding Sn_PORT there buys the
-    // guest nothing and costs it reconnects: WIZnet drivers pick one fixed
-    // source port and re-OPEN with it, and the second connect fails EADDRINUSE
-    // while the previous 4-tuple sits in TIME_WAIT. The chip has no such
-    // problem (it owns the port and its own TCP state machine); the host stack
-    // does. IPRAW/MACRAW never reach here at all — they go through the
-    // NetworkBackend, not through a socket.
+    // DATAGRAM SOCKETS ONLY. Nothing unsolicited can reach a TCP CLIENT (its
+    // connect() fixes the 4-tuple), and binding Sn_PORT there costs it reconnects: WIZnet drivers re-OPEN with
+    // one fixed source port, and on the host stack (not on the chip) the second
+    // connect fails EADDRINUSE while the previous 4-tuple sits in TIME_WAIT.
+    // IPRAW/MACRAW never reach here: they go through the NetworkBackend.
     if (kind == W5100SocketKind::Udp) {
         const uint16_t localPort = readNetworkWord(
             static_cast<uint16_t>(sockets_[i].registerAddress + kW5100SnPort0));
-        // See localPortAllowed(): the guest picks a port on the HOST here, so
-        // a refused one falls back to the ephemeral port the kernel assigns —
-        // outbound request/response still works, which is every exchange an
-        // Apple II program is likely to attempt.
+        // A port localPortAllowed() refuses falls back to the ephemeral one the
+        // kernel assigns: outbound request/response still works.
         if (localPort != 0 && localPortAllowed(localPort, ownListenerPorts_)) {
             host->bind(localPort);   // logged, not fatal
         } else if (localPort != 0 && firstWarning(kWarnLocalPort)) {
@@ -589,8 +566,8 @@ void W5100Device::openSocket(size_t i)
     case kW5100SnMrMacRaw:
         // Socket 0 only ([B] W5100 data sheet v1.2.8 Sn_MR p. 27, "In case of
         // socket 0, MACRAW and PPPoE mode exist", and § 5.2.4 p. 58, "only
-        // supported in socket 0", page image); elsewhere OPEN leaves it CLOSED. Accepting
-        // it gave sockets 1-3 a transmit path the receive side never fed.
+        // supported in socket 0", page image); elsewhere OPEN leaves it CLOSED:
+        // the receive side feeds MACRAW on socket 0 alone.
         if (i == 0) setSocketStatus(i, kW5100SnSrMacRaw);
         break;
     case kW5100SnMrTcp:
@@ -625,14 +602,13 @@ void W5100Device::connectSocket(size_t i)
     if (!s.host) return;
     // CONNECT is only taken from SOCK_INIT (TCP, freshly opened): [B] W5100 data sheet v1.2.8
     // p. 30 (page image), there "the command type (LISTEN or CONNECT) of Sn_CR will decide
-    // the operation type"; [F] what the chip does with it elsewhere. Accepting it on a UDP socket used to connect() the datagram fd, flip the status to
-    // ESTABLISHED and
-    // drop the 8-byte UDP RX header the driver still expects.
+    // the operation type"; [F] what the chip does with it elsewhere. Accepted on a UDP socket
+    // it would connect() the datagram fd, flip the status to ESTABLISHED and drop the 8-byte
+    // UDP RX header the driver still expects.
     if (s.status != kW5100SnSrInit) return;
 
-    // Already in network byte order in the registers, and the interface
-    // takes them that way — no sockaddr here, which is the point: this is a
-    // device, and sockaddr belongs to the host socket layer.
+    // Network byte order, in the registers and in the interface alike. No
+    // sockaddr in a device: it belongs to the host socket layer.
     const uint32_t destinationAddress =
         readAddress(static_cast<uint16_t>(s.registerAddress + kW5100SnDipr0));
     // Destination policy — see checkDestination(). DIPR 0.0.0.0 is also this
@@ -683,12 +659,10 @@ void W5100Device::listenSocket(size_t i)
     Socket& s = sockets_[i];
     // [B] W5100 data sheet v1.2.8 p. 30 (page image): SOCK_LISTEN "is shown in case
     // that LISTEN commands are given to Sn_CR at the SOCK_INIT status". From
-    // any other status the command is not a LISTEN at all, and it used to
-    // fall into the refusal below — tearing down a live ESTABLISHED socket
-    // and raising TIMEOUT on it (NET-4, bug hunt 2026-11-01 round 2). [F]
-    // What the silicon does then is not documented; ignoring it is the
-    // reading that destroys nothing. Settled by: LISTEN on an ESTABLISHED
-    // socket of a real Uthernet II.
+    // any other status it must not reach the refusal below, which would tear
+    // down a live ESTABLISHED socket (NET-4). [F] What the silicon does then
+    // is not documented; ignoring it is the reading that destroys nothing.
+    // Settled by: LISTEN on an ESTABLISHED socket of a real Uthernet II.
     if (s.status != kW5100SnSrInit) return;
     const uint16_t port = readNetworkWord(s.registerAddress + kW5100SnPort0);
     // [B] W5100 data sheet v1.2.8 § 4.2 LISTEN p. 27, CON p. 29, Sn_SR p. 30:
@@ -741,10 +715,10 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
         // sent (SEND_OK). CLOSE does not wait: [B] v1.2.8 p. 28 (text), no
         // termination process; [B] W5100S v1.2.0 p. 42: no FIN goes out. Known
         // difference: the host's close does tell the peer.
-        // From CLOSE_WAIT too (bug hunt 2026-11-01 round 2, NET-1): the peer
-        // half-closed, the guest may still SEND (`sendData` allows it), and
-        // a short write parks a tail here after SEND_OK. The HTTP/1.0 and
-        // IRC shape — and DISCON used to drop that tail with the fd.
+        // From CLOSE_WAIT too (NET-1): the peer half-closed, the guest may
+        // still SEND (`sendData` allows it), and a short write parks a tail
+        // here after SEND_OK — the HTTP/1.0 and IRC shape. DISCON must not
+        // drop that tail with the fd.
         // [B] data sheet v1.2.8 § 4.2 Sn_SR p. 30 (page image): CLOSE_WAIT "can be closed
         // by receiving the DISCON or CLOSE commands"; FIN_WAIT and LAST_ACK
         // are listed among the statuses "shown in the process of connection
@@ -764,21 +738,17 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
             // if connection termination is requested or finished" — the
             // guest's own DISCON counts, not only a FIN from the peer. The
             // datasheet's "First method" (§ 5.2.1.1) has the driver wait on
-            // that bit to reach the CLOSED stage, and POM2 cleared Sn_IR on
-            // the way through `clearSocket`, so such a driver looped
-            // forever. Raised after the close so it survives the clear.
-            // `docs/audits/parite-uthernet2-2026-11-01.md`, constat 3.
+            // that bit to reach the CLOSED stage. Raised after the close:
+            // `clearSocket` zeroes Sn_IR.
+            // `docs/archive/parite-uthernet2-2026-11-01.md`, constat 3.
             if (open) raiseSocketIrq(i, kW5100SnIrDiscon);
         }
         break;
     case kW5100SnCrSend:
     // SEND_MAC is SEND with the ARP step skipped ([B] data sheet v1.2.8 § 4.2
-    // "Sn_CR" p. 28). POM2 runs
-    // UDP over a host socket, which does its own address resolution, so the
-    // two commands are the same transmission here — and falling through to
-    // `default: break` meant a driver that uses SEND_MAC (the WIZnet UDP
-    // example does, once it has cached the peer's MAC) lost EVERY datagram
-    // while the TX ring filled up behind it.
+    // "Sn_CR" p. 28). POM2 runs UDP over a host socket, which does its own
+    // address resolution, so the two are the same transmission here. The
+    // WIZnet UDP example uses SEND_MAC once it has cached the peer's MAC.
     case kW5100SnCrSendMac: sendData(i);     break;
     case kW5100SnCrSendKeep:
         // The host stack owns keep-alives: nothing to transmit. [E] SEND_OK
@@ -793,12 +763,11 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
         updateRsr(i);
         // [B] data sheet v1.2.8 § 4.2 pp. 28-29 (text), Sn_IR bit 2: RECV "is set as '1'
         // whenever W5100 receives data. And it is also set as '1' if received
-        // data remains after execute CMD_RECV command." POM2 raised it on
-        // arrival only, so a driver written to the datasheet's own "First
-        // method" (§ 5.2.1.1: `If (Sn_IR(RECV bit) == '1') goto Receiving
-        // Process`) stalled on data already sitting in the ring whenever it
-        // consumed less than it had been given.
-        // `docs/audits/parite-uthernet2-2026-11-01.md`, constat 2.
+        // data remains after execute CMD_RECV command." Raised on arrival only,
+        // the datasheet's own "First method" (§ 5.2.1.1: `If (Sn_IR(RECV bit)
+        // == '1') goto Receiving Process`) would stall on data left in the ring
+        // by a driver that consumed less than it was given.
+        // `docs/archive/parite-uthernet2-2026-11-01.md`, constat 2.
         if (sockets_[i].rxSize > 0)   // updateRsr() just recomputed it
             raiseSocketIrq(i, kW5100SnIrRecv);
         break;
@@ -880,9 +849,7 @@ uint16_t W5100Device::txDataSize(size_t i) const
     const uint16_t size = s.transmitSize;
     if (size == 0) return 0;
 
-    // See stagedTxBytes(): the unmasked difference is the datasheet's, the
-    // masked modulo is what a driver that reduces Sn_TX_WR to the ring leaves
-    // behind, and both have to work.
+    // Both pointer conventions have to work: stagedTxBytes().
     const uint16_t rd = readNetworkWord(
         static_cast<uint16_t>(s.registerAddress + kW5100SnTxRd0));
     const uint16_t wr = readNetworkWord(
@@ -901,13 +868,9 @@ uint8_t W5100Device::txFreeSizeRegister(size_t i, unsigned shift) const
     // Sn_TX_FSR ([B] v1.2.8 § 4.2 p. 33) is the ONLY backpressure signal the guest has, and
     // the ring pointers alone do not tell the whole story: sendData advances
     // Sn_TX_RD to Sn_TX_WR BEFORE knowing whether the host socket accepted the
-    // bytes, parking the remainder in pendingTx. So the ring read "empty" on
-    // every poll while a host-side backlog piled up — a guest that polls FSR
-    // exactly as the datasheet says, before every chunk, was told to keep
-    // going, and lost up to a megabyte before flushPendingTx gave up and closed
-    // the connection on it. Counting the backlog is what turns "the peer is
-    // slower than the emulated CPU" from silent data loss into ordinary flow
-    // control; poll() drains pendingTx, so the value recovers on its own.
+    // bytes, parking the remainder in pendingTx. Uncounted, a slow peer's
+    // backlog would grow unseen until flushPendingTx gives up at 1 MiB and
+    // closes the connection. poll() drains pendingTx, so the value recovers.
     const std::size_t backlog = s.pendingTx.size();
     free = (backlog >= free) ? 0 : static_cast<uint16_t>(free - backlog);
     return indexByte(free, shift);
@@ -982,8 +945,8 @@ bool W5100Device::ringHasRoomFor(size_t i, size_t len) const
 uint16_t W5100Device::ringFreeRoom(size_t i) const
 {
     const Socket& s = sockets_[i];
-    // Signed on purpose: clampRingState keeps rxSize <= receiveSize, but
-    // an unsigned underflow here once meant "~64 K free" in a 1 KB ring.
+    // Signed on purpose: clampRingState keeps rxSize <= receiveSize, but an
+    // unsigned underflow here would read as "~64 K free" in a 1 KB ring.
     const int total = static_cast<int>(s.receiveSize) - static_cast<int>(s.rxSize);
     return total > s.headerSize ? static_cast<uint16_t>(total - s.headerSize) : 0;
 }
@@ -1016,9 +979,8 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
     Socket& s = sockets_[i];
     if (!s.isOpen()) return;
 
-    // Only ESTABLISHED and UDP reach here (receiveOnePacket dispatches the
-    // raw modes elsewhere and nothing else at all), and the two protocols
-    // want opposite treatment on every branch below, so decide once.
+    // Only ESTABLISHED and UDP reach here, and they want opposite treatment
+    // on every branch below.
     const bool isUdp = (s.status == kW5100SnSrUdp);
 
     const uint16_t freeRoom = ringFreeRoom(i);
@@ -1028,42 +990,30 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
     if (isUdp ? !ringHasRoomFor(i, 0) : freeRoom == 0) return;
 
     uint8_t buffer[kMaxDatagram];
-    // A DATAGRAM read must be sized against a whole datagram, NOT against
-    // the ring's free room. recvfrom keeps no remainder: whatever does not
-    // fit the supplied buffer is discarded, and the two families disagree
-    // about how loudly. POSIX returns the truncated count with errno
-    // untouched, so a short buffer stamps a wrong in-band length into the
-    // ring and hands the guest a silently corrupt datagram; Winsock fails
-    // the call with WSAEMSGSIZE, which the error arm below used to read as
-    // "socket is dead". Reading whole datagrams removes both. A TCP read
-    // is a stream and stays clamped to the ring, since bytes taken out of
-    // the socket and then dropped would tear a hole in it.
+    // A DATAGRAM read must be sized against a whole datagram, NOT against the
+    // ring's free room: recvfrom discards what does not fit the buffer. POSIX
+    // returns the truncated count with errno untouched (a wrong in-band length,
+    // a silently corrupt datagram); Winsock fails with WSAEMSGSIZE. A TCP read
+    // stays clamped to the ring: bytes taken out of the socket and then
+    // dropped would tear a hole in the stream.
     const size_t want = isUdp
         ? sizeof(buffer)
         : std::min<size_t>(freeRoom, sizeof(buffer));
 
-    // The source address and port come back in the result. No sockaddr at
-    // this layer: that belongs to the host socket implementation.
     const auto rx = s.host->receive(buffer, want);
-    // Keep the signed-`got` shape the branches below are written against: they
-    // distinguish a zero-length datagram from an orderly EOF from an error,
-    // and that three-way split is the delicate part. The seam only changes
-    // where the bytes come from.
+    // Signed: the branches below tell a zero-length datagram from an orderly
+    // EOF from an error.
     const long got = (rx.status == W5100IoStatus::Ok)
                          ? static_cast<long>(rx.bytes)
                          : -1L;
     if (got >= 0 && isUdp) {
         // got == 0 is a legitimate ZERO-LENGTH datagram — the empty
         // keepalive/probe several period stacks send — and never a peer
-        // close, which is a concept datagram sockets do not have. The
-        // real chip stages the 8-byte header with a length of 0 for it.
-        // Treating it as a close destroyed the guest's socket.
+        // close. The real chip stages the 8-byte header with a length of 0.
         const size_t length = static_cast<size_t>(got);
-        // Whole datagram or none: a message-oriented socket has no way to
-        // hand the guest half of one, and the in-band length that follows
-        // must describe what actually lands in the ring. The datagram is
-        // dropped, which is exactly what a real network does when a
-        // receiver cannot take it.
+        // Whole datagram or none: the in-band length must describe what lands
+        // in the ring. Dropped, as a real network does when a receiver cannot
+        // take it.
         if (!ringHasRoomFor(i, length)) return;
 
         // UDP prepends source IP + source port + length. [B] v1.2.8 p. 53 (page
@@ -1087,20 +1037,14 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
         // Orderly shutdown by the peer — half-close, not a dead socket.
         // The chip parks in SOCK_CLOSE_WAIT ([B] data sheet v1.2.8 p. 30, page image): the guest may
         // still SEND its remaining data (the fd stays open for writing) and
-        // ends the session with DISCON/CLOSE. Jumping straight to CLOSED
-        // broke every driver that drains-then-disconnects on SR=$1C.
+        // ends the session with DISCON/CLOSE. Never straight to CLOSED: drivers
+        // drain, then disconnect, on SR=$1C.
         setSocketStatus(i, kW5100SnSrCloseWait);
         raiseSocketIrq(i, kW5100SnIrDiscon);   // FIN: [B] v1.2.8 § 5.2.1.1 p. 46
     } else {
         if (rx.status == W5100IoStatus::WouldBlock) return;   // nothing yet
-        // On a datagram socket a failure can describe the packet rather
-        // than the socket — Winsock reports an oversized datagram
-        // (WSAEMSGSIZE) and somebody else's ICMP port-unreachable
-        // (WSAECONNRESET, raised on the NEXT recvfrom of an unconnected
-        // UDP socket) through the same channel as a genuine fault. Those
-        // must cost one datagram, not the guest's socket. On TCP the very
-        // same ECONNRESET IS the connection dying, so the tolerance is
-        // strictly UDP-only. SocketCompat.h, trap 7.
+        // UDP only: the failure describes one datagram, not the socket (why:
+        // W5100HostSockets.cpp, receive(); SocketCompat.h, trap 7).
         if (rx.status == W5100IoStatus::Discarded) return;
         const bool tcp = sockets_[i].status == kW5100SnSrEstablished || sockets_[i].status == kW5100SnSrCloseWait
                       || sockets_[i].status == kW5100SnSrFinWait || sockets_[i].status == kW5100SnSrLastAck;
@@ -1222,9 +1166,8 @@ void W5100Device::receiveOnePacketMacRaw(size_t i, const uint8_t* data, int size
     ringWriteData(i, data, static_cast<size_t>(size));
     bytesReceived_ += static_cast<uint64_t>(size);
     // RECV is not a TCP/UDP flag — [B] data sheet v1.2.8 § 4.2 p. 29 raises it whenever data
-    // lands in the RX ring, whatever the socket's mode. Only the socket paths
-    // set it, so the common IR (derived from Sn_IR) stayed 0 and a raw-mode
-    // guest that gates on the bit dropped every frame it had just staged.
+    // lands in the RX ring, whatever the socket's mode; the common IR derives
+    // from it, and a raw-mode guest may gate on the bit.
     raiseSocketIrq(i, kW5100SnIrRecv);
 }
 
@@ -1254,12 +1197,10 @@ void W5100Device::sendData(size_t i)
     const uint16_t size = s.transmitSize;
     if (size == 0) return;
 
-    // NOTHING IS CONSUMED UNLESS SOMETHING WILL TRANSMIT IT. A SEND issued in
-    // a state that cannot dispatch — SOCK_INIT, or SYN_SENT while a
-    // non-blocking connect is still in flight — used to fall through to the
-    // `default:` arm below with Sn_TX_RD already advanced, so the ring was
-    // emptied and the bytes went nowhere. That is the first request of every
-    // driver that fires CONNECT and SEND back to back, deleted. [B] data
+    // NOTHING IS CONSUMED UNLESS SOMETHING WILL TRANSMIT IT. In a state that
+    // cannot dispatch (SOCK_INIT, or SYN_SENT while a non-blocking connect is
+    // in flight) Sn_TX_RD must not advance: a driver that fires CONNECT and
+    // SEND back to back would lose its first request. [B] data
     // sheet v1.2.8 § 4.2 Sn_CR p. 27: cleared "after performing the commands".
     // [F] that a SEND in SOCK_INIT/SYN_SENT is ignored rather than queued:
     // POM2's reading. Settled by: SEND right after CONNECT on a real card,
@@ -1277,10 +1218,9 @@ void W5100Device::sendData(size_t i)
 
     const uint16_t mask = static_cast<uint16_t>(size - 1);
 
-    // Pointers as the guest keeps them, offsets masked — see stagedTxBytes()
-    // for the two conventions. `present` is the number of bytes the guest
-    // staged; a SEND of exactly `transmitSize` bytes is legal and is what a
-    // maximum-throughput driver does.
+    // Pointers as the guest keeps them, offsets masked (stagedTxBytes()). A
+    // SEND of exactly `transmitSize` bytes is legal: a maximum-throughput
+    // driver does it.
     const uint16_t rd = readNetworkWord(
         static_cast<uint16_t>(s.registerAddress + kW5100SnTxRd0));
     const uint16_t wr = readNetworkWord(
@@ -1338,12 +1278,9 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
     };
     std::memcpy(&port, portBytes, 2);
 
-    // The SAME destination policy CONNECT applies, because UDP is the other
-    // half of the same escape: a datagram to 127.0.0.1:6503 reaches the AI
-    // control server exactly as a stream would, and no CONNECT was needed to
-    // get there. TCP has already been through the gate at CONNECT time and its
-    // destination registers no longer steer anything (the 4-tuple is fixed by
-    // the host socket), so this is the UDP path's own check.
+    // The SAME destination policy CONNECT applies: a datagram needs no CONNECT,
+    // so UDP is the other half of the same escape. TCP went through the gate at
+    // CONNECT and its destination registers no longer steer anything.
     if (s.status == kW5100SnSrUdp) {
         const DestinationVerdict verdict =
             checkDestination(destinationAddress, allowLoopback_);
@@ -1352,20 +1289,19 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
                 log().warn("W5100", "socket " + std::to_string(i) + ": datagram to " +
                            dottedQuad(destinationAddress) + " refused — " + verdict.reason + kSaidOnce);
             // ONE datagram, not the socket: an undeliverable one is TIMEOUT
-            // with Sn_SR still SOCK_UDP. Closing it here made the next SEND
-            // a no-op on a CLOSED socket, and ioLibrary's sendto() — TIMEOUT
-            // already cleared — then waited for a SEND_OK for ever.
+            // with Sn_SR still SOCK_UDP. Closed here, the next SEND would be a
+            // no-op, and ioLibrary's sendto() — TIMEOUT already cleared — would
+            // wait for a SEND_OK for ever.
             raiseSocketIrq(i, kW5100SnIrTimeout);
             return false;
         }
     }
 
-    // TCP is a stream: whatever the non-blocking send does not take NOW
-    // must be kept and retried (poll() flushes pendingTx), or the bytes
-    // silently vanish mid-stream while the guest believes they were sent —
-    // the TX ring was already freed when SEND completed. UDP keeps the
-    // fire-and-forget path: dropping a datagram on EAGAIN is legal, and
-    // queueing datagrams here would fuse their boundaries.
+    // TCP is a stream: whatever the non-blocking send does not take NOW must
+    // be kept and retried (poll() flushes pendingTx), or bytes vanish
+    // mid-stream: the TX ring was already freed when SEND completed. UDP is
+    // fire-and-forget: dropping a datagram on EAGAIN is legal, and queueing
+    // datagrams here would fuse their boundaries.
     const bool isTcp = (s.status != kW5100SnSrUdp);
     if (isTcp && !s.pendingTx.empty()) {
         s.pendingTx.insert(s.pendingTx.end(), data.begin(), data.end());
@@ -1373,8 +1309,6 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
         return true;
     }
 
-    // sendToSocket, not ::sendto: MSG_NOSIGNAL where the platform has it,
-    // paired with the SO_NOSIGPIPE armed at creation where it does not.
     // A UDP SEND goes out in datagrams of 1472 bytes at most (header, "Known limits").
     size_t from = 0, mss = isTcp ? data.size() : 1472;
     auto sent = s.host->send(data.data(), std::min(data.size(), mss), destinationAddress, port, W5100SendMode::Addressed);
@@ -1385,8 +1319,7 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
     }
     if (sent.status == W5100IoStatus::Ok) {
         bytesSent_ += static_cast<uint64_t>(sent.bytes);
-        // A short send is not an error on TCP: keep the tail so flushPendingTx
-        // can finish it. Dropping it silently corrupted the stream.
+        // A short send is not an error on TCP: flushPendingTx finishes the tail.
         if (isTcp && sent.bytes < data.size())
             s.pendingTx.assign(data.begin() + static_cast<long>(sent.bytes),
                                data.end());
@@ -1404,10 +1337,9 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
     } else {
         clearSocket(i);
         // clearSocket zeroed Sn_IR, and a CLOSED socket gets no SEND_OK:
-        // ioLibrary's sendto() polls Sn_IR and spun for ever. TCP says it too
-        // since 2026-12-23: [B] data sheet v1.2.8 § 4.2 Sn_IR p. 29, TIMEOUT
-        // in "data transmission". A reset met while RECEIVING raises
-        // DISCON (receiveOnePacketFromSocket).
+        // ioLibrary's sendto() polls Sn_IR and would spin for ever. TCP too:
+        // [B] data sheet v1.2.8 § 4.2 Sn_IR p. 29, TIMEOUT in "data transmission".
+        // A reset met while RECEIVING raises DISCON (receiveOnePacketFromSocket).
         raiseSocketIrq(i, kW5100SnIrTimeout);
     }
     return true;
@@ -1522,13 +1454,9 @@ void W5100Device::macForAddress(uint32_t ipv4, MacAddress& out)
         }
     }
 
-    // Capped like dnsCache_ next door, and for the same reason: a guest doing
-    // an IPRAW subnet or ICMP sweep — an ordinary Apple II network-utility
-    // workload — inserts one node per destination address it ever touches, and
-    // nothing here evicts. Clearing wholesale rather than evicting one entry
-    // also lets a peer that only became resolvable later pick up a real
-    // destination MAC, instead of keeping the broadcast fallback that a single
-    // early miss cached for the rest of the session.
+    // Capped: an IPRAW subnet or ICMP sweep inserts one node per destination.
+    // Clearing wholesale rather than evicting one entry also lets a peer that
+    // became resolvable later lose the broadcast fallback an early miss cached.
     if (arpCache_.size() >= 512) arpCache_.clear();
     arpCache_[ipv4] = mac;
     out = mac;
@@ -1558,8 +1486,7 @@ void W5100Device::resolveDns(size_t i)
     }
 
     // BEFORE the lookup and before the name reaches any log line — see
-    // isValidHostname(). DIPR is already 0.0.0.0 above, which is the
-    // "resolution failed" answer the guest's driver is written to see.
+    // isValidHostname(). DIPR already reads 0.0.0.0, "resolution failed".
     if (!isValidHostname(name)) {
         if (firstWarning(kWarnDnsName))
             log().warn("W5100", "socket " + std::to_string(i) + ": virtual-DNS name rejected (" +
@@ -1567,13 +1494,10 @@ void W5100Device::resolveDns(size_t i)
         return;
     }
 
-    // The lookup, its cache, the bounded wait and the in-flight cap all live
-    // in W5100NameResolver now. What stays here is the part that IS the chip:
-    // reading the name out of the socket's DNS registers above, and writing
-    // the answer into DIPR below.
-    // Injected, not constructed: the resolver owns worker threads, and a
-    // device may not reach into the runtime for those. With none, virtual DNS
-    // is simply unavailable — the same answer the WASM build gives.
+    // The lookup, its cache, the bounded wait and the in-flight cap live in
+    // W5100NameResolver. Injected, not constructed: it owns worker threads, and
+    // a device may not reach into the runtime for those. With none (WASM too),
+    // virtual DNS is unavailable.
     if (!resolver_) {
         if (firstWarning(kWarnNoResolver))
             log().warn("W5100", std::string("virtual DNS is unavailable (no resolver)") + kSaidOnce);
@@ -1614,13 +1538,9 @@ uint8_t W5100Device::readSocketRegister(uint16_t address)
     // on its own too); the RECV it raises reaches /INT through the card.
     //
     // ONLY ON THE HIGH BYTE. Sn_RX_RSR is one 16-bit value read as two
-    // accesses, and pulling on BOTH tore it: the high byte was computed from
-    // the ring as it stood, then the low byte pulled ANOTHER packet in and was
-    // computed from a longer ring, so the guest assembled a size that never
-    // existed (high of N, low of N+M). Every W5100 driver reads high-then-low,
-    // so the pull belongs to the first access of the pair. A guest that reads
-    // only the low byte still makes progress: whatever the previous pull
-    // staged is already counted.
+    // accesses; pulling on BOTH would tear it (high of N, low of N+M). Every
+    // W5100 driver reads high-then-low, so the pull belongs to the first. A
+    // guest that reads only the low byte still sees what was already staged.
     case kW5100SnRxRsr0: receiveOnePacket(i); return rxDataSizeRegister(i, 8);
     case kW5100SnRxRsr1: return rxDataSizeRegister(i, 0);
     default:
@@ -1636,8 +1556,7 @@ void W5100Device::writeSocketRegister(uint16_t address, uint8_t value)
     const uint8_t loc = static_cast<uint8_t>(address & 0xFF);
 
     // Sn_DHAR is programmed before SEND_MAC; Sn_MSSR is the guest's TCP MSS
-    // setting. Both are ordinary R/W socket registers, including on sockets
-    // 1-3. Silently dropping their writes made readback contradict the chip.
+    // setting. Both are ordinary R/W socket registers, including on sockets 1-3.
     if ((loc >= kW5100SnDhar0 && loc <= kW5100SnDhar5) ||
         loc == kW5100SnMssr0 || loc == kW5100SnMssr1) {
         setMem(address, value);
@@ -1652,10 +1571,8 @@ void W5100Device::writeSocketRegister(uint16_t address, uint8_t value)
         setCommandRegister(i, value);
         break;
     case kW5100SnIr:
-        // Write-1-to-clear ([B] data sheet v1.2.8 § 4.2 p. 28). This is why Sn_IR is a real
-        // byte and not a slot in the register file: the file's plain store
-        // would let a driver's `Sn_IR = SEND_OK` acknowledgement SET the bit
-        // it was trying to clear.
+        // Write-1-to-clear ([B] data sheet v1.2.8 § 4.2 p. 28), so Sn_IR is not in the
+        // register file, whose plain store would SET the bit being acknowledged.
         sockets_[i].interrupt =
             static_cast<uint8_t>(sockets_[i].interrupt & ~value);
         break;
@@ -1714,10 +1631,9 @@ void W5100Device::writeCommonRegister(uint16_t address, uint8_t value)
     } else if (address == kW5100Rtr0 || address == kW5100Rtr1 ||
                address == kW5100Rcr) {
         // Retry time / count ([B] data sheet v1.2.8 § 4.1 RTR p. 23, RCR p. 24). Host TCP owns
-        // retransmission here, so these change no behaviour — but they are
-        // R/W registers and the WIZnet init sequence writes them, so dropping
-        // the write made a driver that verifies its own setup give up before
-        // it opened a socket.
+        // retransmission here, so these change no behaviour — but they are R/W,
+        // the WIZnet init sequence writes them, and a driver that verifies its
+        // own setup must read them back.
         setMem(address, value);
     } else if (address == kW5100Pmagic ||
                (address == kW5100Ptimer && !virtualDns_)) {
@@ -1736,10 +1652,8 @@ void W5100Device::writeCommonRegister(uint16_t address, uint8_t value)
 uint8_t W5100Device::readValueAt(uint16_t address)
 {
     // Fold the >= $8000 mirror FIRST, exactly as writeValueAt does
-    // ([B] Uthernet II manual p. 13). Masking only inside mem() further down
-    // wrapped plain memory but let every range test below see the raw
-    // address, so $8403 read back memory_[$0403] — always 0 — instead of
-    // S0's status register, and $8426 never pulled a packet in.
+    // ([B] Uthernet II manual p. 13). mem() masks too, but the range tests
+    // below need it: $8403 is S0's status register, and $8426 pulls a packet.
     address &= kW5100MemMax;
     if (address == kW5100Mr) return modeRegister_;
     if (address == kW5100Ir) return interruptRegister();
@@ -1842,14 +1756,11 @@ void W5100Device::poll()
 
     if (backend_) backend_->poll();
 
-    // The raw modes receive on their own as well (NET-2, bug hunt 2026-11-01
-    // round 2): a frame was staged only when the guest read Sn_RX_RSR, so the
-    // mode-independent Sn_IR RECV (§ 4.2) never fired by itself and a raw
-    // driver that waits on the interrupt waited for ever. One frame per
-    // service, and only while every raw ring has room for the largest frame:
-    // receiveOnePacketRaw takes a frame off the backend and drops it when it
-    // does not fit, so pulling into a full ring here would throw away frames
-    // the lazy RSR path used to leave queued until the guest drained.
+    // The raw modes receive on their own as well (NET-2), not only when the
+    // guest reads Sn_RX_RSR: a raw driver may wait on the mode-independent
+    // Sn_IR RECV (§ 4.2). One frame per service, and only while every raw ring
+    // has room for the largest frame: receiveOnePacketRaw drops a frame that
+    // does not fit, which would lose what can stay queued in the backend.
     if (backend_) {
         bool raw = false, room = true;
         for (size_t i = 0; i < kSocketCount; ++i) {
@@ -1875,8 +1786,7 @@ void W5100Device::poll()
             // Raise DISCON as the immediate arm does — [B] W5100 datasheet
             // v1.2.8 § 4.2 pp. 28-29 Sn_IR bit 1, "set as '1' if connection
             // termination is requested or finished", and § 5.2.1.1's "First
-            // method" waits on that bit. Closing here without it left such a
-            // driver waiting for ever. After the clear, which zeroes Sn_IR.
+            // method" waits on that bit. After the clear, which zeroes Sn_IR.
             if (sockets_[i].host) sockets_[i].host->finish();
             clearSocket(i);
             raiseSocketIrq(i, kW5100SnIrDiscon);
@@ -1886,8 +1796,8 @@ void W5100Device::poll()
         // The chip receives on its own: data, a peer's FIN (Sn_SR CLOSE_WAIT)
         // and a reset move Sn_SR / Sn_IR whether or not the guest reads
         // Sn_RX_RSR. Polled only on that read (AppleWin's lazy shape), a
-        // driver that waits on the status or the RECV/DISCON interrupt
-        // never saw the peer close or the data arrive.
+        // driver that waits on the status or the RECV/DISCON interrupt would
+        // never see the peer close or the data arrive.
         if (s.host && (s.status == kW5100SnSrEstablished || s.status == kW5100SnSrUdp))
             receiveOnePacketFromSocket(i);
         if (s.host && s.status == kW5100SnSrListen) {
@@ -2064,13 +1974,10 @@ void W5100Device::loadSnapshotState(const uint8_t* data, std::size_t len)
         // The raw modes carry no host state, so those do come back.
         if (status != kW5100SnSrMacRaw && status != kW5100SnSrIpRaw) {
             status = kW5100SnSrClosed;
-            // ...and a CLOSED socket must not still be ADVERTISING the dead
-            // connection's data. The restored register file carries the
-            // snapshot's Sn_RX_RSR/Sn_TX_RD/Sn_TX_WR, so a guest that reads
-            // Sn_SR, sees CLOSED, re-OPENs and then reads Sn_TX_FSR was told
-            // part of its ring was still in flight and staged its request
-            // behind bytes that will never leave. Zero the pointers, exactly
-            // as OPEN does here and in [D] AppleWin `Uthernet2.cpp:997`, `:897-908` @ d3c98bae.
+            // ...and a CLOSED socket must not ADVERTISE the dead connection's
+            // data: the restored Sn_RX_RSR/Sn_TX_RD/Sn_TX_WR would show part of
+            // the ring still in flight. Zero the pointers, exactly as OPEN does
+            // here and in [D] AppleWin `Uthernet2.cpp:997`, `:897-908` @ d3c98bae.
             resetRxTxBuffers(i);
         }
         setSocketStatus(i, status);

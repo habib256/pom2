@@ -56,10 +56,9 @@ int findFreeSlot(const SlotBus& bus, int preferred, bool iieClass)
         // the Apple IIe pp. 5-23, 5-28 (OCR), with SLOTC3ROM off (the reset default)
         // the motherboard owns $C300-$C3FF. The card has no $Cn00 page the guest can
         // reach, so bootFromSlot(N) fails its Appx-C signature check. Slot Config warns
-        // for a hand-plugged card (SlotCardPicker.cpp, slots::Slot3Warning) — and on the
-        // shipped default map slot 3 is the ONLY free one, so every
-        // `POM2 game.hdv` on a fresh install auto-plugged into a dead slot
-        // and then blamed the image. Refusing is the honest answer.
+        // for a hand-plugged card (SlotCardPicker.cpp, slots::Slot3Warning). On the
+        // shipped default map slot 3 is the ONLY free one: refusing is the honest
+        // answer, where a card in a dead slot would put the blame on the image.
         if (slot == 3 && iieClass) continue;
         if (!bus.isPlugged(slot)) return slot;
     }
@@ -106,9 +105,8 @@ SlotProvisioningCoordinator::ensureHdvBootTarget(
     if (cards.primarySmartPort) {
         return existingBootTarget(cards.primarySmartPort->getSlot(), profile);
     }
-    // A Liron's chain carries hard disks too (2026-09-11), and so do a DAN ][
-    // and an Apple SCSI card: the card the user plugged is the target, not a
-    // second one conjured beside it.
+    // A Liron's chain, a DAN ][ and an Apple SCSI card carry hard disks too:
+    // the card the user plugged is the target, not a second one beside it.
     if (const int plugged = StorageCoordinator::hardDiskBaySlot(bus); plugged >= 0) {
         return existingBootTarget(plugged, profile);
     }
@@ -131,10 +129,9 @@ SlotProvisioningCoordinator::ensureHdvBootTarget(
         return result;
     }
     // The notch on the image decides (MediaNotch.h); the flag is the process
-    // default only. A `hdv_writeback=false` saved by a release up to v0.9.0
-    // is never migrated while the plan holds no HDV card, and handed to this
-    // one-shot card it dropped every guest write — ProDOS still sees a
-    // writable device (bug hunt 2026-12-19).
+    // default only. Do not read `hdv_writeback`: a `false` saved by a release
+    // up to v0.9.0 is never migrated while the plan holds no HDV card, and it
+    // would drop every guest write while ProDOS sees a writable device.
     (void)settings;
     card->setWriteBackEnabled(pom2::mediaWritableByDefault());
     bus.plug(slot, std::move(made.card));
@@ -153,9 +150,9 @@ SlotProvisioningCoordinator::ensureSmartPortBootTarget(
     EmulationController& controller, SystemProfile profile)
 {
     // Two phases, as a mount: the card is BUILT with the lock released (the
-    // factory probes the ROM folders and reads liron.rom), then plugged
-    // under it after the slot was checked again. Built under the lock, the
-    // read ran with the machine running (bug hunt 2026-12-20).
+    // factory probes the ROM folders and reads liron.rom, which must not stall
+    // the running machine), then plugged under it after the slot was checked
+    // again.
     const auto pick = [&](SlotBus& bus, Result& result) -> int {
         const auto cards = storage_.topology(bus);
         if (profileConfig(profile).noPhysicalSlots) {

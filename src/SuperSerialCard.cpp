@@ -30,14 +30,9 @@
 #include <initializer_list>
 #include <limits>
 #if POM2_HAS_SOCKETS
-// POSIX socket stack — used for the telnet bridge listener. Under
-// Emscripten there is no BSD-socket API in the browser, so the
-// listener / worker thread is compiled out and startListening()
-// becomes a logged no-op. The rest of the SSC (6551 ACIA registers,
-// slot ROM, Pascal 1.1 block) is fully functional in WASM; only the
-// host-side TCP plumbing is dropped.
-// Host socket stack for both families — POSIX and Winsock. SocketUtil.h
-// (included above) is built on it and carries the accept/SIGPIPE idioms.
+// The listener and its worker live in SuperSerialTcpTransport.cpp. Under
+// Emscripten they are compiled out and startListening() is a logged no-op;
+// the ACIA, slot ROM and Pascal 1.1 block work in WASM.
 #endif
 
 namespace {
@@ -50,8 +45,7 @@ constexpr size_t kTailCap  = 256;      // recent-bytes peephole
 // crystal — fifteen standard rates from 50 baud (index 1) to 19200
 // (index 15).
 //
-// Index 0 is 115,200 baud ON THIS CARD, and that is a correction: POM2 read
-// it as "unconstrained" and paced nothing.
+// Index 0 is 115,200 baud ON THIS CARD, not "unconstrained".
 // [B] SSC manual, Table A-7 (p. 54): "Baud rate: $0 = 16 times external
 //     clock; $1-$F = decimal in Table 2-5". With code 0 the divider is
 //     bypassed, so the bit rate is the 16x clock itself / 16; on the SSC
@@ -65,8 +59,7 @@ constexpr size_t kTailCap  = 256;      // recent-bytes peephole
 // [D] AppleWin SerialComms.cpp reads it the same ("undoc'd 115.2K").
 // The manual lists FIFTEEN supported rates and calls the external clock
 // "not supported" (same table, bit 4): 115,200 is what the silicon does,
-// not what Apple documented. The divider of 1 below already said so; only
-// the special case in the old baud-to-rate helper contradicted it.
+// not what Apple documented.
 constexpr int kInternalDivider[16] = {
     1, 2304, 1536, 1048, 856, 768, 384, 192, 96, 64, 48, 32, 24, 16, 12, 6
 };
@@ -93,21 +86,15 @@ constexpr double kSscXtalHz = 1843200.0;
 // 2024, Bit 4) is that WDC part's erratum and is not cited here.
 //
 // DELIBERATELY NOT MODELLED, the other two columns:
-//   * RTS. The card's RTS pin has no counterpart on a TCP stream (and the
-//     telnet peer's flow control is TCP's own window), so `cmd[3:2] == 00`
-//     — "RTS high, transmitter disabled" — cannot be distinguished from a
-//     transmitter with nothing to say. A guest that de-asserts RTS still
-//     gets its bytes; the silicon holds them ([B] Synertek SY6551, 1981-1982
-//     Data Catalog p. 3-175, page image: 00 is "Transmitter: Off").
-//   * BREAK. `cmd[3:2] == 11` holds TxD at SPACE for as long as it is set,
-//     which is a LINE CONDITION, not a byte: there is nothing to put in the
-//     stream that means it, and a telnet peer would have to be sent the
-//     IAC BRK command to be told about it, which is a terminal-protocol
-//     decision rather than a UART one. The command register still reads
-//     back what the guest wrote, so a driver that programs a break and
-//     clears it sees its own state; the peer simply never notices.
+//   * RTS has no counterpart on a TCP stream (flow control is TCP's window).
+//     With `cmd[3:2] == 00` a guest still sends its bytes; the silicon holds
+//     them ([B] Synertek SY6551, 1981-1982 Data Catalog p. 3-175, page image:
+//     00 is "Transmitter: Off").
+//   * BREAK. `cmd[3:2] == 11` holds TxD at SPACE: a line condition, not a
+//     byte. Telling a telnet peer would take IAC BRK, a terminal-protocol
+//     decision. The command register reads back; the peer never notices.
 // Both matter only to hardware-handshaking software talking to a real modem,
-// which is exactly the configuration the telnet bridge replaces.
+// the configuration the telnet bridge replaces.
 constexpr bool kTxIrqEnableByCmd[4] = { false, true, false, false };
 
 double baudIndexToBaud(uint8_t idx)
@@ -136,33 +123,12 @@ double charsPerSecond(uint8_t baudIdx, uint8_t wordLength, bool extraStop, bool 
     return baud / (1.0 + wordLength + (parity ? 1.0 : 0.0) + stop);
 }
 
-// Telnet IAC = $FF. We swallow IAC + 2 bytes (the most common 3-byte
-// commands: WILL/WONT/DO/DONT) so a stock `telnet` client's option
-// negotiation doesn't leak garbage bytes into the Apple II keyboard.
-// IAC IAC ($FF $FF) is a literal escaped $FF — pass one $FF through.
-// swallowTelnetIac replaced by the persistent member state machine
-// SuperSerialCard::processTelnetRx (see header) — a stateless per-call
-// function can neither span a recv() chunk boundary nor handle the
-// variable-length IAC SB … IAC SE subnegotiation. Definition follows the
-// anonymous namespace.
-
-// normalizeLineEndings moved to a public static member (see header) so it
-// can be unit-tested directly; definition follows the anonymous namespace.
-
 }  // namespace
 
-// Line-ending normalisation for telnet-sourced RX: a stock telnet client
-// sends CR LF on ENTER and bare LF on some line-mode tools, but the Apple
-// II expects CR alone. Applying once here on RX symmetrises the rxBuf and
-// keyboard-sink consumers.
-// Transformations:
-//   * drop NUL ($00) FIRST — per RFC 854 a telnet client transmits a bare
-//     carriage return as the two-byte sequence CR NUL. The NUL must be
-//     dropped before it can touch `prevCR`; otherwise the CR-state is lost
-//     and a following LF (CR NUL LF) is wrongly emitted as a second CR.
-//   * collapse CR LF → CR (strip the LF after a CR).
-//   * map bare LF → CR.
-// Buffer mutated in place, returns new length.
+// Telnet clients send CR LF on ENTER (some line-mode tools a bare LF); the
+// Apple II expects CR alone. NUL is dropped FIRST: RFC 854 sends a bare CR as
+// CR NUL, and a NUL that touched `prevCR` would lose the CR state, so the LF
+// of CR NUL LF would come out as a second CR. See SuperSerialCard.h.
 size_t SuperSerialCard::normalizeLineEndings(uint8_t* data, size_t n,
                                              bool& prevCR)
 {
@@ -178,14 +144,7 @@ size_t SuperSerialCard::normalizeLineEndings(uint8_t* data, size_t n,
     return w;
 }
 
-// Telnet TX escaping (RFC 854). Two transformations, applied byte-by-byte
-// as the worker drains txBuf in telnet text mode (raw mode sends verbatim —
-// same flag that gates the RX-side IAC/CR filters):
-//   * $FF → IAC IAC ($FF $FF). A literal data $FF would otherwise start an
-//     IAC command sequence at the peer and corrupt the stream.
-//   * bare CR → CR NUL. RFC 854 requires a carriage return that is not part
-//     of CR LF to be transmitted as the two-byte sequence CR NUL; the Apple
-//     II's newline is a bare CR, so every CR it emits gets the NUL.
+// RFC 854 TX escaping. See SuperSerialCard.h (appendTelnetTxEscaped).
 void SuperSerialCard::appendTelnetTxEscaped(std::vector<uint8_t>& out, uint8_t b)
 {
     out.push_back(b);
@@ -194,20 +153,14 @@ void SuperSerialCard::appendTelnetTxEscaped(std::vector<uint8_t>& out, uint8_t b
 }
 
 // RFC 854 §"Telnet Options": a party that receives a request to enable an
-// option it does not want MUST refuse it, and refusing means answering — WONT
-// to a WILL, DONT to a DO. Silence is not a legal answer and it is not an
-// inert one either: a stock `telnet` client sends its opening WILL/DO burst,
-// waits for the replies, and with none arriving it settles into LINE MODE and
-// local echo. The user then types a whole line before the Apple II sees any of
-// it, and sees every character twice.
+// option it does not want MUST refuse it, by answering — WONT to a WILL, DONT
+// to a DO. Left unanswered, a stock `telnet` client settles into LINE MODE and
+// local echo: nothing arrives before ENTER, and every character shows twice.
 //
-// The two options POM2 does want are the ones that make the link an 8-bit
-// character-at-a-time pipe, which is what a serial port is:
+// The two options accepted make the link an 8-bit character-at-a-time pipe:
 //   * BINARY (0)   — RFC 856, no 7-bit or NVT translation.
 //   * SGA    (3)   — RFC 858, suppress go-ahead; a client that gets WILL SGA
 //                    leaves line mode.
-// Everything else is refused. `swallowed` is what the caller already did and
-// stays done; only the ANSWER is new.
 void SuperSerialCard::answerTelnetOption(uint8_t command, uint8_t option)
 {
     constexpr uint8_t kIac  = 0xFF;
@@ -282,7 +235,6 @@ size_t SuperSerialCard::processTelnetRx(uint8_t* data, size_t n)
             }
             break;
         case TelnetState::Opt:
-            // Swallow the option byte — and ANSWER it. See answerTelnetOption.
             answerTelnetOption(telnetCommand_, b);
             telnetCommand_ = 0;
             telnetState_ = TelnetState::Text;
@@ -323,12 +275,10 @@ bool SuperSerialCard::hayesActive() const
 
 bool SuperSerialCard::startListening(uint16_t newPort)
 {
-    // The card does not know how to MAKE a transport — that would be a device
-    // reaching into the runtime for a socket and a thread, which the
-    // configure-time layer guard rejects. Whoever plugs the card gives it one
-    // (MainWindow, pom2_headless), and a card with none simply has nothing on
-    // the far end: the ACIA still works, PR#n output still fills the TX
-    // counter, there is just no peer.
+    // The card never MAKES a transport: a device reaching for a socket and a
+    // thread is what the configure-time layer guard rejects. Whoever plugs the
+    // card gives it one (MainWindow, pom2_headless); with none, the ACIA works
+    // and there is just no peer.
     if (!transport_) {
         port = newPort;
         return false;
@@ -337,9 +287,9 @@ bool SuperSerialCard::startListening(uint16_t newPort)
     port = transport_->port();
     listening = transport_->isListening();
     // Only a telnet listener stays wanted when refused: a Hayes modem dials
-    // (its port is the BBS's) and the ADTPro server is not a socket, so a
-    // failed start of either kept "wanted" wrote ssc_listening on and the
-    // next launch opened a listener nobody asked for (bug hunt pass 9).
+    // (its port is the BBS's) and the ADTPro server is not a socket. Keeping
+    // either "wanted" would persist ssc_listening and the next launch would
+    // open a listener nobody asked for.
     listenRefused_ = !listening && !transport_->isHayes() && !transport_->isVsDrive();
     return ok;
 }
@@ -359,11 +309,10 @@ void SuperSerialCard::setTransport(std::unique_ptr<pom2::SuperSerialTransport> t
     if (transport_) transport_->stop();
     // POM2's ADTPro server borrows the port from the printer: the window
     // that starts it turns the printer tap off, cables a null modem and (on
-    // a card) selects communications mode — and its Stop put back only the
-    // transport. PR#1 then never reached the ImageWriter again until a
-    // relaunch (hunt 2026-12-09, finding 32, already in v1.3.1). So the card
-    // keeps the printer side as it was when a server transport arrived and
-    // restores it when an ordinary transport replaces the server.
+    // a card) selects communications mode, and its Stop puts back only the
+    // transport. So the card saves the printer side when a server transport
+    // arrives and restores it when an ordinary one replaces the server;
+    // otherwise PR#1 would not reach the ImageWriter until a relaunch.
     const bool wasServer = transport_ && transport_->isVsDrive();
     const bool isServer  = t && t->isVsDrive();
     if (isServer && !wasServer) {
@@ -411,17 +360,14 @@ std::string SuperSerialCard::adtFolder() const
 }
 
 // ── Transport hooks ─────────────────────────────────────────────────────
-//
-// Moved verbatim out of runWorker(): the filtering, the delivery fan-out and
-// the paced drain are card behaviour, and they stayed inside the worker only
-// because the worker was a card member. Every lock they take is the card's.
+// Called by the transport's worker. Every lock they take is the card's.
 
 size_t SuperSerialCard::processTransportTextRx(uint8_t* data, size_t n)
 {
     // Apply each BINARY transition at its position in the stream (RFC 856
     // section 5, https://www.rfc-editor.org/rfc/rfc856#section-5). Parsing
-    // the entire buffer first used its FINAL mode for earlier data too,
-    // making CR/LF/NUL handling depend on TCP recv() boundaries.
+    // the whole buffer first would apply its FINAL mode to earlier data and
+    // make CR/LF/NUL handling depend on TCP recv() boundaries.
     size_t written = 0;
     for (size_t i = 0; i < n; ++i) {
         uint8_t byte = data[i];
@@ -526,11 +472,8 @@ size_t SuperSerialCard::drainTransportTx(std::vector<uint8_t>& out, bool command
     const auto now = std::chrono::steady_clock::now();
     if (bytesPerSecond_ > 0.0) {
         // Credit accrues with wall time and is capped at 50 ms of line time,
-        // so a long pause cannot burst the whole ring onto the wire at once —
-        // the emulated line has a speed and the far end should see it. The
-        // cap used to be kBufCap, the ring's own size: after 2.5 s idle at
-        // 19200 baud one drain sent all 4000 queued bytes (bug hunt
-        // 2026-09-29). The worker drains every ~2 ms, so 50 ms never starves.
+        // so a long pause cannot burst the whole ring onto the wire at once.
+        // The worker drains every ~2 ms, so 50 ms never starves.
         const double dt =
             std::chrono::duration<double>(now - lastDrainTime_).count();
         sendBudget_ += dt * bytesPerSecond_;
@@ -591,15 +534,11 @@ void SuperSerialCard::onTransportConnected()
 {
     resetTelnet();   // fresh IAC + CR state per connection
     {
-        // ...and a fresh RECEIVER, for the same reason. A real 6551 has a
-        // one-byte RDR, so bytes a peer sent and the guest never read are
-        // gone the moment the carrier drops; POM2's 4 KB host-side ring kept
-        // them, and the NEXT telnet client was answered with the previous
-        // one's unread typing (`p4_ssc_hostile` S1: connect, send "OLD",
-        // hang up, reconnect — the guest reads "OLD" from the new session).
-        // The TX ring is deliberately NOT cleared: those are bytes the GUEST
-        // wrote and has already been told went out (TDRE read 1), and
-        // dropping them would lose a PR#2 listing that was mid-flight.
+        // ...and a fresh RECEIVER: a real 6551 has a one-byte RDR, so the next
+        // client must not be answered with the previous one's unread typing
+        // (`p4_ssc_hostile` S1). The TX ring is deliberately NOT cleared: the
+        // guest has been told those bytes went out (TDRE read 1), and dropping
+        // them would lose a PR#2 listing that was mid-flight.
         std::lock_guard<std::mutex> lk(bufferMtx);
         rxBuf.clear();
         typed_.clear();
@@ -652,9 +591,7 @@ void SuperSerialCard::deliverRxBytesLocked(const uint8_t* data, size_t n)
         // ECHO STILL NEEDS DTR. [D] MAME's transmitter is gated on `!m_dtr`
         // throughout (`mos6551.cpp:384-388 @ mame0289` parks it at MARK when DTR is
         // de-asserted, and the echo path in `:703-713 @ mame0289` transmits through that
-        // same gate), and POM2's own TDR write already honours it — so a card
-        // with DTR down dropped bytes the guest wrote but happily echoed bytes
-        // the peer sent, which is the transmitter running with its enable off.
+        // same gate), as does POM2's own TDR write.
         echoLoopback = echoMode_ && dtrAsserted_;
         // [D] MAME `mos6551.cpp:703-713 @ mame0289`: REM=1 routes the RX line to TX
         // (unless OVERRUN is set, in which case the line idles high).
@@ -721,12 +658,12 @@ void SuperSerialCard::serviceMachinePeer(int cycles)
             // Back-pressure: the peer takes no more while it still holds
             // more than kPeerRxBackPressure bytes to send down the line. A
             // VSDrive read request is 5 bytes and its answer 522, so a guest
-            // that sent requests and never took the answers grew this queue
-            // without bound: ~1.2 MB per emulated second at 115 200 baud
-            // (bug hunt 2026-12-04). [F] What a real host does is not
-            // measured: an ADTPro server blocked in its serial write stops
-            // reading, which is the shape taken here; how much its OS
-            // buffers first is the host's, and this bound is POM2's.
+            // that sends requests and never takes the answers would grow this
+            // queue by ~1.2 MB per emulated second at 115 200 baud.
+            // [F] What a real host does is not measured: an ADTPro server
+            // blocked in its serial write stops reading, which is the shape
+            // taken here; how much its OS buffers first is the host's, and
+            // this bound is POM2's.
             while (!txBuf.empty() && peerTxAcc_ >= perChar &&
                    peerRx_.size() + replies.size() + machinePeer_->pendingToGuest() <
                        kPeerRxBackPressure) {
@@ -802,10 +739,9 @@ void SuperSerialCard::onReset()
     // The TX ring SURVIVES a reset. TDRE read 1 the moment each byte was
     // written, so every byte in it has left the 6551 as far as the guest can
     // tell; the ring only paces them onto the wire. A 6551 losing RESET stops
-    // its transmitter and loses at most the byte in the shift register — the
-    // reading the DTR path already follows (applyCommandReg, 2026-10-23).
-    // Clearing it here lost up to 4 KB (13 s at 300 baud) of a listing whose
-    // program ended with Ctrl-Reset. onPowerCycle clears it.
+    // its transmitter and loses at most the byte in the shift register, as on
+    // the DTR path (applyCommandReg). Clearing it here would lose up to 4 KB
+    // (13 s at 300 baud) of a listing. onPowerCycle clears it.
     rxBuf.clear();
     typed_.clear();
     tdrHeld_      = false;
@@ -848,8 +784,8 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     if (connectorDtr(cmdReg) && !connectorDtr(v)) ++dtrDrops_;
     if ((v & 0x01) && !(cmdReg & 0x01)) {
         // [B] SSC manual 1981 p. 54: the ACIA receives nothing until DTR is on. What
-        // the keyboard already typed is not served again (2026-12-30: `IN#2` ran
-        // every earlier telnet line a second time).
+        // the keyboard already typed is not served again, or `IN#2` would run
+        // every earlier telnet line a second time.
         const uint64_t first = rxPushed_ - rxBuf.size() + 1;
         if (!rxBuf.empty() && first <= typedUpTo_) {
             pom2::noteHostExchange();   // no Step Back replay crosses it (the RDR read, below)
@@ -910,13 +846,11 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     //
     // In POM2 that is the CTS-held byte and nothing else. The TX ring is NOT
     // the 6551: every byte in it left the chip as far as the guest can tell,
-    // and the ring is only the pacing onto the wire. Clearing it here lost whole
-    // messages on any driver that closes right after writing — A2osX's
-    // CLOSE is a programmed reset straight after the last byte, so
-    // `echo HELLO > /dev/com2` sent nothing at all (2026-10-23; real
-    // hardware loses at most the byte being shifted out). Going the other
-    // way (de-assert → assert) doesn't auto-resume: the driver writes new
-    // bytes to TDR which we'll then send.
+    // and the ring is only the pacing onto the wire. Clearing it would lose
+    // whole messages on any driver that closes right after writing: A2osX's
+    // CLOSE is a programmed reset straight after the last byte (`echo HELLO >
+    // /dev/com2`); real hardware loses at most the byte being shifted out.
+    // De-assert → assert doesn't auto-resume.
     if (prevDtr && !dtrAsserted_) {
         // Leaving the CTS-held byte would let a later cable change transmit
         // stale data after the port was closed.
@@ -968,10 +902,9 @@ void SuperSerialCard::applyControlReg(uint8_t v)
     // clock) is not modelled: at 0 the receiver runs from RxC. [B] 050-0045-A
     // (page image) wires nothing to that pin 5; the manual p. 54 says "not
     // supported". A real card should then receive nothing (inferred, not
-    // measured); POM2 receives. Word length and extra-stop are not enforced on TX (a TX bit-clip would break the
-    // 8-bit-clean policy we already documented in the previous bit-7-strip
-    // removal); with the baud-rate divider they set the character time
-    // (charsPerSecond, 2026-12-17).
+    // measured); POM2 receives. Word length and extra-stop are not enforced on
+    // TX (8-bit-clean policy: see the TDR write); with the baud-rate divider
+    // they set the character time (charsPerSecond).
     ctlReg = v;
     baudIndex_       = v & 0x0F;
     wordLength_      = static_cast<uint8_t>(8 - ((v >> 5) & 0x3));
@@ -1124,7 +1057,7 @@ void SuperSerialCard::advanceCycles(int cycles)
     // ([D] MAME mos6551.cpp:725-762 @ mame0289 does; AppleWin raises nothing.)
     // Not while TDRE reads 0 ([B] R6551 p. 3 "Not Empty"; [D] MAME :735-762
     // raises IRQ_TDRE only as it sets SR_TDRE): a byte held behind an inactive
-    // CTS, or a paced peer's full ring (the drain raises it then; 2026-12-22).
+    // CTS, or a paced peer's full ring (the drain raises it then).
     if (txIrqEnable_ && !tdrHeld_ && bytesPerSecond_ > 0.0 && cycles > 0) {
         txIdleAcc_ += cycles;
         const double cyclesPerChar = cpuClockHz_ / bytesPerSecond_;
@@ -1144,14 +1077,10 @@ void SuperSerialCard::advanceCycles(int cycles)
 
 void SuperSerialCard::pushIrqLine()
 {
-    // Edge debounce + slot routing live in SlotPeripheral::assertIrq; this
-    // method maps the mask down to a boolean line level — and applies SW2-6,
-    // which on real hardware sits between the 6551's IRQ output and the
-    // slot's IRQ pin. With it OFF the ACIA still raises its internal sources
-    // and still shows them in the status register's bit 7; what does not
-    // happen is the CPU interrupt. Modelling the source but not the gate made
-    // a card configured for polling behave like one configured for
-    // interrupts. [D] MAME `a2ssc.cpp:429-445 @ mame0289`.
+    // Edge debounce + slot routing live in SlotPeripheral::assertIrq. SW2-6
+    // sits between the 6551's IRQ output and the slot's IRQ pin: with it OFF
+    // the ACIA still raises its sources and shows them in status bit 7, but
+    // the CPU is not interrupted. [D] MAME `a2ssc.cpp:429-445 @ mame0289`.
     assertIrq(irqState_ != 0 && irqDipEnabled());
 }
 
@@ -1159,8 +1088,7 @@ void SuperSerialCard::setIrqDipEnabled(bool on)
 {
     // Its own switch, not a bit of the memory-mapped DSW2 — see irqSwitchOn_.
     irqSwitchOn_ = on;
-    // Flipping the switch takes effect on the line immediately, exactly as
-    // moving it on a powered card does — the 6551's own state is untouched.
+    // Immediate, as on a powered card; the 6551's own state is untouched.
     pushIrqLine();
 }
 
@@ -1222,23 +1150,20 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
     // image): RS0/RS1 = A0/A1, CS0 = A4 (port 1) / A5 (port 2), /CS1 = SER* from
     // the GLU PAL UD6, whose address pins are A0 and A3-A7. No A2 anywhere, so
     // $C09C-$C09F and $C0AC-$C0AF cannot be told from $C098 / $C0A8. Not measured.
-    // [D] MAME a2ssc.cpp (since
-    // 810a143a, 2020-12-30) mirrors on `BIT(offset, 3)` alone and POM2
-    // copied it; the mirror was not inert — a read of $C0nC popped a
-    // received byte, $C0nD acknowledged the IRQ, a write to $C0nC sent.
+    // [D] MAME a2ssc.cpp (since 810a143a, 2020-12-30) mirrors on
+    // `BIT(offset, 3)` alone, and the mirror is not inert: $C0nC pops a
+    // received byte, $C0nD acknowledges the IRQ, a write to $C0nC sends.
     // AppleWin returns IO_Null there, as the schematic says.
-    // `docs/audits/parite-a2ssc-2026-11-01.md`, constat 2.
+    // `docs/archive/parite-a2ssc-2026-11-01.md`, constat 2.
     //   $C0n0-$C0n7 → DIP-switch reads through two 74LS365 buffers (2B,
-    //     3B: SSC manual Table 4-5 — not a 74LS259, which this comment
-    //     named and which is not on the card), with bits 1/0 selecting
+    //     3B: SSC manual Table 4-5), with bits 1/0 selecting
     //     which DSW to AND-mask: bit 1 clear ⇒ AND DSW1, bit 0 clear ⇒
     //     AND DSW2 (so $C0n0 = DSW1 & DSW2, $C0n1 = DSW1, $C0n2 = DSW2,
     //     $C0n3 = $FF). A //c port has no DIP switches at all: those eight
     //     addresses decode nothing there ([D] MAME apple2c_map maps only
-    //     the two ACIA windows; the repo already said so in
-    //     PrinterPortControl.cpp and printer-detection.md § 6, and this
-    //     function contradicted both). Constat 3 of the same audit,
-    //     PLAUSIBLE: not measured on a //c.
+    //     the two ACIA windows; see PrinterPortControl.cpp and
+    //     printer-detection.md § 6). Constat 3 of the same audit, PLAUSIBLE:
+    //     not measured on a //c.
     if (low4 & 0x08) {
         if ((low4 & 0x04) && !builtInPort_)
             return 0xFF;   // [B] 050-0045-A (page image): DEVSEL alone enables the LS245 onto a pulled-up bus
@@ -1287,14 +1212,11 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                                           SR_OVERRUN};
                 // Re-arm while bytes remain queued. Real hardware has a
                 // ONE-byte RDR, so [D] MAME's 6551 raises IRQ_RDRF for
-                // every byte the receiver assembles (mos6551.cpp:668-674 @ mame0289)
-                // and "queue" cannot desynchronise from "IRQ". POM2 holds
-                // a 4 KB host-side ring and used to raise the IRQ once per
-                // delivered TCP chunk, so an interrupt-driven guest driver
-                // (ProTERM / MODEM.MGR / GS-OS class) got ONE interrupt,
-                // read one byte, and never woke again — the rest of the
-                // chunk sat unread until the next chunk arrived. Every
-                // re-arm consumes a byte, so this cannot storm.
+                // every byte the receiver assembles (mos6551.cpp:668-674 @ mame0289).
+                // With POM2's 4 KB ring, one IRQ per delivered TCP chunk would
+                // leave an interrupt-driven driver (ProTERM / MODEM.MGR /
+                // GS-OS class) asleep after its first byte. Every re-arm
+                // consumes a byte, so this cannot storm.
                 if (!rxBuf.empty() && rxIrqEnable_) raiseIrqSource(IRQ_RDRF);
                 lk.unlock();
                 if (takeBack) takeBack(taken);
@@ -1321,9 +1243,8 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // in TDR and masks TDRE ([D] MAME `mos6551.cpp:286-289 @ mame0289`).
                 // A connected peer is paced at the programmed baud: with the
                 // ring full the transmitter is busy, as the real one is until
-                // its shift register empties. Reporting "empty" anyway let a
-                // fast LIST overrun the ring and lose bytes mid-stream. With
-                // no peer the line goes nowhere, and the 6551 never stalls.
+                // its shift register empties (or a fast LIST would overrun the
+                // ring). With no peer the 6551 never stalls.
                 const bool txBusy = connected && txBuf.size() >= kBufCap;
                 uint8_t s = (lines.cts && !tdrHeld_ && !txBusy) ? SR_TDRE : 0;
                 s |= statusErrors_;
@@ -1334,22 +1255,16 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // (:143-151) sets both status bits; [D] AppleWin is explicit
                 // ("DSR is active low (see SY6551 datasheet)",
                 // SerialComms.cpp:818-819, 862-863 @ d3c98bae — it returns ST_DSR|ST_DCD when
-                // nothing is attached). POM2 had the sense inverted, so a
-                // carrier-aware guest saw "online" with an idle listener
-                // and "NO CARRIER" the instant a client connected.
+                // nothing is attached).
                 //
-                // "Nothing is attached" is the operative phrase: an
-                // ImageWriter cabled to the port IS a DCE sitting there
-                // with its lines up, and a printer has no carrier to
-                // lose. The //c has no physical slots, so its built-in
-                // printer port (slot 1) is the only route to the
-                // ImageWriter — and its firmware gates every character on
-                // this exact status read, spinning until DCD reads
-                // active. Reporting "no carrier" at an armed printer tap
-                // therefore hangs the guest on `PR#1` and no byte ever
-                // reaches the spool. deviceAttached() is what the pins
-                // answer to: a telnet peer OR a tapped printer, unless the
-                // cable says otherwise (setCable).
+                // An ImageWriter cabled to the port is attached, with its
+                // lines up. The //c has no physical slots: its built-in port
+                // (slot 1) is the only route to the ImageWriter, and its
+                // firmware gates every character on this status read, spinning
+                // until DCD reads active: "no carrier" at an armed printer tap
+                // hangs the guest on `PR#1`. The pins
+                // answer to deviceAttached(): a telnet peer OR a tapped
+                // printer, unless the cable says otherwise (setCable).
                 const bool pending = (irqState_ & (IRQ_DCD | IRQ_DSR)) != 0;
                 const uint8_t shown = pending
                     ? heldLineStatus_ & (SR_DCD | SR_DSR) : lineStatusBits(lines);
@@ -1385,9 +1300,8 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
         // [B] SSC manual, Table 4-5 (p. 47): the LS365 at 3B stores "state
         //     of SW2 and state of CTS"; Table A-7 (p. 54), DIPSW2 bit 0:
         //     "Clear To Send (CTS) is true (-) when 0". The bit is the PIN,
-        //     not a switch — it was a constant of the settings file here,
-        //     so `dsw2=0x53` could make $C0n2 say "CTS false" while the
-        //     6551 two addresses away saw it true.
+        //     not a switch: a saved `dsw2` must not pin it, or $C0n2 could
+        //     contradict the CTS the 6551 sees.
         std::lock_guard<std::mutex> lk(bufferMtx);
         const uint8_t cts = inputLinesLocked().cts ? 0x00 : 0x01;
         result &= static_cast<uint8_t>((lastDip2 & 0xFE) | cts);
@@ -1408,12 +1322,10 @@ void SuperSerialCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     const size_t tapBefore = printerSpoolBase_ + printerSpool_.size();
     switch (reg) {
         case 0x0: {  // TDR (data register) — push to TX queue.
-            // Real 6551 transmits all 8 bits up to `m_wordlength`.
-            // Previously POM2 stripped bit 7 unconditionally, which
-            // broke any 8-bit-clean transfer (XMODEM, YMODEM, ZMODEM,
-            // Kermit-binary, BinSCII, ADTPro upload). The bit-7 strip
-            // is a *terminal* policy, not a UART one — let the host
-            // terminal decide via telnet binary mode if it wants 7-bit.
+            // Real 6551 transmits all 8 bits up to `m_wordlength`. Never
+            // strip bit 7 here: that is a *terminal* policy, not a UART
+            // one, and it breaks 8-bit-clean transfers (XMODEM, YMODEM,
+            // ZMODEM, Kermit-binary, BinSCII, ADTPro upload).
             //
             // DTR de-asserted (cmd bit 0 == 0) parks the transmitter at
             // MARK in MAME ([D] `mos6551.cpp:384-388 @ mame0289`) — drop the byte on
@@ -1455,20 +1367,17 @@ void SuperSerialCard::transmitByte(uint8_t v)
     // instant it is — the host side buffers TX, which is why SR_TDRE
     // reads 1 in the status read while the ring has room. On a 6551
     // that transition is exactly what raises the transmit interrupt ([D] MAME
-    // `mos6551.cpp:668-674 @ mame0289` does the same for the receiver). It used
-    // to be computed and thrown away, so a driver programmed with
-    // command $05 (DTR on, RX IRQ on, TX IRQ on) wrote one byte,
-    // slept waiting for the ISR to ask for the next, and never woke.
+    // `mos6551.cpp:668-674 @ mame0289` does the same for the receiver): a
+    // driver programmed with command $05 (DTR on, RX IRQ on, TX IRQ on)
+    // writes one byte and sleeps until the ISR asks for the next.
     // …unless a paced peer has filled the ring: TDRE then reads 0 and the
     // interrupt waits for the drain to make room (drainTransportTx).
     if (txIrqEnable_ && !(connected && txBuf.size() >= kBufCap)) raiseIrqSource(IRQ_TDRE);
     // Printer tap: mirror the accepted byte into the host-visible
     // spool the ImageWriter drains (see setPrinterTap in the header).
-    // The spool is capped: the drain cursor speaks absolute offsets
+    // Capped against a runaway print loop; the drain cursor speaks absolute offsets
     // (printerSpoolBase_ + index), so trimming the consumed prefix
-    // never desynchronises the consumer. Uncapped, a runaway guest
-    // print loop grew this vector without bound (the tx ring above
-    // is capped; this one wasn't).
+    // never desynchronises the consumer.
     if (printerTap_) {
         printerSpool_.push_back(v);
         pom2::noteMediaWrite();   // printed output is irreversible: bump at the leaf (see PrinterCoordinator::notePrinted)
@@ -1479,12 +1388,8 @@ void SuperSerialCard::transmitByte(uint8_t v)
                 printerSpool_.begin(),
                 printerSpool_.begin() + static_cast<std::ptrdiff_t>(drop));
             printerSpoolBase_ += drop;
-            // Half a megabyte just fell out of the middle of a
-            // printout. That has to leave a mark somewhere: it is
-            // silent data loss otherwise, and the paper only shows
-            // a job that stops mid-sentence. Logged once per
-            // session — a guest that trips this once will trip it
-            // repeatedly, and a log storm helps nobody.
+            // Half a megabyte fell out of the middle of a printout: silent
+            // data loss unless logged. Once per session, against log storms.
             if (!printerSpoolTrimWarned_) {
                 printerSpoolTrimWarned_ = true;
                 pom2::log().warn("SSC",
@@ -1553,7 +1458,7 @@ void SuperSerialCard::servicePrinterReply(int cycles)
 void SuperSerialCard::setPrinterTap(bool on)
 {
     // DCD/DSR follow the tap under Cable::Auto: the edge every other line
-    // mover raises (bug hunt 2026-12-09).
+    // mover raises.
     std::lock_guard<std::mutex> lk(bufferMtx);
     if (printerTap_ == on) return;
     const InputLines before = inputLinesLocked();
@@ -1673,14 +1578,11 @@ void SuperSerialCard::buildRom()
     //   PSTATUS A=0 → "ready for output?", A=1 → "input available?";
     //           carry SET = ready, X = error (0 here). [C] The ROM agrees;
     //           Table A-11 p. 57 prints the opposite.
-    // Without this block POM2's SSC published the ID bytes but no entry
-    // table, so a Pascal program detected the card then jumped into NOP fill.
+    // The ID bytes without this table send a Pascal program into NOP fill.
     //
-    // These four bytes are why the page is assembled rather than typed. They
-    // are addresses of routines defined LOWER DOWN this function, and each
-    // used to be a literal repeated at both ends; a routine that moved left
-    // the interpreter dispatching into the middle of an instruction, with
-    // nothing to notice it.
+    // These four bytes are why the page is assembled rather than typed: they
+    // are addresses of routines defined LOWER DOWN this function, and a
+    // literal would go stale unnoticed when a routine moves.
     a.region("pascalId", 0x0B, 0x0D)
      .poke(0x0B, 0x01)      // generic Pascal 1.1 signature
      .poke(0x0C, 0x31);     // device signature (comms, class 3)
@@ -1695,11 +1597,10 @@ void SuperSerialCard::buildRom()
     //   CSWH == $Cn and CSW not yet bound → bind CSW, output;
     //   else KSWH == $Cn                  → input;
     //   else                              → output, CSW left alone.
-    // The page used to call everything but "CSW = $Cn00" input. DOS 3.3
-    // survives either rule — it puts the true hook back in CSW around the
-    // call (`ssc_fallback_dos`) — but a host that calls the card through a
-    // hook of its own would have spun on RDRF, where the real card prints.
-    // Output without a bind there: binding CSW would cut that host out.
+    // DOS 3.3 puts the true hook back in CSW around the call
+    // (`ssc_fallback_dos`), but a host that calls the card through a hook of
+    // its own must print, not spin on RDRF — and without a bind: binding CSW
+    // would cut that host out.
     // Both paths keep A and carry on into the routine the call was for.
     a.region("dispatch", 0x11, 0x28)
      .emit({ 0x48,                   // PHA         (the char, for output)
@@ -1716,7 +1617,7 @@ void SuperSerialCard::buildRom()
 
     // PR#n bind — patch CSWL/CSWH to point at the output routine, then
     // initialise the ACIA and continue into it with the character the call
-    // carried (it was dropped when this returned with RTS).
+    // carried (an RTS here would drop it).
     //
     // The ACIA init (cmd=$0B: DTR asserted, RX IRQ off, RTS low) mirrors what
     // the real SSC firmware does on first entry — it programs the 6551 from
@@ -1833,8 +1734,7 @@ void SuperSerialCard::buildRom()
 // Only the ACIA's guest-visible register state travels. The TCP socket,
 // the RX/TX rings and the printer spool are host-side: a rewind cannot
 // un-send bytes that already left the socket, and re-delivering buffered
-// input would duplicate it. Pre-fix, none of this was serialized at all,
-// so a restored machine kept the live card's baud/DTR/IRQ configuration.
+// input would duplicate it.
 
 namespace {
 constexpr uint8_t kSscSnapMagic[4] = { 'S', 'S', 'C', '1' };
@@ -1862,12 +1762,12 @@ void SuperSerialCard::appendSnapshotStateLocked(std::vector<uint8_t>& out) const
     const uint8_t irq = irqState_.load();
     const uint8_t sample = (irq & (IRQ_DCD | IRQ_DSR)) ? kLineSampleValid | heldLineStatus_ : 0;
     out.push_back(static_cast<uint8_t>(irq | sample | (dsrHeld_ ? kSnapDsrHeld : 0)));
-    // Appended 2026-09-17: the receive latch. A re-read of RDR with an empty
-    // ring returns it, so a rewind kept the LIVE session's last byte.
+    // Appended 2026-09-17: the receive latch, which a re-read of RDR with an
+    // empty ring returns; left out, a rewind keeps the LIVE session's byte.
     out.push_back(rdrLatch_);
-    // Appended 2026-09-29: a TDR byte parked behind a de-asserted CTS. Status
-    // reads TDRE=0 while it waits, so a restore that kept the live value
-    // told the guest a byte had gone out that never would (or re-sent one).
+    // Appended 2026-09-29: a TDR byte parked behind a de-asserted CTS (status
+    // reads TDRE=0 while it waits). Left out, a restore keeps the live value:
+    // the guest's byte never goes out, or one is sent twice.
     out.push_back(tdrHeld_ ? 1 : 0);
     out.push_back(tdrHeldByte_);
 }
@@ -1883,14 +1783,11 @@ void SuperSerialCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     cmdReg        = data[p++];
     ctlReg        = data[p++];
     // A snapshot is a FILE, so every restored field is untrusted input.
-    // `statusErrors_` is the STICKY-ERROR half of the status register and
-    // nothing else — the other bits (RDRF, TDRE, DCD, DSR, IRQ) are computed
-    // at read time and then OR'd with this byte, so a blob carrying $FF here
-    // pinned DCD and DSR high for the rest of the session: a carrier-aware
-    // driver reads "NO CARRIER" with a live telnet peer attached, forever,
-    // and no register write can clear it (only a read of RDR clears these,
-    // and it clears only the three bits below). Keep the three that are
-    // actually sticky. [D] MAME `mos6551.cpp:278 @ mame0289`.
+    // Keep only the three sticky errors: the other status bits are computed
+    // at read time and OR'd with this byte. A read of RDR clears those three;
+    // no register access clears the rest, so a stray DCD or DSR bit would
+    // read "NO CARRIER" with a live peer until a reset.
+    // [D] MAME `mos6551.cpp:278 @ mame0289`.
     statusErrors_ = static_cast<uint8_t>(
         data[p++] & (SR_PARITY_ERROR | SR_FRAMING_ERROR | SR_OVERRUN));
     dtrAsserted_  = data[p++] != 0;
@@ -1925,15 +1822,10 @@ void SuperSerialCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // without it the transmit-interrupt gate keeps the LIVE session's value.
     txIrqEnable_ = kTxIrqEnableByCmd[(cmdReg >> 2) & 0x3] && dtrAsserted_;
 
-    // `bytesPerSecond_` is DERIVED from baudIndex_ (and the frame: word
-    // length, stop bits, cmdReg's parity enable), not serialized — the same
-    // reason wordLength_/extraStop_ are restored explicitly above. Without
-    // this it keeps whatever rate the LIVE session was last programmed to, so
-    // a 300-baud snapshot restored into a 19 200-baud session kept draining
-    // the TX ring 64x too fast (and vice versa). Only applyControlReg used to
-    // compute it, and a snapshot load is not a register write. Reset the
-    // pacing budget + drain clock with it, exactly as applyControlReg does:
-    // a stale `lastDrainTime_` would credit the restored rate for all the
+    // `bytesPerSecond_` is DERIVED from baudIndex_ and the frame (word length,
+    // stop bits, cmdReg's parity enable), not serialized: recompute it, or the
+    // LIVE session's rate stays. Reset the pacing budget + drain clock with
+    // it, as applyControlReg does: a stale `lastDrainTime_` would credit the
     // wall-clock time that elapsed before the load and dump a burst.
     bytesPerSecond_ = charsPerSecond(baudIndex_, wordLength_, extraStop_, (cmdReg & 0x20) != 0);
     sendBudget_     = 0.0;
@@ -1941,9 +1833,8 @@ void SuperSerialCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 
     // Drive the restored IRQ line NOW, not at the next advanceCycles: that
     // runs after an instruction, and M6502::step samples the line before
-    // executing one — so the first instruction after a rewind or session
-    // load saw the LIVE card's IRQ, and could take an interrupt its own
-    // timeline never raised (bug hunt 2026-11-17). A restore runs between
+    // executing one — the first instruction after a rewind or session load
+    // would see the LIVE card's IRQ. A restore runs between
     // instructions with the state lock held, like the CPU thread's push.
     irqLineDirty_.store(false, std::memory_order_release);
     pushIrqLine();

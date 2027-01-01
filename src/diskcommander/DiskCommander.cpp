@@ -237,8 +237,7 @@ void DiskCommander_ImGui::State::CatalogPane::createDirectory(const std::string&
 
 // Below zero when `a` comes first, whatever the case; names that differ only
 // by case keep a fixed order. Not ImStricmp: imgui.cpp returns the OPPOSITE
-// sign of strcmp (`*str2 - *str1`; 1.92.9, commit b334d19b in imgui_pin.env),
-// which listed the names from Z to A under the ascending arrow.
+// sign of strcmp (`*str2 - *str1`; 1.92.9, commit b334d19b in imgui_pin.env).
 static int compareNames(const std::string& a, const std::string& b)
 {
     const auto fold = [](char c) {

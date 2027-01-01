@@ -42,13 +42,10 @@ namespace {
 namespace fs = std::filesystem;
 
 // ── Pristine stamps ──────────────────────────────────────────────────────
-// A cached image is mounted writable like any other disk, so the floppy and
-// block autosaves put the guest's saves into it — and later runs serve that
-// copy offline. The prune used to evict it like any download, and the user's
-// progress went with it (bug hunt 2026-10-23). Each fetch now leaves
-// `<image>.fetched` beside the image: its size and FNV-1a 64 as fetched. Only
-// an image that still matches is a cache entry; one that does not is the
-// user's disk, and stays.
+// A cached image is mounted writable: the autosaves put the guest's saves into
+// it, and later runs serve that copy. So each fetch leaves `<image>.fetched`
+// beside it: its size and FNV-1a 64 as fetched. Only an image that still
+// matches is a cache entry; one that does not is the user's disk, and stays.
 constexpr const char* kStampSuffix = ".fetched";
 
 struct Fnv { std::uint64_t h = 1469598103934665603ull;
@@ -80,9 +77,8 @@ std::string savedStamp(const fs::path& image)
     return text;
 }
 
-/// Characters a cache file name may keep. Everything else becomes '_': the
-/// path comes off a remote server and lands in the user's filesystem, so it
-/// is not to be trusted with '/', '..' or a drive letter.
+/// Characters a cache file name may keep; the rest become '_'. The remote path is
+/// not to be trusted with '/', '..' or a drive letter.
 bool nameSafe(char c)
 {
     return std::isalnum(static_cast<unsigned char>(c)) != 0 ||
@@ -130,9 +126,8 @@ std::uint64_t pruneTnfsCache(const std::string& cacheDir,
                              std::uint64_t budgetBytes,
                              const std::string& keep)
 {
-    // LRU by mtime, which is the only usage record a plain file keeps. The
-    // cache hit below touches the file it serves, so "least recently USED"
-    // and "least recently written" are the same order here.
+    // LRU by mtime: a cache hit touches the file it serves, so this is the order
+    // of last USE.
     struct Entry {
         fs::path                 path;
         fs::file_time_type       mtime;
@@ -169,15 +164,12 @@ std::uint64_t pruneTnfsCache(const std::string& cacheDir,
     std::uint64_t freed = 0;
     for (const auto& e : entries) {
         if (total <= budgetBytes) break;
-        // Never the file the caller just fetched: it is the one thing the
-        // user is about to mount, and it is also the NEWEST, so this only
-        // ever fires when the budget is smaller than a single image.
+        // Never the file about to be mounted.
         if (!keep.empty() && pom2::utf8(e.path) == keep) continue;
         // Never a file a drive holds, in this POM2 or another one on this
-        // computer, nor one an ADT server serves: an unwritten image is still
-        // "pristine", and deleting it pulled the file out from under the
-        // mount (bug hunt 2026-12-17). Same rule as MediaSource's own cache
-        // (`cacheCopyInUse`). Called with no `stateMutex` held.
+        // computer, nor one an ADT server serves, "pristine" or not. Same rule as
+        // MediaSource's own cache (`cacheCopyInUse`). Called with no `stateMutex`
+        // held.
         if (pom2::mediaFileIsMounted(pom2::utf8(e.path))) {
             log().info("TNFS", "cache prune: kept " + pom2::utf8(e.path.filename()) +
                                " — mounted");
@@ -251,8 +243,7 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
     const std::uint32_t sizeCap =
         limits.maxBytes ? std::min(limits.maxBytes, kTnfsMaxImageBytes)
                         : kTnfsMaxImageBytes;
-    // One predicate for both bounds, checked between chunks — the only place
-    // the loop is interruptible, since a request in flight is inside the
+    // Both bounds, checked between chunks: a request in flight is under the
     // client's own per-request timeout.
     auto giveUp = [&](std::uint32_t done, std::uint32_t total) -> bool {
         if (limits.abort && limits.abort->load()) {
@@ -283,16 +274,11 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
     }
 
     // ── The cache, checked BEFORE any socket is opened ───────────────────
-    // Existence is the whole test: every fetch below lands through
-    // writeFileAtomic, so a file that is here is a COMPLETE previous fetch —
-    // a half-written one cannot survive to be mounted as a truncated disk.
-    // That is what lets the check be offline, which is the point. A boot disk
-    // fetched yesterday still boots on a train today.
-    //
-    // The trade is staleness: a server that replaces an image keeps serving
-    // the old one to POM2 until the user clears the cache. TNFS offers no
-    // ETag and no cheap content hash, so the alternative is re-reading the
-    // whole file to find out — which costs exactly what the cache saves.
+    // Existence is the whole test, so a fetched disk boots offline: every fetch
+    // lands through writeFileAtomic, so a file that is here is COMPLETE. The trade
+    // is staleness: an image replaced on the server stays the old one here until
+    // the user clears the cache. TNFS has no ETag nor cheap content hash, and
+    // re-reading the file costs exactly what the cache saves.
     std::error_code ec;
     fs::create_directories(pom2::fsPath(cacheDir), ec);
     const std::string exact = host + ":" + std::to_string(port) + path;
@@ -314,18 +300,14 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
     if (fs::exists(dest, ec)) {
         const auto sz = fs::file_size(dest, ec);
         if (!ec && sz > 0) {
-            // Cached images obey the same bounds as downloads. In
-            // particular, validate the host's wide file size before
-            // narrowing it into the 32-bit result below.
+            // The downloads' bound, before narrowing to the 32-bit result.
             if (sz > sizeCap) {
                 r.error = "TNFS " + path + " is " + std::to_string(sz) +
                           " bytes, over the " + std::to_string(sizeCap) +
                           "-byte ceiling";
                 return r;
             }
-            // Touch it: the prune below is an LRU over mtimes, and a boot
-            // disk fetched once and mounted every day since would otherwise
-            // be the OLDEST file in the cache — the first one evicted.
+            // Touch it: the prune is an LRU over mtimes.
             std::error_code touchEc;
             fs::last_write_time(dest, fs::file_time_type::clock::now(), touchEc);
             r.ok        = true;
@@ -347,16 +329,12 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
     std::string err;
 
     // ── The CONNECT phase gets the same deadline as the transfer ─────────
-    // `giveUp` used to be consulted only after mount + stat, and both of them
-    // live entirely inside TnfsClient: TCP connect, then a UDP ladder of
-    // retries × per-request timeout. On an unreachable host that is ~30 s of
-    // uninterruptible wall clock — with the window already up and Ctrl+C
-    // swallowed, because the fetch is what the main thread is doing. So the
-    // client is given (a) the abort flag, so a signal is answered within one
-    // timeout, and (b) per-request bounds derived from what is left of the
-    // deadline, so the whole connect cannot outlive it. mount() makes up to
-    // two passes and the UDP one repeats `kMountRetries` times, hence the
-    // (1 + retries) divisor; half the budget is left for stat/open/transfer.
+    // mount + stat run entirely inside TnfsClient, on the main thread: up to ~30 s
+    // on an unreachable host, out of `giveUp`'s reach. So the client gets (a) the
+    // abort flag, answered within one timeout, and (b) per-request bounds from what
+    // is left of the deadline. mount() makes up to two passes and the UDP one
+    // repeats `kMountRetries` times, hence the (1 + retries) divisor; half the
+    // budget is left for stat/open/transfer.
     constexpr int kMountRetries = 3;
     auto remainingMs = [&]() -> long long {
         if (limits.deadlineSeconds <= 0) return -1;      // no deadline
@@ -369,9 +347,7 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
         c.setDeadline(started + std::chrono::seconds(limits.deadlineSeconds));
     if (limits.deadlineSeconds > 0) {
         const long long left = remainingMs();
-        // Already out of time before a socket is opened (a long cache scan on
-        // a cold, huge directory): fail here rather than spend the whole
-        // connect ladder discovering it.
+        // Already out of time (a slow cache directory): fail before the connect.
         if (left <= 0) { (void)giveUp(0, 0); return r; }
         long long per = left / (2 * (1 + kMountRetries));
         if (per < 250)  per = 250;
@@ -380,9 +356,8 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
         c.setMaxRetries(kMountRetries);
     }
 
-    // MOUNT the ROOT and address the file by its absolute path. Mounting the
-    // file's own directory would work too, but servers differ on whether a
-    // sub-path is mountable at all, and the root always is.
+    // MOUNT the ROOT and use absolute paths: servers differ on whether a sub-path
+    // is mountable, and the root always is.
     if (!c.mount(host, port, "/", err)) {
         r.error = "TNFS mount " + host + " failed: " + err;
         return r;
@@ -420,8 +395,7 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
                        (r.usedTcp ? "TCP" : "UDP") + ")");
 
     std::vector<std::uint8_t> bytes(size);
-    // readAt already loops over the protocol's 525-byte cap; the outer chunk
-    // exists so a long transfer can report progress instead of looking hung.
+    // readAt loops over the protocol's cap; this chunk is for progress and giveUp.
     constexpr std::uint32_t kChunk = 64u * 1024u;
     std::uint32_t done = 0;
     std::uint32_t nextReport = kChunk * 8;
@@ -429,8 +403,7 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
         const std::uint32_t n = std::min(kChunk, size - done);
         if (!c.readAt(handle, done, bytes.data() + done, n, err)) {
             c.closeFile(handle);
-            // The client stops mid-chunk at the deadline or on Ctrl+C; say
-            // which, in giveUp's words.
+            // The client stops mid-chunk at the deadline or on Ctrl+C: say which.
             if (!giveUp(done, size))
                 r.error = "TNFS read " + path + " at " + std::to_string(done) +
                           " failed: " + err;
@@ -450,9 +423,7 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
     }
     c.closeFile(handle);
 
-    // Atomic, like every other write-back in POM2: a half-written cache file
-    // that survives a crash would be mounted as a truncated disk next time,
-    // and a truncated disk is the failure nobody diagnoses.
+    // Atomic: the cache check above takes any file here for a complete disk.
     if (!writeFileAtomic(dest, bytes.data(), bytes.size(), ec)) {
         r.error = "cannot write " + pom2::utf8(dest) + ": " + ec.message();
         return r;
@@ -470,11 +441,6 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
     r.localPath = pom2::utf8(dest);
     log().info("TNFS", "fetched " + pom2::utf8(dest.filename()) + " (" +
                        std::to_string(size) + " bytes)");
-    // The cache key is a hash of host+port+path: a server that re-publishes
-    // an image under a new name, or a user who fetches a library one disk at
-    // a time, leaves every earlier file behind for good. Nothing collected
-    // them, and there was no ceiling — a bounded store is the difference
-    // between a cache and a slow leak into the user's home directory.
     (void)pruneTnfsCache(cacheDir, kTnfsCacheBudgetBytes, r.localPath);
     return r;
 }

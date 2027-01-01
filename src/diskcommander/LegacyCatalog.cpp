@@ -253,9 +253,10 @@ bool LegacyCatalog::krunchPascal(std::string& error)
             error = "The files of this Pascal disk overlap or are out of order";
             return false;
         }
-        // A .BAD file ([C] kind 1, XDSKFILE, which Krunch skips: UCSD Pascal II.0 source, filer.e.text, jdykstra/ucsd-psystem-os @ f0a8e66f) marks damaged blocks and stays on them: [B] Apple II
-        // Pascal 1.3 manual p. II-69 (page image), they "will not be shifted
-        // during a Krunch operation".
+        // A .BAD file marks damaged blocks and stays on them. [B] Apple II Pascal
+        // 1.3 manual p. II-69 (page image): they "will not be shifted during a
+        // Krunch operation". [C] UCSD Pascal II.0 source (jdykstra/ucsd-psystem-os
+        // @ f0a8e66f), filer.e.text: Krunch skips kind 1, XDSKFILE.
         if ((e[4] & 0x0F) == 1) { to = end = next; continue; }
         std::copy(data.begin() + first*512, data.begin() + next*512, copy.begin() + to*512);
         putWord(e, to);

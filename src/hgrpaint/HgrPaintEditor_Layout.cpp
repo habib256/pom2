@@ -31,10 +31,8 @@
 // Every row WRAPS to the window's width (layout::Flow) and every size is in
 // units of the font, so the window works from 800x560 at a 1.5 UI zoom up:
 // tests/paint_ui_probe.cpp draws it at four sizes and two zooms and fails
-// when anything is clipped. The display options (grid, palette seams,
-// colour pipeline) live in the toolbar's View menu, as
-// in the Memory Heatmap; the side panel keeps only the tools, the current
-// tool's options and the navigator, so it rarely needs to scroll.
+// when anything is clipped. Display options go in the toolbar's View menu, not
+// the side panel, so that one rarely needs to scroll.
 //
 // Portable (shared with POM1): ImGui and the host seam only.
 
@@ -144,13 +142,9 @@ void hgrpaint::HgrPaintEditor::renderPageButtons(Flow& row)
 
 // A pick edits the page and writes no soft switch: the screen, and the
 // switches the program reads back ($C01A-$C01F, $C018, $C07F), are the
-// program's. Until 2026-12-22 every pick wrote TEXT/GRAPHICS, MIXED, PAGE2
-// (80STORE off for page 2), LORES/HIRES, 80COL and AN3 on the live machine;
-// a program that re-writes only some of them each frame took those back and
-// kept the editor's others, so the mode "stuck" on the Apple II screen of a
-// program that sets its mode once, and not on one that sets it every frame
-// (Grouik, 2026-12-22). With the hold armed, its next step shows the new
-// page (stepPageHold sees the loss).
+// program's. One that sets its mode once would keep whatever a pick wrote, and
+// one that rewrites only some switches each frame would keep the others. With
+// the hold armed, its next step shows the new page (stepPageHold sees the loss).
 void hgrpaint::HgrPaintEditor::pickPage(int mode, bool toPage2)
 {
     switchPage(mode, toPage2);
@@ -163,10 +157,9 @@ bool hgrpaint::HgrPaintEditor::pickShowable() const
 
 // Keep this page on screen (View menu): the hold puts the page on screen,
 // redoes that when the program takes it off (shownPageLoss, HgrPaintModel.h)
-// and a steady line says it is on — in this same frame (renderHoldStatus
-// runs after the View popup). Without the hold nothing is shown: a program
-// that flips its pages (HGR/HGR2, DHGR/DHGR2) made the "page is no longer on
-// screen" notice blink at its frame rate (removed 2026-12-03, owner).
+// and a steady line says so in this same frame (renderHoldStatus runs after
+// the View popup). Without the hold, no "page is no longer on screen" notice:
+// a program flipping its pages would make it blink (owner ruling, 2026-12-03).
 void hgrpaint::HgrPaintEditor::setKeepOnScreen(bool on)
 {
     if (!on) { releasePageHold(host, hold_, this); return; }
@@ -341,9 +334,8 @@ void hgrpaint::HgrPaintEditor::renderViewPopup()
 
 float hgrpaint::HgrPaintEditor::toolPanelWidth() const
 {
-    // Three tool buttons a row (or Copy / Cut / Paste, if wider), the
-    // panel's padding, and room for its scroll bar so the grid does not
-    // reflow when one appears. All in font units: it follows the UI zoom.
+    // Room for the scroll bar is always kept, so the grid does not reflow when
+    // one appears.
     const ImGuiStyle& st = ImGui::GetStyle();
     const float btn = std::round(ImGui::GetFrameHeight() * 1.45f);
     const float inner = std::max(3.0f * btn + 2.0f * st.ItemSpacing.x,
@@ -383,8 +375,6 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
     ImGui::Separator();
 
     // ── Tool options (contextual) ──────────────────────────────────────────
-    // Stroke thickness / brush size — only the tools that stamp the brush use
-    // it (Pencil, Eraser, Line, Rectangle, Ellipse).
     const bool usesThickness = (tool == Tool::Pencil || tool == Tool::Eraser ||
                                 tool == Tool::Line || tool == Tool::Rectangle ||
                                 tool == Tool::Ellipse);
@@ -404,18 +394,14 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
         ImGui::Checkbox("Filled", &rectFilled);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Filled shape (X)");
     }
-    // ── Two-colour pattern (MacPaint strip) for the pattern-aware tools ────
-    // The pens, None, Shift and the strip drawn live in the two colours:
-    // HgrPaintEditor_Pattern.cpp.
+    // ── Two-colour pattern: HgrPaintEditor_Pattern.cpp ─────────────────────
     const bool usesPattern = (tool == Tool::Pencil || tool == Tool::Line ||
                               tool == Tool::Rectangle || tool == Tool::Ellipse ||
                               tool == Tool::Fill);
     if (usesPattern) renderPatternOptions();
 
-    // Mirror symmetry — brush/shape plots repeat about the enabled axes
-    // (region ops — paste, text, fill — deliberately don't). Fill never routes
-    // through applyPlot, so it cannot mirror: offering the toggles there was a
-    // UI lie (bug hunt #11). Brush tools only.
+    // Mirrors: brush tools only. Region ops (paste, text, fill) deliberately do
+    // not mirror, and Fill never routes through applyPlot, so it cannot.
     if (usesThickness) {
         Flow sym;
         flowCheckbox(sym, "SymX", &mirrorX, "Mirror drawing about the vertical axis");
@@ -467,8 +453,6 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
     }
     if (tool == Tool::Text) renderTextOptions();
 
-    // Navigator thumbnail (only shown when the zoomed image overflows the
-    // canvas viewport).
     ImGui::Separator();
     renderMinimap();
 }
@@ -558,10 +542,8 @@ std::string hgrpaint::HgrPaintEditor::sizeText(int lx, int ly) const
 
 void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly, bool hovered)
 {
-    // Persistent info line (HGR-04): coords, byte, parity-snapped column, tool,
-    // colour swatch, page, zoom, undo/redo depth. Survives the mouse leaving the
-    // canvas via the cached lastHoverX/Y. Its segments wrap as a whole.
-    // Shift draws a square or a circle: the name says so while it is held.
+    // Persistent info line (HGR-04): it survives the mouse leaving the canvas
+    // through the cached lastHoverX/Y. Its segments wrap as a whole.
     const bool shift = ImGui::GetIO().KeyShift;
     const char* toolNames[] = { "Pencil", "Eraser", "Line", shift ? "Square" : "Rect",
                                 shift ? "Circle" : "Ellipse",
@@ -570,11 +552,10 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
 
     char where[96];
     if (hovered && lx >= 0 && ly >= 0 && dlgrMode) {
-        // The coordinates are those of the smallest point the mode can
-        // change: 80x48 blocks here, 40x48 in GR, 140x192 in DHGR, 280x192
-        // in HGR (Grouik, 2026-12-02: GR showed the 280x192 position).
-        // The bank too: even block columns are in AUX, odd ones in main
-        // (dlgrBlockOffset) — the same address in both.
+        // Coordinates are those of the smallest point the mode can change: 80x48
+        // blocks here, 40x48 in GR, 140x192 in DHGR, 280x192 in HGR. The bank too:
+        // even block columns are in AUX, odd ones in main (dlgrBlockOffset), at
+        // the same address.
         std::snprintf(where, sizeof where, "x=%3d y=%3d  byte=$%04X %s  colour %d", lx / 7, ly / 4,
                       baseAddr() + hgrpaint::grBlockOffset(lx / 14, ly / 4),
                       ((lx / 7) % 2 == 0) ? "aux" : "main",
@@ -649,8 +630,7 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
     seg(page);
     seg(zoom);
     seg(undoRedo);
-    // Where the keys go (the editors' rule, DEV.md: a focused editor owns
-    // its own keys).
+    // Where the keys go: the editors' rule (handleShortcuts).
     seg(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
             ? "Keys: this editor (click the Apple II screen to type to it)"
             : "Keys: the Apple II");
@@ -674,10 +654,9 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
         winX0_ = at.x; winY0_ = at.y; winX1_ = at.x + size.x; winY1_ = at.y + size.y;
         winFocused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     }
-    // The machine restarted (a reset, a profile switch, a session or
-    // snapshot load, a rewind, Step Back): the history's bytes and the page
-    // watch describe the machine that was. Undo would poke them into the
-    // new one (r5 textedit 2).
+    // The machine restarted (a reset, a profile switch, a session or snapshot
+    // load, a rewind, Step Back): the history's bytes describe the machine that
+    // was, and Undo would poke them into the new one.
     if (host) {
         const uint64_t r = host->machineRestarts();
         if (seenRestarts_ != ~uint64_t(0) && r != seenRestarts_) {
@@ -692,8 +671,6 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
             releaseHold("Keep on screen released: the machine was reset or jumped in time");
         }
         seenRestarts_ = r;
-        // No double modes here any more (a ][ / ][+ now): back to HGR on the
-        // same page, rather than a page this machine cannot show.
         if ((dhgrMode || dlgrMode) && !host->supportsDhgr()) {
             switchPage(0, page2);
             status = "This machine has no double hi-res / lo-res: back to HGR";

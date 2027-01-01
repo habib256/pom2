@@ -38,17 +38,14 @@ namespace {
 constexpr uint32_t kSnapMagic   = 0x50525754u;   // 'TWRP' little-endian
 // v2 appends the displaced $F000 window (see appendSnapshotState). v1 blobs
 // still load — they simply leave `displaced_` at whatever the live card has.
-// v3 appends stall16_ and lastSlowEnd_, always: a byte that came and went moved every section
-// after this one, and the rewind ring, which compares at equal offsets, kept
-// them whole (6.5 MB became 54 in a minute, bug hunt 2027-01-01).
+// v3 appends stall16_ and lastSlowEnd_, ALWAYS: the record must keep its size,
+// for the rewind ring compares at equal offsets and keeps every shifted section
+// whole (6.5 MB became 54 in a minute, measured 2027-01-01).
 constexpr uint16_t kSnapVersion = 3;
 
-/// Microseconds → 6502 cycles at the Apple's own clock. The slowdown
-/// windows are given in real time (a one-shot on the board, see
-/// kSlotSlowMicros), so they are converted here rather than written as cycle
-/// constants. The
-/// clock is the machine's STANDARD one (setStandardClock): 1 015 625 Hz on a
-/// PAL machine, where the NTSC constant made every window 0.7 % too long.
+/// Microseconds → 6502 cycles at the machine's STANDARD clock (setStandardClock:
+/// 1 015 625 Hz on PAL, where the NTSC constant would be 0.7 % too long). The
+/// slow windows are real time, a one-shot on the board (kSlotSlowMicros).
 int microsToCycles(int us, double standardHz)
 {
     return static_cast<int>((static_cast<long long>(us) * std::llround(standardHz)
@@ -57,8 +54,7 @@ int microsToCycles(int us, double standardHz)
 
 } // namespace
 
-// The slot is bookkeeping the base class already does (`busSlot()`); the
-// card decodes nothing slot-relative — it has no ROM and no $C0nX window.
+// The card decodes nothing slot-relative; the base class keeps `busSlot()`.
 TranswarpCard::TranswarpCard(int) {}
 
 // ─── DIP switches ────────────────────────────────────────────────────────
@@ -93,9 +89,6 @@ bool TranswarpCard::slotAccelerated(int s) const
 
 double TranswarpCard::cpuSpeedMultiplier() const
 {
-    // MAME expresses all of these by calling set_unscaled_clock() on its
-    // own CPU; here they are the reasons the Apple's own CPU is not sped
-    // up. Order matters only in that each is independently sufficient.
     if (!enabled_ || halted_)          return 1.0;   // $C074 = 3
     if (!accelerationEnabled())        return 1.0;   // DSW2 bit 7
     if (in1MHz_)                       return 1.0;   // $C074 = 1
@@ -124,24 +117,20 @@ int TranswarpCard::slowBusCycle(uint64_t at)
 
 void TranswarpCard::advanceCycles(int cycles)
 {
-    // The countdown that replaces MAME's emu_timer. Cycles here are 6502
-    // cycles at the Apple's clock, which is the domain the windows are
-    // specified in — during a slowdown the machine IS at 1 MHz, so a
-    // cycle of budget is a microsecond of real time and the two agree.
+    // Cycles are 6502 cycles; inside a window the machine IS at 1 MHz, so they
+    // are the domain the windows are given in.
     if (slowCycles_ > 0) {
         slowCycles_ -= cycles;
         if (slowCycles_ < 0) slowCycles_ = 0;
-        // The window ran out: full speed from this instruction boundary,
-        // not from wherever the next chunk happens to start (Memory::
-        // requestSliceEnd — the host-pacing law, and one cycle exact).
+        // Full speed from this instruction boundary, not from the next chunk
+        // (Memory::requestSliceEnd).
         if (slowCycles_ == 0 && memory_) memory_->requestSliceEnd();
     }
 }
 
 void TranswarpCard::hitSlot(int slot)
 {
-    // MAME `hit_slot`: only slow down when acceleration is on at all, and
-    // then only for a slot whose DSW2 bit says "stock speed".
+    // MAME `hit_slot`: only for a slot whose DSW2 bit says "stock speed".
     if (!accelerationEnabled()) return;
     if (slot < 1 || slot > 7) return;
     if (slotAccelerated(slot)) return;
@@ -152,9 +141,8 @@ void TranswarpCard::hitSlot(int slot)
 
 void TranswarpCard::hitJoystick()
 {
-    // MAME `hit_slot_joy`: no per-slot gate — a paddle read is a paddle
-    // read. The window covers a whole PREAD sweep. It never cuts a slot
-    // window short: that one runs its full length from the last slot access.
+    // MAME `hit_slot_joy`: no per-slot gate; the window covers a whole PREAD
+    // sweep. It never cuts a slot window short.
     if (!accelerationEnabled()) return;
     const bool opening = slowCycles_ == 0;
     slowCycles_ = std::max(slowCycles_, microsToCycles(kJoySlowMicros, standardHz_));
@@ -173,8 +161,8 @@ bool TranswarpCard::busSnoop(uint16_t addr, bool isWrite, uint8_t value)
     }
 
     if (isWrite && addr == 0xC072) {
-        // Stop shadowing the Apple's F8 ROM. MAME sets the flag and falls
-        // through to slot_dma_write, so the paddle latch still rearms.
+        // Stop shadowing the Apple's ROM. MAME falls through to slot_dma_write,
+        // so the paddle latch still rearms.
         readA2Rom_ = true;
         releaseShadow();
         return false;
@@ -196,22 +184,17 @@ bool TranswarpCard::busSnoop(uint16_t addr, bool isWrite, uint8_t value)
             break;
         case 3:
             // [D] MAME `transwarp.cpp:317-323 @ mame0289`: HALT the card's 65C02 **and**
-            // `lower_slot_dma()` — the Apple takes its bus back, which means
-            // it reads its OWN $F000-$FFFF again (the shadow lived on the
-            // card's DMA map, `dma_r:273 @ mame0289`). POM2 has one CPU, so the halt is
-            // just "multiplier 1"; the bus hand-back is the shadow release,
-            // and without it the machine kept running the card's firmware
-            // after the accelerator switched itself off. `readA2Rom_` stays
-            // false so the next power-up (powerUp; MAME `reset_from_bus:217`,
-            // which clears `m_bReadA2ROM` and `raise_slot_dma()`s) re-covers
-            // it. A RESET does not (onReset).
+            // `lower_slot_dma()`: the Apple reads its OWN $F000-$FFFF again (the
+            // shadow lived on the card's DMA map, `dma_r:273 @ mame0289`). POM2 has
+            // one CPU: the halt is "multiplier 1", the bus hand-back the shadow
+            // release. `readA2Rom_` stays false so the next power-up (powerUp; MAME
+            // `reset_from_bus:217`) re-covers it. A RESET does not (onReset).
             halted_ = true;
             releaseShadow();
             applyBusOwnership();
             break;
         default:
-            // Undocumented value: MAME ignores it and still swallows the
-            // write. Keep both halves of that.
+            // Undocumented value: ignored but still swallowed, as MAME.
             break;
         }
         return true;
@@ -238,17 +221,14 @@ bool TranswarpCard::setRom(std::vector<uint8_t> bytes)
     if (bytes.size() != kRomSize) return false;
     rom_ = std::move(bytes);
     if (shadowing_ && memory_) {
-        // Already covering $F000-$FFFF: engageShadow() would early-return on
-        // `shadowing_` and leave the PREVIOUS dump mapped, so swap the new
-        // bytes in here. `displaced_` must NOT be re-captured — it holds the
-        // Apple's own F8 ROM, and re-capturing would store the outgoing
-        // TransWarp image and hand THAT back on $C072.
+        // engageShadow() would early-return, so swap the new bytes in here.
+        // `displaced_` must NOT be re-captured: it holds the Apple's own ROM, and
+        // $C072 would then hand back the outgoing TransWarp image.
         memory_->loadRomBytes(rom_.data(), kRomSize, 0xF000);
     } else if (busSlot() >= 0 && !readA2Rom_ && !halted_) {
-        // Not while halted: $C074=3 handed the bus back to the Apple, and a
-        // ROM arriving then (the ROM Status panel's fetch) covered its
-        // Monitor again with the card switched off (bug hunt 2026-09-16).
-        // The next power-up takes the bus and engages.
+        // Not while halted: after $C074=3 the Apple has the bus, and a ROM arriving
+        // then (the ROM Status panel's fetch) must not cover its Monitor. The next
+        // power-up (powerUp) takes the bus and engages.
         engageShadow();
     }
     return true;
@@ -256,12 +236,9 @@ bool TranswarpCard::setRom(std::vector<uint8_t> bytes)
 
 std::string TranswarpCard::loadRomFromDisk()
 {
-    // findResource, not a cwd ladder: it is the probe every other ROM
-    // consumer uses, and the only one that looks in the per-user data dir —
-    // where RomFetch writes and where the ROM Status panel resolves. A dump
-    // there read as "present" in the panel and missing here, and inside an
-    // installed bundle the cwd ladder found nothing at all. Both spellings,
-    // because RomCatalog advertises both. (SlotCardCatalog.h says why.)
+    // Through ResourcePaths, as the ROM Status panel resolves: it covers the
+    // per-user data dir (where RomFetch writes) and an installed bundle. Both
+    // spellings, because RomCatalog advertises both (SlotCardCatalog.h).
     const std::string path = pom2::findFirstResource(
         { kRomPath, "roms/ae transwarp rom v1.4.bin" });
     if (path.empty())
@@ -288,9 +265,7 @@ std::string TranswarpCard::loadRomFromDisk()
 void TranswarpCard::engageShadow()
 {
     if (shadowing_ || !memory_ || !hasRom()) return;
-    // Keep the bytes we are covering so $C072 can put them back. The ROM
-    // mirror lives in Memory's flat array at $F000, so this is a plain
-    // 4 KB swap and costs nothing once done.
+    // Keep the covered bytes, so $C072 can put them back.
     std::memcpy(displaced_.data(), memory_->data() + 0xF000, kRomSize);
     memory_->loadRomBytes(rom_.data(), kRomSize, 0xF000);
     shadowing_ = true;
@@ -324,11 +299,10 @@ void TranswarpCard::applyBusOwnership()
 {
     // Whoever holds the bus runs the program. Until $C074=3 that is the
     // card's own 65C02, a Rockwell R65C02P4 ([A] M6502::ncrDispatch), and the AE
-    // firmware is 65C02 code: on a ][+ or an unenhanced //e the Apple's NMOS
-    // table ran its `STZ $C072` ([C] ROM v1.4 +$146: 9C) as a 3-byte NOP, the shadow
-    // never dropped and the boot hung in 1 MHz mode. The ROM is not the reason —
-    // with no dump the card's CPU still runs the program — so neither it
-    // nor the DIP switches gate this.
+    // firmware is 65C02 code: the NMOS table of a ][+ or an unenhanced //e runs its
+    // `STZ $C072` ([C] ROM v1.4 +$146: 9C) as a 3-byte NOP, the shadow never drops
+    // and the boot hangs in 1 MHz mode. With no dump the card's CPU still runs the program, so neither
+    // the ROM nor the DIP switches gate this.
     const bool holds = busSlot() >= 0 && !halted_;
     if (memory_) memory_->setScreenWriteThrough(holds);
     if (M6502* cpu = memory_ ? memory_->hostCpu() : nullptr)
@@ -345,8 +319,7 @@ void TranswarpCard::beforeMainRomReload()
 
 void TranswarpCard::afterMainRomReload()
 {
-    // Re-capture what is at $F000 NOW — the new firmware — and cover it
-    // again. engageShadow's own guards (a ROM, a bus) still apply.
+    // Re-capture the new firmware at $F000, and cover it again.
     if (reengageAfterReload_) engageShadow();
     reengageAfterReload_ = false;
 }
@@ -398,13 +371,10 @@ void TranswarpCard::appendSnapshotState(std::vector<uint8_t>& out) const
     // card's ROM is a property of Memory, which the snapshot captures
     // wholesale. Restoring it here would swap 4 KB a second time.
     //
-    // `displaced_` IS written (v2). It is the Apple's OWN $F000-$FFFF, saved
-    // aside while the card shadows it, and the only copy that exists —
-    // Memory holds the card's ROM there. Without it a restore + a later
-    // `$C072` (readA2Rom) put 4 KB of zeroes over Applesoft + Monitor. It is
-    // only meaningful while shadowing, so a flag byte keeps the cost at one
-    // byte otherwise; while shadowing the bytes never change, so the rewind
-    // XOR delta codec collapses them to nothing after the first keyframe.
+    // `displaced_` IS written (v2) while shadowing: it is the only copy of the
+    // Apple's OWN $F000-$FFFF, and without it a later `$C072` would put zeroes
+    // over Applesoft + Monitor. The bytes never change, so the rewind delta codec
+    // drops them after the first keyframe.
     out.push_back(shadowing_ ? 1 : 0);
     if (shadowing_) out.insert(out.end(), displaced_.begin(), displaced_.end());
     out.push_back(static_cast<uint8_t>(stall16_));   // v3
@@ -420,9 +390,8 @@ void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     const uint16_t version = r.u16();
     if (version == 0 || version > kSnapVersion) return;
 
-    // Validate the complete variable-length v2 record before changing DIP
-    // switches, timing, CPU ownership or the physical ROM window. A partial
-    // displaced-ROM section must not leave a half-restored card running.
+    // Validate the complete variable-length record before changing anything: a
+    // partial one must not leave a half-restored card running.
     if (version >= 2) {
         byteio::Reader tail = r;
         tail.pos += 6 + 4;  // flags/DIPs + slow-cycle count, checked above
@@ -461,18 +430,12 @@ void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     }
     stall16_ = version >= 3 ? r.u8() & 15 : 0;
     lastSlowEnd_ = version >= 3 ? r.u64() : 0;
-    // RECONCILE THE PHYSICAL WINDOW, don't just believe a flag. A snapshot
-    // or rewind restore goes through `Memory::restoreMainRam`, which skips
-    // every byte `writable[]` says is ROM — so $F000-$FFFF is NOT part of
-    // the restore and still holds whichever of the two ROMs the last
-    // engage/release left there. Deriving `shadowing_` therefore desynced
-    // the card from the machine: a rewind across a `$C072` release came back
-    // with the CARD's ROM live and the card believing it was the Apple's,
-    // and the next `engageShadow()` then captured the CARD's ROM as
-    // `displaced_` — Applesoft + the Monitor gone for the session, with
-    // `$C072` unable to put them back (bug hunt #9). `shadowing_` is only
-    // ever moved by engage/release, so it is an accurate description of the
-    // live window; swapping on the difference is what makes the two agree.
+    // RECONCILE THE PHYSICAL WINDOW, don't just believe a flag.
+    // `Memory::restoreMainRam` skips every byte `writable[]` says is ROM, so
+    // $F000-$FFFF still holds whichever ROM the last engage/release left there,
+    // which is what `shadowing_` describes: swap on the difference. Overwriting
+    // the flag would let a later engageShadow() capture the CARD's ROM as
+    // `displaced_`, and Applesoft + Monitor would be gone for the session.
     if (!memory_ || !hasRom()) {
         // Nothing to swap with (a card with no Memory, or no dump): keep the
         // recorded flag so the blob still round-trips, and take its copy of

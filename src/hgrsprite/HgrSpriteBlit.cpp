@@ -18,7 +18,7 @@
 // Copyright (C) 2000-2026 Verhille Arnaud
 //
 // HGR sprite blit — see HgrSpriteBlit.h. Pure byte placement, pinned by
-// hgr_sprite_blit_smoke against hgrpaint::hgrByteOffset.
+// hgr_sprite_blit against hgrpaint::hgrByteOffset.
 
 #include "HgrSpriteBlit.h"
 
@@ -109,11 +109,9 @@ void extractDhgrPlanes(const uint8_t* pair, int nPer, int hRows,
                        uint8_t* auxOut, uint8_t* mainOut)
 {
     if (!pair || !auxOut || !mainOut || nPer <= 0 || hRows <= 0) return;
-    // `nPer` stays the caller's row STRIDE (it sized its tables with it); what
-    // is clamped is how much of each row exists to be read. A plane row is
-    // kByteCols bytes and a page has kRows of them, so these two bounds are
-    // what keep every access inside `pair` no matter what the caller passes —
-    // the property whose absence walked the ca65 export off the end of it.
+    // `nPer` stays the caller's row STRIDE (it sized its tables with it). These
+    // two clamps bound what is READ: they alone keep every access inside
+    // `pair`, whatever the caller passes.
     const int cols = (nPer  < kByteCols) ? nPer  : kByteCols;
     const int rows = (hRows < kRows)     ? hRows : kRows;
     for (int r = 0; r < rows; ++r) {

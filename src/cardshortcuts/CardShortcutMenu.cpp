@@ -43,9 +43,9 @@ std::string effectiveChatMauveVariant(const CardShortcutMachine& m)
     Variant v = Variant::Feline;
     if (!LeChatMauveCard::parseVariant(m.chatMauveVariant, v)) v = Variant::Feline;
     // A plugged card runs the model its slot allows (an RVB Graph kept in
-    // the settings runs as the Féline in slot 3): tick THAT one. Ticking the
-    // saved model made a click on "Féline" a switch, which overwrote the
-    // kept setting.
+    // the settings runs as the Féline in slot 3): tick THAT one. With the
+    // saved model ticked, a click on "Féline" would be a switch and
+    // overwrite the kept setting.
     for (int s = 1; s <= 7; ++s)
         if (planAt(m, s) == "chatmauve") { v = LeChatMauveCard::variantForSlot(v, s); break; }
     return LeChatMauveCard::variantKey(v);
@@ -315,12 +315,14 @@ std::vector<CardShortcut> z80CardChoices(const CardShortcutMachine& m)
 {
     std::vector<CardShortcut> out;
     if (!m.cfg) return out;
-    // Slot rules from SlotCardCatalog.h and DEV.md's sections: the SoftCard
-    // is found by CP/M toggling slot windows (any slot); ALS's software takes
-    // its card in slot 4 or 7 ([C] read off ALS's disks, DEV § ALS); CP/M
-    // 2.28B wants the SoftCard II in slot 4 (the catalog's note; DEV §
-    // SoftCard II boots it there). Home 4 for the SoftCard and the
-    // Applicard is [F] a convention, not a source: any slot serves them.
+    // Slot rules from SlotCardCatalog.h. The SoftCard is found by CP/M toggling
+    // slot windows (any slot). ALS's software takes its card in slot 4 or 7
+    // ([C] read off ALS's disks):
+    // docs/dev/card-als-cpm.md § ALS "The CP/M Card".
+    // CP/M 2.28B wants the SoftCard II in slot 4 (the catalog's note), booted there:
+    // docs/dev/card-softcard2.md § Microsoft Z-80 SoftCard II.
+    // Home 4 for the SoftCard and the Applicard is [F] a convention, not a
+    // source: any slot serves them.
     out.push_back(slotCard(m, "softcard", 4, {}, CardPicture::None,
         "Microsoft SoftCard (1980): a Z80 that borrows the Apple's bus by\n"
         "DMA — the two CPUs take turns. Microsoft CP/M 2.2 finds it in any\n"
@@ -379,8 +381,8 @@ CardShortcutPlan planCardShortcut(const CardShortcut& c, const CardShortcutMachi
         if (c.cardKey == "chatmauve" && effectiveChatMauveVariant(m) != c.variant) {
             // A model bound to a slot (the RVB Graph: slot 7) does not become
             // the card in another one — its registers would sit in that
-            // slot's windows, where none of its software looks (bug hunt
-            // 2026-11-29). Moving the card is Slot Configuration's job.
+            // slot's windows, where none of its software looks. Moving the
+            // card is Slot Configuration's job.
             if (!c.allowedSlots.empty() &&
                 std::find(c.allowedSlots.begin(), c.allowedSlots.end(), cur) ==
                     c.allowedSlots.end()) {

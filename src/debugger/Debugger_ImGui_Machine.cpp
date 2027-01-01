@@ -58,11 +58,10 @@ void Debugger_ImGui::captureSnapshot(EmulationController& ctrl, Snapshot& snap)
         osEmitted_ = os.emitted();
         osLines_.assign(os.lines().begin(), os.lines().end());
     }
-    // The PAGED view, not mem.data(). The flat mirror is main-bank only,
-    // so on a //e running out of aux, out of a RamWorks bank or out of
-    // language-card RAM the panel disassembled bytes the CPU never
-    // fetches — and every breakpoint the user then set from that listing
-    // landed at a non-instruction boundary. snapshotCpuView() resolves the
+    // The PAGED view, not mem.data(): the flat mirror is main-bank only, and
+    // on a //e running out of aux, a RamWorks bank or language-card RAM it
+    // holds bytes the CPU never fetches — a breakpoint set from that listing
+    // would miss the instruction boundaries. snapshotCpuView() resolves the
     // paging without touching a soft switch (Memory.h).
     mem.snapshotCpuView(snap.memory.data());
     uint16_t target;
@@ -128,8 +127,8 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
     // `watchBank` is the byte's own PHYSICAL bank when the asker knows it (a
     // Memory Viewer showing aux0, the Memory Heatmap), else "any". Every
     // kind of breakpoint honours it, as the heatmap's own armRange does:
-    // "Break when $2000 is written" asked on aux0:$2000 armed *:$2000, which
-    // stops on main RAM's $2000 too.
+    // armed as *:$2000, a request on aux0:$2000 would stop on main RAM's
+    // $2000 too.
     const bool banked = watchBank.kind != DebugBank::Any;
     const auto arm = [&](int access) {
         auto st = ctrl.lockState();
@@ -162,7 +161,7 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
     };
     const auto watch = [&](WatchEntry::Format format) {
         // `watchBank` is the byte's own bank when the asker knows it (the
-        // Memory Heatmap): AUX $2000 watched as *:$2000 showed main RAM.
+        // Memory Heatmap): AUX $2000 watched as *:$2000 would show main RAM.
         if (watches_.add({{addr, watchBank}, format})) watchRefs_ = {};
         watchOpenRequest_ = true;
         // The Watch window appears; the window the user asked from keeps

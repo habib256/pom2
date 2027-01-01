@@ -69,9 +69,9 @@ void captureWindowIfRequested(int w, int h)
         pom2::log().warn("WindowCapture", "write failed: " + ec.message());
     else
         written = true;
-    // On a failure the target goes too, with the reason beside it: the asker
-    // waits for the request to vanish and then read the PREVIOUS capture as
-    // this one (a Retina framebuffer over 4096 px; bug hunt 2026-12-09).
+    // On a failure (e.g. a Retina framebuffer over 4096 px) the target goes
+    // too, with the reason beside it: the asker waits for the request to
+    // vanish and would read the PREVIOUS capture as this one.
     if (!written) {
         std::error_code rm;
         std::filesystem::remove(pom2::fsPath(target), rm);

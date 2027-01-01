@@ -162,15 +162,14 @@ namespace { bool loadEntryPoints() { return true; } }
 
 namespace {
 
-// Vertex: place a unit cube per instance on the grid; colour comes from a
-// vertex texture-fetch of the coloured framebuffer at the cell centre.
+// Vertex: one unit cube per instance; colour comes from a vertex texture-fetch
+// of the coloured framebuffer at the cell centre.
 //
 // MicroM8 "Voxel Cube" model (NOT a luminance height-field): the Apple II
-// screen stands UPRIGHT like a monitor (column→world X, row→world Y), and
-// every pixel becomes a cube of the *same* thickness extruded toward the
-// viewer on +Z ("Voxel Depth"). The optional per-colour forward push
-// (uColorShift, MicroM8's "Z-axis 3D offset", 0 = flat slab) is what pops
-// colours out — height is never tied to brightness, so no spikes.
+// screen stands UPRIGHT (column→world X, row→world Y), every pixel a cube of
+// the *same* thickness extruded toward the viewer on +Z ("Voxel Depth"). The
+// optional forward push (uColorShift, MicroM8's "Z-axis 3D offset", 0 = flat
+// slab) pops colours out — cube thickness is never tied to brightness.
 const char* kVertexShader = R"GLSL(
 in vec3 aPos;            // unit cube: x,y in [-0.5,0.5]; z in [0,1] (back→front)
 uniform mat4  uViewProj;
@@ -292,10 +291,9 @@ Voxel3DRenderer::~Voxel3DRenderer()
 void Voxel3DRenderer::releaseGL()
 {
     if (!ready_) return;
-    // Clear `ready_` FIRST: it is also the "already released" flag, so a
-    // destructor running after an explicit releaseGL() issues no GL call
-    // into a context that may be gone. Each handle is zeroed as it goes for
-    // the same reason.
+    // Cleared FIRST: `ready_` is also the "already released" flag. A destructor
+    // running after an explicit releaseGL() must issue no GL call into a context
+    // that may be gone. Each handle is zeroed for the same reason.
     ready_ = false;
     if (colorTex_) { glDeleteTextures(1, &colorTex_);      colorTex_ = 0; }
     if (depthRb_)  { glDeleteRenderbuffers(1, &depthRb_);  depthRb_  = 0; }
@@ -370,12 +368,11 @@ bool Voxel3DRenderer::createTargets(int w, int h)
 {
     if (colorTex_ && texW_ == w && texH_ == h) return true;
     // A size the driver already refused (past its texture or renderbuffer
-    // limit, out of memory): retried, it reallocated and warned 60 times a
-    // second (bug hunt 2026-12-09). The flat picture stays until the size moves.
+    // limit, out of memory) is not retried: that would reallocate and warn 60
+    // times a second. The flat picture stays until the size moves.
     if (w == failedW_ && h == failedH_) return false;
 
-    // From here the storage is being replaced: whatever happens, the old size
-    // is no longer the current one.
+    // The storage is being replaced: even on failure the old size is gone.
     texW_ = texH_ = 0;
 #if !POM2_GL_ES
     // Errors left by earlier GL work are not this allocation's. Bounded: a
@@ -431,16 +428,11 @@ unsigned int Voxel3DRenderer::process(unsigned int srcTex, int dstW, int dstH,
     if (gridW < 1) gridW = 1;
     if (gridH < 1) gridH = 1;
 
-    // Supersample: render the cube grid into an FBO `ss`× the on-screen size,
-    // then let ImGui's minify filter (trilinear, below) box-average it back
-    // down — anti-aliases the cube edges and dissolves the moiré without an
-    // MSAA resolve. Keep the fragment budget in check: a browser/mobile GPU
-    // chokes on a 3× blow-up of a full-window FBO plus 100k instanced cubes,
-    // so cap the factor and the absolute FBO size harder on the GLES tier.
-    // POM2_GL_ES rather than __EMSCRIPTEN__ on purpose: it is a good proxy for
-    // "constrained GPU", and the other machine behind it — a Raspberry Pi —
-    // needs these caps at least as much as a browser does. WASM is unaffected
-    // (POM2_GL_ES is 1 there too), so this only ADDS the Pi to the safe path.
+    // Supersample: render into an FBO `ss`× the on-screen size and let ImGui's
+    // minify filter average it down (createTargets), with no MSAA resolve. A
+    // browser/mobile GPU chokes on a 3× full-window FBO plus 100k instanced
+    // cubes, so the GLES tier is capped harder. POM2_GL_ES rather than
+    // __EMSCRIPTEN__ on purpose: a Raspberry Pi needs these caps as much as a browser.
 #if POM2_GL_ES
     const int kMaxSs = 2, kMaxFbDim = 2048;
 #else
@@ -448,18 +440,14 @@ unsigned int Voxel3DRenderer::process(unsigned int srcTex, int dstW, int dstH,
 #endif
     int ss  = superSample < 1 ? 1 : (superSample > kMaxSs ? kMaxSs : superSample);
     int fbW = dstW * ss, fbH = dstH * ss;
-    // Drop the factor (never below 1×) until the FBO fits the platform budget;
-    // a final clamp covers a huge 1× window (accepting a soft upscale).
+    // Drop the factor (never below 1×) until the FBO fits the platform budget.
     while (ss > 1 && (fbW > kMaxFbDim || fbH > kMaxFbDim)) {
         --ss; fbW = dstW * ss; fbH = dstH * ss;
     }
-    // Final clamp for a huge 1× window. ONE scale factor for both axes, not
-    // a per-axis min(): clamping width and height independently changes the
-    // FBO's aspect ratio, and the projection below is built from `aspect`
-    // (the *destination* rect), so the cubes came out stretched along the
-    // clamped axis. A 3840×2160 window on the GLES tier (kMaxFbDim = 2048)
-    // hit exactly that: 2048×2048 instead of 2048×1152. Scaling both axes by
-    // the same factor keeps the render an exact soft-upscale of the target.
+    // Final clamp for a huge 1× window (a soft upscale). ONE scale factor for
+    // both axes, not a per-axis min(): the projection is built from the
+    // *destination* rect's aspect, so an FBO of another aspect stretches the
+    // cubes (3840×2160 on the GLES tier: 2048×2048 instead of 2048×1152).
     if (fbW > kMaxFbDim || fbH > kMaxFbDim) {
         const double s = std::min(static_cast<double>(kMaxFbDim) / fbW,
                                   static_cast<double>(kMaxFbDim) / fbH);
@@ -467,10 +455,8 @@ unsigned int Voxel3DRenderer::process(unsigned int srcTex, int dstW, int dstH,
         fbH = std::max(1, static_cast<int>(fbH * s));
     }
     // Save the caller's framebuffer BEFORE createTargets: on an allocate or a
-    // resize it binds our own FBO to check completeness and hands the binding
-    // back as 0, so reading it afterwards recorded 0 as "the caller's" — and
-    // the incomplete-FBO `return 0` left the default framebuffer bound. Same
-    // defect NtscPostProcessor::process and CrtEffectStack::process fixed.
+    // resize it binds our own FBO and leaves the binding at 0. Same order in
+    // NtscPostProcessor::process and CrtEffectStack::process.
     GLint prevFbo = 0, prevViewport[4] = { 0, 0, 0, 0 };
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
 
@@ -479,8 +465,7 @@ unsigned int Voxel3DRenderer::process(unsigned int srcTex, int dstW, int dstH,
         return 0;
     }
 
-    // Save the rest of the GL state we touch (mirrors NtscPostProcessor's
-    // dance, + depth).
+    // Save the rest of the GL state we touch.
     glGetIntegerv(GL_VIEWPORT, prevViewport);
     const GLboolean prevBlend = glIsEnabled(GL_BLEND);
     const GLboolean prevDepth = glIsEnabled(GL_DEPTH_TEST);
@@ -518,8 +503,7 @@ unsigned int Voxel3DRenderer::process(unsigned int srcTex, int dstW, int dstH,
     glDrawElementsInstanced(GL_TRIANGLES, 36, GL_UNSIGNED_SHORT, nullptr, gridW * gridH);
     glBindVertexArray(0);
 
-    // Build the mip chain so the trilinear minify downsample (ImGui draws this
-    // ss× texture at 1× size) has a proper box-filtered level to sample.
+    // The box-filtered levels the minify downsample reads (createTargets).
     glBindTexture(GL_TEXTURE_2D, colorTex_);
     glGenerateMipmap(GL_TEXTURE_2D);
 

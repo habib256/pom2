@@ -1,9 +1,10 @@
 // StorageCoordinator_Notch.cpp — the notch, as the coordinator applies it
 //
 // The write-protect half of StorageCoordinator, in its own translation unit
-// (the file-size ratchet: StorageCoordinator.cpp is a god-object already).
+// for the file-size ratchet.
 // See MediaNotch.h for the model — the protection is the disk's, carried by
-// the image file's host read-only bit — and DEV § The notch for the why.
+// the image file's host read-only bit. Why:
+// See docs/dev/storage-notch.md § The notch: write-protect belongs to the disk; persisted media paths
 
 #include "StorageCoordinator.h"
 
@@ -90,10 +91,8 @@ void forEachMountedMedium(const StorageCoordinator::Topology& cards, SlotBus& bu
            [hdv](bool on) { hdv->setHostWriteProtected(on); }, FloppyFacts{});
     }
     // Every bay of every card that carries a per-bay notch — the Liron's
-    // units, the ProDOS HD card's drive 2, a SmartPort card's units. The
-    // loops above did not reach them: a notch flipped on a mounted Liron
-    // disk changed the file and left the mounted copy writable until the
-    // next mount.
+    // units, the ProDOS HD card's drive 2, a SmartPort card's units. Missed
+    // here, a mounted copy stays writable until its next mount.
     for (int slot = 1; slot < SlotBus::kSlotCount; ++slot)
         if (auto* media = dynamic_cast<MountableMediaCard*>(bus.peripheral(slot))) {
             auto* liron = dynamic_cast<LironCard*>(media);
@@ -151,18 +150,14 @@ notchFile(const StorageCoordinator& coordinator, EmulationController& controller
             return notchError(path + " is being served by another POM2 on this computer (its ADTPro "
                               "Server window, or pom2_adt) — stop that server first");
     }
-    // Every mounted medium that saves into that file. The files are
-    // compared with fs::equivalent, unlocked: the Disk Library names a disk
-    // relative ("disks_5.4/x.dsk") while a file-dialog or CLI mount holds it
-    // absolute, and a string compare left that mounted copy writable under a
-    // protected file (bug hunt 2026-09-17). The lock then only does string
-    // lookups.
+    // Every mounted medium that saves into that file. The files are compared
+    // with fs::equivalent, unlocked, not as strings: the Disk Library names a
+    // disk relative ("disks_5.4/x.dsk") while a file-dialog or CLI mount holds
+    // it absolute. The lock then only does string lookups.
     //
     // By the file a medium SAVES into, not the one its drive shows: a
-    // diverted mount shows the image another program changed and saves
-    // into its copy. Matched by the image, the tick protected the drive
-    // while the copy stayed writable, and the copy came back writable at
-    // the next rebuild or launch — which remounts the copy.
+    // diverted mount shows the image another program changed and saves into
+    // its copy, which is what the next rebuild or launch remounts.
     std::vector<std::string> saved;
     {
         auto state = controller.lockState();
@@ -178,8 +173,8 @@ notchFile(const StorageCoordinator& coordinator, EmulationController& controller
         if (pom2::sameImageFile(p, path)) { same.insert(p); savedInto = true; }
     // A drive's copy, protected by POM2 itself together with that drive:
     // the writes it still owes from before the tick land in the copy, as a
-    // notched image takes them. Read as a stranger's read-only file, they
-    // went to a second copy, writable, which the settings then named.
+    // notched image takes them. Read as a stranger's read-only file, it would
+    // send them to a second, writable copy, which the settings would then name.
     if (protect && savedInto) pom2::noteMediaSideFileNotch(path, true);
     // Phase 1: the file, unlocked. This is the whole of the persistence.
     std::string error;
@@ -235,10 +230,9 @@ StorageCoordinator::setDriveMediaNotch(EmulationController& controller,
     // A medium the walk meets twice (a block card is also a bay) reports the
     // same pair both times.
     //
-    // The sync comes BEFORE the drive's file is looked up, and once: looked
-    // up first, the sync's own diversion sent the notch to the other
-    // program's file — which it could then no longer save — and the drive,
-    // saving into the copy by then, stayed writable.
+    // The sync comes BEFORE the drive's file is looked up, and once: it may
+    // itself divert the drive to a copy, and a file looked up first would be
+    // the other program's, notched while the drive's copy stayed writable.
     if (shownPath.empty()) return notchError("no image to write-protect");
     syncBeforeNotch(controller, protect);
     std::string file = shownPath;
@@ -270,7 +264,7 @@ StorageCoordinator::setDriveMediaNotch(EmulationController& controller,
 }
 
 /// A `*_writeback = false` key is the pre-notch per-drive opt-out
-/// (2026-09-08 and earlier). The protection it expressed now lives on the
+/// (settings of 2026-09-08 and earlier). That protection now lives on the
 /// disk (MediaNotch.h), so it is applied ONCE to the file(s) that key was
 /// protecting, and the flag reverts to the process default — the key is
 /// rewritten `true` at the next save. When the host refuses the chmod the

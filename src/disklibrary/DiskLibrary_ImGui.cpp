@@ -156,7 +156,6 @@ void DiskLibrary_ImGui::rescanInto(
                                               fs::perms::others_write))
                                         == fs::perms::none;
             }
-            // mtime → time_t via filesystem's clock cast.
             const auto ftime = de.last_write_time(ec);
             if (!ec) {
                 const auto sctp =
@@ -196,8 +195,6 @@ void DiskLibrary_ImGui::rescan()
 
 void DiskLibrary_ImGui::applySort(std::vector<Entry>& entries) const
 {
-    // Name ascending, always. The size / date orders went away with the sort
-    // selector — see the header-row comment in render().
     std::sort(entries.begin(), entries.end(),
         [](const Entry& a, const Entry& b) {
             return a.displayName < b.displayName;
@@ -346,11 +343,8 @@ void DiskLibrary_ImGui::onFloppyEmuCtx(const std::string& path,
     }
 }
 
-// One row per loaded medium (an eject button, then the drive and the
-// name), plus the notch as a second button —
-// the two things you do to a disk that is IN a drive without opening a
-// panel: take it out, or flip its write-protect. Nothing is drawn for an
-// empty drive: the library below is where a disk goes in.
+// One row per loaded medium: eject button, notch button, drive and name.
+// Nothing is drawn for an empty drive: the library below is where a disk goes in.
 void DiskLibrary_ImGui::renderMountedHeader(const CurrentlyMounted& mounted,
                                             Result& r)
 {
@@ -442,9 +436,8 @@ void DiskLibrary_ImGui::renderRow(
     ImGui::TableNextRow();
     int mountedMask = 0;
     const auto& markPaths = *ctx.markPaths;
-    // 31 positions, not 8: a SmartPort card alone has up to 14 HDV units,
-    // and a volume past the eighth got no mark and no Eject (bug hunt
-    // 2026-12-09).
+    // 31 positions, not 8: a SmartPort card alone has up to 14 HDV units, and
+    // a volume past the last position gets no mark and no Eject.
     for (size_t i = 0; i < markPaths.size() && i < 31; ++i) {
         if (!markPaths[i].empty() && markPaths[i] == e.fullPath)
             mountedMask |= (1 << i);
@@ -454,11 +447,9 @@ void DiskLibrary_ImGui::renderRow(
 
     ImGui::PushID(e.fullPath.c_str());
 
-    // Name lives in column 0 because ImGui applies tree indentation to the
-    // FIRST column only. An earlier cut had a narrow favourite-star column at
-    // index 0, which swallowed the whole indent and left every filename flush
-    // left regardless of depth — the tree had no readable hierarchy. Star and
-    // mounted dot are now inline prefixes instead of their own columns.
+    // Name must be column 0: ImGui applies tree indentation to the FIRST
+    // column only. So the star and the mounted dot are inline prefixes, not
+    // columns of their own.
     ImGui::TableSetColumnIndex(0);
     // Selectable first, spanning every column, so the whole row is one hit
     // target; AllowOverlap lets the text draw on top of it.
@@ -482,10 +473,8 @@ void DiskLibrary_ImGui::renderRow(
                 r.viewContentsPath = e.fullPath;
             ImGui::Separator();
         }
-        // Favourite toggle lives in the context menu rather than as a clickable
-        // star: the row is already a full-span selectable, and an overlapping
-        // hit target inside it is a reliable source of mis-clicks — on a panel
-        // whose left-click cold-boots the machine, that matters.
+        // A menu item, not a clickable star: a hit target inside the full-span
+        // row invites mis-clicks, and a left-click here cold-boots the machine.
         if (ImGui::MenuItem(fav ? "Remove from favourites"
                                 : "Add to favourites")) {
             r.toggleFavourite = e.fullPath;
@@ -553,9 +542,7 @@ void DiskLibrary_ImGui::renderTreeNode(const TreeNode& node,
                                        const RowContext& ctx,
                                        Result& r)
 {
-    // Folders first, then this level's files — the convention every file
-    // browser uses, and it keeps the folder headers together where the eye
-    // expects them.
+    // Folders first, then this level's files, as file browsers do.
     for (const auto& [name, kid] : node.kids) {
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
@@ -587,8 +574,7 @@ void DiskLibrary_ImGui::renderTab(
     void (DiskLibrary_ImGui::*onContextMenu)(const std::string&, int, Result&),
     Result&                          r)
 {
-    // Filter + sort happen on a local copy so toggling sort doesn't
-    // mutate the cached scan.
+    // A local copy: the cached scan stays untouched.
     std::vector<Entry> filtered;
     filtered.reserve(entries.size());
     for (const auto& e : entries) {
@@ -636,9 +622,7 @@ void DiskLibrary_ImGui::renderTab(
     {
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         if (showSizeDate) {
-            // Shrunk from 64/80: they were taking a column of prime real estate
-            // for the least-used information in the panel. Nobody looks for a
-            // disk by its byte count.
+            // Narrow on purpose: the least-used information in the panel.
             ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 56.0f);
             ImGui::TableSetupColumn("Date", ImGuiTableColumnFlags_WidthFixed, 72.0f);
         }

@@ -491,10 +491,9 @@ int Z80::step()
     uint8_t op = fetchOp();
     bumpR();
     if (op == 0xDD || op == 0xFD) {
-        // Each prefix retires as its own 4-T M1 cycle so a run of
-        // prefixes can't fold unbounded work into one step() (a crashed
-        // guest jumping into a $DD/$FD sea used to hold the host lock
-        // for the whole run — or forever on a wrapped 64 K of prefixes).
+        // Each prefix retires as its own 4-T M1 cycle, so a crashed guest in
+        // a $DD/$FD sea can't fold unbounded work into one step() and hold
+        // the host lock (forever, on a wrapped 64 K of prefixes).
         st.pendingPrefix = (op == 0xDD) ? 1 : 2;
         st.lastOp = State::kWroteNoF;
         cyc += 4;
@@ -1067,9 +1066,8 @@ void Z80::execIndexedCB(int mode)
 // re-derived from B, the carry, and bit 7 of the byte just transferred.
 //
 // zexdoc/zexall cannot reach this: they run under CP/M and never execute an
-// I/O block instruction, so POM2 shipped the non-repeating flag formula for
-// the repeating opcodes. Tom Harte `z80/v1/{ed b2,ed b3,ed ba,ed bb}` fails
-// ~99.5% of vectors without this.
+// I/O block instruction. Tom Harte `z80/v1/{ed b2,ed b3,ed ba,ed bb}` fails
+// ~99.5% of vectors without it; pinned by `z80_block_io_flags`.
 void Z80::blockIoInterruptedFlags(uint8_t ioByte)
 {
     // PC has already been rewound to the instruction, so this is the same
@@ -1267,12 +1265,8 @@ void Z80::execED()
                 // and PC.13 on a Mostek MK3880 (screenshot, redcode/Z80 wiki).
                 // [D] MAME z80.lst:733-739 (ldir), 808-815 (lddr) @ mame0289
                 // (f34f0250): `m_f.yx_val = PC >> 8` — on a REPEATING
-                // iteration the undocumented
-                // X/Y flags come from PCH, not from the per-iteration
-                // data formula above. POM2 kept the data-derived value,
-                // so F was wrong for the whole run of the instruction
-                // (visible to any code that PUSH AF / POP AF around it,
-                // and to flag-exactness test suites).
+                // iteration X/Y come from PCH, not from the per-iteration
+                // data formula above.
                 st.f = uint8_t((st.f & ~(F::X | F::Y))
                                | ((st.pc >> 8) & (F::X | F::Y)));
                 cyc += 21;

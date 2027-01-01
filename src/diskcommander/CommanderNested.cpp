@@ -1,9 +1,9 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 // Disk Commander: a disk image or an archive found in the catalog, opened in
 // place of the catalog it was found in, and the way back out. Nothing is
-// extracted to the host, and only a partition is written back (DiskCatalog::
-// place): the inner catalog reads the bytes the outer one
-// read, and the outer one waits in catalogParents_ until Up comes back to it.
+// extracted to the host, and only a partition is written back
+// (DiskCatalog::place): the inner catalog reads the bytes the outer one read,
+// and the outer one waits in catalogParents_ until Up.
 #include "CommanderState.h"
 
 #include "MediaSource.h"

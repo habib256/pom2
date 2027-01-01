@@ -21,8 +21,7 @@ namespace pom2 {
 namespace {
 
 // Plain CRC-32 (IEEE, reflected): the same law as RomFetch.cpp's install gate
-// (crc32Bytes). Written when the WOZ path only wrote the "not computed"
-// sentinel; a WOZ save computes one since 2026-11-05 (DiskImage::wozCrc32).
+// (crc32Bytes); a WOZ save has its own (DiskImage::wozCrc32).
 const std::array<std::uint32_t, 256>& crcTable()
 {
     static const std::array<std::uint32_t, 256> t = [] {
@@ -111,8 +110,7 @@ void RomInventory::scan(const std::string& virtualIIPath)
 
     for (const auto& d : pom2::resourceSearchDirs()) {
         std::error_code ec;
-        // The empty entry is the working directory: shown as a blank bullet
-        // until 2026-12-17.
+        // The empty entry is the working directory: name it, not a blank bullet.
         if (d.empty()) {
             const auto cwd = fs::current_path(ec);
             searchRoots.push_back((ec ? std::string(".") : pom2::utf8(cwd)) + "  (the current folder)");
@@ -158,12 +156,9 @@ void RomInventory::scan(const std::string& virtualIIPath)
         charRom.push_back(std::move(c));
     }
 
-    // ── Selectable character generators (the toolbar's character-set dropdown). The
-    //    locale catalogue is a SEPARATE list from the per-profile probe
-    //    order above: those are what a profile falls back to, these are
-    //    what the user can pick by hand, and a missing one silently greys
-    //    its dropdown entry. Listing them here is the only place the whole
-    //    set is visible.
+    // ── Selectable character generators (the toolbar's dropdown): a SEPARATE
+    //    list from the per-profile probe order above. A missing one silently
+    //    greys its dropdown entry; only here is the whole set visible.
     for (const auto& e : pom2::charRomCatalog()) {
         if (!e.path || !*e.path) continue;      // ProfileDefault has no file
         Probe p;
@@ -183,10 +178,8 @@ void RomInventory::scan(const std::string& virtualIIPath)
         locale.push_back(std::move(p));
     }
 
-    // ── Floppy mechanical samples. Not ROMs, but the same class of
-    //    user-supplied asset with the same failure mode: absent means a
-    //    feature silently does nothing, and nothing on screen says why.
-    //    The set is [D] MAME's `floppy_sound` samples (imagedev/floppy.cpp:1665-1685
+    // ── Floppy mechanical samples: not ROMs, but absent they also fail
+    //    silently. The set is [D] MAME's `floppy_sound` samples (imagedev/floppy.cpp:1665-1685
     //    @ mame0289), named `<ff>_<stem>.wav` under roms/floppy_samples/, one bank per
     //    form factor — see FloppySoundDevice::loadSamples.
     {

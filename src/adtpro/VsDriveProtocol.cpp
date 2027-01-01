@@ -43,8 +43,8 @@ uint8_t checksum(const uint8_t* data, size_t count)
 // `machinePeer`: the Apple II inside POM2, on the CPU thread — it reads the
 // machine's host clock, which is a recording's own while one runs
 // (HostClock.h). A REAL Apple II is served on the ADT thread and gets the
-// calendar: the recording's clock is the emulated machine's, read from
-// Memory with no lock from there (bug hunt 2026-12-19).
+// calendar: the recording's clock is the emulated machine's, and from that
+// thread it would be read from Memory with no lock.
 std::array<uint8_t, 4> prodosDateTime(bool machinePeer)
 {
     const std::tm local = machinePeer ? hostLocalTimeNow() : localTimeOf(std::time(nullptr));
@@ -253,13 +253,12 @@ std::FILE* VsDriveProtocol::liveFile(std::size_t drive)
     if (open.st_dev == named.st_dev && open.st_ino == named.st_ino) return f;
     std::FILE* fresh = pom2::fopenUtf8(target, writable_[drive] ? "r+b" : "rb");
     if (!fresh) return f;
-    // Followed only when it is the same size as the copy being served. The
-    // range the guest sees is the copy's (respond, imageBlocks), and until
-    // 2026-12-04 this re-read the size into the counter respond tested — a
-    // larger replacement let a guest read and write past the copy's end, and
-    // that counter was written here, on the writer thread, while the CPU
-    // thread read it. A file of another size is another volume: the old
-    // handle is kept, and its blocks keep going to the inode it names. (A
+    // Followed only when it is the same size as the copy being served: the
+    // range the guest sees is the copy's (respond, imageBlocks), fixed for
+    // the open and read by the CPU thread with no lock — never update it
+    // here (a larger file would let the guest read and write past the
+    // copy's end). A file of another size is another volume: the old handle
+    // is kept, and its blocks keep going to the inode it names. (A
     // stranger's file of another size never gets here: commitBlock diverts
     // first. This is a replacement this process recorded as its own.)
     if (std::fseek(fresh, 0, SEEK_END) == 0 &&
@@ -352,8 +351,8 @@ void VsDriveProtocol::feed(const uint8_t* bytes, size_t count,
         if (used_ == 5) {
             const uint8_t cmd = packet_[1];
             // $01 is ADTPro's original read (drive 1, no timestamp); $02-$05
-            // are write/read for drives 1 and 2 (CommsThread.java). $01 was
-            // refused, so a client that used it hung waiting for a reply.
+            // are write/read for drives 1 and 2 (CommsThread.java). A client
+            // whose $01 is refused hangs waiting for a reply.
             if (checksum(packet_.data(), 4) != packet_[4] || cmd < 1 || cmd > 5) {
                 resetPacket();
                 continue;
@@ -371,23 +370,19 @@ bool VsDriveProtocol::commitBlock(std::size_t drive, uint32_t block, const uint8
 {
     if (drive >= files_.size() || !writable_[drive] || block >= imageBlocks(drive)) return false;
     // Recognised, or not written at all (CLAUDE.md, "A commit never replaces
-    // a file it does not recognise"; bug hunt 2026-12-04): the file must still
-    // be what `open` read, or what a commit of THIS process last left there —
-    // this protocol's own writes (noteOwnBlockWrite below) and any other
-    // mount's, such as an HDV card's autosave of the same image, which
-    // commits by atomic replace and records itself in the shared `own`
-    // stamp. A file another program wrote is left byte-identical, and so is
-    // one that is gone (the open handle names an unlinked inode: a block
-    // written there is lost at close).
+    // a file it does not recognise"): the file must still be what `open`
+    // read, or what a commit of THIS process last left there — this
+    // protocol's own writes (noteOwnBlockWrite below) and any other mount's,
+    // such as an HDV card's autosave of the same image, which commits by
+    // atomic replace and records itself in the shared `own` stamp. A file
+    // that is gone is not written either: the open handle names an unlinked
+    // inode, and a block written there is lost at close.
     //
-    // Until 2026-12-04 such a drive then refused every write — and with the
-    // emulated Super Serial Card's queue (AdtMachineTransport.cpp: the engine's worker), the writes
-    // the guest had already been told were done, still queued behind the one
-    // that found out, were dropped. Now the drive is DIVERTED, the floppies'
-    // and hard disks' rule (MediaAutosave.h "External change",
-    // Block512Backing.cpp): the memory copy — every write answered so far,
-    // committed or queued — goes whole to a new file beside the image, and
-    // this block and every later one follow it there.
+    // Refusing the write is not enough: the guest was already told that the
+    // writes queued behind this one (AdtMachineTransport.cpp, the engine's
+    // worker) are done, and they would be dropped. So the drive is DIVERTED,
+    // the floppies' and hard disks' rule (MediaAutosave.h "External change",
+    // Block512Backing.cpp): see VsDriveProtocol.h (commitBlock).
     std::string why;
     if (!diverted_[drive]) {   // commit thread: its own writes, read unlocked
         if (foreignFile(drive))   // a diversion that failed, tried again: never the image
@@ -420,7 +415,7 @@ bool VsDriveProtocol::commitBlock(std::size_t drive, uint32_t block, const uint8
               std::fwrite(data, 1, 512, file) == 512 &&
               std::fflush(file) == 0;
     // Durable before it counts as written (the media layer's commit rule):
-    // flushed to the OS was not on the disk.
+    // fflush only hands it to the OS.
 #if defined(_WIN32)
     if (ok) ok = _commit(_fileno(file)) == 0;
 #else
@@ -577,7 +572,7 @@ void VsDriveProtocol::respond(std::vector<uint8_t>& replies)
         // [C] ADTPro vsdrivemain.asm WRITEBLK @ 3580637b53fa: the client takes the
         // block as written when this byte equals ITS checksum. After a line error
         // that is packet_[517], or dataXor if the checksum itself was hit: the
-        // refusal differs from both (dataXor + 1 alone acknowledged a lost block).
+        // refusal differs from both (dataXor + 1 alone can acknowledge a lost block).
         uint8_t answer = static_cast<uint8_t>(dataXor + !ok);
         if (!ok && answer == packet_[517]) ++answer;
         replies.push_back(answer);

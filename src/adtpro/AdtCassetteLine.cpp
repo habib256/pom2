@@ -92,10 +92,10 @@ bool AdtCassetteLine::sendFile(const std::vector<uint8_t>& bytes, int leaderCycl
 void AdtCassetteLine::noteTime(uint64_t cycle)
 {
     if (haveSeen_ && cycle < lastSeen_) {
-        // Every stamp is in the old time. Kept, a transmission waited for
+        // Every stamp is in the old time. Kept, a transmission would wait for
         // the counter to climb back to its next edge — minutes to hours of
-        // machine time — and refused every answer and file meanwhile (bug
-        // hunt 2026-12-09). The guest's side retries; the user replays a file.
+        // machine time — and refuse every answer and file meanwhile. The
+        // guest's side retries; the user replays a file.
         if (fileInHand_.load(std::memory_order_relaxed) && sending_.load(std::memory_order_relaxed))
             log().info("ADTPro", "cassette: the machine went back in time; the file being played is dropped");
         dropSending();
@@ -113,7 +113,7 @@ void AdtCassetteLine::outputToggled(uint64_t cycle)
     // A Step Back replay runs instructions the server already heard: it
     // must not hear them twice (HostIoEpoch.h) — but it counts what it
     // would have sent, so a replay across it is abandoned, and a recording
-    // of host input ends (bug hunt 2026-12-09: the line counted nothing).
+    // of host input ends.
     noteHostIo();
     if (HostReplayMute::active()) return;
     noteTime(cycle);
@@ -220,7 +220,7 @@ bool AdtCassetteLine::inputPositive(uint64_t cycle)
     if (fileWaiting_.load(std::memory_order_relaxed)) {
         // Taken and started under one lock: a Cancel then sees the file
         // either waiting or in hand. Started after the unlock, a Cancel in
-        // between saw neither and the whole file played (bug hunt 2026-12-09).
+        // between would see neither and the whole file would play.
         std::lock_guard<std::mutex> lk(fileMutex_);
         std::vector<uint32_t> durations = std::move(file_);
         file_.clear();

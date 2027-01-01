@@ -49,11 +49,9 @@ constexpr std::size_t kResponseHeaderBytes = 2;
 /// ID string length, 16 bytes of ID string, then type/subtype/version.
 constexpr std::size_t kDibMinBytes = 21;
 
-/// POM2_TRACE_FUJINET=1 turns on a per-call trace of everything crossing the
-/// relay. This subsystem has three moving parts in two processes — the guest,
-/// POM2, and a peer that may be a desktop build or a board on USB — and when
-/// something does not work the only question that matters is WHICH of them
-/// went quiet. Resolved once: the check is on the per-call path.
+/// POM2_TRACE_FUJINET=1 traces every call crossing the relay, to tell WHICH of
+/// the guest, POM2 and the peer went quiet. Resolved once: the check is on the
+/// per-call path.
 bool traceEnabled()
 {
     static const bool on = [] {
@@ -63,8 +61,6 @@ bool traceEnabled()
     return on;
 }
 
-/// Names for the commands the trace prints, so a log line reads as protocol
-/// rather than as hex.
 const char* commandName(uint8_t c)
 {
     switch (c) {
@@ -131,8 +127,7 @@ bool SpOverSlipLink::start(std::string& errOut)
         }
         // Under callMtx_ THEN transportMtx_ (the documented order): the CPU
         // thread's transact reads transport_ under callMtx_, the status
-        // readers on the UI thread under transportMtx_ (bug hunt 2026-12-10:
-        // the CPU-thread reader was unordered with this store).
+        // readers on the UI thread under transportMtx_.
         std::lock_guard<std::mutex> callLk(callMtx_);
         std::lock_guard<std::mutex> lk(transportMtx_);
         transport_ = std::move(tcp);
@@ -183,41 +178,29 @@ void SpOverSlipLink::stop()
     if (worker_.joinable()) worker_.join();
     running_.store(false);
 
-    // The join settles the WORKER; it says nothing about the CPU thread. A
-    // guest SmartPort call can be inside transact() at this instant, holding
-    // a raw `SpTransport*` — so destroying the transport from here without
-    // `callMtx_` is a use-after-free. It was survivable only by accident:
-    // the panel's stop ran under the emulator's stateMutex, which the CPU
-    // thread also holds for the whole SmartPort call, so the two could never
-    // overlap. Moving that stop off stateMutex (NetworkCoordinator, so a 2 s
-    // helper teardown stops freezing the machine) removed the accident, and
-    // this mutex is what replaces it.
+    // The join settles the WORKER, not the CPU thread: a guest SmartPort call
+    // can be inside transact() now, holding a raw `SpTransport*`, and stop()
+    // runs off stateMutex (NetworkCoordinator), so without `callMtx_` the
+    // teardown is a use-after-free.
     //
     // AFTER the join, never before: the worker reaches transact() through
     // enumerateDevices(), so holding callMtx_ across the join would park the
     // two threads on each other.
     std::lock_guard<std::mutex> callLk(callMtx_);
 
-    // Only now is it safe to tear the transport down: nothing else can be
-    // inside it.
     if (transport_) {
         transport_->dropPeer();
         if (auto* tcp = dynamic_cast<SpTcpTransport*>(transport_.get()))
             tcp->stopListening();
     }
     {
-        // The readers hold nothing but this while they call isOpen() /
-        // describe(), so it is granted immediately — and it is what makes the
-        // reset below safe against them. Lock order callMtx_ → transportMtx_.
+        // Against the status readers. Lock order callMtx_ → transportMtx_.
         std::lock_guard<std::mutex> tl(transportMtx_);
         transport_.reset();
     }
 
-    // Same invariant peerLostLocked() documents, for the same reason: a peer
-    // that left the framer mid-frame (partial packet, then silence past the
-    // timeout) would otherwise have its stale body glue onto the FIRST $C0 of
-    // the next peer after a stop/start, costing that peer one whole frame.
-    // Safe here — the worker is joined, so no other thread is inside the link.
+    // A peer that left the framer mid-frame would have its stale body glue
+    // onto the first $C0 of the next peer (as in peerLostLocked()).
     rx_.reset();
     imageMounted_.fill(false);
 
@@ -243,9 +226,7 @@ void SpOverSlipLink::workerLoop()
                     t->dropPeer();
                     break;
                 }
-                // A peer just appeared. Enumerating immediately is safe even
-                // for a board that is still booting: enumerateDevices()
-                // retries the sweep.
+                // Safe even for a board still booting: the sweep retries.
                 enumerateDevices();
             } else if (!stopFlag_.load() && mode_ == Mode::Serial) {
                 // A serial pollForPeer does not wait on anything (the device
@@ -257,15 +238,12 @@ void SpOverSlipLink::workerLoop()
             continue;
         }
 
-        // Peer is attached and the CPU thread owns the conversation. The
-        // worker still owns peer LIFETIME (fujinet_plan.md §6.4), so it has to
-        // probe: relying on the CPU thread's failed reads means a peer that
-        // closes while the guest sits at the BASIC prompt is never noticed —
-        // isOpen() stays true forever, the panel keeps naming a corpse, and
-        // because pollForPeer() is gated behind !isOpen() a replacement peer
-        // waits unaccepted in the listen backlog until the guest happens to
-        // issue a SmartPort call. The probe peeks without consuming, so it
-        // cannot steal a byte from an in-flight transact().
+        // The CPU thread owns the conversation, the worker the peer's LIFETIME
+        // (fujinet_plan.md §6.4), so it has to probe: a peer that closes while
+        // the guest is idle would otherwise go unnoticed, and a replacement
+        // wait unaccepted in the backlog, until the next SmartPort call. The
+        // probe peeks without consuming, so it cannot steal a byte from an
+        // in-flight transact().
         if (!t->checkPeerAlive()) {
             log().info("FujiNet", "SP-over-SLIP peer went away while idle");
             handlePeerLost();
@@ -278,8 +256,6 @@ void SpOverSlipLink::workerLoop()
 
 void SpOverSlipLink::enumerateDevices()
 {
-    // The worker calls this the moment a peer appears, so it is the natural
-    // place to start the clock on that peer's session.
     notePeerConnected();
 
     // SmartPort daisy-chain enumeration: INIT unit 1, then 2, … The firmware
@@ -287,28 +263,23 @@ void SpOverSlipLink::enumerateDevices()
     // exists and has its bus ID — and sends nothing at all for an INIT once
     // every device has one ([C] fujinet-firmware lib/bus/iwm/iwm.cpp
     // handle_init :743-770 @ v1.5.2 a42569f, :880-896 @ 3e27b25 and master
-    // 8fde0c2c). So
-    // the unit answering $FF is registered, then the walk stops. The AppleWin
-    // fork registers it too (Listener::create_connection @ 67a5056); POM2
-    // called that "one high" and dropped the last device until 2026-12-03.
+    // 8fde0c2c). So the unit answering $FF is registered, then the walk stops,
+    // as in the AppleWin fork (Listener::create_connection @ 67a5056).
     std::vector<SpDevice> found;
 
     for (uint8_t unit = 1; unit <= kMaxUnits; ++unit) {
-        // Once per unit, because a sweep is up to kMaxUnits round trips and
-        // `stop()` joins this thread. A peer that answers every INIT but is
-        // slow about it — or one that answers INIT and drops the DIB STATUS,
-        // where the consecutive-timeout guard never trips because each INIT
-        // resets it — costs one timeout per unit, and with the panel's 5 s
-        // maximum that is minutes of a stop() that cannot return. Bail with
-        // whatever has been found; stop() clears `devices_` anyway.
+        // Once per unit: a sweep is up to kMaxUnits round trips and `stop()`
+        // joins this thread. A peer that answers INIT slowly, or drops the DIB
+        // STATUS (each INIT resets the consecutive-timeout guard), costs one
+        // timeout per unit: minutes at the panel's 5 s maximum. Nothing is
+        // published on the way out: stop() clears `devices_` anyway.
         if (stopFlag_.load()) return;
         Response r = init(unit);
 
         if (!r.replied) {
-            // A board that just enumerated its USB endpoint may not have its
-            // firmware up yet, and a live board can be slow on ONE unit while
-            // it brings its own device stack up. Retry before concluding
-            // anything — for every unit, not just the first.
+            // The firmware of a board just plugged in may not be up yet, and a
+            // live board can be slow on ONE unit: retry every unit, not just
+            // the first.
             for (int attempt = 0; attempt < 2 && !r.replied; ++attempt) {
                 // Sliced, so a stop() lands INSIDE the retry pause rather
                 // than after it — this pause is on the path stop() joins.
@@ -330,14 +301,10 @@ void SpOverSlipLink::enumerateDevices()
                 return;
             }
             // Units already answered, so the peer is ALIVE and merely slow on
-            // this one. Dropping the connection here used to throw away every
-            // device found so far (the publish below is never reached), after
-            // which the worker reconnected, hit the same slow unit and dropped
-            // again — a livelock where the panel and the guest both saw ZERO
-            // devices for ever, and where the serial transport reopened the
-            // CDC device several times a second, driving the ESP32's
-            // auto-reset line. Raising kMaxUnits 8 -> 32 made this far easier
-            // to hit. Keep what answered and stop the sweep.
+            // this one: keep what answered and stop the sweep. Dropping the
+            // link here livelocks (reconnect, same slow unit, drop again):
+            // zero devices for ever, and on serial the reopened CDC device
+            // drives the ESP32's auto-reset line.
             log().warn("FujiNet", "unit " + std::to_string(unit) +
                                   " did not answer within " +
                                   std::to_string(timeoutMs()) + " ms — keeping the " +
@@ -345,10 +312,9 @@ void SpOverSlipLink::enumerateDevices()
                                   " device(s) already enumerated");
             break;
         }
-        // The LAST device answers $FF and is a device like the others: it
-        // was dropped until 2026-12-03 (a FujiNet's MODEM never appeared, and
-        // a one-device peer looked empty). Any other non-zero status ends the
-        // walk with nothing to register.
+        // The LAST device answers $FF and is a device like the others (a
+        // FujiNet's MODEM). Any other non-zero status ends the walk with
+        // nothing to register.
         const bool lastOfChain = r.status == kSpEndOfChain;
         if (r.status != kSpOk && !lastOfChain) break;
 
@@ -387,9 +353,9 @@ void SpOverSlipLink::enumerateDevices()
 }
 
 namespace {
-/// Say it once, with the count, on the way out of a call. Logging per bad
-/// byte turned a garbling peer into hundreds of stderr writes under the
-/// Logger mutex while the emulator's state mutex was held.
+/// Once per call, with the count: logging per bad byte would be hundreds of
+/// stderr writes under the Logger mutex while the emulator's state mutex is
+/// held.
 void noteTruncatedFrames(unsigned n)
 {
     if (!n) return;
@@ -400,18 +366,13 @@ void noteTruncatedFrames(unsigned n)
 
 void SpOverSlipLink::peerLostLocked()
 {
-    // A peer dying is the single most consequential event in this subsystem
-    // and it used to slip past as one INFO line among hundreds: every symptom
-    // downstream (the guest's "FujiNet not found", a boot that reads no
-    // blocks, a control call answered "no device") is really this, seen
-    // later and from further away. So say it LOUDLY and say how long it
-    // lasted and how much work it did — a peer that dies after two calls is a
+    // Logged as a WARNING with the peer's age and work: every downstream
+    // symptom ("FujiNet not found", a boot that reads no blocks, "no device")
+    // is this event seen later, and a peer that dies after two calls is a
     // different bug from one that dies after ten thousand.
-    // Snapshot and clear the whole triple under ONE lock: the worker can be
-    // in notePeerConnected() at the same moment (this path runs on the CPU
-    // thread too, via transact()), and reading the timestamp outside the
-    // mutex that guards its counters is what paired one peer's connect with
-    // another's loss.
+    // Snapshot and clear the whole triple under ONE lock: this path runs on
+    // the CPU thread too (transact()), while the worker can be in
+    // notePeerConnected(); split, one peer's connect pairs with another's loss.
     bool     hadPeer  = false;
     long long secs    = 0;
     uint64_t calls    = 0;
@@ -436,13 +397,10 @@ void SpOverSlipLink::peerLostLocked()
 
     consecutiveTimeouts_ = 0;      // a replacement peer starts with a clean slate
     imageMounted_.fill(false);
-    // Devices first, socket second. isConnected() reads the transport and
-    // deviceCount() reads devices_ under a different mutex, so the order
-    // here is the only thing that keeps an observer from seeing "not
-    // connected, two devices" in between — which the panel would show, and
-    // which sp_over_slip_link caught once on a slow macOS runner (the
-    // worker's dropPeer() landed, the test's poll saw it, and the clear was
-    // still a few instructions away).
+    // Devices first, socket second. isConnected() and deviceCount() read
+    // under different mutexes, so this order is the only thing that keeps an
+    // observer from seeing "not connected, two devices" (sp_over_slip_link
+    // can catch it on a slow runner).
     {
         std::lock_guard<std::mutex> lk(stateMtx_);
         devices_.clear();
@@ -461,12 +419,8 @@ void SpOverSlipLink::peerLostLocked()
 
 void SpOverSlipLink::notePeerConnected()
 {
-    // Under statsMtx_ with the counters it is reported next to. The worker
-    // writes it here while the CPU thread can be reading and clearing it in
-    // peerLostLocked() (transact() calls that path when a write to a
-    // just-reset connection fails), so an unlocked store was a real race —
-    // and the symptom was a "peer LOST after <nonsense> s" line pairing one
-    // peer's connect with another's loss.
+    // Under statsMtx_ with its counters: the CPU thread can be reading and
+    // clearing them in peerLostLocked() at the same moment.
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> sl(statsMtx_);
     peerSince_             = now;
@@ -482,10 +436,8 @@ void SpOverSlipLink::handlePeerLost()
 
 // ── State ────────────────────────────────────────────────────────────────
 
-// The three status readers. All of them dereference `transport_`, all of them
-// run on threads that do not own it, and all three therefore take
-// `transportMtx_` — see the header for why that is a mutex of its own and not
-// `callMtx_`.
+// The three status readers dereference `transport_` from threads that do not
+// own it, so they take `transportMtx_` (see the header for why not `callMtx_`).
 
 bool SpOverSlipLink::isConnected() const
 {
@@ -548,17 +500,14 @@ uint8_t SpOverSlipLink::nextSequence()
 
 namespace {
 /// Consecutive unanswered calls before the peer is declared lost. Three, not
-/// one: a single timeout is an ordinary hiccup on a busy helper, and dropping
-/// a live peer for one slow reply would be its own bug. Three at the 250 ms
-/// default is 0.75 s of freeze before the link goes quiet — bounded, and after
-/// that every call fails instantly instead of costing another quarter second.
+/// one: a single timeout is an ordinary hiccup on a busy helper. At the 250 ms
+/// default that is 0.75 s of freeze, after which every call fails instantly.
 constexpr unsigned kMaxConsecutiveTimeouts = 3;
 
 // FujiNet's TNFS operations can spend seconds resolving a host, negotiating
-// TCP/UDP, or reading a remote directory. The ordinary 250 ms SmartPort
-// budget is right for local block I/O but made CONFIG lose the peer just as
-// it opened an online host. These are FujiNet's published command codes.
-// Keep the longer budget on the calls that actually touch remote storage.
+// TCP/UDP, or reading a remote directory; on the ordinary 250 ms budget CONFIG
+// loses the peer as it opens an online host. These are FujiNet's published
+// command codes, only those that touch remote storage.
 bool isRemoteFujiCall(uint8_t command, uint8_t code)
 {
     if (command == kSpStatus)
@@ -597,10 +546,8 @@ SpOverSlipLink::transact(uint8_t command, uint8_t paramCount, uint8_t unit,
                          const uint8_t* data, std::size_t dataLen,
                          int maxBudgetMs)
 {
-    // Read the transport UNDER callMtx_, never before it. stop() destroys it
-    // with this same mutex held, so a pointer sampled outside the lock can be
-    // dangling by the time the lock is granted — the window the emulator's
-    // stateMutex used to hide.
+    // Read the transport UNDER callMtx_, never before it: stop() destroys it
+    // with this same mutex held, so a pointer sampled outside can dangle.
     std::lock_guard<std::mutex> lk(callMtx_);
     return transactLocked(command, paramCount, unit, fields, data, dataLen,
                           maxBudgetMs);
@@ -633,9 +580,8 @@ SpOverSlipLink::transactLocked(uint8_t command, uint8_t paramCount, uint8_t unit
     if (data && dataLen) packet.insert(packet.end(), data, data + dataLen);
 
     if (traceEnabled()) {
-        // The packet bytes, not just a summary: when a peer dies mid-session
-        // the only useful question is what the LAST request looked like, and
-        // a summary cannot answer it.
+        // The bytes too: when a peer dies mid-session, the question is what
+        // the LAST request looked like.
         std::string hex;
         for (std::size_t i = 0; i < packet.size() && i < 24; ++i) {
             char b[4];
@@ -657,10 +603,8 @@ SpOverSlipLink::transactLocked(uint8_t command, uint8_t paramCount, uint8_t unit
         stats_.bytesOut += txBuf_.size();
     }
 
-    // ONE budget for the whole call, write half included. The read loop below
-    // already honoured `timeoutMs_`; the write did not, and carried a fixed
-    // 2 s deadline of its own on top of it — see SpTransport::
-    // setWriteDeadlineMs for what that cost the machine.
+    // ONE budget for the whole call, write half included (SpTransport::
+    // setWriteDeadlineMs).
     const int configuredMs = timeoutMs_.load();
     // After CONFIG mounts an image, its SmartPort block requests may read a
     // TNFS file. They need the same network budget as directory operations.
@@ -678,25 +622,19 @@ SpOverSlipLink::transactLocked(uint8_t command, uint8_t paramCount, uint8_t unit
     if (maxBudgetMs > 0) budgetMs = std::min(budgetMs, maxBudgetMs);
     t->setWriteDeadlineMs(budgetMs);
 
-    // ARMED BEFORE THE WRITE, and that is the whole point of "one budget".
-    // Started after writeAll returned, the read half got a FRESH budgetMs on
-    // top of whatever the write had just spent, so a peer that accepts the
-    // connection and stops reading cost `write + read` — with the panel's 5 s
-    // maximum that is the TCP transport's 2 s write cap plus 5 s of read =
-    // 7000 ms of the CPU thread inside one `$C0n2` access, holding
-    // stateMutex, which is exactly the number the comment on
-    // SpTransport::setWriteDeadlineMs says was eliminated. On the serial
-    // transport, which does not cap its write deadline at 2 s, it was 10 s.
+    // ARMED BEFORE THE WRITE: started after it, the read half would get a
+    // fresh budget on top of the write's. At the panel's 5 s maximum that is
+    // 7 s on TCP (write capped at 2 s) and 10 s on serial, of the CPU thread
+    // inside one `$C0n2` access, holding stateMutex.
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(budgetMs);
 
     // Every exchange starts the framer clean. A reply is returned as soon as
-    // it completes, and the rest of that read is not fed — so the framer was
-    // left inside the next frame, and a stale frame split across two reads
-    // came back as one whose first TAIL byte was taken for the sequence
-    // number (bug hunt 2026-11-17). Idle ignores everything up to a $C0, so
-    // a leftover tail is skipped up to its closer, which only opens an empty
-    // frame; nothing of ours can be in flight before our own request.
+    // it completes and the rest of that read is not fed, so a stale frame
+    // split across two reads would leave its first TAIL byte to be taken for
+    // the sequence number. Idle ignores everything up to a $C0, so a leftover
+    // tail is skipped up to its closer, which only opens an empty frame;
+    // nothing of ours can be in flight before our own request.
     rx_.reset();
 
     if (!t->writeAll(txBuf_.data(), txBuf_.size())) {
@@ -717,11 +655,9 @@ SpOverSlipLink::transactLocked(uint8_t command, uint8_t paramCount, uint8_t unit
                 std::lock_guard<std::mutex> sl(statsMtx_);
                 ++stats_.timeouts;
             }
-            // A peer that accepts writes and never answers is gone in every
-            // way that matters here. Declaring it lost closes the socket, so
-            // the next call returns at the isOpen() gate instead of paying
-            // another `timeoutMs_` — which is the difference between a boot
-            // that stalls once and one that stalls on every block.
+            // A peer that accepts writes and never answers is gone: declaring
+            // it lost makes the next calls return at the isOpen() gate, so a
+            // boot stalls once and not on every block.
             if (++consecutiveTimeouts_ >= kMaxConsecutiveTimeouts) {
                 log().warn("FujiNet",
                            "peer stopped answering (" +
@@ -751,17 +687,10 @@ SpOverSlipLink::transactLocked(uint8_t command, uint8_t paramCount, uint8_t unit
                 break;
 
             case SlipFramer::Feed::Truncated:
-                // A frame cut short — exactly what a guest reset mid-transfer
-                // looks like. Not fatal: resync and keep waiting for ours.
-                //
-                // Counted always, logged ONCE per call. The framer reports
-                // this for every $DB not followed by an escape byte, so a
-                // garbling peer sending `C0 DB 00` over and over produced one
-                // unthrottled stderr write per three bytes — each under
-                // Logger's mutex while callMtx_ and the emulator's state mutex
-                // are both held, for the whole 250 ms budget. Hundreds of
-                // syscalls stalling the emulated CPU, to say the same sentence
-                // hundreds of times.
+                // A frame cut short, as by a guest reset mid-transfer. Not
+                // fatal: resync and keep waiting for ours. Counted always,
+                // logged ONCE per call (noteTruncatedFrames): a garbling peer
+                // sending `C0 DB 00` over and over reports one per three bytes.
                 ++truncated;
                 break;
 
@@ -769,9 +698,8 @@ SpOverSlipLink::transactLocked(uint8_t command, uint8_t paramCount, uint8_t unit
                 const auto& f = rx_.frame();
                 if (f.size() < kResponseHeaderBytes) break;   // runt, ignore
                 if (f[0] != seq) {
-                    // THE reason the sequence number exists: a response left
-                    // over from before a guest reset. Drop it and keep
-                    // waiting for the one we asked for.
+                    // A response left over from before a guest reset: drop it
+                    // and keep waiting for ours.
                     std::lock_guard<std::mutex> sl(statsMtx_);
                     ++stats_.stale;
                     break;
@@ -831,14 +759,11 @@ namespace {
 /// against an affected build it simply does not: NETCAT prints
 /// "FUJINET_DISK_0 NOT FOUND" and stops.
 ///
-/// POM2 relays verbatim as a rule, and this is the documented exception —
-/// the same call the printer unit already gets, where the firmware advertises
-/// it with the modem's type byte and POM2 matches on the name instead (see
-/// DEV.md § FujiNet). Both are upstream bugs that would otherwise make the
-/// relay look broken. The rewrite is deliberately narrow: only the exact
-/// shape "FUJINET_DISK_" + two decimal digits whose value is 48..55, which
-/// no correct firmware can emit, so this evaporates on its own the day
-/// upstream fixes the `to_string`.
+/// POM2 relays verbatim as a rule; this is the documented exception, with the
+/// printer unit, which the firmware advertises with the modem's type byte and
+/// POM2 matches on the name (see docs/dev/card-fujinet.md § FujiNet card: the guest side).
+/// Both are upstream bugs. Deliberately narrow: only "FUJINET_DISK_" + two
+/// decimal digits whose value is 48..55, which no correct firmware can emit.
 void repairDibName(std::vector<uint8_t>& dib)
 {
     // status(1) + blocks(3) + name_len(1) + name(16) …
@@ -868,9 +793,8 @@ SpOverSlipLink::Response SpOverSlipLink::status(uint8_t unit, uint8_t statusCode
 {
     const uint8_t fields[5] = { statusCode, netUnit, 0, 0, 0 };
     Response r = transact(kSpStatus, paramCount, unit, fields, nullptr, 0);
-    // Status code $03 is the DIB. Repaired here rather than at either call
-    // site so POM2's own device table and the bytes the guest reads cannot
-    // disagree about what a device is called.
+    // $03 is the DIB. Repaired here, not at the call sites, so POM2's device
+    // table and the bytes the guest reads cannot disagree.
     if (statusCode == 0x03 && r.ok()) repairDibName(r.data);
     return r;
 }
@@ -911,8 +835,7 @@ SpOverSlipLink::control(uint8_t unit, uint8_t controlCode,
     const uint8_t fields[5] = { controlCode, netUnit, 0, 0, 0 };
 
     // The control list goes on the wire WITH its 2-byte little-endian length
-    // prefix — the shape the guest already laid out in its own memory, and
-    // what the peer expects. The reference parser is explicit about it:
+    // prefix, as the guest laid it out in its own memory. The reference parser:
     //
     //     case CMD_CONTROL:
     //         // +2 for control list length bytes we need to skip
@@ -923,16 +846,11 @@ SpOverSlipLink::control(uint8_t unit, uint8_t controlCode,
     // @ v1.5.2 a42569f, 3e27b25 and master 8fde0c2c (:48-50) — the peer's
     // own parser.)
     //
-    // Sending the bare list was a protocol bug with two faces, and it cost
-    // most of a day to corner. A list SHORTER than two bytes made that
-    // iterator run past the end of the packet, so the peer threw
-    // std::length_error, did not catch it, and **aborted the whole FujiNet
-    // process** — every "the firmware keeps dying" symptom in this subsystem
-    // traced back to exactly this packet (`cmd=04 unit=00 len=12`, a 1-byte
-    // control list). A longer list did not crash it but had its first two
-    // bytes eaten as the length, which is why the guest-side CONFIG program
-    // showed empty host and drive slots while the peer's own web UI showed
-    // them populated. Pinned by sp_over_slip_link's control-framing case.
+    // A bare list shorter than two bytes runs that iterator past the end of
+    // the packet: the peer throws an uncaught std::length_error and the whole
+    // FujiNet process ABORTS. A longer bare list has its first two bytes eaten
+    // as the length (CONFIG then shows empty host and drive slots). Pinned by
+    // sp_over_slip_link's control-framing case.
     std::vector<uint8_t> framed;
     framed.reserve(2 + n);
     framed.push_back(static_cast<uint8_t>(n & 0xFF));
@@ -993,8 +911,7 @@ void SpOverSlipLink::resync()
     // try_lock: a rewind or a session load calls this under the emulator's
     // state lock, and the worker can hold callMtx_ for a whole call budget
     // while it enumerates. Nothing is lost by not waiting: every transact()
-    // already starts with a fresh sequence number and a reset framer, so
-    // the call in flight ends the same way and the next one starts clean.
+    // starts with a fresh sequence number and a reset framer.
     std::unique_lock<std::mutex> lk(callMtx_, std::try_to_lock);
     if (!lk.owns_lock()) return;
     nextSequence();
@@ -1006,12 +923,10 @@ void SpOverSlipLink::notifyGuestReset()
     // NEVER WAITS. This runs in onReset, under the emulator's state lock, and
     // the worker can hold callMtx_ for a whole call budget (250 ms, or 5 s)
     // while it enumerates a peer that just connected. So the lock is only
-    // tried: when the worker has it, the reset skips both halves below. That
-    // loses nothing — the stale-reply safety does not depend on them, since
-    // every exchange already starts with a new sequence number and a reset
-    // framer (transactLocked), and a peer still being enumerated has just
-    // connected: no modem line or printer page of this guest's is open on it
-    // yet. (Until 2026-12-04 the sweep waited for the lock.)
+    // tried, and skipping both halves below loses nothing: every exchange
+    // starts with a new sequence number and a reset framer (transactLocked),
+    // and a peer still being enumerated has no modem line or printer page of
+    // this guest's open yet.
     std::unique_lock<std::mutex> lk(callMtx_, std::try_to_lock);
     if (!lk.owns_lock()) return;
     nextSequence();      // tidiness: the next exchange takes a fresh one anyway
@@ -1047,19 +962,13 @@ void SpOverSlipLink::notifyGuestReset()
         // revisions read. Settled by: re-running the reset against the
         // bundled v1.5.2 or master.
         //
-        // This mattered far more than a skipped courtesy: POM2 sends this
-        // broadcast on EVERY guest reset, so every Ctrl-Reset and every boot
-        // killed the peer a moment later. The guest then reported whatever it
-        // was doing when the corpse stopped answering — "connection error",
-        // "FujiNet not found", a browser that loads and then cannot fetch —
-        // and none of those point here. Skipping one no-op reset for a
-        // printer that has printed nothing costs the guest nothing.
+        // The broadcast goes out on EVERY guest reset and boot, so an affected
+        // peer would die each time, with symptoms that do not point here
+        // ("connection error", "FujiNet not found"); skipping a no-op reset
+        // costs the guest nothing. Remove once upstream stops aborting.
         //
-        // Remove once upstream stops aborting; `isPrinter()` already matches
-        // on the DIB name so a fixed firmware needs no change here.
-        // FujiNet's own control unit assigns $00 to REBOOT, not to the
-        // peripheral reset courtesy. Sending it on every Apple II reset
-        // disconnects the peer precisely while its CONFIG disk is booting.
+        // NOT the Fuji control unit either: it assigns $00 to REBOOT, which
+        // would disconnect the peer while its CONFIG disk is booting.
         if (d.isPrinter() || d.type == kSpTypeFuji) continue;
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now()).count();

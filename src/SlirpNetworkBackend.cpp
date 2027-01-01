@@ -23,10 +23,9 @@
 
 #ifdef POM2_HAVE_SLIRP
 
-// libslirp's pkg-config puts `<prefix>/include/slirp` on the include path,
-// so the canonical spelling is the bare <libslirp.h>. Debian/Ubuntu also
-// happen to resolve <slirp/libslirp.h> because their prefix is the default
-// /usr, but Homebrew's is not — hence the probe rather than either form.
+// libslirp's pkg-config puts `<prefix>/include/slirp` on the include path, so
+// the canonical spelling is the bare <libslirp.h>; <slirp/libslirp.h> only
+// resolves under a default prefix (/usr, not Homebrew's). Hence the probe.
 #if defined(__has_include)
 #  if __has_include(<libslirp.h>)
 #    include <libslirp.h>
@@ -142,37 +141,32 @@ public:
             ++framesDropped_;
             return;
         }
-        // `cfg.disable_host_loopback` is NOT the whole fence, which is what
-        // this drop is here for. libslirp's flag only refuses the ALIAS route
-        // — a connection addressed to the virtual gateway 10.0.2.2, which
-        // `sotranslate_out` would otherwise re-open on 127.0.0.1. A frame that
-        // names 127.0.0.1 (or 0.0.0.0, which connect() resolves to loopback)
-        // DIRECTLY is a plain foreign destination to slirp and it dials it,
-        // flag or no flag. Measured, 2026-09-09, libslirp 4.9.3: with
-        // allowHostLoopback=false a hand-built SYN to 127.0.0.1:<port> and a
-        // UDP datagram to the same address both reached a host listener.
+        // `cfg.disable_host_loopback` is NOT the whole fence: it only refuses
+        // the ALIAS route (the gateway 10.0.2.2, which `sotranslate_out` would
+        // re-open on 127.0.0.1). A frame that names 127.0.0.1 (or 0.0.0.0, which
+        // connect() resolves to loopback) DIRECTLY is a plain foreign
+        // destination and slirp dials it, flag or no flag. Measured,
+        // 2026-09-09, libslirp 4.9.3: with allowHostLoopback=false a hand-built
+        // SYN to 127.0.0.1:<port> and a UDP datagram to the same address both
+        // reached a host listener.
         //
         // Every raw guest path lands here — the CS8900A's TX buffer, the
         // W5100's MACRAW (a whole guest-built frame) and IPRAW (guest-chosen
         // Sn_DIPR, no checkDestination on that path) — so this is the one
         // place that closes all three.
         //
-        // Two lists, because the opt-in is about ONE thing. The reserved
-        // ranges (0/8, 169.254/16, 100.100.100.200, 168.63.129.16, 224/4, 240/4) are refused whatever
-        // `uthernet_allow_loopback` says, exactly as W5100Device's
-        // checkDestination, the built-in NAT's routeDestination and the
-        // FujiNet N: device refuse them: the opt-in reads "let the guest reach
-        // the host's loopback", and until 2026-12-01 it also opened link-local
-        // (the cloud metadata neighbour 169.254.169.254) and multicast, on
-        // every libslirp: 4.9.6's own martian filter does not cover them.
+        // Two lists, because `uthernet_allow_loopback` opts in to ONE thing,
+        // the host's loopback: only 127/8 and the 10.0.2.3 re-dial follow it.
+        // The reserved ranges are refused whatever it says, as in W5100Device's
+        // checkDestination, the built-in NAT's routeDestination and the FujiNet
+        // N: device; libslirp's own martian filter does not cover link-local
+        // (the cloud metadata 169.254.169.254) or multicast.
         // [C] libslirp v4.9.6 src/ip.h:245-278 (`in_martian_destination`:
         // 127/8, 0.0.0.0, 240/4 but the broadcast) and src/ip_input.c:139-143
         // — the library POM2 links, so its own code, not another emulator's.
         // Its 240/4 arms sit inside `#ifdef IN_EXPERIMENTAL` / `IN_CLASSE` /
-        // `IN_BADCLASS`, so even that range depends on the host's headers;
-        // framesNamesReservedRange below makes it moot.
-        // Only 127/8 and the 10.0.2.3 re-dial below — the two routes onto
-        // the host's own loopback — follow the opt-in.
+        // `IN_BADCLASS`, so even that range depends on the host's headers:
+        // framesNamesReservedRange does not rely on it.
         if (framesNamesReservedRange(frame, len)) {
             ++framesDropped_;
             if (!reservedWarned_) {
@@ -275,9 +269,8 @@ public:
         // VPN clients, so 10.0.2.3:6503 would reach POM2's own AI server.
         // [D] libslirp src/socket.c `sotranslate_out4`: v4.2.0 has no port
         // test; from v4.3.0 (also read at 4.6.1, 4.9.3) only port 53 goes
-        // through. This drop is for the older library. Only port 53 is DNS; a
-        // fragment past the first carries no port, so it cannot prove it is
-        // DNS either (bug hunt 2026-10-16).
+        // through. This drop is for the older library. A fragment past the
+        // first carries no port, so it cannot prove it is DNS: refused too.
         if (d[0] == 10 && d[1] == 0 && d[2] == 2 && d[3] == 3) {
             const uint8_t proto = ip[9];
             if (proto != 6 && proto != 17) return false;          // ICMP etc.
@@ -313,10 +306,8 @@ public:
         }
         reapDeadTimers();
 
-        // One non-blocking poll round: slirp tells us which fds it cares
-        // about (fill), we poll them with a zero timeout, then hand the
-        // results back (poll). Zero timeout is mandatory — this runs on
-        // the CPU thread under stateMutex.
+        // One poll round. The zero timeout is mandatory: this runs on the CPU
+        // thread under stateMutex.
         pollFds_.clear();
         uint32_t timeoutMs = 0;
 #if SLIRP_CHECK_VERSION(4, 9, 0)

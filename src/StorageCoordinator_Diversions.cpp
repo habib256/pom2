@@ -5,13 +5,10 @@
 // disk goes to a `.guest-…` sibling from then on (MediaAutosave.h, "External
 // change"). Every remount — a slot rebuild, a machine switch, the next
 // launch — must open that sibling, and the next launch opens what the
-// settings keys name. Two writers missed it: the quit-time commit of the
-// //c+ on-board 3.5" drives read the drive's path before its own commit
-// diverted it, and a diversion the background autosave found reached no key
-// until the next Apply or clean quit, so a crash relaunched on the other
-// program's file and the guest's next saves went into it. Own translation
-// unit for the file-size ratchet: StorageCoordinator.cpp is a god-object
-// already.
+// settings keys name. Two traps: the quit must read a //c+ on-board drive's
+// path AFTER its own commit, which may divert it; and a diversion found by
+// the background autosave must reach the keys at once, or a crash relaunches
+// on the other program's file. Own translation unit for the file-size ratchet.
 
 #include "StorageCoordinator.h"
 
@@ -80,10 +77,10 @@ bool StorageCoordinator::commitOnboardDisk35(EmulationController& controller,
         std::lock_guard<pom2::StateMutex> lk(controller.stateMutex());
         Disk35Image& image = controller.disk35(drive);
         if (ok) {
-            // The commit that found the image changed is often this one (a
+            // The commit that finds the image changed is often this one (a
             // quit within a second of the guest's last write, before the
-            // autosave ran). Told nothing, the drive went on naming the image,
-            // and the quit wrote that into `disk35_path_N`.
+            // autosave ran). Untold, the drive would go on naming the image,
+            // and the quit would write that into `disk35_path_N`.
             image.noteDiversionFor(lineage, divertedTo);
             continue;
         }

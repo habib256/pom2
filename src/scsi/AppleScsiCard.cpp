@@ -44,9 +44,8 @@ void AppleScsiCard::onReset()
     // comes from U2BC (74LS08): the slot's RES and the select of $C0nB. GG
     // Labs' schematic, A2SCSI-A01 (traced from their own Rev C, image read)
     // has the same gate, U12A.
-    // Until 2026-12-22 POM2 also pulsed the bus RST here (an owner's choice of
-    // 2026-12-12, from the same unknown): a reset mid-write left the block as
-    // it was instead of completed with filler. That pulse is onPowerCycle's.
+    // So no RST pulse here (it is onPowerCycle's): it would leave the block of
+    // a reset mid-write as it was instead of completed with filler.
     bank_ = 0;
     controller_.Reset();
 }
@@ -60,10 +59,10 @@ void AppleScsiCard::onPowerCycle()
     ScsiInitiatorLines reset;
     reset.rst = true;
     bus_.SetInitiatorLines(reset);
-    // The card's own RAM goes with the power. Kept, it told the firmware the
-    // chain was already scanned ([C] 341-0437-A, INIT_FLAG = $77 in that RAM),
-    // so nothing took the drives' UNIT ATTENTION and the first boot read
-    // failed. [F] What the RAM holds at power-on: zeros here, as in a new card.
+    // The card's own RAM goes with the power. Kept, it would tell the firmware
+    // the chain is already scanned ([C] 341-0437-A, INIT_FLAG = $77 in that
+    // RAM): nothing takes the drives' UNIT ATTENTION and the first boot read
+    // fails. [F] What the RAM holds at power-on: zeros here, as in a new card.
     ram_.fill(0);
     onReset();
 }
@@ -177,8 +176,8 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
     // sense data and UNIT ATTENTION are not concerned.
     // [B] The same in a drive Apple shipped: Quantum ProDrive 40S/80S Product
     // Manual (June 1988) § 5.7.1.2 p. 5-16.
-    // [F] Whether an Apple II utility scans the units: before 2026-12-24 every
-    // number answered as the same disk. Settled by: such a utility's bus scan.
+    // [F] Whether an Apple II utility scans the units. Settled by: such a
+    // utility's bus scan.
     if (lun != 0) {
         if (cdb[0] == 0x12) result.dataIn = inquiryData(0x7f, cdb[4]);
         else if (cdb[0] == 0x03) result.dataIn = senseData(5, 0x25, cdb[4]);
@@ -198,7 +197,7 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
     // [B] X3.131-1986 (SCSI-1) REQUEST SENSE, p. 63, and X3.131-1994 (SCSI-2)
     // p. 113, § 7.6 p. 78 (text layer of the scans): the sense data of a
     // CHECK CONDITION is kept for REQUEST SENSE and cleared by any other
-    // command. Kept longer, it reported an old error after a GOOD command.
+    // command. Kept longer, it would report an old error after a GOOD command.
     if (cmd != 0x03) { sense = asc = 0; invalidBlockKnown = false; }
     // UNIT ATTENTION. [B] X3.131-1986 pp. 52-53 and X3.131-1994 pp. 83, 123
     // (text layer of the scans): after a power-on, a bus reset or a medium
@@ -413,8 +412,9 @@ void AppleScsiCard::appendSnapshotState(std::vector<uint8_t>& out) const
     const auto& b = bus_;
     const auto& l = b.m_initiator;
     // The version is 1, plus 1 when the two pending UNIT ATTENTIONs follow,
-    // plus 2 when the messages' state does, plus 4 when the stopped disks do
-    // (2026-12-30). Each is written only while there is one: any other record stays readable by an older POM2.
+    // plus 2 when the messages' state does, plus 4 when the stopped disks do.
+    // Each is written only while there is one: any other record stays readable
+    // by an older POM2.
     const bool attention = targets_[0].pendingAttention() || targets_[1].pendingAttention();
     const bool message = b.m_identified || !b.m_message.empty() || b.m_resume != ScsiPhase::Command;
     const uint8_t stopped = uint8_t(targets_[0].stopped() | targets_[1].stopped() << 1);
@@ -471,7 +471,7 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
         if (buffer.size() > 12 || (buffer.empty() && !p[22]) ||
             (!buffer.empty() && buffer.size() > ScsiBus::GetCommandLength(buffer[0])) ||
             // One byte with REQ up again has had its length set: a shorter one
-            // made the next ACK run a CDB past the end of its bytes.
+            // would make the next ACK run a CDB past the end of its bytes.
             ((buffer.size() >= 2 || (buffer.size() == 1 && p[22])) &&
              expected != ScsiBus::GetCommandLength(buffer[0]))) return false;
     }

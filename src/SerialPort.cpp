@@ -120,8 +120,8 @@ bool SerialPort::sysfsSerialPortPresent(const std::string& sysClassTty, const st
 std::string SerialPort::comNameFromRegData(const unsigned char* data, unsigned long len)
 {
     // A REG_SZ's data normally ends in a NUL that the length counts, but the
-    // registry does not enforce it: cutting the last byte off blindly turned
-    // an unterminated "COM3" into "COM". Up to the first NUL, within `len`.
+    // registry does not enforce it: never cut the last byte off blindly (an
+    // unterminated "COM3" becomes "COM"). Up to the first NUL, within `len`.
     if (!data) return {};
     const unsigned char* end = std::find(data, data + len, static_cast<unsigned char>(0));
     return std::string(reinterpret_cast<const char*>(data), static_cast<std::size_t>(end - data));
@@ -252,15 +252,12 @@ std::vector<SerialPort::Info> SerialPort::enumerateCables()
         out.push_back({ link, base });
     }
     // The plain names too when by-id gave nothing (it lists the same USB
-    // devices), and the built-in ports that are really there: a ttyS* node
-    // exists for every port the kernel COULD have, so sysfs says which have
-    // a UART (sysfsSerialPortPresent). Nothing is OPENED to find out: an
-    // open raises DTR and RTS on a real port ([C] Linux v6.12
-    // drivers/tty/tty_port.c:524-527) — a reset for whatever hangs off
-    // them (trap 1) — and the scan used to open every ttyS* it listed. The
-    // "(in use)" mark an open's EBUSY gave is gone with it: sysfs does not
-    // say whether a port is held exclusive (TIOCEXCL). A port this POM2 or
-    // another program holds is still listed, as a built-in port.
+    // devices), and the ttyS* behind which sysfs names a UART
+    // (sysfsSerialPortPresent). Nothing is OPENED to find out: an open raises
+    // DTR and RTS on a real port ([C] Linux v6.12
+    // drivers/tty/tty_port.c:524-527), a reset for whatever hangs off them
+    // (trap 1). So a port held by this POM2 or another program is still listed,
+    // as a plain built-in port: sysfs does not say it is exclusive (TIOCEXCL).
     if (out.empty())
         for (const auto& p : scanDir("/dev", { "ttyACM", "ttyUSB" })) out.push_back({ p, p });
     for (const auto& p : scanDir("/dev", { "ttyS" })) {
@@ -289,15 +286,12 @@ bool SerialPort::open(const std::string& path, int baud)
         return false;
     }
 
-    // O_NONBLOCK on the open() itself matters even on a device that has no
-    // carrier concept: without it the open can block indefinitely on a port
-    // whose driver waits for DCD. The flag then STAYS SET for the life of the
-    // descriptor — deliberately, and nothing below clears it. It is not what
-    // paces a read (poll() does that, in readSome); it is what guarantees
-    // read()/write() come back with EAGAIN instead of parking in the driver,
-    // which is what lets writeAll() wait on POLLOUT rather than block. The
-    // VMIN=0/VTIME=0 pair set below asks the tty layer for the same "return
-    // what is there" behaviour, so the two agree either way.
+    // O_NONBLOCK: without it the open can block for ever on a port whose
+    // driver waits for DCD, even if the device has no carrier. The flag
+    // deliberately STAYS SET for the life of the descriptor: read()/write()
+    // return EAGAIN instead of parking in the driver, so writeAll() can wait
+    // on POLLOUT. poll() paces the reads; VMIN=0/VTIME=0 below asks the tty
+    // layer for the same behaviour.
     // O_NOCTTY: never let a serial device become POM2's controlling terminal,
     // or a hangup on the line would deliver SIGHUP to the emulator.
     fd_ = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
@@ -316,12 +310,12 @@ bool SerialPort::open(const std::string& path, int baud)
         }
         return false;
     }
-    // A serial port is never shared: without this a second open (the FujiNet
-    // relay's auto-detect against the ADTPro Server's adapter, another POM2,
-    // pom2_adt) dropped DTR/RTS, flushed both queues and then raced the first
-    // owner for every byte. Windows already opens with share mode 0. A later
-    // open of the device then fails with EBUSY (not for root). Best effort:
-    // a driver that refuses the ioctl keeps the old, shared behaviour.
+    // A serial port is never shared: a second open (the FujiNet relay's
+    // auto-detect against the ADTPro Server's adapter, another POM2,
+    // pom2_adt) would drop DTR/RTS, flush both queues and race the first owner
+    // for every byte. With TIOCEXCL it fails with EBUSY (not for root); Windows
+    // opens with share mode 0. Best effort: if the driver refuses the ioctl,
+    // the port stays shared.
     (void)::ioctl(fd_, TIOCEXCL);
 
     termios tio{};
@@ -332,9 +326,8 @@ bool SerialPort::open(const std::string& path, int baud)
     }
 
     // Trap 2 — raw mode. cfmakeraw clears ICANON/ECHO/ISIG, IXON/ICRNL/INLCR,
-    // OPOST and the character-size bits, which is exactly what binary SLIP
-    // traffic needs. The explicit clears afterwards are the ones that have
-    // bitten other projects on one libc or another; belt and braces.
+    // OPOST and the character-size bits, as binary SLIP traffic needs. The
+    // explicit clears after it are deliberate: libcs differ.
     ::cfmakeraw(&tio);
     tio.c_iflag &= static_cast<tcflag_t>(~(IXON | IXOFF | IXANY | ICRNL | INLCR | IGNCR));
     tio.c_oflag &= static_cast<tcflag_t>(~OPOST);
@@ -365,11 +358,9 @@ bool SerialPort::open(const std::string& path, int baud)
     // drivers/tty/tty_port.c:524-527; [C] IOSerialFamily-93.200.2
     // IOSerialBSDClient.cpp:2400-2408), and on an ESP32 board "DTR off,
     // RTS on" holds EN low: a reset ([D] esptool v4.8.1 esptool/reset.py:
-    // 98-99). Clearing DTR first and RTS second, as this did until
-    // 2026-12-22, passed through exactly that state between the two calls.
-    // Never split this into setDtr(false) + setRts(false) (serial_port_test
-    // scans for it). [F] A driver that writes the two lines one at a time
-    // may still pass through it; see SerialPort.h, trap 1.
+    // 98-99). Never split this into setDtr(false) + setRts(false), which
+    // passes through that state (serial_port_test scans for it). [F] A driver
+    // that writes the lines one at a time may too; see SerialPort.h, trap 1.
     {
         int bits = TIOCM_DTR | TIOCM_RTS;
         (void)::ioctl(fd_, TIOCMBIC, &bits);   // a pty has no lines: fails, harmless
@@ -412,8 +403,8 @@ void SerialPort::close()
 {
     if (fd_ >= 0) {
         // Give the exclusivity back: Linux clears it only on TIOCNXCL, and a
-        // pty slave's tty lives as long as its master — a socat line could be
-        // opened once and never again ("in use by another program").
+        // pty slave's tty lives as long as its master, so a socat line could
+        // otherwise be opened once and never again ("in use by another program").
         (void)::ioctl(fd_, TIOCNXCL);
         ::close(fd_);
         fd_ = -1;
@@ -425,12 +416,11 @@ bool SerialPort::writeAll(const uint8_t* p, std::size_t n, int timeoutMs,
                           const std::atomic<bool>* abort)
 {
     if (fd_ < 0) return false;
-    // ONE deadline for the whole call. The old code armed a fresh 1000 ms
-    // poll on every stall, so the bound was per-stall and not per-call: a
-    // peer that keeps making a little room re-arms it forever, and this runs
-    // on the CPU thread under the emulator's stateMutex. Measured 44 s for a
-    // single writeAll against a peer draining 8 KB every 700 ms (bug hunt
-    // #11). Sliced like readSome so `abort` lands inside a slice.
+    // ONE deadline for the whole call, never one per stall: a peer that keeps
+    // making a little room would re-arm it for ever, and this runs on the CPU
+    // thread under the emulator's stateMutex (measured per stall: 44 s for one
+    // writeAll against a peer draining 8 KB every 700 ms). Sliced, so that
+    // `abort` lands inside a slice.
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(timeoutMs > 0 ? timeoutMs : 1);
     constexpr int kSliceMs = 25;
@@ -527,10 +517,9 @@ bool SerialPort::setBaud(int baud)
     }
     ::cfsetispeed(&tio, speed);
     ::cfsetospeed(&tio, speed);
-    // TCSANOW: the caller drains first (drain(), bounded). TCSADRAIN here
-    // waited in the kernel with no bound and no way out when RTS/CTS held
-    // the output back — the thread could not be stopped (bug hunt
-    // 2026-12-08).
+    // TCSANOW: the caller drains first (drain(), bounded). TCSADRAIN waits in
+    // the kernel with no bound when RTS/CTS holds the output back, and the
+    // thread could not be stopped.
     if (::tcsetattr(fd_, TCSANOW, &tio) != 0) {
         setError(path_ + ": tcsetattr: " + std::strerror(errno));
         return false;
@@ -662,10 +651,9 @@ std::vector<SerialPort::Info> SerialPort::enumerate()
         DWORD type    = 0;
         const LONG r = RegEnumValueA(key, i, nameBuf, &nameLen, nullptr,
                                      &type, dataBuf, &dataLen);
-        // A name or a value too long for the buffers is that value's
-        // problem: skip it, the ports after it are still listed (the scan
-        // used to stop there). Anything else, ERROR_NO_MORE_ITEMS included,
-        // ends it.
+        // A name or a value too long for the buffers is skipped, and the
+        // ports after it are still listed. Anything else,
+        // ERROR_NO_MORE_ITEMS included, ends the scan.
         if (r == ERROR_MORE_DATA) continue;
         if (r != ERROR_SUCCESS) break;
         if (type != REG_SZ) continue;
@@ -810,16 +798,12 @@ bool SerialPort::writeAll(const uint8_t* p, std::size_t n, int timeoutMs,
                           const std::atomic<bool>* abort)
 {
     if (!isOpen()) return false;
-    // Same one-deadline-per-call rule as the POSIX half. open() sets a
-    // 1000 ms WriteTotalTimeoutConstant baseline and readSome re-programs
-    // the timeouts; the call's own deadline is programmed below (bug hunt
-    // #11: a write once had no timeout until the first read).
-    //
-    // The deadline covers the CALL, not each WriteFile: a timeout that
-    // expires after a partial write returns TRUE with a short count, and
-    // re-arming the full constant for every slice let a board draining a
-    // few bytes per period hold the CPU thread (under stateMutex) for
-    // bytes/trickle x timeout. The remaining time is re-programmed each pass.
+    // Same one-deadline-per-call rule as the POSIX half; open() and readSome
+    // set a 1000 ms WriteTotalTimeoutConstant, so the call programs its own.
+    // A timeout that expires after a partial write returns TRUE with a short
+    // count: re-arming the full constant per slice would let a board draining
+    // a few bytes per period hold the CPU thread (under stateMutex). The
+    // remaining time is re-programmed each pass.
     const auto deadline = std::chrono::steady_clock::now() +
         std::chrono::milliseconds(timeoutMs > 0 ? timeoutMs : 1);
     COMMTIMEOUTS to{};
@@ -865,12 +849,11 @@ int SerialPort::readSome(uint8_t* p, std::size_t n, int timeoutMs)
     // multiplier AND a constant of 0. What MAXDWORD/MAXDWORD/0 does is
     // left to the driver: the reference one takes it as "return on the
     // first byte" with a total timer of 0 ms ([C] Windows-driver-samples
-    // bc620750 serial/serial/read.c:309-334 and :359-367), which is not the
-    // infinite wait this comment claimed until 2026-12-22. [F] usbser.sys
-    // and the vendors' drivers are not published; settled by: a read with
-    // a 0 constant on each. Clamped, a caller passing timeoutMs <= 0 (the
-    // session layer avoids it, `waitMs > 0 ? waitMs : 1`) stays inside the
-    // documented range on every driver.
+    // bc620750 serial/serial/read.c:309-334 and :359-367), not as an infinite
+    // wait. [F] usbser.sys and the vendors' drivers are not published; settled
+    // by: a read with a 0 constant on each. Clamped, a caller passing
+    // timeoutMs <= 0 (the session layer avoids it, `waitMs > 0 ? waitMs : 1`)
+    // stays inside the documented range on every driver.
     COMMTIMEOUTS to{};
     to.ReadIntervalTimeout         = MAXDWORD;
     to.ReadTotalTimeoutMultiplier  = MAXDWORD;
@@ -907,8 +890,8 @@ bool SerialPort::setRts(bool on)
 bool SerialPort::setBaud(int baud)
 {
     if (!isOpen()) return false;
-    // The caller drains first (drain(), bounded): FlushFileBuffers here
-    // waited with no bound when RTS/CTS held the output back.
+    // The caller drains first (drain(), bounded): FlushFileBuffers waits
+    // with no bound when RTS/CTS holds the output back.
     DCB dcb{};
     dcb.DCBlength = sizeof(dcb);
     if (!GetCommState(H(handle_), &dcb)) {

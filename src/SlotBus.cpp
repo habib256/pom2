@@ -20,30 +20,25 @@
 #include "Z80.h"
 
 // ─── SlotPeripheral ↔ SlotBus wiring ────────────────────────────────────
-// Definitions for SlotPeripheral live here so they have full visibility
-// of SlotBus (forward-declared in SlotPeripheral.h to avoid a circular
-// include). `attachToBus` and `detachFromBus` are private and called
-// only by SlotBus::plug / unplug / clear.
+// Here, not in SlotPeripheral.h, which only forward-declares SlotBus
+// (circular include). `attachToBus` and `detachFromBus` are private and
+// called only by SlotBus::plug / unplug / clear.
 
 void SlotPeripheral::attachToBus(SlotBus* bus, int slot)
 {
     bus_ = bus;
     busSlot_ = slot;
-    // Cards start with no IRQ contribution; if a constructor pre-set
-    // `irqAsserted_` we don't honour it here — the bus is responsible
-    // for re-asserting after attach if the card immediately requests
-    // it via assertIrq().
+    // A card starts with no IRQ or NMI contribution: a level pre-set in its
+    // constructor is not honoured, it must call assertIrq() after attach.
     irqAsserted_ = false;
     nmiAsserted_ = false;
 }
 
 void SlotPeripheral::detachFromBus()
 {
-    // Auto-release any pending IRQ this card was contributing, so the
-    // wire-OR aggregator doesn't keep the bit set after the card is
-    // gone. Without this each card would have to remember to clear in
-    // its own onUnplug() — easy to forget, and the cause of the legacy
-    // "stuck IRQ across profile switch" bug.
+    // Release the lines this card was pulling, so the wire-OR does not keep
+    // its bit once it is gone (an IRQ stuck across a profile switch). No card
+    // has to remember it in its own onUnplug().
     if (irqAsserted_ && bus_) bus_->forwardSlotIrq(busSlot_, false);
     if (nmiAsserted_ && bus_) bus_->forwardSlotNmi(busSlot_, false, false);
     irqAsserted_ = false;
@@ -54,9 +49,6 @@ void SlotPeripheral::detachFromBus()
 
 uint8_t SlotPeripheral::openBus() const
 {
-    // Defined here, not in the header: SlotPeripheral.h only forward-declares
-    // SlotBus (circular include), so the call needs the definition this file
-    // already has.
     return bus_ ? bus_->openBus() : uint8_t{0xFF};
 }
 
@@ -174,9 +166,8 @@ uint8_t SlotBus::deviceSelectRead(uint16_t addr)
     // $C080-$C0FF — 16 bytes per slot. Slot N starts at $C080 + N*16.
     if (addr < 0xC080 || addr > 0xC0FF) return 0xFF;
     // A snooper that CONSUMES the access takes it off the bus: the card in
-    // the slot must not see it either (`SlotPeripheral::busSnoop`'s own
-    // contract, which `Memory::softSwitchAccess` honours and these four
-    // sites dropped until 2026-09-12).
+    // the slot must not see it (`SlotPeripheral::busSnoop`'s contract, here
+    // and in the three other accessors below).
     if (busSnooper_ && busSnooper_->busSnoop(addr, false, 0)) return openBus();
     const int slot = (addr - 0xC080) >> 4;
     const uint8_t low4 = static_cast<uint8_t>(addr & 0x0F);
@@ -208,8 +199,8 @@ uint8_t SlotBus::slotRomRead(uint16_t addr)
     // [D] MAME `apple2e.cpp:2921-2938` @ mame0289 `read_slot_rom`, in substance: the claim is
     // `(m_cnxx_slot == CNXX_UNCLAIMED) && m_slotdevice[slotnum]->take_c800()`
     // — first-one-wins, but ONLY among cards that actually drive /IOSTB
-    // (`a2bus.h:136 @ mame0289`, default false). A card with no expansion ROM used to
-    // latch the window here and hand $FF to the card that has one.
+    // (`a2bus.h:136 @ mame0289`, default false): a card with no expansion ROM must not
+    // latch the window and hand $FF to the card that has one.
     uint8_t v;
     if (auto* p = slots[slot].get()) {
         if (p->takesC800()) claimExpansion(slot);
@@ -224,10 +215,7 @@ uint8_t SlotBus::slotRomRead(uint16_t addr)
 void SlotBus::slotRomWrite(uint16_t addr, uint8_t v)
 {
     if (busSnooper_ && busSnooper_->busSnoop(addr, true, v)) return;
-    // Mirror of slotRomRead's address decode. Forwards to the card's
-    // `slotRomWrite` (default no-op for ROM-only cards) and latches the
-    // slot as the active expansion-ROM owner — same Apple II semantics
-    // as a read into the slot ROM window.
+    // Same decode as slotRomRead, and a write claims $C800 as a read does.
     if (addr < 0xC100 || addr > 0xC7FF) return;
     const int slot = (addr >> 8) & 0x07;
     if (slot < 1 || slot > 7) return;
@@ -395,9 +383,8 @@ void SlotBus::advanceCycles(int cycles)
 {
     if (cycles <= 0) return;
 #ifndef NDEBUG
-    // The cache is raw pointers into `slots`; if a mutation ever forgets to
-    // rebuild it, the failure would be a skipped card or a freed pointer, both
-    // near-impossible to trace back here. Fail loudly in debug instead.
+    // The cache is raw pointers into `slots`: a mutation that forgets to
+    // rebuild it would skip a card or use a freed one. Fail loudly in debug.
     {
         int n = 0;
         for (auto& s : slots) {
@@ -437,7 +424,6 @@ void SlotBus::reset(bool powerCycle)
     // [B] The default — RESET keeps the enable — is the circuit Apple
     //     recommends: Apple II Reference Manual (1979) p. 85, Fig. 8 (page
     //     image), a latch with S = I/O SELECT, R = $CFFF and no RESET input.
-    //     It stood here until 2026-11-06 as a rule with no source.
     // [B] Cards that add the input say so: Apple II Super Serial Card
     //     manual (Apple 1981; archive.org Apple_II_Super_Serial_Card_1981_Apple)
     //     p. 46 (page image) — the LS279 latch "is set by an access to the

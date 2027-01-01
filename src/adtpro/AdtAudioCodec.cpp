@@ -346,8 +346,8 @@ bool parseWav(const std::vector<uint8_t>& file, std::vector<float>& samples, uin
             return true;
         }
         // A chunk that claims more than the file holds ends the walk: on a
-        // 32-bit size_t, body + size wrapped back into the file and the
-        // loop never ended.
+        // 32-bit size_t, body + size can wrap back into the file and loop
+        // for ever.
         if (size > file.size() - body) break;
         pos = body + size + (size & 1);
     }

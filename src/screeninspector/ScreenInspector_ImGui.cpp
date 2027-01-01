@@ -170,7 +170,7 @@ void drawTiming(ScreenInspectorHost& frame, bool vbl, bool fit, float zoom,
             [](const auto& edge, int cycle) { return edge.cycle < cycle; });
         auto state = it == edges.begin() ? frame.initial : (it - 1)->state;
         for (int a = 0; a < 65;) {
-            const char* change = nullptr;
+            const char* change = nullptr;   // a null label is the beam view's seam, no switch
             while (it != edges.end() && it->cycle == begin + a) {
                 state = it->state;
                 if (it->label) change = it->label;
@@ -217,10 +217,9 @@ void drawTiming(ScreenInspectorHost& frame, bool vbl, bool fit, float zoom,
 }
 
 // The beam, drawn to be FOUND: a cross over the whole picture, in two tones.
-// One colour is never enough here — whatever it is, an Apple II picture can
-// be that colour where the beam stands (the first marker was a red-orange
-// line, lost on hi-res orange). A dark edge under a bright core shows on
-// both. The byte under the beam keeps a frame around it, not a fill: it is
+// One colour is never enough: whatever it is, an Apple II picture can be that
+// colour where the beam stands. A dark edge under a bright core shows on both.
+// The byte under the beam keeps a frame around it, not a fill: it is
 // the byte the user wants to SEE.
 void drawBeamMarker(ImDrawList* draw, ImVec2 at, ImVec2 size, const BeamPosition& beam,
                     int lines, ImU32 colour)
@@ -277,8 +276,6 @@ void drawBeamMarker(ImDrawList* draw, ImVec2 at, ImVec2 size, const BeamPosition
     draw->AddRect(ImVec2(x0 - 3.0f, y0 - 3.0f), ImVec2(x1 + 3.0f, y1 + 3.0f), colour, 0.0f, 0, 2.0f);
 }
 
-/// "PAGE2", "TEXT", "MIXED off" — one soft-switch throw, as a programmer
-/// names it. Null for the display's own band cuts, which are no switch.
 } // namespace
 
 void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
@@ -310,8 +307,7 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
     }
     // A card's own picture (Videoterm, VidHD, UltraTerm) is not the Apple's:
     // show it, but there is nothing to probe. The height alone does not say
-    // it: an UltraTerm programmed for 24 rows of 8 lines is 192 lines too
-    // (bug hunt 2026-12-09).
+    // it: an UltraTerm programmed for 24 rows of 8 lines is 192 lines too.
     const bool applePicture = !cardPicture && h == 192;
 
     toolgraphics::uploadRgba(texture_, pixels_.data(), w, h, false, false, w == texW_ && h == texH_);
@@ -443,8 +439,8 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
         swatch(kSplitColour, "Switch");
         ImGui::NewLine();
     }
-    // What the last save did, for ten seconds (and in the button's tooltip
-    // for good): a status line that stayed cost the picture a line for ever.
+    // What the last save did, for ten seconds (and in the button's tooltip for
+    // good): a status line that stays costs the picture a line.
     if (!status_.empty() && ImGui::GetTime() < statusUntil_) ImGui::TextDisabled("%s", status_.c_str());
 
     const float switchesH = showSwitches_ && applePicture
@@ -469,10 +465,9 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
         const char* widest = "Pixel   X 559 of 0-559   Y 191   DLORES, page 2 (MIXED on)   "
                              "Memory  $2000 (aux) = $FF 'W'   byte 39 of the line, bit 6";
         oneProbeLine = ImGui::CalcTextSize(widest).x <= ImGui::GetContentRegionAvail().x;
-        // The longest of each part (BurstMonitor.cpp: the line's number, the
-        // longest monitor name and state, the "colour back" tail): the sample
-        // without them was ~40 characters short, and a panel that wide cut the
-        // line where colour returns (bug hunt pass 9).
+        // The longest of EACH part (BurstMonitor.cpp: the line's number, the
+        // longest monitor name and state, the "colour back" tail), or the
+        // line is cut where colour returns.
         const char* widestBurst = "Burst 191   2 of 4 (H15-16), phase stepped twice, decoder OUT of step   "
                                   "Monitor NTSC killer (AppleColor IIe model): R-Y cancelled (delay line: "
                                   "in-step + out-of-step line), colour back at line 191";

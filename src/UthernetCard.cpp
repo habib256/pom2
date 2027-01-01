@@ -63,7 +63,7 @@ void UthernetCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     chip_.write(low4, v);
 }
 
-// The bus RESET (audit docs/audits/reset-wiring-2026-11-29.md § 3).
+// The bus RESET (audit docs/archive/reset-wiring-2026-11-29.md § 3).
 //
 // [B] IET8900 "IP Dragon" data sheet rev PB1 (2004-06-16) p. 2: the
 //     module's J1 pin 6 goes straight to CS8900A pin 75 RESET, which is
@@ -75,8 +75,8 @@ void UthernetCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 //     list, not a trace). [D] MAME uthernet.cpp:55 @ mame0289 assumes yes
 //     (`reset_from_bus() { m_netinf->reset(); }`); [D] AppleWin
 //     Uthernet1.cpp:1033-1039 @ 0aee064a assumes no (it touches the chip
-//     only on a power cycle). POM2 keeps the full chip reset it has always
-//     done. Settled by: continuity on a real card (edge pin 31 → a 74LS04
+//     only on a power cycle). POM2 does the full chip reset.
+//     Settled by: continuity on a real card (edge pin 31 → a 74LS04
 //     input, that gate's output → J1.6), or in software — write RxCTL
 //     ($0104) ≠ $0005, press Ctrl-Reset, read it back: $0005 means the
 //     reset reached the chip (docs/measurement_disk_plan.md § 1).
@@ -86,9 +86,8 @@ void UthernetCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 void UthernetCard::onReset()
 {
     // The IA is NOT re-stamped here: the chip model keeps the last address
-    // across a reset ([F], see Cs8900aDevice::reset). Re-stamping kDefaultMac
-    // on every Ctrl-Reset silently reverted a guest-programmed address
-    // (bug hunt 2026-07-28).
+    // across a reset ([F], see Cs8900aDevice::reset), so a Ctrl-Reset does not
+    // revert a guest-programmed address.
     chip_.reset();
     if (backend_) backend_->nicReset();
     cyclesSincePoll_ = 0;
@@ -97,11 +96,9 @@ void UthernetCard::onReset()
 // Power off and on. [B] IET8900 PB1 p. 2: EEDI tied to GND, EECS / EESK /
 // EEDO unconnected — the module has NO EEPROM, so [B] DS271F4 § 4.6.2
 // p. 71 applies: "after a reset this register [the IA] is undefined, and
-// the driver must write an address to this register." Nothing on the card
-// stores an address across a power loss, so a guest-programmed IA must not
-// survive one (until 2026-11-29 it did: the default onPowerCycle was
-// onReset). [F] "Undefined" is modelled as the configured address — the
-// UI's, or kDefaultMac — the same stand-in the card starts with.
+// the driver must write an address to this register." So a guest-programmed
+// IA must not survive a power loss. [F] "Undefined" is modelled as the
+// configured address — the UI's, or kDefaultMac — as at construction.
 void UthernetCard::onPowerCycle()
 {
     chip_.setMacAddress(configuredMac_);
@@ -119,9 +116,8 @@ void UthernetCard::advanceCycles(int cycles)
     if (cyclesSincePoll_ < kPollIntervalCycles) return;
     cyclesSincePoll_ = 0;
 
-    // Order matters: pump the transport first so anything that arrived
-    // since the last tick is available, then move it into the chip's
-    // inbound queue where a RxEvent read can pick it up.
+    // Order matters: pump the transport first, then move what arrived into
+    // the chip's inbound queue, where a RxEvent read picks it up.
     backend_->poll();
     chip_.pumpBackend();
 }

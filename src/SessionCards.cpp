@@ -257,16 +257,14 @@ std::unique_ptr<SlotPeripheral> prepareAdditionalSessionCard(const SessionArchiv
     }
     if (auto* pp = dynamic_cast<PorteParoleCard*>(card.get())) {
         // PPA v3 ends with the CPU frequency its quartz remainder is counted
-        // in. A detached card starts at the NTSC nominal, so a PAL machine's
-        // record — remainder in PAL cycles, 1 015 625 Hz — was rescaled by the
-        // load and re-written at 1 022 727: never canonical, and every Porte
-        // Parole session saved on a PAL //e was refused by its own loader
-        // (found by session_catalog, 2026-11-30). The record is checked at
-        // the clock it states; the live card then takes it at the loading
+        // in, and the record is checked at THAT clock: a detached card starts
+        // at the NTSC nominal (1 022 727 Hz), so a PAL record (1 015 625 Hz)
+        // would be rescaled by the load and never come back canonical (pinned
+        // by session_catalog). The live card then takes it at the loading
         // machine's own clock, rescaling the remainder as a rewind across a
-        // clock change does (exact when the two clocks agree, as they do for
-        // a session rebuilt as the machine it records). An out-of-range
-        // clock leaves the default and fails the round trip below.
+        // clock change does (exact when the two agree, as for a session rebuilt
+        // as the machine it records). An out-of-range clock leaves the default
+        // and fails the round trip below.
         if (r.state.size() >= 8) {
             uint64_t bits = 0;
             for (int i = 0; i < 8; ++i)

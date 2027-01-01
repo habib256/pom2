@@ -139,10 +139,9 @@ std::string liveCardKey(const SlotPeripheral& peripheral)
     if (dynamic_cast<const pom2::UthernetIICard*>(&peripheral))
         return "uthernet2";
     if (dynamic_cast<const pom2::FujiNetCard*>(&peripheral)) return "fujinet";
-    // The three that were missing until hunt #4 (#31g). A card the live
-    // snapshot cannot name reads back as an EMPTY slot in every panel that
-    // compares "plugged" against "planned", so Slot Config showed a pending
-    // change that could never be applied away.
+    // Every card needs a line here: one the live snapshot cannot name reads
+    // back as an EMPTY slot, and Slot Config shows a pending change that no
+    // Apply clears.
     if (dynamic_cast<const pom2::WorkstationCard*>(&peripheral))
         return "workstation";
     if (dynamic_cast<const pom2::FourPlayCard*>(&peripheral)) return "4play";
@@ -171,16 +170,12 @@ bool SlotConfigurationCoordinator::isMultiInstance(
     if (cardKey == "diskii" || cardKey == "cffa" || cardKey == "cffa3" ||
         cardKey == "smartport35" || cardKey == "superdrive" || cardKey == "liron")
         return true;
-    // Sound cards, since 2026-09-12 (bug hunt #19). TRIBU — the Unreeeal
-    // Superhero 3 tribute in the tracked corpus — is a TWO-CARD release:
-    // `Sources/pts.a` is labelled "use 4 AY-3-8910 (2 MOCKINGBOARD
-    // SLOT#4/SLOT#5)" and its player writes $C4xx and $C5xx in one
-    // interleaved pass, panning A left, B centre, C right across the pair.
-    // The dedup gate silently emptied the second slot (a log line, no UI
-    // feedback), and since the card's own detection scan still found the
-    // first one the demo RAN — playing half its voices. These cards carry no
-    // media, and `AudioCoordinator::persist` already writes a per-slot
-    // volume key for each live card, so nothing else stood in the way.
+    // Sound cards: TRIBU (the Unreeeal Superhero 3 tribute in the tracked
+    // corpus) is a TWO-CARD release. Its `Sources/pts.a` is labelled "use 4
+    // AY-3-8910 (2 MOCKINGBOARD SLOT#4/SLOT#5)" and its player writes $C4xx
+    // and $C5xx in one pass, panning A left, B centre, C right across the
+    // pair; with one card it runs, playing half its voices. They carry no
+    // media, and `AudioCoordinator::persist` keeps a volume key per slot.
     // The MEGA Audio emulates TWO Mockingboards, each in a slot of its own
     // ([B] MEGA Audio User's Guide v0.01, p. 13): two POM2 cards.
     return cardKey == "mockingboard" || cardKey == "mockingboard_i" || cardKey == "mockingboard_c" ||
@@ -217,18 +212,15 @@ SlotConfigurationCoordinator::writeDraftKeys(Settings& settings,
         // In a session, a slot the user did not touch is the SESSION's
         // card, not a choice: its key keeps the user's own value.
         if (sessionBaseline && draft[i] == (*sessionBaseline)[i]) continue;
-        // slotKeyShouldPersist also skips a slot resolve() emptied: Apply
-        // used to write "" there, so a ][+ Videoterm was gone after any
-        // Apply on a //e (bug hunt 2026-10-27).
+        // slotKeyShouldPersist also skips a slot resolve() emptied: writing
+        // "" there would lose a ][+'s Videoterm after any Apply on a //e.
         if (!slotKeyShouldPersist(cfg, s, draft[i],
                                   savedSlotCardKey(settings, cfg, s),
                                   dedupCleared(s)))
             continue;
         const std::string key = slotCardSettingKey(cfg, s);
         // `capture`, not getString: an undo has to put an ABSENT key back as
-        // absent. Writing "" over one says "no card" where the file said
-        // "use the default map", so a refused Apply on a fresh install
-        // emptied every slot for good.
+        // absent ("use the default map"); "" would mean "no card".
         const Settings::Saved before = settings.capture(key);
         w.wasPresent[i] = before.present;
         w.was[i]        = before.value;
@@ -246,8 +238,7 @@ std::string savedSlotCardKey(const Settings& settings,
     // See the header: an absent `iic_rgb_adapter` inherits the pre-split
     // `slot_7_card`, but only when it names the adapter AND the saved
     // configuration is a //c's — a //e's slot 7 (its fresh-install default
-    // is the Chat Mauve) is not a //c DB-15 choice: a plain //c came up with
-    // the adapter after any //e quit (bug hunt 2026-12-09).
+    // is the Chat Mauve) is not a //c DB-15 choice.
     if (cfg.noPhysicalSlots && slot == 7 &&
         settings.getString("slot_7_card", "") == "chatmauve" &&
         profileConfig(profileFromKey(settings.getString("system_profile", ""))).noPhysicalSlots)
@@ -342,9 +333,8 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
         if (!cfg.noPhysicalSlots || effectivePlan_[slot].empty()) continue;
         // Slot 7 only: the adapter is the rear DB-15, never the slot-3
         // expansion header (`slotKeyIsUserChoice` takes only a Mockingboard
-        // there). A hand-edited `iic_expansion_card=chatmauve` plugged it at
-        // slot 3, and the single-instance pass then dropped slot 7's
-        // (bug hunt 2026-12-17).
+        // there). A hand-edited `iic_expansion_card=chatmauve` must not plug
+        // it at slot 3: the single-instance pass would then drop slot 7's.
         if (slot == 7 && effectivePlan_[slot] == "chatmauve" && !builtinRgb) {
             log().info("Slots",
                 "Slot " + std::to_string(slot) +
@@ -358,9 +348,9 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
         // once written to (`SlotPeripheral::iicRomWindowPage`,
         // `Memory::iicExpansionAwake_`); the machine's own IOU mouse keeps
         // slot 4. POM2 holds it on virtual slot 3 only, read from
-        // `iic_expansion_card` — a //e's Mockingboard in slot 3 or 7 used to
-        // come along into every //c. DIGIDREAM, a "SPECIAL IIc/MB4C" release
-        // in the corpus, prints "KO" and spins without one.
+        // `iic_expansion_card`, so a //e's Mockingboard does not come along.
+        // DIGIDREAM, a "SPECIAL IIc/MB4C" release in the corpus, prints "KO"
+        // and spins without one.
         if (slot == 3 && effectivePlan_[slot] == "mockingboard") {
             log().debug("Slots",
                 "Slot " + std::to_string(slot) +
@@ -400,12 +390,9 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
             "Slot " + std::to_string(slot) + " requested '" + card +
             "' but that card is already in slot " + std::to_string(first) +
             " — leaving slot " + std::to_string(slot) + " empty");
-        // Remember WHAT was dropped. The plan now says "empty" while the
-        // user's saved `slot_N_card` still names the card, and the shutdown
-        // writer persists the plan — so without this it wrote "" over a key
-        // the user never touched, losing the card for good on the next
-        // launch. (hunt #4 #7: the Abstraction Levels swap is the reliable
-        // way to trip it.)
+        // Remember WHAT was dropped, so the shutdown writer, which persists
+        // the plan, does not write "" over a `slot_N_card` the user never
+        // touched. The Abstraction Levels swap is the reliable way here.
         dedupCleared_[slot] = card;
         effectivePlan_[slot].clear();
     }

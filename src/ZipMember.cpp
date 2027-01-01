@@ -93,8 +93,8 @@ namespace {
 
 // `len` bytes at `pos` lie inside a buffer of `n`. By subtraction: the
 // offsets come from the file as uint32, and on wasm32 (a 32-bit size_t)
-// `cd + 46 > n` wrapped for cd = 0xFFFFFFF0, passed, and the next read
-// indexed before the buffer (bug hunt 2026-11-17, ASan in the browser).
+// `cd + 46 > n` wraps for cd = 0xFFFFFFF0, passes, and the next read
+// indexes before the buffer.
 bool fits(std::size_t pos, std::size_t len, std::size_t n)
 {
     return pos <= n && n - pos >= len;
@@ -140,16 +140,13 @@ bool listZipEntries(const std::vector<std::uint8_t>& zip,
         entries.push_back(std::move(e));
         cd += 46 + nameLen + zle16(zip, cd + 30) + zle16(zip, cd + 32);
     }
-    // One entry, one stretch of the file. A zip writer lays its members out
-    // one after the other; entries that share a local header (or start
-    // inside another's data) let a few KB of archive declare the same
-    // compressed block thousands of times over, and every reader that
-    // unpacks "all the members" writes it thousands of times (bug hunt
-    // 2026-12-01: 3,294 bytes wrote 40 MB into the media cache). Sorted by
-    // offset, each must start at or past the end of the one before: its
-    // 30-byte header, the name and extra its local header states when that
-    // header is readable, and its compressed size (none counted for a zip64
-    // marker, which this reader does not unpack anyway).
+    // One entry, one stretch of the file, as a zip writer lays them out:
+    // entries that share a local header (or start inside another's data) let
+    // 3 KB of archive unpack to 40 MB.
+    // Sorted by offset, each must start at or past the end of the one
+    // before: its 30-byte header, the name and extra its local header states
+    // when that header is readable, and its compressed size (none counted
+    // for a zip64 marker, which this reader does not unpack anyway).
     std::vector<const ZipEntry*> byOffset;
     byOffset.reserve(entries.size());
     for (const auto& e : entries) byOffset.push_back(&e);
@@ -353,8 +350,7 @@ bool gunzip(const std::vector<std::uint8_t>& gz, std::vector<std::uint8_t>& out,
     std::size_t have = 0;
     out.resize(hint + 1);                   // one spare: an overrun shows as Full
     // [B] RFC 1952 §2.2: "A gzip file consists of a series of members", their
-    // contents one after the other. Until 2026-12-23 only the first was read,
-    // against the LAST trailer: two equal members gave one of them, silently.
+    // contents one after the other, each checked against its OWN trailer.
     for (std::size_t p = 0; p < gz.size();) {
         if (p && std::all_of(gz.begin() + static_cast<std::ptrdiff_t>(p), gz.end(),
                              [](std::uint8_t b) { return b == 0; })) break;   // padding, as gzip(1)

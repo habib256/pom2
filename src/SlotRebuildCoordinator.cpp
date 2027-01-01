@@ -99,9 +99,7 @@ void SlotRebuildCoordinator::beginLocked(const StateAccess& state)
     runHook(hooks_.detachAudioSources);
     runHook(hooks_.detachFrontendViews);
     runHook(hooks_.resetPrinterCursor);
-    // The display's card pointers too, BEFORE the bus frees the cards: they
-    // pointed at freed cards between clear() and this hook (bug hunt
-    // 2026-12-09; no reader ran in that window, the invariant broke).
+    // The display's card pointers too, BEFORE the bus frees the cards.
     runHook(hooks_.detachDisplayCard);
 
     // Network workers were already joined in `stopHostWorkers` (lock
