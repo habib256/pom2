@@ -8,6 +8,7 @@
 #include "BurstMonitor.h"   // palMonitorKey: the PAL monitor option's spellings
 
 #include <cstdio>
+#include <clocale>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -43,6 +44,9 @@ void visit(const char* key, const char* value, void*)
 // A frontend with core options v2 that answers no value (every option at its
 // default) and counts the visibility calls it is sent.
 int displayCalls = 0;
+const char* machine = "auto";
+const char* mouse = "disabled";
+bool modelVisible = false, midiVisible = true;
 bool RETRO_CALLCONV countingEnvironment(unsigned command, void* data)
 {
     switch (command) {
@@ -54,8 +58,19 @@ bool RETRO_CALLCONV countingEnvironment(unsigned command, void* data)
         return true;
     case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:
         return true;
-    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
+    case RETRO_ENVIRONMENT_GET_VARIABLE: {
+        auto& v = *static_cast<retro_variable*>(data);
+        if (!std::strcmp(v.key, "pom2_machine")) v.value = machine;
+        else if (!std::strcmp(v.key, "pom2_mouse")) v.value = mouse;
+        else return false;
+        return true;
+    }
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY: {
+        const auto& d = *static_cast<retro_core_option_display*>(data);
+        if (!std::strcmp(d.key, "pom2_mouse_model")) modelVisible = d.visible;
+        if (!std::strcmp(d.key, "pom2_midi")) midiVisible = d.visible;
         ++displayCalls;
+    }
         return true;
     default:
         return false;
@@ -87,6 +102,18 @@ int main()
     using pom2::libretro::percentValue;
     pom2::libretro::forEachOptionValue(visit, nullptr);
     checkVisibilityAfterReRegistration();
+    machine = "iic";
+    pom2::libretro::updateOptionVisibility(countingEnvironment);
+    check(!midiVisible, "MIDI needs a slot");
+    machine = "iie";
+    mouse = "enabled";
+    pom2::libretro::updateOptionVisibility(countingEnvironment);
+    check(modelVisible && midiVisible, "built-in mouse to slot mouse changes menu");
+    check(percentValue(std::string_view("50%\0x", 5), -1) == -1, "embedded NUL invalidates a percentage");
+    if (std::setlocale(LC_NUMERIC, "fr_FR.UTF-8")) {
+        check(percentValue("12.5%", -1) == 0.125f, "decimal point with French locale");
+        std::setlocale(LC_NUMERIC, "C");
+    }
     check(percents > 30, "the percentage options were found (" + std::to_string(percents) + " values)");
     check(palMonitors == pom2::kPalMonitorCount, "the PAL monitor option offers every monitor");
     check(percentValue("12.5%", -1.0f) == 0.125f, "12.5% is an eighth");

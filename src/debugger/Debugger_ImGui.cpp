@@ -1567,7 +1567,7 @@ bool Debugger_ImGui::loadSourceMapFile(const std::string& path)
     acme::Conversion report;
     const bool isAcme=acme::looksLikeReport(text);
     const bool cc65=!isAcme && (cc65dbg::isDebugFilePath(path) ||
-                                text.compare(0,14,"version\tmajor=")==0);
+                                debuggerTextWithoutBom(text).compare(0,14,"version\tmajor=")==0);
     // A !pseudopc address may name a label: the ones loaded in Symbols.
     auto label = [this](std::string_view name, long long& value) {
         uint16_t addr = 0;

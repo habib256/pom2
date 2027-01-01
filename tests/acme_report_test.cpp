@@ -371,6 +371,24 @@ void testPseudoPcShapes()
     assert(m.line(0x1006) == 7);
     assert(m.c.unresolved == 0 && m.c.skipped == 0);
 
+    // ACME 0.97: !word * records the runtime PC in the report's bytes.
+    r = "; ******** Source: pc.a\n";
+    r += row(1, "", "", "*=$1000");
+    r += row(2, "1000", "0080", "!pseudopc 0b1000000000000000 { !word * }");
+    r += row(3, "1002", "0090", "!if 1 {!pseudopc $9000 { !word * }}");
+    r += row(4, "", "", "!pseudopc $a000 {");
+    r += row(5, "1004", "00a0", " !word *");
+    r += row(6, "1006", "0610", "}:!word *");
+    r += row(7, "", "", "here+2 = $4567");
+    r += row(8, "1008", "6745", "!pseudopc here { !word * }");
+    assert(load(m, r));
+    assert(m.line(0x8000) == 2 && m.line(0x9000) == 3 && !m.line(0x1002));
+    assert(m.line(0xA000) == 5 && m.line(0x1006) == 6 && !m.line(0xA002));
+    assert(m.line(0x4567) == 8 && !m.c.unresolved);
+    const auto plain = m.c.text;
+    r.insert(0, "\xEF\xBB\xBF");
+    assert(acme::looksLikeReport(r) && load(m, r) && m.c.text == plain);
+
     // [B] ACME docs/QuickRef.txt: `<` and `>` apply after the sum, so
     // `>buf+1` is `>(buf+1)`, $12, and not $12 + 1.
     r = "\n; ******** Source: prio.a\n";
@@ -484,6 +502,17 @@ void testEdges()
     r += row(3, "0810", "ea", "\tnop");
     assert(load(m, r));
     assert(m.line(0x0808) == 1 && m.line(0x0809) == 0 && m.line(0x0810) == 3);
+
+    // ACME 0.97 Zem: a leading origin sets the start, a trailing skip
+    // separates this row from the next. Check actual debugger lookups.
+    r = "; ******** Source: demo.a\n";
+    r += row(1, "2000", "0000000000000000...", "!fill 9,0 : !skip 7");
+    r += row(2, "2010", "ea", "nop");
+    r += row(3, "2100", "0000000000000000...", "*=$2100 : !fill 16,0");
+    r += row(4, "2110", "ea", "nop");
+    assert(load(m, r));
+    assert(m.line(0x2008) == 1 && m.line(0x2009) == 0 && m.line(0x200F) == 0);
+    assert(m.line(0x210F) == 3 && m.line(0x2110) == 4);
 
     // Sniffing: the report's banner, not a cc65 .dbg nor a .p2map.
     assert(acme::looksLikeReport(kAcme097));

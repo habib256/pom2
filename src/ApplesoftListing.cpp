@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <string_view>
 
 namespace pom2::applesoft {
 
@@ -64,9 +65,13 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
     const uint32_t end = start + static_cast<uint32_t>(
         std::min<std::size_t>(maxBytes, 0x10000u - start));
     auto word = [&](uint32_t a) { return uint16_t(peek(uint16_t(a)) | peek(uint16_t(a + 1)) << 8); };
-    while (at + 4 <= end) {
+    while (at + 2 <= end) {
         const uint16_t next = word(at);
-        if (next == 0) break;
+        if (next == 0) {
+            if (report) report->complete = true;
+            break;
+        }
+        if (at + 4 > end) break;
         const uint16_t lineNumber = word(at + 2);
         out += std::to_string(lineNumber);
         out += ' ';
@@ -114,7 +119,11 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
             const char c = char(b & 0x7F);
             const bool literalDel = b == 0x7F && (quoted || rem || data);
             const bool keep = literalDel || (c >= 0x01 && c < 0x7F && c != '\n' && c != '\r');
-            if (!keep && b < 0x80) lost();
+            // Outside literal regions the //e folds bytes >= 'a', drops
+            // blanks and turns raw shorthand and operators into tokens.
+            constexpr std::string_view retokenized = " \t?&+-*/^>=<";
+            if (b < 0x80 && (!keep || (!quoted && !rem && !data &&
+                (c >= 'a' || retokenized.find(c) != std::string_view::npos)))) lost();
             out += keep ? c : '?';
             spaced = c == ' ';
             ours   = false;

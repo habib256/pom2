@@ -174,7 +174,6 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         ImGui::TextUnformatted(sizeText);
         if (picked) {
             if (browserForSave) {
-                std::snprintf(filePath, sizeof(filePath), "%s", pom2::utf8(f.path()).c_str());
                 std::snprintf(browserSaveName, sizeof(browserSaveName), "%s", name.c_str());
             } else {                       // Load or Import: act immediately
                 performFileAction(false, browserSaveKind, browserImport, pom2::utf8(f.path()));

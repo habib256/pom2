@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "disk_playlist.hpp"
+#include "playlist_lines.hpp"
 #include "MediaAutosave.h"
 #include "ReadWholeFile.h"
 #include "TwoImgHeader.h"
@@ -11,7 +12,6 @@
 #include <array>
 #include <cstdint>
 #include <fstream>
-#include <sstream>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -28,14 +28,7 @@ std::string extension(const std::filesystem::path& path)
     return suffix;
 }
 
-std::string_view trim(std::string_view text)
-{
-    constexpr std::string_view whitespace = " \t\r\n\v\f";
-    const auto first = text.find_first_not_of(whitespace);
-    if (first == std::string_view::npos)
-        return {};
-    return text.substr(first, text.find_last_not_of(whitespace) - first + 1);
-}
+using playlist::trim;
 
 /// The whole of a regular file into `out`, or `error` set and false.
 template <class Bytes>
@@ -77,7 +70,11 @@ DiskEntry diskEntry(std::filesystem::path path, std::string_view label,
     }
     std::vector<std::uint8_t> bytes;
     if (!readFile(path, location, bytes, error)) return {};
-    std::string name = label.empty() ? pom2::utf8(path.stem()) : std::string(label);
+    if (bytes.empty()) {
+        error = location + ": empty disk image: " + pom2::utf8(path);
+        return {};
+    }
+    std::string name = pom2::utf8OrWindows1252(label.empty() ? pom2::utf8(path.stem()) : label);
     return {std::move(path), std::move(name), pom2::hashMediaBytes(bytes.data(), bytes.size())};
 }
 
@@ -144,17 +141,13 @@ std::vector<DiskEntry> loadDiskList(const std::filesystem::path& content, std::s
 
     std::string text;
     if (!readFile(source, "M3U playlist", text, error)) return {};
-    std::istringstream stream(text);
+    playlist::Lines lines(text);
     std::vector<DiskEntry> disks;
-    std::string line;
+    std::string_view entry;
     std::string pendingLabel;
     std::size_t lineNumber = 0;
-    while (std::getline(stream, line)) {
+    while (lines.next(entry)) {
         ++lineNumber;
-        std::string_view entry = line;
-        if (lineNumber == 1 && entry.substr(0, 3) == "\xef\xbb\xbf")
-            entry.remove_prefix(3);
-        entry = trim(entry);
         const auto entryLocation = location + ":" + std::to_string(lineNumber);
         if (entry.find('\0') != std::string_view::npos) {
             error = entryLocation + ": unexpected null byte";
@@ -188,7 +181,7 @@ std::vector<DiskEntry> loadDiskList(const std::filesystem::path& content, std::s
             error = entryLocation + ": cannot resolve disk image path";
             return {};
         }
-        if (disks.size() >= 256) {
+        if (disks.size() >= playlist::maxDisks) {
             error = location + ": more than 256 disk images";
             return {};
         }

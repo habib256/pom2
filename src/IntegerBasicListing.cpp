@@ -134,7 +134,7 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
         // program must not send the listing wandering.
         if (len < 4) break;
         const uint32_t lineEnd = at + len;
-        if (lineEnd > end) break;
+        if (lineEnd > end || byteAt(lineEnd - 1) != kEol) break;
 
         out += std::to_string(uint16_t(byteAt(at + 1) | byteAt(at + 2) << 8));
         out += ' ';

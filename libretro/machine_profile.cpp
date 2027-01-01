@@ -101,6 +101,11 @@ Machine namedMachine(MachineKind kind)
 
 namespace {
 
+std::uint32_t chunkSize(const unsigned char* p)
+{
+    return p[0] | (p[1] << 8) | (p[2] << 16) | (std::uint32_t(p[3]) << 24);
+}
+
 // [B] WOZ 2.1 reference, META chunk: tab-separated key / value lines, and
 // requires_machine lists 2|2+|2e|2c|2e+|2gs|2c+|3|3+.
 // One META field ("key<TAB>value" lines), or "" when there is no META.
@@ -112,11 +117,12 @@ std::string metaField(std::ifstream& file, const std::string& field)
         unsigned char head[8];
         file.seekg(at);
         if (!file.read(reinterpret_cast<char*>(head), 8)) return {};
-        const std::uint32_t size = head[4] | (head[5] << 8) | (head[6] << 16) | (std::uint32_t(head[7]) << 24);
+        const std::uint32_t size = chunkSize(head + 4);
         if (std::memcmp(head, "META", 4) == 0) {
             if (size > (1u << 20)) return {};
             std::string meta(size, '\0');
             if (!file.read(meta.data(), size)) return {};
+            for (char& c : meta) if (c == '\r') c = '\n';
             // The key at the start of a line: "title" must not match "subtitle".
             auto key = meta.find(field + "\t");
             while (key != std::string::npos && key > 0 && meta[key - 1] != '\n')
@@ -146,7 +152,8 @@ std::uint16_t metaRequiredMachines(std::ifstream& file)
         auto bar = list.find('|', start);
         if (bar == std::string::npos) bar = list.size();
         std::string name = list.substr(start, bar - start);
-        while (!name.empty() && name.back() == ' ') name.pop_back();
+        const auto first = name.find_first_not_of(" ");
+        if (first != std::string::npos) name = name.substr(first, name.find_last_not_of(" ") - first + 1);
         for (const auto& [text, bit] : kNames)
             if (name == text) bits |= bit;
         start = bar + 1;
@@ -172,7 +179,7 @@ std::uint16_t wozCompatibleHardware(const std::filesystem::path& path)
         return 0;
     // WOZ 1 has the same META chunk and no hardware word (Genetic Drift).
     const unsigned char* info = head.data() + 20;
-    const std::uint16_t bits = woz2 && info[0] >= 2
+    const std::uint16_t bits = woz2 && chunkSize(head.data() + 16) >= 42 && info[0] >= 2
         ? static_cast<std::uint16_t>((info[40] | (info[41] << 8)) & woz::kKnownHardware) : 0;
     return bits ? bits : static_cast<std::uint16_t>(metaRequiredMachines(file) & woz::kKnownHardware);
 }
@@ -196,7 +203,7 @@ bool wozBoots13Sector(const std::filesystem::path& path)
     if (std::memcmp(head.data(), "WOZ2", 4) != 0 || std::memcmp(head.data() + 12, "INFO", 4) != 0)
         return false;
     const unsigned char* info = head.data() + 20;
-    return info[0] >= 2 && (info[38] == 2 || info[38] == 3);
+    return chunkSize(head.data() + 16) >= 39 && info[0] >= 2 && (info[38] == 2 || info[38] == 3);
 }
 
 bool isDixImage(const std::filesystem::path& path)

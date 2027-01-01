@@ -20,6 +20,7 @@
 #include "Utf8Path.h"
 
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <fstream>
 #include <mutex>
@@ -102,7 +103,9 @@ std::string hostNameMapKey(const fs::path& dir)
     // pom2::utf8, not generic_u8string(): on Windows that one THROWS on a
     // path holding a lone surrogate, with no catch on the mount path.
     std::string k = pom2::utf8(dir.lexically_normal());
+#ifdef _WIN32
     for (char& c : k) if (c == '\\') c = '/';
+#endif
     while (k.size() > 1 && k.back() == '/') k.pop_back();
     return k;
 }
@@ -123,9 +126,20 @@ SyncedState readSynced(const std::set<std::string>* sticky, const std::string& i
     if (it == sticky->end() || it->compare(0, prefix.size(), prefix) != 0 ||
         it->size() < prefix.size() + 33) return {};
     const std::string s = it->substr(prefix.size());
-    SyncedState out{true, std::stoull(s.substr(0, 16), nullptr, 16), s[16] == 'L',
-                    s[17] != '-', 0, s.substr(33)};
-    if (out.hasHostHash) out.hostHash = std::stoull(s.substr(17, 16), nullptr, 16);
+    const auto parseHash = [&](size_t offset, std::uint64_t& value) {
+        const auto first = s.data() + offset;
+        const auto parsed = std::from_chars(first, first + 16, value, 16);
+        return parsed.ec == std::errc{} && parsed.ptr == first + 16;
+    };
+    SyncedState out;
+    if (!parseHash(0, out.hash) || (s[16] != 'L' && s[16] != 'U')) return {};
+    out.locked = s[16] == 'L';
+    out.hasHostHash = s.compare(17, 16, "----------------") != 0;
+    if (out.hasHostHash && !parseHash(17, out.hostHash)) return {};
+    out.leaf = s.substr(33);
+    if (out.leaf.find('\0') != std::string::npos || out.leaf == "." || out.leaf == ".." ||
+        pom2::fsPath(out.leaf).has_parent_path()) return {};
+    out.known = true;
     return out;
 }
 
@@ -136,6 +150,7 @@ void writeSynced(std::set<std::string>* sticky, const std::string& id, const Syn
     for (auto it = sticky->lower_bound(prefix);
          it != sticky->end() && it->compare(0, prefix.size(), prefix) == 0;)
         it = sticky->erase(it);
+    if (!state.known) return;
     char text[40];
     std::snprintf(text, sizeof text, "%016llx%c", static_cast<unsigned long long>(state.hash),
                   state.locked ? 'L' : 'U');
@@ -169,19 +184,11 @@ static std::string foldHostCase(std::string s)
 // contents. A name going back to its OWN host file is `exactOnly` (still
 // recorded in `folded`): a case-sensitive folder may hold `Foo.txt` and
 // `FOO.TXT` as two files, each going back home.
-std::string reserveHostName(std::unordered_set<std::string>& used,
-                            const std::string& name,
-                            std::unordered_set<std::string>* folded,
-                            bool exactOnly)
+// A finite directory always has a free suffix. Visit each candidate once,
+// including when a directory must skip files already present on disk.
+template<class Take>
+static std::string reserveSpelling(const std::string& name, Take take)
 {
-    auto take = [&](const std::string& cand) {
-        if (used.count(cand) ||
-            (folded && !exactOnly && folded->count(foldHostCase(cand))))
-            return false;
-        used.insert(cand);
-        if (folded) folded->insert(foldHostCase(cand));
-        return true;
-    };
     if (take(name)) return name;
     // Before the tag or the extension that carries the type: `NOTES.1.txt`,
     // `PIC.1#062000`. After it, the copy would come back as a typeless BIN.
@@ -193,11 +200,25 @@ std::string reserveHostName(std::unordered_set<std::string>& used,
     // The tag alone, without the extension `nulib2 -ee` adds after it: one that
     // repeats the name's own would no longer match it behind `.1`.
     const std::string tail = name.substr(stem.size(), tagged ? 7 : std::string::npos);
-    for (int i = 1; i < 10000; ++i) {
+    for (std::size_t i = 1;; ++i) {
         std::string cand = stem + "." + std::to_string(i) + tail;
         if (take(cand)) return cand;
     }
-    return name;                      // pathological — 10 000 clashing entries
+}
+
+std::string reserveHostName(std::unordered_set<std::string>& used,
+                            const std::string& name,
+                            std::unordered_set<std::string>* folded,
+                            bool exactOnly)
+{
+    return reserveSpelling(name, [&](const std::string& cand) {
+        if (used.count(cand) ||
+            (folded && !exactOnly && folded->count(foldHostCase(cand))))
+            return false;
+        used.insert(cand);
+        if (folded) folded->insert(foldHostCase(cand));
+        return true;
+    });
 }
 
 std::string reserveHostDirName(std::unordered_set<std::string>& used, std::unordered_set<std::string>& folded,
@@ -212,16 +233,14 @@ std::string reserveHostDirName(std::unordered_set<std::string>& used, std::unord
         if (!fs::exists(fs::symlink_status(p, ec))) return false;
         return !fs::is_directory(p, ec) || (leaf != name && served(leaf));
     };
-    if (!taken(name) && used.count(name) == 0 && (exactOnly || folded.count(foldHostCase(name)) == 0))
-        return reserveHostName(used, name, &folded, exactOnly);
-    // On copies: a name passed over here is still free for the file that has it.
-    auto triedUsed = used;
-    auto triedFolded = folded;
-    std::string leaf = reserveHostName(triedUsed, name, &triedFolded);
-    for (int i = 0; i < 10000 && taken(leaf); ++i) leaf = reserveHostName(triedUsed, name, &triedFolded);
-    used.insert(leaf);
-    folded.insert(foldHostCase(leaf));
-    return leaf;
+    return reserveSpelling(name, [&](const std::string& leaf) {
+        const auto key = foldHostCase(leaf);
+        if (used.count(leaf) || ((!exactOnly || leaf != name) && folded.count(key)) || taken(leaf))
+            return false;
+        used.insert(leaf);
+        folded.insert(key);
+        return true;
+    });
 }
 
 void recordFolderScanStart(const std::string& hostFolder)

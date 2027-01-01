@@ -25,16 +25,22 @@ alone. `plotPage` under a white pen lights the dot and nothing else, which on th
   blue over orange light both dots of a pair: white.)
 - Only sprites keep see-through holes: an HGR one through `placeSprite` and its blend, a DHGR one through
   `PaintClip::seeThrough`.
-- A copied white run keeps its dots at any offset (a hue snaps to its column). `PaintClip::pal` carries bit 7 of the
+- An ordinary HGR paste keeps dot positions. Moving by one column swaps blue with orange and violet with green. `PaintClip::pal` carries bit 7 of the
   source bytes, which white cannot imply: a white paste sets it, as a hue does, and a sprite made from a selection takes
   its palette from it.
 - FlipH and Rot put hue dots back on columns of the parity the clip had them on (`flipClipH`, `turnClipCW`): dot for dot,
-  turned blue would be white.
+  turned blue would be white. For an even-width horizontal flip, each reflected hue dot returns to its own
+  two-dot pair. This keeps the first and second pairs from losing a dot to the same destination column.
 - `Clip::sixteen` tags 16-colour clips (copy / cut / paste in GR, DHGR, DLGR, with FlipH / V / Rot90). `Clip::blockMode`
   is recorded at copy time, must match in `clipUsableHere()`, and is passed to `rotateClipCW`, block-aware for GR / DLGR
   clips (stored at canvas-pixel resolution, one sample per 7×4 block). GR, DLGR and DHGR are all `sixteen`, so the
-  current mode cannot stand in for the clip's. `clipUsableHere` is compile-verified only: the headless
-  `hgr_paint_editor` does not exercise it yet.
+  current mode cannot stand in for the clip's.
+- The toolbar and Ctrl+V share `startPaste`. A live selection supplies its
+  upper-left corner. Stale coordinates are ignored after Escape or a page switch.
+- `pasteFloatingAt` handles both click and Enter. Repeat applies to HGR masks
+  and transparent DHGR sprites. An opaque page from Disk Commander and an
+  ordinary copied rectangle finish after one placement. The headless
+  `grouik_stamp` test covers both sprite types and paste in all four modes.
 
 ## Fill
 

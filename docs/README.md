@@ -141,6 +141,20 @@ open or unknown? The [CHANGELOG](../CHANGELOG.md) has the fixes.
 - [12-30, round 6](audits/bug-hunt-2026-12-30-round6.md): IWM windows, Hayes modem, ImageWriter I, Applicard, SC-01A.
 - [12-30, round 7](audits/bug-hunt-2026-12-30-round7.md): WOZ and flux images, disk recovery, Epson heads, 6845.
 - [12-30, round 8](audits/bug-hunt-2026-12-30-round8.md): wide WOZ tracks, 6522 T1, undocumented NOPs, E-Z Color.
+- [2027-01-01](audits/bug-hunt-2027-01-01.md) covers Libretro, debugger imports, WOZ reports and Markdown references.
+- [45 additional cases on 1 January 2027](audits/bug-hunt-2027-01-01-round2.md) cover host text, Libretro, debugger imports and archives.
+- [100 boundary cases on 1 January 2027](audits/bug-hunt-2027-01-01-round3.md) cover recordings, preferences, breakpoint conditions and timing.
+- [100 storage and archive cases on 1 January 2027](audits/bug-hunt-2027-01-01-round4.md) cover ProDOS folder sync, Squeeze, Binary II and AppleSingle.
+- [100 GROUiK Paint type cases](audits/bug-hunt-2027-01-01-round14.md) check page-sized characters across modes, Stamp, Undo and Redo.
+- [100 GROUiK Paint save cases](audits/bug-hunt-2027-01-01-round13.md) cover file tags, overwrite confirmation, cancellation and failed saves.
+- [100 GROUiK memory bank cases](audits/bug-hunt-2027-01-01-round12.md) cover CPU reads, Hex writes, absent RamWorks banks and language card navigation.
+- [100 GROUiK Beam Inspector cases](audits/bug-hunt-2027-01-01-round11.md) cover frame joins, visible switch markers and raw PAL and NTSC blanking cycles.
+- [100 GROUiK sprite and paste cases](audits/bug-hunt-2027-01-01-round10.md) cover HGR blends, repeated DHGR stamps, undo and selection placement.
+- [100 GROUiK listing and breakpoint input cases](audits/bug-hunt-2027-01-01-round9.md) cover branch predictions, numeric labels and banked ranges.
+- [100 GROUiK Paint history and breakpoint cases](audits/bug-hunt-2027-01-01-round8.md) cover conflicting edits, range activation and labels across builds.
+- [100 GROUiK editing cases on 1 January 2027](audits/bug-hunt-2027-01-01-round7.md) cover HGR editing, assembly, listing navigation, operand addresses and compact Hex windows.
+- [100 GROUiK workflow cases on 1 January 2027](audits/bug-hunt-2027-01-01-round6.md) cover rebuilt disks, laptop layouts, memory viewers, ACME and a separate PAL replay.
+- [100 document and BASIC cases on 1 January 2027](audits/bug-hunt-2027-01-01-round5.md) cover AppleWorks, preview exports and BASIC listings.
 
 ## History
 

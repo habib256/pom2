@@ -100,7 +100,12 @@ void testCodec()
         TimedInput t;
         t.cycle = 1000u + static_cast<uint64_t>(k) * 7u;
         t.event.kind = static_cast<InputEvent::Kind>(k);
-        t.event.a = -k; t.event.b = k * 3; t.event.c = 1;
+        // Device fields must fit the receiving hardware. Keep signed
+        // coverage in fields which this kind does not use.
+        t.event.a = 1; t.event.b = k % 2; t.event.c = 1;
+        if (t.event.kind == InputEvent::Kind::PasteRaw) {
+            t.event.a = -k; t.event.b = k * 3; t.event.c = -1;
+        }
         // The Clock entry's numbers must be ones a machine can run at
         // (clockEntryIsSane): a 4x accelerator, paced 18/4 of it.
         t.event.hz = 1022727.0 * k; t.event.stockHz = 1.5; t.event.machineHz = 4090908.25; t.event.ratio = 4.0;

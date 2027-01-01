@@ -23,6 +23,7 @@
 #include "BeamPosition.h"
 #include "Disassembler6502.h"
 #include "DisasmNavigation.h"
+#include <limits>
 
 #include <algorithm>
 #include <cstdint>
@@ -539,6 +540,24 @@ void testRomRegression()
         check(pom2::disasmPrevious(view, 0xC207) == 0xC205, "//e ROM $C207: back to $C205's LDA, not into it");
 }
 
+void testNavigationBeforeRedraw()
+{
+    std::vector<uint8_t> mem(0x10000, 0xEA);
+    const DisasmView view{mem.data(), Cpu6502Set::Nmos6502, nullptr};
+    DisasmWalk walk;
+    walk.anchorAt(view, 0x0C01);
+    std::vector<DisasmLine> lines;
+    walk.layout(view, 4, 10, lines);
+    mem[0x0BFF] = 0x85;
+    mem[0x0C00] = 0x59; // the previously cached NOP now looks like EOR abs,Y
+    check(walk.neighbour(view, 0x0C01, -1) == 0x0BFF, "Up after STA patch");
+    walk.scroll(view, -1);
+    check(walk.anchor() == 0x0BFF, "wheel up after STA patch");
+    walk.scroll(view, std::numeric_limits<int>::min());
+    walk.scroll(view, std::numeric_limits<int>::max());
+    check(walk.anchor() == 0x0BFF, "ignore impossible scroll deltas");
+}
+
 // Go to $0C00, the operand of $0BFF's STA $58, draws two `.BYTE` lines; "from
 // here", a new Go to, or an STA $59 assembled at $0BFF must turn them back
 // into an instruction.
@@ -651,6 +670,7 @@ void testDisassembleFromHere()
 int main()
 {
     testDisassembleFromHere();
+    testNavigationBeforeRedraw();
     testWalk();
     testBeam();
     testFollowTarget();

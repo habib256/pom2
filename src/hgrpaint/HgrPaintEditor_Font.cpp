@@ -249,8 +249,45 @@ bool hgrpaint::HgrPaintEditor::loadTextFont(const std::string& path, std::string
     return true;
 }
 
+int64_t hgrpaint::HgrPaintEditor::singleTextMark() const
+{
+    const std::string text(textBuf);
+    size_t index = 0;
+    const auto cp = text.empty() ? 0u : nextCodePoint(text, index);
+    return cp && index == text.size() ? textFont.resolvedCodePoint(cp) : -1;
+}
+
+bool hgrpaint::HgrPaintEditor::fitTextToPage(uint32_t mark)
+{
+    int lo = PaintFont::kMinPx, hi = PaintFont::kMaxPx;
+    bool found = false;
+    while (lo <= hi) {
+        const int size = (lo + hi) / 2;
+        const auto glyph = fontFace->render(mark, size, fontThreshold,
+                                            logicalW(), kHiresHeight);
+        if (!glyph.w || !glyph.h) {
+            hi = size - 1;
+            continue;
+        }
+        lo = size + 1;
+        if (std::find(glyph.px.begin(), glyph.px.end(), 1) == glyph.px.end()) continue;
+        fontPx = size;
+        textX = textHomeX = (logicalW() - glyph.w) / 2 - glyph.x;
+        textY = (kHiresHeight - glyph.h) / 2 - glyph.y;
+        textPlaced = found = true;
+    }
+    if (!found) {
+        status = "No visible glyph to fit";
+        return false;
+    }
+    applyTextFont();
+    fittedText_ = textBuf;
+    return true;
+}
+
 void hgrpaint::HgrPaintEditor::applyTextFont()
 {
+    fittedText_.clear();
     switch (fontChoice) {
     case FontSource::AppleII:
         textFont = appleFont;
@@ -612,29 +649,13 @@ void hgrpaint::HgrPaintEditor::renderFontControls()
             ImGui::SetTooltip("Drag or Ctrl-click to type a size. Fit to page scales a single glyph.");
         // Fit the ink of one character, including its bearings. An em can
         // be much taller than the glyph and put its baseline off the page.
-        const std::string text(textBuf);
-        size_t index = 0;
-        const auto cp = text.empty() ? 0u : nextCodePoint(text, index);
-        const auto mark = cp && index == text.size() ? textFont.resolvedCodePoint(cp) : -1;
+        const auto mark = singleTextMark();
         if (fontFace && mark >= 0 && textToolUsable() && ImGui::Button("Fit to page")) {
-            int lo = PaintFont::kMinPx, hi = PaintFont::kMaxPx;
-            bool found = false;
-            while (lo <= hi) {
-                const int size = (lo + hi) / 2;
-                const auto glyph = fontFace->render(static_cast<uint32_t>(mark), size, fontThreshold,
-                                                    logicalW(), kHiresHeight);
-                if (!glyph.w || !glyph.h) {
-                    hi = size - 1;
-                    continue;
-                }
-                lo = size + 1;
-                if (std::find(glyph.px.begin(), glyph.px.end(), 1) == glyph.px.end()) continue;
-                fontPx = size;
-                textX = textHomeX = (logicalW() - glyph.w) / 2 - glyph.x;
-                textY = (kHiresHeight - glyph.h) / 2 - glyph.y;
-                textPlaced = focusTextInput = found = changed = true;
+            if (fitTextToPage(static_cast<uint32_t>(mark))) {
+                focusTextInput = true;
+                rememberFont();
+                changed = false;
             }
-            if (!found) status = "No visible glyph to fit";
         }
         ImGui::TextDisabled("Weight");
         {

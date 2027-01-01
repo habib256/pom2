@@ -56,10 +56,13 @@ const char* keyword(uint8_t t);
 /// program that has them does not come back from its own listing: a byte
 /// above the last token ($EB-$FF — real LIST prints pieces of the error
 /// messages for those), a token inside a string or a REM (it is written as
-/// its keyword, and typed back as letters), a CR or LF. They can only get
+/// its keyword, and typed back as letters), a CR or LF, or a raw byte the
+/// tokenizer would fold, discard or replace with a single token outside
+/// literals (including spaces, lowercase and operators). They can only get
 /// into a program by POKE or from another tool; the caller should say so
 /// rather than hand over a listing that looks complete.
 struct ListReport {
+    bool complete = false;  ///< reached a two-byte zero link inside the range
     int untypable = 0;      ///< bytes the text does not reproduce
     int firstLine = -1;     ///< line number of the first one, or -1
 };

@@ -27,11 +27,20 @@ inline std::string_view debuggerTextWithoutBom(std::string_view text)
     return text;
 }
 
+inline std::string_view debuggerNextLine(std::string_view& text)
+{
+    const auto line = text.substr(0, text.find_first_of("\r\n"));
+    text.remove_prefix(line.size());
+    if (!text.empty()) text.remove_prefix(text.substr(0, 2) == "\r\n" ? 2 : 1);
+    return line;
+}
+
 class DebuggerSymbols {
     static bool hexPrefix(std::string_view text) {
         return text.substr(0, 2) == "0x" || text.substr(0, 2) == "0X";
     }
 public:
+    static constexpr std::size_t maxFileBytes = 4 * 1024 * 1024;
     static bool address(std::string_view text, uint16_t& out) {
         if (!text.empty() && text.front() == '$') text.remove_prefix(1);
         else if (hexPrefix(text)) text.remove_prefix(2);
@@ -54,7 +63,10 @@ public:
         return resolveName(name, out) || address(name, out);
     }
 
-    bool resolveLocation(std::string_view text, DebugAddress& out) const {
+    // Report the name actually used, so a numeric address cannot accidentally
+    // follow a similarly spelled symbol on the next build.
+    bool resolveLocation(std::string_view text, DebugAddress& out,
+                         std::string* usedName = nullptr) const {
         DebugAddress value;
         const auto colon = text.find(':');
         const bool qualified = colon != std::string_view::npos &&
@@ -64,13 +76,22 @@ public:
         // happens to use that spelling. Bare tokens can still name labels.
         if ((target.substr(0, 1) == "$" || hexPrefix(target)) && address(target, value.addr)) {
             out = value;
+            if (usedName) usedName->clear();
             return true;
         }
         const auto named = names_.find(std::string(text));
-        if (named != names_.end()) { out=named->second; return true; }
+        if (named != names_.end()) {
+            out = named->second;
+            if (usedName) *usedName = named->first;
+            return true;
+        }
         if (colon != std::string_view::npos && !qualified) return false;
-        if (!(qualified ? resolve(target, value.addr) : address(target, value.addr))) return false;
-        out=value; return true;
+        const auto local = qualified ? names_.find(std::string(target)) : names_.end();
+        if (local != names_.end()) value.addr = local->second.addr;
+        else if (!address(target, value.addr)) return false;
+        if (usedName) *usedName = local == names_.end() ? std::string{} : local->first;
+        out = value;
+        return true;
     }
 
     const auto& names() const { return names_; }
@@ -79,26 +100,32 @@ public:
     /// different cell.
     unsigned merge(const DebuggerSymbols& other) {
         unsigned conflicts = 0;
-        for (const auto& [name, at] : other.names_) {
-            auto result = names_.emplace(name, at);
-            if (!(physicalCell(result.first->second) == physicalCell(at))) ++conflicts;
+        // Visit each physical cell in the file's order of preference. Sorting
+        // by the written address would put aux0a15:$0123 before aux0:$8123.
+        for (const auto& entry : other.cells_) {
+            const auto& cell = entry.first;
+            bool first = true;
+            const auto consider = [&](const std::string& name) {
+                const auto& at = other.names_.at(name);
+                const auto inserted = names_.emplace(name, at);
+                if (physicalCell(inserted.first->second) != cell) {
+                    ++conflicts;
+                    return; // A later alias can still name this cell.
+                }
+                if (first) {
+                    first = false;
+                    if (!cells_.emplace(cell, name).second && cells_.at(cell) != name)
+                        ++conflicts;
+                }
+                if (!inserted.second) return;
+                labels_.emplace(at, name);
+                if (cells_.at(cell) != name) aliases_[cell].push_back(name);
+            };
+            consider(entry.second);
+            const auto aliases = other.aliases_.find(cell);
+            if (aliases != other.aliases_.end())
+                for (const auto& name : aliases->second) consider(name);
         }
-        // A cell another file already names keeps that name; this file's
-        // names for it stay visible as aliases (and count as conflicts).
-        const auto alias = [&](const DebugAddress& cell, const std::string& name) {
-            auto& list = aliases_[cell];
-            if (cells_.at(cell) != name && std::find(list.begin(), list.end(), name) == list.end())
-                list.push_back(name);
-        };
-        for (const auto& [at, name] : other.labels_) {
-            const auto cell = physicalCell(at);
-            if (!(physicalCell(names_.at(name)) == cell)) continue;
-            if (cells_.emplace(cell, name).second) labels_.emplace(at, name);
-            else if (cells_.at(cell) != name) { ++conflicts; alias(cell, name); }
-        }
-        for (const auto& [cell, list] : other.aliases_)
-            for (const auto& name : list)
-                if (cells_.count(cell) && physicalCell(names_.at(name)) == cell) alias(cell, name);
         return conflicts;
     }
 
@@ -180,7 +207,7 @@ public:
     /// A line that cannot be read — an expression, a Merlin `]LOOP`
     /// variable, a malformed entry — is skipped and counted
     /// (unreadableLines()), as a constant wider than 16 bits is
-    /// (skippedConstants()); a file in which NOTHING could be read is still
+    /// (skippedConstants()); a file with no usable symbol is
     /// refused, as is an assignment giving a name a second address. A
     /// zero-padded bare equate (`BUF EQU 0300`) is read as hex and counted
     /// (legacyHexEquates()). A label list row giving a name a second address
@@ -193,12 +220,11 @@ public:
     /// (aliases()).
     bool load(std::string_view text, std::string& error) {
         error.clear();
-        if (text.size() > 4 * 1024 * 1024) { error = "Symbol file exceeds 4 MiB"; return false; }
-        struct Entry { std::string name; DebugAddress at; int rank; std::size_t order; };
-        std::map<std::string, DebugAddress> names;
+        if (text.size() > maxFileBytes) { error = "Symbol file exceeds 4 MiB"; return false; }
+        struct Entry { std::string name; DebugAddress at; int rank; };
+        std::map<std::string, std::size_t> positions;
         std::vector<Entry> entries;
-        std::istringstream input{std::string(debuggerTextWithoutBom(text))};
-        std::string line;
+        text = debuggerTextWithoutBom(text);
         std::size_t number = 0;
         std::size_t skipped = 0, unreadable = 0, firstUnreadable = 0, repeated = 0, firstRepeated = 0;
         std::size_t legacyHex = 0, firstLegacyHex = 0;
@@ -208,12 +234,18 @@ public:
                 if (std::tolower(static_cast<unsigned char>(a[i])) != b[i]) return false;
             return true;
         };
-        while (std::getline(input, line)) {
+        while (!text.empty()) {
+            std::string line(debuggerNextLine(text));
             ++number;
             const auto comment = line.find_first_of(";#");
-            const bool unused = comment != std::string::npos &&
-                                line.find("unused", comment) != std::string::npos;
-            if (comment != std::string::npos) line.resize(comment);
+            bool unused = false;
+            if (comment != std::string::npos) {
+                const auto marker = line.find_first_not_of(" \t", comment + 1);
+                unused = line[comment] == ';' && marker != std::string::npos &&
+                         line.compare(marker, 6, "unused") == 0 &&
+                         line.find_first_not_of(" \t", marker + 6) == std::string::npos;
+                line.resize(comment);
+            }
             const auto equals = line.find('=');
             if (equals != std::string::npos && line.find('=', equals + 1) == std::string::npos) line.replace(equals, 1, " = ");
             std::istringstream words(line);
@@ -263,32 +295,39 @@ public:
                 else if (!unreadable++) firstUnreadable = number;
                 continue;
             }
-            const auto prior = names.find(name);
+            const auto prior = positions.find(name);
             // A label LIST repeats a name at another address as a matter of
             // course: ld65 -Ln (V2.18, run 2026-12-16) writes a scoped label
             // by its own name, so two .procs with a `loop:` each list `.loop`
             // twice. The first address is kept, the others are counted
             // (repeatedNames). In an assignment it stays a refusal: an
             // assembler would have refused it too.
-            if (listForm && prior != names.end() && prior->second != addr) {
+            if (listForm && prior != positions.end() && entries[prior->second].at != addr) {
                 if (!repeated++) firstRepeated = number;
                 continue;
             }
-            if (prior != names.end() ? prior->second != addr : names.size() >= 65536) {
+            if (prior != positions.end() ? entries[prior->second].at != addr : positions.size() >= 65536) {
                 error = "Invalid or conflicting symbol at line " + std::to_string(number);
                 return false;
             }
-            if (prior != names.end()) continue;
-            if (padded && !legacyHex++) firstLegacyHex = number;
-            names.emplace(name, addr);
             const bool qualified = addr.bank.kind != DebugBank::Any;
             const int rank = addrHint || listForm || qualified ? 2 : unused ? 0 : 1;
-            entries.push_back({name, addr, rank, entries.size()});
+            if (prior != positions.end()) {
+                auto& previous = entries[prior->second];
+                previous.rank = std::max(previous.rank, rank);
+                continue;
+            }
+            if (padded && !legacyHex++) firstLegacyHex = number;
+            positions.emplace(name, entries.size());
+            entries.push_back({std::move(name), addr, rank});
         }
-        if (names.empty() && unreadable) {
-            error = "No symbol could be read (line " + std::to_string(firstUnreadable) + " first)";
+        if (entries.empty()) {
+            error = "No symbol could be read";
+            if (unreadable) error += " (line " + std::to_string(firstUnreadable) + " first)";
             return false;
         }
+        positions.clear();
+        std::map<std::string, DebugAddress> names;
         // The most plausible name of each cell first; the rest are aliases.
         std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
             return a.rank > b.rank;
@@ -296,6 +335,7 @@ public:
         std::map<DebugAddress, std::string> labels, cells;
         std::map<DebugAddress, std::vector<std::string>> aliases;
         for (const Entry& e : entries) {
+            names.emplace(e.name, e.at);
             labels.emplace(e.at, e.name);
             const auto cell = physicalCell(e.at);
             if (!cells.emplace(cell, e.name).second) aliases[cell].push_back(e.name);

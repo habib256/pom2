@@ -61,7 +61,7 @@ using BugReportFact = std::pair<std::string, std::string>;
 /// under a rule, what POM2 knows of the machine at that moment (cards, disk,
 /// PC…), so nobody has to ask. `maxLength` (0 = no limit) keeps the body
 /// short enough to travel in a URL: the facts are listed most useful first,
-/// and the ones that do not fit are dropped with a note.
+/// and a note follows omitted facts when space permits.
 inline std::string bugReportBody(std::string_view version, std::string_view edition,
                                  std::string_view machine, std::string_view display,
                                  const std::vector<BugReportFact>& facts = {},
@@ -78,10 +78,19 @@ inline std::string bugReportBody(std::string_view version, std::string_view edit
     body += "- Machine: " + std::string(machine) + "\n";
     body += "- Display: " + std::string(display) + "\n";
     const char* const cut = "- (more in the report copied to the clipboard: paste it here)\n";
-    for (const BugReportFact& fact : facts) {
+    if (maxLength && body.size() > maxLength) {
+        // Cut at a UTF-8 boundary even for a very long machine description.
+        const auto note = std::strlen(cut) <= maxLength ? std::strlen(cut) : 0;
+        auto end = maxLength - note;
+        while (end && (static_cast<unsigned char>(body[end]) & 0xC0) == 0x80) --end;
+        body.resize(end);
+        if (note) body += cut;
+        return body;
+    }
+    for (const auto& fact : facts) {
         const std::string line = "- " + fact.first + ": " + fact.second + "\n";
-        if (maxLength && body.size() + line.size() + std::strlen(cut) > maxLength) {
-            body += cut;
+        if (maxLength && line.size() > maxLength - body.size()) {
+            if (std::strlen(cut) <= maxLength - body.size()) body += cut;
             break;
         }
         body += line;
@@ -91,7 +100,7 @@ inline std::string bugReportBody(std::string_view version, std::string_view edit
 
 /// https://github.com/habib256/pom2/issues/new with its body filled in.
 /// GitHub refuses a request line much beyond 8 KB and percent-encoding
-/// triples most punctuation, so the body is held to 2000 characters; the
+/// triples most punctuation, so the body is held to 2000 bytes; the
 /// caller puts the full report on the clipboard.
 inline std::string bugReportUrl(std::string_view version, std::string_view edition,
                                 std::string_view machine, std::string_view display,

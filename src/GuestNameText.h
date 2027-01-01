@@ -39,8 +39,8 @@ inline std::string printableGuestName(std::string name)
 /// For a host file name: the bytes printableGuestName maps and the
 /// characters Windows refuses in a name (`<>"|?*`) become '_', and a name
 /// whose stem is a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9,
-/// whatever its case and extension) gets a leading '_'. The same on every
-/// host, so a file extracted on a Mac copies to a PC.
+/// console aliases and superscript variants) gets a leading '_'. Replace
+/// a final dot or space so the leaf survives a copy to Windows.
 inline std::string hostSafeLeafName(std::string name)
 {
     for (char& c : name) {
@@ -53,7 +53,11 @@ inline std::string hostSafeLeafName(std::string name)
     for (char& c : stem) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     const bool numbered = stem.size() == 4 && (stem.compare(0, 3, "COM") == 0 || stem.compare(0, 3, "LPT") == 0) &&
                           stem[3] >= '1' && stem[3] <= '9';
-    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || numbered) name.insert(0, 1, '_');
+    const bool superscript = stem.size() == 5 && (stem.compare(0, 3, "COM") == 0 ||
+        stem.compare(0, 3, "LPT") == 0) && static_cast<unsigned char>(stem[3]) == 0xC2 &&
+        (stem[4] == char(0xB9) || stem[4] == char(0xB2) || stem[4] == char(0xB3));
+    if (superscript || stem == "CONIN$" || stem == "CONOUT$" || stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || numbered) name.insert(0, 1, '_');
+    if (!name.empty() && (name.back() == '.' || name.back() == ' ')) name.back() = '_';
     return name;
 }
 

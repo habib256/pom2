@@ -421,10 +421,7 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
             flushOpenStroke();
             copySelection(true);
         }
-        if (flowButton(sel, "Paste", "Paste the clip, then place it (Ctrl+V)") && clipUsableHere()) {
-            flushOpenStroke();
-            pasting = true; pasteX = std::min(selX0, selX1); pasteY = std::min(selY0, selY1);
-        }
+        if (flowButton(sel, "Paste", "Paste the clip, then place it (Ctrl+V)")) startPaste();
         if (!grMode && !dlgrMode && !pasting && hasSel &&
             flowButton(sel, "Edit as sprite", "Copy the selection to a new sprite frame")) {
             flushOpenStroke();
@@ -440,15 +437,17 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
             if (flowButton(sel, "Rot", "Rotate the clip a quarter turn clockwise")) hgrpaint::turnClipCW(clip);
         }
     }
-    if (pasting && clip.spritePalette >= 0) {
+    if (pasting && isSpriteClip()) {
         ImGui::Separator();
         ImGui::Text("Sprite %d x %d", clip.w, clip.h);
         ImGui::TextDisabled("X %d   Y %d", pasteX, pasteY);
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::Combo("##blend", &spriteBlend_, "Transparent\0Opaque\0OR\0XOR\0AND\0");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Transparent uses the sprite palette. Bitwise modes keep the page palette.");
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::Combo("##grid", &spriteGrid_, "Free\0Pairs (2)\0Bytes (7)\0Colour (14)\0");
+        if (!clip.sixteen) {
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::Combo("##blend", &spriteBlend_, "Transparent\0Opaque\0OR\0XOR\0AND\0");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Transparent uses the sprite palette. Bitwise modes keep the page palette.");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::Combo("##grid", &spriteGrid_, "Free\0Pairs (2)\0Bytes (7)\0Colour (14)\0");
+        }
         ImGui::Checkbox("Repeat", &repeatSprite_);
     }
     if (tool == Tool::Text) renderTextOptions();

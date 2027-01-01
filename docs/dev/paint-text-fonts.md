@@ -41,7 +41,10 @@ works on HGR and DHGR pages (fat 140-px glyphs on DHGR); on GR / DLGR the panel 
 - **Trap**: ImGui trickles a character one frame behind its key, so the editor blocks the tool letter on the KEY
   (`typingKeyPressed`) and types the character from `InputQueueCharacters` when the box is not focused. The refocused box
   puts its cursor at the end (ImGui would select all).
-- The caret is rescaled on a page change (HGR 280 / DHGR 140 / DLGR 560).
+- Ordinary carets rescale on width changes (HGR 280 / DHGR 140 / DLGR 560).
+  **Fit to page** can place the pen outside the canvas. Keep that fit through GR and DLGR,
+  then recompute it on a change to another text width. Stamp, a new line, a manual placement
+  or a font change ends the fit. The `grouik_type` test checks the resulting page bytes.
 
 ## Colours
 

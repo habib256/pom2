@@ -21,6 +21,24 @@ written, watch the operand, run to here, set PC) or on a Memory Viewer byte (`De
 "When" cell of its row opens the editor. A menu only records the pick; it is applied with no lock held
 (`Debugger_ImGui::applyAddressAction` takes the lock itself).
 
+**Add on a range** replaces the access mask, while Add on a single byte
+combines read and write requests. Both enable existing stops and retain
+their gates. Validate the range before enabling any byte. Symbol tracking
+uses the same physical cell for naming, observing and looking up a stop,
+including inverted A15 accesses and the shared language card area above $DFFF.
+
+### Reading the Add field
+
+`parseStopInput` in `src/debugger/DebuggerStopInput.h` resolves both
+ends through `DebuggerSymbols::resolveLocation`. The start also returns
+the name actually selected for tracking across builds. This preserves a
+typed alias such as `aux1:draw::loop` and avoids binding an explicit
+numeric literal to a same-spelled name elsewhere. An exact label containing
+`..` takes precedence over splitting a range. PC breakpoints accept a
+single location. A banked range end must match the physical cell reached
+from the starting bank at that address. For example, `lc1:DFFF..lc2:E000`
+can cross into the shared area, while `lc1:D000..lc2:DFFF` is refused.
+
 ## Gates (`Debugger::Gate`, `gateOpens`)
 
 - **Beam**: any breakpoint may require the beam inside a V and H window (`BeamPosition.h`'s numbering; minimum above

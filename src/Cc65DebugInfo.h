@@ -43,6 +43,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <map>
+#include <climits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -109,8 +110,7 @@ inline bool record(std::string_view line, std::string& kind, Attrs& out)
             value = std::string(line.substr(v, stop - v));
             i = stop;
         }
-        if (key.empty()) return false;
-        out[std::move(key)] = std::move(value);
+        if (key.empty() || !out.emplace(std::move(key), std::move(value)).second) return false;
         if (i < line.size()) {
             if (line[i] != ',') return false;
             ++i;
@@ -119,7 +119,7 @@ inline bool record(std::string_view line, std::string& kind, Attrs& out)
     return true;
 }
 
-struct Seg   { unsigned long start = 0; };
+struct Seg   { unsigned long start = 0, size = 0x10000; };
 struct Span  { unsigned long seg = 0, start = 0, size = 0; };
 struct Line  { unsigned long file = 0, line = 0, type = 0; std::vector<unsigned long> spans; };
 struct Scope { std::string name; long parent = -1; };
@@ -136,6 +136,7 @@ struct Info {
 
 inline bool parse(std::string_view input, Info& info, std::string& error)
 {
+    input = debuggerTextWithoutBom(input);
     std::size_t pos = 0, number_ = 0;
     bool versioned = false;
     std::string kind; Attrs a;
@@ -162,37 +163,54 @@ inline bool parse(std::string_view input, Info& info, std::string& error)
         }
         if (!versioned) { error = "Not a cc65 debug file (no version record first)."; return false; }
         const bool hasId = attr(a, "id", id);
+        // Keep -1 for an absent reference. Malformed or out-of-range IDs
+        // must never turn a local symbol into a global one.
+        const auto reference = [&](const char* key, long& result) {
+            if (!a.count(key)) return true;
+            unsigned long v = 0;
+            if (!attr(a, key, v) || v > LONG_MAX) return false;
+            result = static_cast<long>(v);
+            return true;
+        };
         // ld65 prints the name as it got it: the ANSI code page on Windows.
-        if (kind == "file" && hasId) info.files[id] = utf8OrWindows1252(text(a, "name"));
-        else if (kind == "seg" && hasId) { Seg s; if (attr(a, "start", s.start)) info.segs[id] = s; }
-        else if (kind == "span" && hasId) {
+        if (kind == "file" && hasId) {
+            auto path = utf8OrWindows1252(text(a, "name"));
+            if (path.size() > 4096 || path.find('\0') != std::string::npos) path.clear();
+            info.files[id] = std::move(path);
+        } else if (kind == "seg" && hasId) {
+            Seg s;
+            if (attr(a, "start", s.start) && (!a.count("size") || attr(a, "size", s.size)))
+                info.segs[id] = s;
+        } else if (kind == "span" && hasId) {
             Span s;
             if (attr(a, "seg", s.seg) && attr(a, "start", s.start) && attr(a, "size", s.size))
                 info.spans[id] = s;
         } else if (kind == "line") {
             Line l;
             if (!attr(a, "file", l.file) || !attr(a, "line", l.line)) continue;
-            attr(a, "type", l.type);
+            // Only an absent type defaults to assembler. Invalid types get no rank.
+            if (a.count("type") && !attr(a, "type", l.type)) l.type = 3;
             const std::string spans = text(a, "span");
             std::size_t p = 0;
             while (p < spans.size()) {
                 const auto plus = spans.find('+', p);
                 const auto stop = plus == std::string::npos ? spans.size() : plus;
                 unsigned long s = 0;
-                if (number(std::string_view(spans).substr(p, stop - p), s)) l.spans.push_back(s);
+                if (!number(std::string_view(spans).substr(p, stop - p), s) || plus == spans.size() - 1) {
+                    l.spans.clear();
+                    break;
+                }
+                l.spans.push_back(s);
                 p = stop + 1;
             }
             if (!l.spans.empty()) info.lines.push_back(std::move(l));
         } else if (kind == "scope" && hasId) {
             Scope s; s.name = text(a, "name");
-            unsigned long parent = 0;
-            if (attr(a, "parent", parent)) s.parent = static_cast<long>(parent);
+            if (!reference("parent", s.parent)) continue;
             info.scopes[id] = std::move(s);
         } else if (kind == "sym" && hasId) {
             Sym s; s.name = text(a, "name");
-            unsigned long v = 0;
-            if (attr(a, "scope", v)) s.scope = static_cast<long>(v);
-            if (attr(a, "parent", v)) s.parent = static_cast<long>(v);
+            if (!reference("scope", s.scope) || !reference("parent", s.parent) || s.name.empty()) continue;
             s.label = text(a, "type") == "lab" && attr(a, "val", s.val);
             info.syms[id] = std::move(s);
         }
@@ -215,9 +233,13 @@ inline bool scopePath(const Info& info, long id, std::string& path)
 {
     std::vector<const std::string*> parts;
     std::size_t length = 0;
-    for (int depth = 0; id >= 0 && depth < 64; ++depth) {
+    for (int depth = 0; id >= 0; ++depth) {
+        if (depth == 64) return false; // Cyclic or too deep to qualify reliably.
         const auto it = info.scopes.find(static_cast<unsigned long>(id));
-        if (it == info.scopes.end()) break;
+        if (it == info.scopes.end()) {
+            if (id == 0 && info.scopes.empty()) break; // minimal dumps omit the root
+            return false;
+        }
         if (!it->second.name.empty()) {
             length += it->second.name.size() + 2;
             if (length > kMaxSymbolName) return false;
@@ -237,9 +259,10 @@ inline bool symbolName(const Info& info, const Sym& sym, std::string& name)
     std::vector<const Sym*> chain{&sym};     // innermost first
     std::size_t length = sym.name.size();
     if (length > kMaxSymbolName) return false;
-    for (int depth = 0; chain.back()->parent >= 0 && depth < 64; ++depth) {
+    for (int depth = 0; chain.back()->parent >= 0; ++depth) {
+        if (depth == 64) return false;
         const auto owner = info.syms.find(static_cast<unsigned long>(chain.back()->parent));
-        if (owner == info.syms.end()) break;
+        if (owner == info.syms.end()) return false;
         length += owner->second.name.size();
         if (length > kMaxSymbolName) return false;
         chain.push_back(&owner->second);
@@ -285,7 +308,13 @@ inline bool toSourceMap(std::string_view dbg, Conversion& out, std::string& erro
     for (std::size_t i = 0; i < info.lines.size(); ++i) {
         const auto& l = info.lines[i];
         const uint8_t rank = l.type == 1 ? 3 : l.type == 0 ? 2 : l.type == 2 ? 1 : 0;
-        if (rank == 0 || l.line == 0 || l.line > 1000000) { ++out.skipped; continue; }
+        // An unusable C record must leave the generated assembler line visible.
+        const auto file = info.files.find(l.file);
+        if (rank == 0 || l.line == 0 || l.line > 1000000 ||
+            file == info.files.end() || file->second.empty()) {
+            ++out.skipped;
+            continue;
+        }
         std::vector<unsigned long> spanIds = l.spans;
         std::sort(spanIds.begin(), spanIds.end());
         spanIds.erase(std::unique(spanIds.begin(), spanIds.end()), spanIds.end());
@@ -294,11 +323,16 @@ inline bool toSourceMap(std::string_view dbg, Conversion& out, std::string& erro
             if (span == info.spans.end() || span->second.size == 0) continue;
             const auto seg = info.segs.find(span->second.seg);
             if (seg == info.segs.end()) continue;
+            // Check before adding. A wrapped segment + offset can look like zero page.
+            if (span->second.start > seg->second.size ||
+                span->second.size > seg->second.size - span->second.start ||
+                seg->second.start > 0xFFFF || span->second.start > 0xFFFF - seg->second.start) {
+                ++out.skipped;
+                continue;
+            }
             const unsigned long first = seg->second.start + span->second.start;
+            if (span->second.size > 0x10000UL - first) { ++out.skipped; continue; }
             const unsigned long last = first + span->second.size - 1;
-            // `last < first`: the sum wrapped (an unsigned long is 32 bits
-            // on Windows and wasm32), so the span is not in the 64 KB either.
-            if (last > 0xFFFF || last < first) { ++out.skipped; continue; }
             if (span->second.size > kMaxCoveredBytes - covered) { ++out.skipped; continue; }
             covered += span->second.size;
             for (unsigned long a = first; a <= last; ++a) {
@@ -320,17 +354,12 @@ inline bool toSourceMap(std::string_view dbg, Conversion& out, std::string& erro
             if (n.file != l.file || n.line != l.line) break;
             ++b;
         }
-        const auto file = info.files.find(l.file);
-        if (file == info.files.end() || file->second.empty() || file->second.size() > 4096) {
-            ++out.skipped;
-        } else {
-            map << detail::qualified(bank, a) << '-' << detail::qualified({}, b)
-                << ' ' << std::quoted(file->second) << ' ' << l.line << '\n';
-            ++out.entries;
-            if (map.tellp() > static_cast<std::streamoff>(kMaxSourceMapBytes)) {
-                error = "The converted source map exceeds 4 MiB.";
-                return false;
-            }
+        map << detail::qualified(bank, a) << '-' << detail::qualified({}, b)
+            << ' ' << std::quoted(info.files.at(l.file)) << ' ' << l.line << '\n';
+        ++out.entries;
+        if (map.tellp() > static_cast<std::streamoff>(kMaxSourceMapBytes)) {
+            error = "The converted source map exceeds 4 MiB.";
+            return false;
         }
         a = b + 1;
     }
@@ -367,6 +396,11 @@ inline bool toSymbols(std::string_view dbg, Conversion& out, std::string& error,
         if (seen != taken.end()) continue;           // same name, same address
         taken.emplace(name, sym.val);
         list << name << " = " << detail::qualified(bank, static_cast<unsigned>(sym.val)) << '\n';
+        if (list.tellp() > static_cast<std::streamoff>(DebuggerSymbols::maxFileBytes)) {
+            out = {};
+            error = "The converted symbol list exceeds 4 MiB.";
+            return false;
+        }
         ++out.entries;
     }
     if (out.entries == 0) {

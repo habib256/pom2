@@ -206,6 +206,10 @@ It takes distinct disk hashes in ascending order, prioritising the II+
 and IIc before the two enhanced IIe groups. An unspecified hardware mask
 is eligible. The PAL sample measures 50 Hz behaviour on enhanced IIe
 software. Disks marked 13-sector only, 3.5-inch or IIgs-only are excluded.
+Selection ignores records without a disk hash and compares titles after
+removing the collection suffix. A truncated INFO header excludes the disk.
+Only known hardware bits count. If none are set, a complete META chunk
+can supply the machine list, including an IIgs-only restriction.
 The IIc has no AppleWin cell. The 200-title run therefore has 550 boots and
 1,650 PNGs. Each worker uses a temporary read-only copy of its disk.
 
@@ -225,6 +229,10 @@ Changes in the pixel hashes are reported for review. A missing comparison
 or a previously visible screen that becomes blank, an error, a boot
 banner or a monitor stop produces a nonzero exit. The report also returns
 a nonzero exit for incomplete or damaged data without a baseline.
+An empty sample or duplicate disk/profile pairs in the baseline are errors.
+The report reads results from each boot directory, ignoring stale scores
+in the manifest. New runs record PNG dimensions alongside the pixel hash.
+Older runs can verify only the pixel bytes.
 
 To check POM2 alone against the [December audit](../../docs/audits/woz-matrix-2026-12-15.md),
 use the original manifest and disk set. The reference stores only disk

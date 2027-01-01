@@ -223,7 +223,7 @@ public:
     /// layouts are then off, "Previous layout" still works in memory.
     bool usable() const { return !dir_.empty(); }
 
-    /// Every readable personal layout, sorted. Reads each file's header only.
+    /// Every readable personal layout, sorted. Uses the same validation as load().
     std::vector<Entry> list() const;
     bool load(const std::string& slug, Snapshot& out, std::string& err) const;
     /// Keep `s` under s.name: replaces the layout of that name (its file and

@@ -4,6 +4,8 @@
 #include "content_vfs.hpp"
 
 #include "AtomicFileReplace.h"
+#include "ReadWholeFile.h"
+#include "playlist_lines.hpp"
 #include "Utf8Path.h"
 
 #include <cctype>
@@ -161,24 +163,40 @@ std::string localizeContent(const std::string& path, const std::filesystem::path
 
     // A playlist names its disks relative to itself: bring each one, and
     // write the copy with the local paths.
-    // Read as disk_playlist.cpp reads it (a BOM, blanks around a name, blank
-    // lines), or a playlist that loads from local storage fails from saf://.
-    const auto trim = [](std::string text) {
-        const auto first = text.find_first_not_of(" \t\r");
-        if (first == std::string::npos) return std::string();
-        return text.substr(first, text.find_last_not_of(" \t\r") - first + 1);
-    };
-    std::ifstream in(local, std::ios::binary);
+    std::string text;
+    if (pom2::readWholeFile(local, text, 64ull << 20) != pom2::FileRead::Ok) {
+        error = "Cannot read the local copy of the playlist " + path;
+        return {};
+    }
+    // Validate before opening any member. The VFS takes C strings, so an
+    // embedded NUL would otherwise open only the prefix of a disk name.
+    std::string_view line;
+    std::size_t count = 0;
+    for (playlist::Lines check(text); check.next(line);) {
+        if (line.find('\0') != std::string_view::npos) {
+            error = path + ": unexpected null byte";
+            return {};
+        }
+        if (line.empty() || line.front() == '#') continue;
+        if (line.front() == '|') {
+            error = path + ": missing disk image path";
+            return {};
+        }
+        if (++count > playlist::maxDisks) {
+            error = path + ": more than 256 disk images";
+            return {};
+        }
+    }
+    if (!count) {
+        error = path + ": playlist contains no disk images";
+        return {};
+    }
     std::stringstream rewritten;
-    std::string line;
-    for (bool first = true; std::getline(in, line); first = false) {
-        if (first && line.compare(0, 3, "\xef\xbb\xbf") == 0) line.erase(0, 3);
-        line = trim(line);
+    for (playlist::Lines lines(text); lines.next(line);) {
         if (line.empty() || line[0] == '#') { rewritten << line << '\n'; continue; }
         const auto bar = line.find('|');
-        const std::string entry = trim(line.substr(0, bar));
-        const std::string label = bar == std::string::npos ? std::string() : line.substr(bar);
-        if (entry.empty()) { rewritten << line << '\n'; continue; }
+        const std::string entry(playlist::trim(line.substr(0, bar)));
+        const auto label = bar == std::string_view::npos ? std::string_view{} : line.substr(bar);
         // A playlist names disks: one naming a playlist (itself, or one that
         // names it back) would recurse until the stack ran out.
         if (hasExtension(entry, ".m3u")) {
@@ -193,7 +211,6 @@ std::string localizeContent(const std::string& path, const std::filesystem::path
         if (copy.empty()) return {};
         rewritten << copy << label << '\n';
     }
-    in.close();
     // A full save storage must be said here: a playlist cut short would load
     // fewer disks, or read as a broken one.
     std::ofstream out(local, std::ios::trunc);

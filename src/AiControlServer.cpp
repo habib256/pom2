@@ -1559,13 +1559,13 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
 {
     if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     const std::string path = jsonGetString(req.body, "path");
-    if (path.empty()) { sendJsonError(fd, 400, "missing \"path\""); return; }
     // BEFORE the extension test, which a NUL defeats: see pathHasControlBytes.
-    if (pathHasControlBytes(path)) {
+    if (req.body.find('\0') != std::string::npos || pathHasControlBytes(path)) {
         sendJsonError(fd, 400,
             "path contains a control byte (NUL or similar) — refused");
         return;
     }
+    if (path.empty()) { sendJsonError(fd, 400, "missing \"path\""); return; }
     // The extension is required: `safeCwdRelativePath` only checks the folder,
     // so `{"path":"roms/apple2.rom"}` would shred a ROM, settings file or disk
     // image. Loads stay permissive: read-only, and the magic-byte check

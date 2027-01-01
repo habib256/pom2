@@ -51,8 +51,8 @@
 // ── Choices the format does not make for us ───────────────────────────────
 //  * A row with "..." owns its 9 known bytes, then — at a lower rank — the
 //    bytes up to the next row that has an address, unless a `*=` or a
-//    `!skip` line sits between them (the buffer jumped; the true length is
-//    then unknown and only the 9 are mapped).
+//    `!skip` intervenes, including after a colon on the emitting row.
+//    Then the true length is unknown and only the 9 are mapped.
 //  * `!pseudopc EXPR {`: blocks are followed by their braces (outside
 //    strings and `;` comments, and not inside a reported macro body). The
 //    block's offset is EXPR minus the buffer address of its first emitted
@@ -290,6 +290,7 @@ private:
             // priorities: "low byte of" / "high byte of" bind weaker than
             // + - * / and the shifts, so `>buf+1` is `>(buf+1)`.
             ok = (c == '<' || c == '>') ? binary(2, v) : primary(v);
+            if (!ok) { --depth_; return false; }
             if (c == '-') v = -v;
             else if (c == '<') v &= 0xFF;
             else if (c == '>') v = (v >> 8) & 0xFF;
@@ -302,6 +303,8 @@ private:
             ++i_; ok = digits(8, v);      // octal; ACME 0.97's unary '&' is not followed
         } else if (c == '0' && i_ + 1 < s_.size() && (s_[i_ + 1] | 0x20) == 'x') {
             i_ += 2; ok = digits(16, v);
+        } else if (s_.substr(i_, 2) == "0b") {
+            i_ += 2; ok = digits(2, v);
         } else if (isDigit(c)) {
             ok = digits(10, v) && (i_ >= s_.size() || !isNameChar(s_[i_]));
         } else if (c == '\'' && i_ + 2 < s_.size() && s_[i_ + 2] == '\'' && s_[i_ + 1] != '\\') {
@@ -398,6 +401,7 @@ inline std::string qualified(std::string_view bank, unsigned addr)
 /// the "; ******** Source: " banner ACME writes before the first row.
 inline bool looksLikeReport(std::string_view text)
 {
+    text = debuggerTextWithoutBom(text);
     const auto first = text.find_first_not_of(" \t\r\n");
     return first != std::string_view::npos &&
            text.substr(first, detail::kBanner.size() + 8) == std::string(detail::kBanner) + "Source: ";
@@ -413,6 +417,7 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
     out = {}; error.clear();
     if (report.size() > kMaxReportBytes) { error = "The ACME report exceeds 16 MiB."; return false; }
 
+    report = debuggerTextWithoutBom(report);
     std::vector<std::string> files;
     std::map<std::string, std::size_t, std::less<>> fileIndex;
     std::vector<Context> contexts;
@@ -434,7 +439,7 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
     std::vector<long> pseudoOpen;
     std::vector<Placed> placed;
     std::map<std::string, std::optional<long long>, std::less<>> assigned;
-    std::size_t pos = 0, number = 0;
+    std::size_t number = 0;
     long lastMore = -1;                      // the last placed row with "..."
     bool jumped = false;                     // a `*=` / `!skip` since that row
     // Run-ons are disjoint in a real program; a hostile one could ask for
@@ -456,15 +461,12 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
         return false;
     };
 
-    while (pos < report.size()) {
-        auto end = report.find('\n', pos);
-        if (end == std::string_view::npos) end = report.size();
-        std::string_view line = report.substr(pos, end - pos);
-        pos = end + 1;
+    while (!report.empty()) {
+        auto line = debuggerNextLine(report);
         if (++number > kMaxReportLines) return fail("Too many lines");
-        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-        if (line.empty()) continue;
-
+        const auto first = line.find_first_not_of(" \t");
+        if (first == std::string_view::npos) continue;
+        if (line.substr(first, kBanner.size()) == kBanner) line.remove_prefix(first);
         if (line.substr(0, kBanner.size()) == kBanner) {
             const std::string_view what = line.substr(kBanner.size());
             const bool source = what.substr(0, 8) == "Source: ";
@@ -474,7 +476,7 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
                 // ANSI code page. UTF-8 from here on (utf8OrWindows1252), and
                 // the text kept for the Source pane is filed under that name.
                 const std::string name = utf8OrWindows1252(what.substr(source ? 8 : 11));
-                if (name.empty() || name.size() > kMaxNameBytes) return fail("Bad file name");
+                if (name.empty() || name.size() > kMaxNameBytes || name.find('\0') != std::string::npos) return fail("Bad file name");
                 auto known = fileIndex.find(name);
                 if (known == fileIndex.end()) {
                     if (files.size() >= 65536) return fail("Too many source files");
@@ -516,6 +518,7 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
         if (contexts.empty()) return fail("Row outside any source file");
         const Context ctx = contexts.back();
 
+        bool jumpAfterSeparator = false;
         long active = pseudoOpen.empty() ? -1 : pseudoOpen.back();
 
         // Braces, assignments and buffer jumps — in the lines read from a
@@ -530,6 +533,8 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
                 std::size_t n = 0;
                 while (n < statement.size() && isNameChar(statement[n])) ++n;
                 const std::string_view name = statement.substr(0, n);
+                // ACME's +2 and +3 select operand width, outside the name.
+                if (statement.substr(n, 2) == "+2" || statement.substr(n, 2) == "+3") n += 2;
                 const std::string_view rest = trim(statement.substr(n));
                 if (startsAssignment(rest, 0) &&
                     (assigned.size() < 65536 || assigned.find(name) != assigned.end())) {
@@ -554,6 +559,10 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
                     assigned.insert_or_assign(std::string(name), known ? std::optional{value} : std::nullopt);
                 }
             }
+            // A leading closing brace changes the PC before this row emits
+            // anything. A trailing one in "{ nop }" leaves the nop inside.
+            const auto firstStatement = code.find_first_not_of(" \t}:");
+            bool separated = false;
             char quote = 0;
             std::size_t pseudoAt = std::string_view::npos;   // where "!pseudopc"'s expression starts
             for (std::size_t k = 0; k < code.size(); ++k) {
@@ -563,17 +572,22 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
                     else if (c == quote) quote = 0;
                     continue;
                 }
-                const bool statementStart = k == 0 || code[k - 1] == ' ' || code[k - 1] == '\t' || code[k - 1] == ':';
+                const bool statementStart = k == 0 || code[k - 1] == ' ' || code[k - 1] == '\t' || code[k - 1] == ':' ||
+                                            code[k - 1] == '{';
                 if (c == '"' || c == '\'') quote = c;
+                else if (c == ':') separated = true;
                 else if (c == '!' && statementStart && startsWithNoCase(code.substr(k), "!pseudopc") &&
                          (k + 9 >= code.size() || !isNameChar(code[k + 9]))) {
                     pseudoAt = k + 9;
                     k += 8;
-                } else if (c == '!' && statementStart && startsWithNoCase(code.substr(k), "!skip") &&
-                           (k + 5 >= code.size() || !isNameChar(code[k + 5]))) {
+                } else if (statementStart &&
+                           ((c == '!' && startsWithNoCase(code.substr(k), "!skip") &&
+                             (k + 5 >= code.size() || !isNameChar(code[k + 5]))) ||
+                            (c == '*' && startsAssignment(code, k + 1)))) {
                     jumped = true;
-                } else if (c == '*' && statementStart && startsAssignment(code, k + 1)) {
-                    jumped = true;
+                    // In "!fill 9,0 : !skip 7" the gap follows the bytes.
+                    // A leading "*= ... : !fill" only moves their origin.
+                    jumpAfterSeparator = separated;
                 } else if (c == '{') {
                     if (open.size() >= 4096) return fail("Blocks nested too deep");
                     if (pseudoAt != std::string_view::npos) {
@@ -592,6 +606,8 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
                     if (!open.empty()) {
                         if (open.back() >= 0) pseudoOpen.pop_back();
                         open.pop_back();
+                        if (k < firstStatement && firstStatement != std::string_view::npos)
+                            active = pseudoOpen.empty() ? -1 : pseudoOpen.back();
                     }
                 }
             }
@@ -631,7 +647,7 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
             }
             lastMore = -1;
         }
-        jumped = false;
+        jumped = jumpAfterSeparator;
         if (row.line == 0) { ++out.skipped; continue; }
         Placed p;
         p.file = ctx.file;

@@ -22,31 +22,53 @@ import unicodedata
 from urllib.parse import unquote
 
 TASK = re.compile(r"\b(?:ARCH|AUDIO|CARDS|CASSETTE|CPU|DISPLAY|INPUT|MEMORY|NETWORK|PARKED|RELEASE|STORAGE|UI|VALIDATION|WASM)-\d{3}\b")
-HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
-LINK = re.compile(r"(?<!!)\[[^\]\n]*\]\(<?([^\s)>]+)>?(?:\s+\"[^\"]*\")?\)")
+HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+# Inline destinations with angle brackets or balanced filename parentheses.
+LINK = re.compile(r'(?<!!)\[[^\]\n]*\]\((<[^<>\n]+>|(?:[^\s()<>]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)')
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 
 
 def prose(text):
-    """Exclude fenced examples from definitions, references and headings."""
+    """Exclude fenced examples and HTML comments, keeping source line numbers."""
     fence = None
+    comment = False
     for number, line in enumerate(text.splitlines(), 1):
-        match = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
-        if match:
-            token = match[1]
-            if fence is None:
-                fence = token
-            elif token[0] == fence[0] and len(token) >= len(fence):
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if fence:
+            if (match and match[1][0] == fence[0] and len(match[1]) >= len(fence)
+                    and not line[match.end():].strip()):
                 fence = None
             continue
-        if fence is None:
-            yield number, line
+        if match and not comment:
+            fence = match[1]
+            continue
+        # A literal comment marker inside a code span is part of the example.
+        if comment or "<!--" in line:
+            visible = []
+            at = 0
+            masked = CODE_SPAN.sub(lambda m: " " * len(m[0]), line)
+            while at < len(line):
+                if comment:
+                    end = line.find("-->", at)
+                    if end < 0:
+                        break
+                    at, comment = end + 3, False
+                else:
+                    start = masked.find("<!--", at)
+                    if start < 0:
+                        visible.append(line[at:])
+                        break
+                    visible.append(line[at:start])
+                    at, comment = start + 4, True
+            line = "".join(visible)
+        yield number, line
 
 
 def anchors(text):
     result = set()
     generated = set()
     for _, line in prose(text):
-        result.update(re.findall(r'<(?:a|[^ >]+)\b[^>]*\bid=["\']([^"\']+)["\']', line))
+        result.update(re.findall(r'<(?:a|[^ >]+)\b[^>]*\s+id\s*=\s*["\']([^"\']+)["\']', line))
         match = HEADING.match(line)
         if not match:
             continue
@@ -105,10 +127,16 @@ def check(root):
             if path != history:
                 for task in sorted(set(TASK.findall(line)) - known):
                     errors.append(f"{location}: unknown task {task}")
-            for match in LINK.finditer(line):
-                target, _, fragment = unquote(match[1]).partition("#")
-                if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", target):
+            for match in LINK.finditer(CODE_SPAN.sub("", line)):
+                url = match[1]
+                if url.startswith("<"):
+                    url = url[1:-1]
+                if url.startswith("//") or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", url):
                     continue
+                # Split before decoding. %23 and %3F can belong to a filename.
+                raw, _, fragment = url.partition("#")
+                target = unquote(raw.partition("?")[0])
+                fragment = unquote(fragment)
                 dest = (path.parent / target).resolve() if target else path
                 # A pure same-file "#frag" link (target empty) is checked
                 # against its own file.
@@ -182,6 +210,26 @@ def self_test():
         task.write_text(baseline, encoding="utf-8")
         assert not check(root), check(root)
         print("  ok: historical IDs, inline historical anchors, Unicode slugs, fenced examples, non-task identifiers")
+        # Each fixture isolates one failure, with the original tree kept valid.
+        (root / "A#B.md").write_text("# Topic\n", encoding="utf-8")
+        (root / "A(B).md").write_text("# Topic\n", encoding="utf-8")
+        adversarial = [
+            ("indented heading", "  ## Chapter\n[go](#chapter)", ""),
+            ("data-id is not an anchor", '<a data-id="ghost"></a>\n[go](#ghost)', "missing anchor"),
+            ("fence with trailing text", "```\n```example\n[go](absent.md)\n```", ""),
+            ("inline code", "Example `[go](absent.md)`", ""),
+            ("URL query", "[go](DEV.md?plain=1#dev)", ""),
+            ("encoded filename", "[go](A%23B.md#topic)", ""),
+            ("parentheses in filename", "[go](A(B).md#bad)", "missing anchor"),
+            ("angle destination", "[go](<Missing file.md>)", "missing file"),
+            ("network path", "[go](//example.invalid/page)", ""),
+            ("HTML comment", "<!--\n[go](absent.md)\n-->", ""),
+        ]
+        for description, body, expected in adversarial:
+            readme.write_text(body, encoding="utf-8")
+            found = check(root)
+            assert (len(found) == 1 and expected in found[0]) if expected else not found, (description, found)
+        print(f"  ok: {len(adversarial)} Markdown edge cases")
     print("check_doc_refs: self-test passed")
 
 

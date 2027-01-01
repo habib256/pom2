@@ -39,7 +39,7 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Entry>& out, std
     if (!looksLikeBinaryII(bytes.data(), bytes.size())) { error = "not a Binary II file"; return false; }
     std::vector<Entry> entries;
     std::size_t at = 0, total = 0;
-    unsigned index = 0;
+    unsigned index = 0, remaining = 0;
     for (;;) {
         ++index;
         const std::string where = "Binary II entry " + std::to_string(index);
@@ -66,6 +66,13 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Entry>& out, std
         const bool phantom = h[124] != 0;
         const uint8_t flags = h[125];
         const unsigned following = h[127];
+        // Some large archives saturate the one-byte count. Once it is
+        // exact, every header (including a phantom) consumes one entry.
+        if (index > 1 && remaining < 255 && following + 1 != remaining) {
+            error = where + ": inconsistent files-to-follow count";
+            return false;
+        }
+        remaining = following;
         e.isDirectory = e.fileType == 0x0F || e.storageType == 0x0D;
         const uint64_t stored = e.isDirectory ? 0 : eof;
         const uint64_t padded = (stored + kBlock - 1) / kBlock * kBlock;
@@ -76,15 +83,13 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Entry>& out, std
         const uint8_t* data = bytes.data() + at;
         at += std::min<uint64_t>(padded, bytes.size() - at);
         if (!phantom) {
-            if (stored > maxBytes - total) { error = "the archive expands past the size limit"; return false; }
             e.encrypted = (flags & 0x40) != 0;
             e.sparse = (flags & 0x01) != 0;
             const bool compressed = (flags & 0x80) != 0 || endsWith(e.path, ".QQ");
-            e.data.assign(data, data + stored);
-            if (compressed && !e.encrypted && squeeze::hasHeader(e.data.data(), e.data.size())) {
+            if (compressed && !e.encrypted && !e.sparse && squeeze::hasHeader(data, stored)) {
                 squeeze::Result expanded;
                 std::string why;
-                if (!squeeze::expandFile(e.data.data(), e.data.size(), expanded, why, maxBytes - total)) {
+                if (!squeeze::expandFile(data, stored, expanded, why, maxBytes - total)) {
                     error = where + " (" + e.path + "): " + why;
                     return false;
                 }
@@ -92,13 +97,21 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Entry>& out, std
                 e.storedName = std::move(expanded.storedName);
                 e.data = std::move(expanded.data);
                 if (!expanded.checksumMatches) e.checksumDiffers = true;
-            } else if (compressed && !e.encrypted && (flags & 0x80)) {
-                e.compressedUnknown = true;
+            } else {
+                if (stored > maxBytes - total) { error = "the archive expands past the size limit"; return false; }
+                e.data.assign(data, data + stored);
+                e.compressedUnknown = !e.encrypted && !e.sparse && (flags & 0x80);
             }
             total += e.data.size();
             entries.push_back(std::move(e));
         }
-        if (following == 0) break;
+        if (following == 0) {
+            if (looksLikeBinaryII(bytes.data() + at, bytes.size() - at)) {
+                error = where + ": another header follows the last entry";
+                return false;
+            }
+            break;
+        }
         if (index >= 4096) { error = "Binary II archive lists too many files"; return false; }
     }
     out = std::move(entries);

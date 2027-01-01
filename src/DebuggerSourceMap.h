@@ -22,12 +22,12 @@ public:
         if (text.size()>kMaxSourceMapBytes) { error="Source map exceeds 4 MiB."; return false; }
         std::vector<Entry> entries;
         std::map<DebugBank,uint16_t> ends;
-        std::istringstream input{std::string(debuggerTextWithoutBom(text))};
-        std::string row; unsigned number=0;
+        auto input = debuggerTextWithoutBom(text);
+        unsigned number=0;
         DebuggerSymbols parser;
-        while (std::getline(input,row)) {
+        while (!input.empty()) {
             ++number;
-            std::istringstream words(row);
+            std::istringstream words{std::string(debuggerNextLine(input))};
             words >> std::ws;
             if (words.eof() || words.peek()=='#') continue;
             Entry entry{}; std::string range, extra, sourceLine; uint16_t end=0;
@@ -54,8 +54,15 @@ public:
             if (cells.empty() || entries.size()+cells.size()>65536) {
                 error="Invalid source range at line "+std::to_string(number); return false;
             }
-            for (auto& cell:cells) entries.push_back(std::move(cell));
+            for (auto& cell:cells) {
+                if (!namesCell(cell.start) || !namesCell({cell.end,cell.start.bank})) {
+                    error="Unreachable source range at line "+std::to_string(number);
+                    return false;
+                }
+                entries.push_back(std::move(cell));
+            }
         }
+        if (entries.empty()) { error="No source ranges found."; return false; }
         // Sort independently per bank, reject ambiguous overlapping ranges:
         // two rows that spell the same cells two ways are one such overlap.
         std::sort(entries.begin(),entries.end(),[](const Entry& a,const Entry& b) {
@@ -86,7 +93,7 @@ private:
     /// $E000), and each piece is kept under the physical range it reaches, so
     /// a line fetched flipped and the same cell reached plainly find the same
     /// row. A piece no access reaches ($C000-$CFFF, $D000-$DFFF without its
-    /// bank) keeps its spelling and matches nothing.
+    /// bank) keeps its spelling for load() to reject.
     static void appendCells(const Entry& row,std::vector<Entry>& out) {
         // A language card bank named at $E000-$FFFF is the card's shared
         // 8 KB (physicalCell): a row spelt `lc2:$DFF0-$E00F` is cut at

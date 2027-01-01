@@ -74,20 +74,23 @@ std::string withoutTag(std::string base)
     return base;
 }
 
-// Turn a raw basename into an SD-CARD-OS-loadable default: strip a legacy ".hgr"
-// extension, and append "#06AAAA" unless the name is already tagged (contains
-// '#'). Empty → "IMAGE". Keeps the round-trip @S/@L compatible.
+bool endsWithExtension(const std::string& name, const char* ext)
+{
+    const auto dot = name.find_last_of('.');
+    if (dot == std::string::npos) return false;
+    std::string suffix = name.substr(dot);
+    std::transform(suffix.begin(), suffix.end(), suffix.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return suffix == ext;
+}
+
+// A literal hash in a drawing's name is common. Only a complete host
+// tag carries the file type and load address.
 std::string sdCardDefaultName(std::string base, uint16_t loadAddr, uint8_t type = 0x06)
 {
-    auto dot = base.find_last_of('.');
-    if (dot != std::string::npos) {
-        std::string ext = base.substr(dot + 1);
-        std::transform(ext.begin(), ext.end(), ext.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (ext == "hgr") base.erase(dot);
-    }
+    if (endsWithExtension(base, ".hgr")) base.resize(base.size() - 4);
     if (base.empty()) base = "IMAGE";
-    if (base.find('#') != std::string::npos) return base;   // already tagged
+    if (pom2::hostFileTagLength(base)) return base;
     return base + sdCardTag(loadAddr, type);
 }
 
@@ -625,7 +628,8 @@ bool hgrpaint::HgrPaintEditor::applyOps(const std::vector<ByteEdit>& ops, bool f
 bool hgrpaint::HgrPaintEditor::applyOpsOverChanges(const std::vector<ByteEdit>& ops, bool forward)
 {
     // A stroke can touch a byte many times: what it found, and what it left.
-    std::map<uint16_t, std::pair<uint8_t, uint8_t>> bytes;
+    // Keep the auxiliary plane bit above the 16-bit guest address.
+    std::map<uint32_t, std::pair<uint8_t, uint8_t>> bytes;
     for (const auto& e : ops) {
         const auto it = bytes.emplace(e.addr, std::make_pair(e.oldVal, e.newVal)).first;
         it->second.second = e.newVal;
@@ -759,6 +763,16 @@ void hgrpaint::HgrPaintEditor::copySelection(bool cut)
     }
 }
 
+void hgrpaint::HgrPaintEditor::startPaste()
+{
+    if (!clipUsableHere()) return;
+    flushOpenStroke();
+    dragging = false;  // A Select drag ends here. The paste now has the mouse.
+    pasting = true;
+    pasteX = hasSel ? std::min(selX0, selX1) : 0;
+    pasteY = hasSel ? std::min(selY0, selY1) : 0;
+}
+
 void hgrpaint::HgrPaintEditor::pasteSprite(PaintClip sprite, bool secondPage)
 {
     flushOpenStroke();
@@ -810,6 +824,7 @@ void hgrpaint::HgrPaintEditor::pasteFloatingAt(int destX, int destY)
     beginStroke(true);
     placeClip(destX, destY);
     commitStroke();
+    pasting = repeatSprite_ && isSpriteClip();
 }
 
 void hgrpaint::HgrPaintEditor::placeClip(int destX, int destY)
@@ -943,9 +958,19 @@ void hgrpaint::HgrPaintEditor::switchPage(int mode, bool toPage2)
     // A fitted glyph can have a negative pen origin. A page flip with
     // identical geometry must keep that origin or the glyph disappears.
     if (oldW != logicalW()) {
-        textX     = texttool::rescaleColumn(textX, oldW, logicalW());
-        textHomeX = texttool::rescaleColumn(textHomeX, oldW, logicalW());
-        textY     = std::clamp(textY, 0, kHiresHeight - 1);
+        // A fitted pen is relative to the glyph bearings, not the canvas.
+        // Park it in low resolution and fit again on a text-capable page.
+        bool fitted = textPlaced && !fittedText_.empty() && fittedText_ == textBuf;
+        if (fitted && textToolUsable()) {
+            const auto mark = singleTextMark();
+            fitted = fontFace && mark >= 0 && fitTextToPage(static_cast<uint32_t>(mark));
+        }
+        if (!fitted) {
+            fittedText_.clear();
+            textX     = texttool::rescaleColumn(textX, oldW, logicalW());
+            textHomeX = texttool::rescaleColumn(textHomeX, oldW, logicalW());
+            textY     = std::clamp(textY, 0, kHiresHeight - 1);
+        }
     }
     // Double-mode shadows carry BOTH planes (aux first); the single modes keep
     // the legacy 8 KB scratch. refreshShadow refills from live RAM.
@@ -1344,7 +1369,6 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
                     IM_COL32(255, 255, 0, 230));
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             pasteFloatingAt(pasteX, pasteY);
-            pasting = clip.spritePalette >= 0 && repeatSprite_;
         }
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) pasting = false;   // cancel
     } else {
@@ -1396,6 +1420,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
                 // The text box takes the keyboard next frame, or typing leaks to the
                 // emulated keyboard (the host's key path only yields to an ImGui
                 // text field's WantTextInput).
+                fittedText_.clear();
                 textPlaced = true; textX = lx; textY = ly; textHomeX = lx;
                 focusTextBox();
             } else if (tool == Tool::Text) {
@@ -1516,16 +1541,16 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
             if (ec || dirShown.empty()) dirShown = ".";
         }
     }
-    // Seed a default filename for Save from the current path's basename.
+    // A cancelled picker or failed write must leave the previous suggestion intact.
     std::string defName;
     if (forSave) {
-        std::string base = pom2::utf8(pom2::fsPath(filePath).filename());
+        std::string base = withoutTag(lastImageName);
         if (saveKind == 1) {                          // PNG export
             base = base.empty() ? "image.png"
-                 : pom2::utf8(pom2::fsPath(withoutTag(base)).replace_extension(".png"));
+                 : pom2::utf8(pom2::fsPath(base).replace_extension(".png"));
         } else {                                      // raw HGR page → SD-card tag
-            if (pom2::fsPath(base).extension() == ".png") base = pom2::utf8(pom2::fsPath(base).stem());
-            base = sdCardDefaultName(withoutTag(base), baseAddr(), saveTagType());
+            if (endsWithExtension(base, ".png")) base.resize(base.size() - 4);
+            base = sdCardDefaultName(base, baseAddr(), saveTagType());
         }
         std::snprintf(browserSaveName, sizeof(browserSaveName), "%s", base.c_str());
         defName = base;
@@ -1590,7 +1615,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
         return true;
     }
     if (!forSave && importMode) {
-        // Don't touch filePath: openImportPreview takes the path directly, and a
+        // Don't change lastImageName: openImportPreview takes the path directly, and a
         // .jpg there would poison the next Save's default raw-HGR filename.
         openImportPreview(fullPath);
         return true;
@@ -1642,7 +1667,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
                 else              hostPoke(addrOfShadowOff(off), value);
             }
             commitStroke();
-            std::snprintf(filePath, sizeof(filePath), "%s", fullPath.c_str());
+            lastImageName = name;
         }
         if (ok) {
             char addr[8];
@@ -1655,7 +1680,6 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
     }
 
     // Save (raw page dump or PNG export).
-    std::snprintf(filePath, sizeof(filePath), "%s", fullPath.c_str());
     std::string err;
     bool ok = false;
     if (saveKind == 1) {                                  // PNG export
@@ -1665,7 +1689,6 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
                     : ("PNG export failed: " + (err.empty() ? std::string("(error)") : err));
     } else {                                              // raw page dump
         const std::string& outPath = fullPath; // already resolved before overwrite confirmation
-        std::snprintf(filePath, sizeof(filePath), "%s", outPath.c_str());
 
         // 280-HIRES only: the POM1HGR tag goes into the last screen hole (page
         // offsets $1FF8-$1FFF), past the last displayed byte. DHGR dumps stay
@@ -1710,6 +1733,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
                                 : ("Saved 8 KB HGR (+POM1HGR tag): " + outName))
                     : ("Save failed: " + (err.empty() ? std::string("(error)") : err));
     }
+    if (ok) lastImageName = name;
     return ok;
 }
 
@@ -1721,8 +1745,7 @@ std::string hgrpaint::HgrPaintEditor::resolvedSaveTarget(const std::string& full
     if (browserSaveKind != 0 || full.empty()) return full;
     fs::path outP(pom2::fsPath(full));
     std::error_code ec;
-    if (fs::exists(outP, ec) || ec) return full;
-    if (pom2::utf8(outP.filename()).find('#') != std::string::npos) return full;
+    if (fs::exists(outP, ec) || ec || pom2::hostFileTagLength(pom2::utf8(outP.filename()))) return full;
     return pom2::utf8(outP.parent_path() /
             pom2::fsPath(sdCardDefaultName(pom2::utf8(outP.filename()), baseAddr(), saveTagType())));
 }
@@ -1770,13 +1793,7 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
             flushOpenStroke();
             copySelection(true);
         }
-        if (pressed(ImGuiKey_V) && clipUsableHere()) {
-            flushOpenStroke();
-            dragging = false;      // a Select drag ends here: the paste has the mouse
-            pasting = true;
-            pasteX = hasSel ? std::min(selX0, selX1) : 0;
-            pasteY = hasSel ? std::min(selY0, selY1) : 0;
-        }
+        if (pressed(ImGuiKey_V)) startPaste();
         return;   // don't let Ctrl combos fall through to plain-key tools
     }
     // A drag belongs to the tool it began with: one picked during a Select would
@@ -1795,7 +1812,6 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
         if (pressed(ImGuiKey_DownArrow))  pasteY = std::min(pasteY + dy, kHiresHeight - dy);
         if (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter)) {
             pasteFloatingAt(pasteX, pasteY);
-            pasting = clip.spritePalette >= 0 && repeatSprite_;
         }
     }
 

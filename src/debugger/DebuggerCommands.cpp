@@ -85,6 +85,31 @@ bool restoreRoms(EmulationController& ctrl)
     return true;
 }
 
+int writeViewerByte(EmulationController& ctrl, uint16_t address, uint8_t value, DebugBank& bank)
+{
+    if (address >= 0xC000 && address < 0xD000) return -1;
+    auto state = ctrl.lockState();
+    auto& mem = state.memory();
+    // Below $C000 the write mapping wins. Above it the editor patches
+    // visible language-card RAM, even when CPU writes are disabled.
+    const auto target = mem.debugBank(address, address < 0xC000);
+    // An unpopulated RamWorks bank resolves to Ignored. Its bank index
+    // still names the last installed bank and cannot validate the write.
+    if (target.kind == DebugBank::Ignored) return -1;
+    if (bank.kind != DebugBank::Any && bank != target) return -1;
+    const uint8_t replaced = address >= 0xD000 ? mem.peekCpuView(address)
+                                               : mem.peekCpuWriteTarget(address);
+    // Debugger::patchMemory: the user's own edit is no CPU write to a
+    // memory breakpoint — not a stop, not a pass, and a pending hit
+    // stays as it is.
+    if (address >= 0xD000) {
+        if (!mem.patchLanguageCard(address, &value, 1)) return -1;
+    } else ctrl.debugger().patchMemory(mem, address, &value, 1);
+    bank = target;
+    ctrl.noteChangedByHand();    // a Step Back must not silently undo the edit
+    return replaced;
+}
+
 bool writeInstruction(EmulationController& ctrl, Cpu6502Set isa, DebugAddress target,
                       const std::vector<uint8_t>& bytes, const std::vector<DebugBank>& banks,
                       bool allowRom)
@@ -106,9 +131,15 @@ bool writeInstruction(EmulationController& ctrl, Cpu6502Set isa, DebugAddress ta
 
 bool watchRange(EmulationController& ctrl, DebugAddress start, uint16_t last, int access)
 {
+    // Check before narrowing to Access. A wrapped zero would erase the range.
+    if (access < Debugger::Read || access > Debugger::ReadWrite) return false;
     auto state = ctrl.lockState();
-    if (!ctrl.debugger().setWatchRange(start.addr, last, static_cast<Debugger::Access>(access),
-                                      start.bank)) return false;
+    Debugger& dbg = ctrl.debugger();
+    if (!dbg.setWatchRange(start.addr, last, static_cast<Debugger::Access>(access), start.bank))
+        return false;
+    // As with Add on one byte, arm existing stops only after full validation.
+    for (unsigned addr = start.addr; addr <= last; ++addr)
+        dbg.enable({static_cast<uint16_t>(addr), start.bank}, true);
     ctrl.syncDebugHook();
     return true;
 }
@@ -131,6 +162,7 @@ void resetPassCounts(EmulationController& ctrl)
 // must preserve its condition, gate and previously requested accesses.
 void addStop(EmulationController& ctrl, DebugAddress at, int access)
 {
+    if (access < 0 || access > Debugger::ReadWrite) return;
     const DebugAddress cell = physicalCell(at);
     auto state = ctrl.lockState();
     Debugger& dbg = ctrl.debugger();

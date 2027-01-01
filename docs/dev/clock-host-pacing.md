@@ -32,6 +32,9 @@ emulated cycles), and k enters only where emulated time becomes host samples: a 
 per host sample, or equivalently a render rate of `host rate / k` (`pacedRenderRate`).
 k = `hostPacing(setCpuClock, setMachineCpuClock)`, computed by that one function everywhere; the controller hands the drive
 sounds the same ratio (`setHostPacing`). Nothing stored in a card's state or a session record depends on k.
+If dividing the clocks produces zero or a non-finite result, the source uses
+x1. When changing video standard, the frame budget is capped before integer
+conversion, including the stock and fallback budgets.
 
 | Source | Where k enters |
 |---|---|

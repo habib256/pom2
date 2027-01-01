@@ -469,6 +469,11 @@ to see the expressions behind those values. Disk Commander recognises a workshee
 saved as `.VC` on a CP/M volume and can also recognise worksheet data in a DOS
 or ProDOS text file without that extension.
 
+AppleWorks spreadsheet and database previews can be saved as CSV. In a
+spreadsheet, **Show formulas** also selects formulas for export. Turn it off
+to save the stored values. A reference outside the supported grid appears
+as `#REF`. A row explicitly stored as blank keeps its position in the CSV.
+
 Plain-text previews show up to 64 KiB of input. If the limit falls inside a
 UTF-8 character, the preview ends at the preceding complete character.
 **Copy text** copies the displayed text. Use **Extract to…** for the full file.
@@ -1062,15 +1067,26 @@ comes back.
 
 In **Paint Editor**, right-click a swatch to choose the right-button colour
 (marked with a dot). Drag near the canvas edge to scroll while drawing.
+**Paste** and Ctrl+V start at the top left of the current selection, or at
+the page origin if you cleared the selection or changed pages.
 HGR colour strokes replace both dots in a colour pair. Each mode and page
 keeps its own undo and redo history. The modes share Apple II memory, so
 a conflicting undo or redo stops before writing anything. Undo the intervening
 edit in the other mode first, or press Ctrl+Z again: the step is undone where
 the page still shows it, and what was changed since stays (a Sprite Editor
 **Stamp to page**, or a running program's drawing, has no undo of its own).
-New raw files get an address tag. Replacing an existing file keeps its name.
+In DHGR and DLGR a change in main memory leaves the matching auxiliary
+byte eligible for undo or redo, and vice versa.
+Replacing an existing file keeps its exact name. For a new raw file,
+Paint adds the page tag unless you supply a valid one. For example, on
+HGR page 1, `trial#2` becomes `trial#2#062000`. If that file exists,
+Paint asks before replacing it. Cancelling or failing a save leaves the
+next suggested name based on the last successful load, save or PNG export.
 For TrueType, drag the size or Ctrl-click it to type a value. Type one
 character and choose **Fit to page** to centre its ink before stamping.
+Before you stamp, switching between HGR and DHGR fits the character to
+the new width. You can visit GR or DLGR and come back without losing
+the fit. Click the canvas to position it manually.
 Even a period can fill the page. The em size can reach 16,384 px for tiny
 marks. The sample and grid use at most 128 px. Glyph bitmaps above four
 million pixels (4 MiB) are skipped to keep the editor responsive.
@@ -1188,10 +1204,11 @@ In **HGR Sprite Editor**, **Paste in Paint** opens a floating selection on
 the chosen page. Move it with the mouse or arrow keys and click or press Enter
 to place it. Esc cancels. Black is transparent. HGR sprites preserve their dot
 pattern. Moving one dot can change the artifact colours, as on the Apple II.
-Choose free placement or snap horizontally by 2, 7 or 14 dots. **Repeat**
-keeps the sprite ready for another stamp. Each placement has its own undo.
-**Opaque** clears the holes in the sprite. **OR**, **XOR** and **AND** combine
-its dots with the background while keeping the page's palette bit.
+For both HGR and DHGR, **Repeat** keeps the sprite ready for another stamp.
+Each placement has its own undo. In HGR you can snap horizontally by 2, 7
+or 14 dots. **Opaque** clears the holes in an HGR sprite. **OR**, **XOR**
+and **AND** combine its dots with the background while keeping the page's
+palette bit. In DHGR the arrows move one colour pixel at a time.
 
 To go the other way, select part of an HGR or DHGR page in Paint and choose
 **Edit as sprite**. The selection becomes a new frame and the previous drawing
@@ -1297,7 +1314,8 @@ instruction before an address began): the listing takes the longest run of
 ordinary instructions, lets the PC, what the CPU ran and your breakpoints and
 labels override it, and shows bytes it cannot place as `.BYTE`. The wheel and
 Page Up / Down move along the lines already shown, so scrolling back returns to
-them; Shift+Up / Down moves the listing by one byte. When a line starts at the
+them. After a patch or bank switch the next scroll uses the updated instruction
+lengths. Shift+Up / Down moves the listing by one byte. When a line starts at the
 wrong byte, right-click it and choose **Disassemble from here**.
 Click another instruction to inspect its effective address and byte with the
 current X and Y. A conditional branch at the selected PC shows whether it will
@@ -1337,7 +1355,12 @@ Brackets peek at the mapped CPU byte without triggering I/O. Use decimal,
 `+`, `-`, `~`, `&`, `|`, `^`, comparisons, `!`, `&&`, `||` and parentheses.
 Use **Let the first** to skip qualifying passes. For memory breakpoints
 choose BPMR, BPMW or BPMRW and enter an inclusive range such as
-`aux0:2000..3FFF`. This replaces the access mode of every watch in the range.
+`aux0:2000..3FFF`. This replaces the access mode of every watch in the range
+and turns disabled watches back on, keeping their conditions and pass counts.
+For a PC breakpoint (BP), enter one address or label. For a memory range,
+an unqualified end uses the starting bank. A banked end must refer to the
+same cell in that bank. Use `$200F` or `0x200F` to force a numeric address
+even when a symbol has that spelling.
 
 The [VS Code adapter](../tools/vscode-pom2/README.md) connects to a local
 POM2 process to debug assembly by source line with a cc65 or POM2 map.
@@ -1363,7 +1386,8 @@ the RAM, **LC1** or **LC2** for the language card, and **ALTZP** for the
 auxiliary page zero, stack and language card. They combine as the switches of
 the machine do; a second click clears one. In Code the banks chosen stand over
 the CPU view. The wheel moves
-three lines a notch; the arrows, Page Up/Down, Home and End move too. Click a
+three lines a notch. The arrows, Page Up/Down, Home and End move too.
+In a one-row Hex window, Page Up/Down moves one row. Click a
 byte to select it, drag for a range (its start, end and length show at the
 bottom), double-click a byte to jump to the 16-bit address stored there
 (Alt+← and Alt+→, or the mouse's back and forward buttons, restore the
@@ -1371,7 +1395,12 @@ address and bank). Fixed-width rows scroll horizontally if the window is
 too narrow. The status line shows the selected byte's bank and value. Type
 two hex digits (or press Enter) to change the selected byte: the CPU view
 only, and never in `$C000-$CFFF` — the I/O page shows `--` because reading a
-soft switch would flip it. Changed bytes are highlighted: while running, for
+soft switch would flip it. Below `$C000`, Hex edits follow the CPU write
+bank. If RAMRD and RAMWRT differ, the byte you see can stay unchanged.
+Undo restores the byte replaced in the write bank. An edit targeting an
+uninstalled RamWorks bank is refused. When assembling in the CPU view,
+every byte of the instruction must have a valid target in the read mapping.
+Changed bytes are highlighted: while running, for
 a moment; stopped, everything that changed since the previous stop. Right-
 click a byte for its breakpoints (BP / BPMR / BPMW), Watch, *Show in the
 Debugger*, or *Show in a new Memory Viewer*. **Copy as hex** copies a byte
@@ -1420,6 +1449,12 @@ In **Beam Inspector**, choose **Display + HBL** to inspect all 65 cycles
 of a line, including horizontal blanking. The two lines above the picture
 are the last two of vertical blanking. The two below are the first two.
 Choose **Full VBL** for all blanking lines. Right-click a cycle to run to it.
+
+In **Picture**, a white mark along the left or top edge indicates a video
+switch taking effect inside a visible line. With **Beam view** on, the
+picture can change at the beam where two frames meet. That join alone
+leaves no white mark. Use **Display + HBL** or **Full VBL** to check the
+exact cycle of a switch during blanking.
 
 The **Beam Inspector** also names each line's **colour burst** — the four
 states after horizontal sync that tell a composite monitor to decode colour,
@@ -2014,7 +2049,9 @@ disks again.
 
 - Every drive is watched, not only the first one. A disk rebuilt in drive 2 goes
   back in drive 2. When one build writes two disks, or writes one in several
-  steps, there is one restart.
+  steps, there is one restart. If a tool deletes or empties the image during
+  the build, POM2 waits for four consecutive checks with the same date and
+  nonzero size once the file returns.
 - The machine restarts from the slot you last booted by hand. After a power-on
   that found its disk by itself, it starts from the rebuilt disk if it can boot.
 - An incomplete image is refused with a message and the old disk stays in the

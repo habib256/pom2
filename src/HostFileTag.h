@@ -148,7 +148,8 @@ std::string hostNameForGuestFile(const std::string& name, std::uint8_t type,
 bool stripHostLeadingDotEscape(std::string& hostName);
 
 /// True when a host name built from a guest name would not stay a plain
-/// file name in the current directory: it holds '/' or a backslash (the POSIX and
+/// file name in the current directory. Reject empty, dot, dot-dot and NUL,
+/// as well as '/' or a backslash (the POSIX and
 /// Windows separators) or ':' (a Windows drive, `C:X`, or an NTFS stream,
 /// `FOO:BAR`). A guest name may hold any of them (DOS 3.3 names and the
 /// ProDOS lookup accept printable ASCII, a CP/M directory entry any byte), so

@@ -10,6 +10,7 @@
 #include "SevenZipArchive.h"
 #include "ZipMember.h"
 #include "portable_name.hpp"
+#include "playlist_lines.hpp"
 #include "pom2/core.hpp"
 #include "Utf8Path.h"
 
@@ -42,7 +43,6 @@ constexpr std::size_t kMaxArchive = 256u << 20;    // the archive, read whole
 constexpr std::size_t kMaxUnpacked = 256u << 20;   // every member, unpacked
 constexpr std::size_t kMaxEntries = 4096;          // central-directory names looked at
 constexpr std::size_t kMaxDisks = 64;              // disks kept from one archive
-constexpr std::size_t kMaxPlaylistLines = 1024;
 
 std::string lower(std::string text)
 {
@@ -170,7 +170,10 @@ bool writeMember(const fs::path& path, const std::vector<std::uint8_t>& bytes, b
     const auto type = fs::symlink_status(path, status);
     if (keepExisting && fs::is_regular_file(type)) {
         std::error_code links;
-        if (fs::hard_link_count(path, links) == 1 && !links) return true;
+        if (fs::hard_link_count(path, links) == 1 && !links) {
+            // Preserve a player's edits, but restore a lost, zero-byte copy.
+            if (bytes.empty() || fs::file_size(path, status) != 0 || status) return true;
+        }
     }
     // A link planted at the name is removed, not followed: the temporary
     // would otherwise be made beside its target.
@@ -433,6 +436,12 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
     std::size_t firstPlaylistAt = SIZE_MAX;                    // the first one in the zip's own order
     std::map<std::string, std::string> writtenExact;           // member path as spelt -> leaf written
     std::map<std::string, std::string> written;                // member key -> leaf written
+    const auto remember = [&](const std::string& member, const std::string& leaf) {
+        const auto key = memberKey(member, false);
+        writtenExact[key] = leaf;
+        auto [it, added] = written.emplace(nameKey(archiveNameUtf8(key)), leaf);
+        if (!added && it->second != leaf) it->second.clear();  // ambiguous fallback
+    };
     const auto skip = [&unpack](const std::string& failure) {
         if (unpack.firstFailure.empty()) unpack.firstFailure = failure;
     };
@@ -557,6 +566,10 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
                 skip(hostLeafName(leaf) + ": " + failure);   // an extra that cannot be read: the disks still load
                 continue;
             }
+            if (kind == Kind::Disk && out.empty()) {
+                skip(hostLeafName(leaf) + " is empty");
+                continue;
+            }
             if (kind == Kind::Exchange) {
                 std::string converted;
                 std::vector<std::string> raw;
@@ -567,10 +580,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
                     skip(converted);
                     continue;
                 }
-                if (!paths.empty()) {
-                    written[memberKey(entry.name)] = pom2::utf8(paths.front().filename());
-                    writtenExact[memberKey(entry.name, false)] = pom2::utf8(paths.front().filename());
-                }
+                if (!paths.empty()) remember(entry.name, pom2::utf8(paths.front().filename()));
                 for (std::size_t i = 0; i < paths.size(); ++i) noteLegacy(paths[i], raw[i]);
                 for (auto& path : paths) disks.push_back(std::move(path));
                 continue;
@@ -582,8 +592,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
                 error.clear();
                 continue;
             }
-            written[memberKey(entry.name)] = name;
-            writtenExact[memberKey(entry.name, false)] = name;
+            remember(entry.name, name);
             if (kind == Kind::Playlist && entry.centralOffset < firstPlaylistAt) {
                 // v1.2.3 took the first playlist of the zip, not of the sort.
                 firstPlaylistAt = entry.centralOffset;
@@ -636,32 +645,42 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
         const auto& [path, member] = playlists.front();
         const auto slash = member.find_last_of("/\\");
         const std::string base = slash == std::string::npos ? std::string() : member.substr(0, slash + 1);
-        std::ifstream in(path, std::ios::binary);
-        std::string line, rewritten, pendingInfo;
-        std::size_t mapped = 0, lines = 0;
-        for (bool first = true; std::getline(in, line) && ++lines <= kMaxPlaylistLines; first = false) {
-            if (first && line.compare(0, 3, "\xef\xbb\xbf") == 0) line.erase(0, 3);
-            const auto bar = line.find('|');
-            const auto entry = trimmed(line.substr(0, bar));
-            if (entry.empty()) continue;
-            if (entry.compare(0, 8, "#EXTINF:") == 0) { pendingInfo = trimmed(line) + "\n"; continue; }
-            if (entry[0] == '#') { rewritten += trimmed(line) + "\n"; continue; }
-            // As spelt first: "A.DSK" and "a.dsk" are two disks on Linux.
-            auto found = writtenExact.find(memberKey(base + entry, false));
-            if (found == writtenExact.end()) {
-                found = written.find(memberKey(base + entry));
-                if (found == written.end()) found = writtenExact.end();
-            }
-            if (found == writtenExact.end() || kindOf(found->second) != Kind::Disk) {
-                pendingInfo.clear();   // a disk the zip does not hold: left out, with its label
-                continue;
-            }
-            rewritten += pendingInfo + "./" + found->second +
-                         (bar == std::string::npos ? std::string() : trimmed(line.substr(bar))) + "\n";
-            pendingInfo.clear();
-            ++mapped;
+        std::string text, rewritten, pendingInfo;
+        if (pom2::readWholeFile(path, text, kMaxMember) != pom2::FileRead::Ok) {
+            error = "Cannot read playlist " + pom2::utf8(path);
+            return {};
         }
-        in.close();
+        const auto omit = [&] {
+            pendingInfo.clear();
+            if (notes && notes->notice.empty())
+                notes->notice = "Skipped invalid, missing or ambiguous playlist entries";
+        };
+        std::size_t mapped = 0;
+        std::string_view line;
+        for (playlist::Lines lines(text); lines.next(line);) {
+            if (line.empty()) continue;
+            if (line.find('\0') != std::string_view::npos) { omit(); continue; }
+            if (line.substr(0, 8) == "#EXTINF:") { pendingInfo = std::string(line) + "\n"; continue; }
+            if (line.front() == '#') { rewritten.append(line).push_back('\n'); continue; }
+            const auto bar = line.find('|');
+            const std::string entry(playlist::trim(line.substr(0, bar)));
+            if (entry.empty()) { omit(); continue; }
+            const auto key = memberKey(base + entry, false);
+            std::string leaf;
+            if (auto exact = writtenExact.find(key); exact != writtenExact.end())
+                leaf = exact->second;
+            else if (auto match = written.find(nameKey(archiveNameUtf8(key))); match != written.end())
+                leaf = match->second;
+            if (leaf.empty() || kindOf(leaf) != Kind::Disk) { omit(); continue; }
+            if (++mapped > playlist::maxDisks) {
+                error = "Too many disks in playlist " + pom2::utf8(path);
+                return {};
+            }
+            rewritten += pendingInfo + "./" + leaf;
+            if (bar != std::string_view::npos) rewritten.append(line.substr(bar));
+            rewritten.push_back('\n');
+            pendingInfo.clear();
+        }
         if (mapped) {
             if (!writeMember(path, std::vector<std::uint8_t>(rewritten.begin(), rewritten.end()), false, error))
                 return {};

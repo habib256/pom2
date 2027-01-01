@@ -32,6 +32,9 @@ def checked_record(dest):
             return None
         for s in record["samples"]:
             with Image.open(dest / f"{s['time']}.png") as image:
+                # Earlier captures have only the raw pixel digest.
+                if "size" in s and s["size"] != list(image.size):
+                    return None
                 if hashlib.sha256(image.tobytes()).hexdigest() != s["pixels"] or s["verdict"] not in CODE:
                     return None
         return record
@@ -41,6 +44,8 @@ def checked_record(dest):
 
 def collect(out):
     rows = json.loads((out / "sample.json").read_text())
+    if not rows:
+        raise ValueError("empty WOZ sample")
     seen = set()
     for r in rows:
         key = (r["profile"], r["sha256"])
@@ -48,6 +53,9 @@ def collect(out):
             raise ValueError(f"invalid or duplicate sample {key}")
         seen.add(key)
         for core in CORES:
+            # A manifest can come from an older observations.json.
+            r.pop(core+"_samples", None)
+            r.pop(core+"_build", None)
             if not supported(key[0], core):
                 r[core] = "—"
                 continue
@@ -180,6 +188,8 @@ document.addEventListener('input',update);update();
 def compare(rows, old_rows, cores=CORES):
     """Match the disk and machine, even if the order in the manifest changed."""
     index = {(r["sha256"], r["profile"]): r for r in old_rows}
+    if len(index) != len(old_rows):
+        raise ValueError("duplicate disk/profile in WOZ baseline")
     differences = []
     regressions = 0
     for row in rows:

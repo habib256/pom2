@@ -60,6 +60,16 @@ An archive opens as a catalog, from the Disk Library or from inside another cata
 
 A MacBinary wrapper around an archive is removed, as it is around a disk image. What archives expand to is bounded at 64 MiB in all, not per level: a ShrinkIt disk archive whose one disk is another such archive gets what the first left, and so on, four levels at most. Squeeze is read from [B] the public-domain SQ/USQ sources of 1984 (`Squeeze.h`). An archive is also recognised by its bytes when its name and type say nothing (a ShrinkIt archive filed as a DOS 3.3 binary, a BinSCII text file): **Open contents** appears once the file is selected. Names that GS/OS and the Mac wrote in Mac OS Roman are shown in UTF-8.
 
+**Archive limits and damaged input.** Disk Commander charges the AppleSingle
+data fork and the expanded bytes of squeezed Binary II files against the
+remaining catalog budget. A sparse Binary II member stays packed even with
+a compression flag. An inconsistent files-to-follow count or an extra
+Binary II header immediately after the final padded entry fails the open.
+Squeeze checks the entire tree, including unused branches. Archive names
+retain valid UTF-8. Invalid sequences use the format's existing legacy
+fallback. ASCII controls and DEL appear as `?`. The `archive_boundaries`
+test covers these rules with synthetic files.
+
 **Evidence.** `disk_archive` reads NuLib2's archives (`tests/fixtures/nufx/`), Binary II and BinSCII files laid out by the test from their descriptions, and squeezed streams the test encodes from a tree of its own with the bit order USQ reads. On 2026-12-18 the real files of CiderPress II's `TestData` (@ `3134148d`, kept out of the repository: they are third-party) were read with `pom2_disk`: in `bny/SAMPLE.BQY` the two members BLU squeezed expand to the bytes of the two unsqueezed copies beside them; the five parts of `base64/zlink-0*.bsq`, pasted together, give a ShrinkIt archive whose every CRC passes (eight files); `base64/shrinkit.bsc` gives SHRINKIT, 40 649 bytes, with its segment CRCs right; `nufx/Samples.BXY` and three AppleSingle files list with their Mac names. No ShrinkIt archive with a squeezed thread has been found [F]: that path is checked on the test's own streams and, since 2026-12-30, on BLU's two squeezed members with their file header cut off, which is the form [B] File Type Note $E0/$8002 gives.
 
 ## Music
@@ -69,6 +79,13 @@ A tune on a disk (PT3, YM, VGM, MB1, whatever its name or file type: the AY Keyb
 ## Save as
 
 Beside **Extract to…**, which keeps the original bytes, the preview saves in a form host programs open: a picture as PNG at the shape it is shown (rows repeated a whole number of times, never resampled: a double hi-res page is saved 560 × 384; an HGR page as drawn, 280 × 192), a document as the UTF-8 text the preview shows, a worksheet or a database as RFC 4180 CSV (values, or formulas as the program stored them when **Show formulas** is on). A film saves the picture on screen. The rules are in `PreviewExport.h`, tested by `disk_archive`.
+
+The `document_boundaries` test also checks AppleWorks exports. Numeric
+values and formula constants use enough significant digits to recover the
+stored double. Fields preserve paragraph breaks, with CRLF counted once.
+The reader rejects skips beyond the declared database fields or the 127
+spreadsheet columns. The suggested output name replaces characters that
+cannot be saved on Windows and prefixes reserved device names with `_`.
 
 ## Verification in POM2
 

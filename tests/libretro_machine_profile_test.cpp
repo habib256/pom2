@@ -86,6 +86,26 @@ int main()
                              "apple2e_char_2k.rom", "apple2e.rom", "apple2e_char.rom"})
         std::ofstream(firmware / name, std::ios::binary) << '\0';
 
+    const auto path = firmware / "probe.woz";
+    std::string header(80, '\0');
+    header.replace(0, 4, "WOZ2").replace(12, 4, "INFO");
+    header[16] = 1;
+    header[20] = 2;
+    header[58] = 2;
+    header[60] = 8;
+    std::ofstream(path, std::ios::binary) << header;
+    check(!pom2::libretro::wozBoots13Sector(path) && !pom2::libretro::wozCompatibleHardware(path),
+          "short INFO cannot take boot and machine fields from another chunk");
+    header[16] = 60;
+    header[60] = 0;
+    const auto meta = [&](const std::string& text) {
+        std::ofstream(path, std::ios::binary) << header << "META" << char(text.size()) << std::string(3, '\0') << text;
+    };
+    meta("requires_machine\t2+ | 2e\n");
+    check(pom2::libretro::wozCompatibleHardware(path) == 6, "spaces around machine names");
+    meta("subtitle\tdemo\rtitle\tWizardry\r");
+    check(pom2::libretro::wozMetaTitle(path) == "Wizardry", "CR-only title after another field");
+
     // The machine's own CPU, or none named: the named machine.
     expectNamed(firmware, "ii", "auto", Machine::AppleII);
     expectNamed(firmware, "ii", "nmos", Machine::AppleII);

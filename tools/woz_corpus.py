@@ -65,11 +65,11 @@ def out_of_scope(woz):
     only bit 5 set is a IIgs title. Neither runs on the 8-bit machines
     compared here."""
     data = woz.read_bytes()[:80]
-    if data[12:16] != b"INFO":
-        return ""
+    if len(data) < 80 or data[:4] not in (b"WOZ1", b"WOZ2") or data[12:16] != b"INFO":
+        return "missing or truncated WOZ INFO"
     if data[21] == 2:
         return "3.5-inch disk"
-    if data[:4] == b"WOZ2" and data[20] >= 2 and (data[60] | (data[61] << 8)) == 0x20:
+    if compatible_hardware(woz) == 0x20:
         return "Apple IIgs only"
     return ""
 
@@ -86,6 +86,8 @@ def woz_meta(woz):
     at, meta = 12, {}
     while at + 8 <= len(data):
         size = int.from_bytes(data[at + 4:at + 8], "little")
+        if size > len(data) - at - 8:
+            break
         if data[at:at + 4] == b"META":
             for line in data[at + 8:at + 8 + size].decode("utf-8", "replace").splitlines():
                 key, _, value = line.partition("\t")
@@ -100,8 +102,8 @@ def compatible_hardware(woz):
     written with INFO version 1 names its machines only there (Genetic
     Drift, Pest Patrol: ][ and ][+)."""
     data = woz.read_bytes()[:80]
-    if data[:4] == b"WOZ2" and data[12:16] == b"INFO" and data[20] >= 2:
-        bits = data[60] | (data[61] << 8)
+    if len(data) >= 62 and data[:4] == b"WOZ2" and data[12:16] == b"INFO" and data[20] >= 2:
+        bits = (data[60] | (data[61] << 8)) & 0x01ff  # WozCompat.h kKnownHardware
         if bits:
             return bits
     bits = 0
@@ -118,7 +120,7 @@ def machine_for(woz):
     # INFO +38, the boot sector format: 2 = 13-sector, 3 = both. A DOS 3.2
     # disk that runs on the original ][ wants it: its programs are mostly
     # Integer BASIC, which a ][+ only has on a language card.
-    if bits & 1 and data[20] >= 2 and data[58] in (2, 3):
+    if len(data) >= 59 and bits & 1 and data[20] >= 2 and data[58] in (2, 3):
         return "ii"
     for bit, name in ((4, "iie-enhanced"), (2, "iie"), (1, "iiplus"), (0, "ii")):
         if bits & (1 << bit):
@@ -129,7 +131,7 @@ def machine_for(woz):
 def is13Sector(woz):
     """[B] WOZ 2 INFO +38 (boot sector format) is 2: 13-sector only."""
     data = woz.read_bytes()[:80]
-    return data[:4] == b"WOZ2" and data[12:16] == b"INFO" and data[20] >= 2 and data[58] == 2
+    return len(data) >= 59 and data[:4] == b"WOZ2" and data[12:16] == b"INFO" and data[20] >= 2 and data[58] == 2
 
 
 def text_rows(page):

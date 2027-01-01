@@ -67,10 +67,8 @@ using namespace aijson;
 namespace {
 
 /// The value of `key` when it is an object: its text into `object`, and the
-/// body with that value replaced by `null` into `rest`. AiControlJson reads
-/// FLAT objects — a key scan walks into a nested one, so the request's own
-/// "path" could be found inside "mount" — hence the top level is read from
-/// `rest`. Absent key: true, `object` empty. Not an object: false.
+/// body with that value replaced by `null` into `rest`. The two sets of
+/// fields are validated independently. Absent key: true, `object` empty.
 bool takeObjectField(const std::string& body, const std::string& key,
                      std::string& object, std::string& rest)
 {

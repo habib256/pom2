@@ -38,7 +38,10 @@ std::optional<CheatWrite> parseOne(std::string_view code)
     const auto separator = code.find_first_of(":=");
     if (separator == std::string_view::npos) {
         // AAAAAAVV: a 24-bit address and a byte, the RetroArch cheat-file shape.
-        if (code.size() != 8) return std::nullopt;
+        if (code.substr(0, 2) == "0x" || code.substr(0, 2) == "0X") code.remove_prefix(2);
+        else if (!code.empty() && code.front() == '$') code.remove_prefix(1);
+        if (code.size() != 8 || code.find_first_not_of("0123456789abcdefABCDEF") != std::string_view::npos)
+            return std::nullopt;
         address = code.substr(0, 6);
         value = code.substr(6);
     } else {

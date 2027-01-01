@@ -100,8 +100,11 @@ that only ever times out on INIT. A drop on the CPU thread stays abrupt.
 
 **JSON.** The parser is hand-rolled (`jsonParseValueAt`, shared with the printer routes): a flat
 request reader, not a document parser, on the "minimum external deps" policy. It decodes `\uXXXX`
-(surrogate pairs too, lone halves → U+FFFD, output UTF-8), the only legal spelling of a control
-byte and what `json.dumps` emits for non-ASCII.
+(including surrogate pairs, with lone halves replaced by U+FFFD). Escape control
+bytes with JSON escapes such as `\n` or `\u000a`. Unterminated strings, raw control
+bytes and unknown escapes yield no text. Nested object fields cannot supply a
+top-level option. Send flags as literal `true` or `false`. Query names and values
+decode percent escapes after splitting on `&` and `=`. A literal `+` stays a plus.
 
 ## File paths (`safeCwdRelativePath`)
 

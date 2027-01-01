@@ -87,7 +87,8 @@ bool looksLikeAppleSingle(const uint8_t* bytes, std::size_t size)
     return be32(bytes) == kMagic && (version == kVersion1 || version == kVersion2);
 }
 
-bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error)
+bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error,
+            std::size_t maxDataBytes)
 {
     const uint8_t* const p = bytes.data();
     const uint64_t size = bytes.size();
@@ -138,6 +139,10 @@ bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error)
         }
         if (e.length > 0 && e.offset < tableEnd) {
             error = entryName(e.id) + " lies inside the AppleSingle header";
+            return false;
+        }
+        if (e.id == kIdDataFork && e.length > maxDataBytes) {
+            error = "data fork exceeds the size limit";
             return false;
         }
         entries.push_back(e);
@@ -207,6 +212,7 @@ bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error)
         }
     }
     out = std::move(f);
+    error.clear();
     return true;
 }
 

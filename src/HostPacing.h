@@ -78,10 +78,11 @@ namespace pom2 {
 /// has to respect it too).
 inline int rescalePacingBudget(int budget, int fromFrame, int toFrame, int ceiling)
 {
-    if (budget <= 0 || fromFrame <= 0 || budget == fromFrame) return toFrame;
+    if (budget <= 0 || fromFrame <= 0 || budget == fromFrame) return std::min(toFrame, ceiling);
     if (budget == 1'000'000 || fromFrame == toFrame) return std::min(budget, ceiling);
     const double scaled = static_cast<double>(budget) / fromFrame * toFrame;
-    return std::min(ceiling, std::max(1, static_cast<int>(scaled + 0.5)));
+    if (scaled >= ceiling) return ceiling;
+    return std::max(1, static_cast<int>(scaled + 0.5));
 }
 
 /// The pacing above which the sound sources stop following the law and are
@@ -112,7 +113,8 @@ inline double hostPacing(double pacedHz, double machineHz)
 {
     if (!(pacedHz > 0.0) || !(machineHz > 0.0) ||
         !std::isfinite(pacedHz) || !std::isfinite(machineHz)) return 1.0;
-    return pacedHz / machineHz;
+    const double ratio = pacedHz / machineHz;
+    return std::isfinite(ratio) && ratio > 0.0 ? ratio : 1.0;
 }
 
 /// The host rate a source renders EMULATED time at so that one host second

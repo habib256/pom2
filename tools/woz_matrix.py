@@ -48,12 +48,14 @@ def digest(path):
 
 def sample(root, count):
     entries = json.loads((root / "manifest.json").read_text())
+    entries = sorted((e for e in entries if e.get("sha256")), key=lambda e: e["sha256"])
     used, titles, rows = set(), set(), []
     for name, (mask, *_) in PROFILES.items():
         n = 0
-        for e in sorted(entries, key=lambda x: x.get("sha256", "")):
+        for e in entries:
             sha = e.get("sha256")
-            if not sha or sha in used or e["title"] in titles:
+            title = e["title"].removesuffix(" (woz-a-day collection)")
+            if sha in used or title in titles:
                 continue
             path = root / Path(e["file"]).name
             if not path.exists() or out_of_scope(path) or is13Sector(path):
@@ -64,8 +66,8 @@ def sample(root, count):
             if digest(path) != sha:
                 raise ValueError(f"changed disk {path}")
             used.add(sha)
-            titles.add(e["title"])
-            rows.append(dict(file=path.name, title=e["title"].removesuffix(" (woz-a-day collection)"),
+            titles.add(title)
+            rows.append(dict(file=path.name, title=title,
                              sha256=sha, profile=name))
             n += 1
             if n == count:
@@ -129,7 +131,7 @@ def worker(core, binary, source, profile, dest, roms):
         for t, (page, image) in zip(TIMES, frames, strict=True):
             verdict, detail = judge(page, image)
             image.save(Path(dest) / f"{t}.png")
-            result.append(dict(time=t, verdict=verdict, detail=detail,
+            result.append(dict(time=t, verdict=verdict, detail=detail, size=image.size,
                                pixels=hashlib.sha256(image.tobytes()).hexdigest()))
         print(json.dumps(result))
 

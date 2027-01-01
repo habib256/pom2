@@ -1199,6 +1199,8 @@ std::string portableName(const std::string& utf8)
     trimEnd();
     // A device name gets a "_" so that no suffix after the dot can leave it one.
     if (const auto device = deviceNameLength(out); device != std::string::npos) out.insert(device, "_");
+    // Inserting the device escape can add a 65th byte.
+    if (out.size() > 64) { out.resize(64); trimEnd(); }
     if (out == utf8 && !out.empty()) return out;
     const auto hash = Core::sha256(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
     return (out.empty() ? std::string("disk") : out) + " [" + hash.substr(0, 8) + "]";
@@ -1206,10 +1208,10 @@ std::string portableName(const std::string& utf8)
 
 std::string portableExtension(const std::string& utf8Extension)
 {
-    std::string ext;
-    for (const unsigned char c : utf8Extension)
-        if (std::isalnum(c) || c == '.') ext += static_cast<char>(c);
-    return ext.size() > 1 && ext.size() <= 8 && ext.size() == utf8Extension.size() ? ext : std::string();
+    if (utf8Extension.size() < 2 || utf8Extension.size() > 8 || utf8Extension.front() != '.' ||
+        utf8Extension.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", 1)
+            != std::string::npos) return {};
+    return utf8Extension;
 }
 
 std::string composedUtf8(const std::string& utf8)
@@ -1239,7 +1241,7 @@ std::string hostSafeLeaf(const std::string& raw)
     return safe ? raw : hostLeafName(raw);
 }
 
-std::string hostLeafName(const std::string& raw)
+std::string archiveNameUtf8(const std::string& raw)
 {
     std::string utf8;
     if (validUtf8(raw)) {
@@ -1247,11 +1249,19 @@ std::string hostLeafName(const std::string& raw)
     } else {
         for (const unsigned char c : raw) encode(c < 0x80 ? char32_t(c) : char32_t(kCp437High[c - 0x80]), utf8);
     }
+    return utf8;
+}
+
+std::string hostLeafName(const std::string& raw)
+{
+    const auto utf8 = archiveNameUtf8(raw);
     const auto dot = utf8.find_last_of('.');
     const bool hasExtension = dot != std::string::npos && dot > 0;
     const auto stem = hasExtension ? utf8.substr(0, dot) : utf8;
     const auto extension = hasExtension ? portableExtension(utf8.substr(dot)) : std::string();
-    return portableName(stem) + extension;
+    auto leaf = portableName(stem);
+    if (leaf.front() == '.' || leaf.front() == ' ') leaf.insert(0, "_");
+    return leaf + extension;
 }
 
 } // namespace pom2::libretro

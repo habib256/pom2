@@ -813,7 +813,7 @@ int hgrClipPhase(const PaintClip& clip)
     return -1;
 }
 
-void alignClipHues(PaintClip& clip, int phase)
+void alignClipHues(PaintClip& clip, int phase, bool mirror)
 {
     if (phase < 0 || clip.w < 2) return;
     const auto from = clip.px;
@@ -828,7 +828,10 @@ void alignClipHues(PaintClip& clip, int phase)
         if (astray(i)) clip.px[i] = HgrColor::Black;
     for (size_t i = 0; i < from.size(); ++i) {
         if (!astray(i)) continue;
-        const size_t to = i % clip.w ? i - 1 : i + 1;
+        // An even-width mirror reverses the two dots of every colour
+        // pair. Restore parity within each pair: always shifting left
+        // would send both columns 0 and 2 to column 1, losing a dot.
+        const size_t to = mirror ? (i ^ 1u) : (i % clip.w ? i - 1 : i + 1);
         if (clip.px[to] != HgrColor::Black) continue;
         clip.px[to] = from[i];
         if (pal) clip.pal[to] = fromPal[i];
@@ -858,7 +861,7 @@ void flipClipH(PaintClip& clip)
 {
     const int phase = hgrClipPhase(clip);
     mirrorClip(clip, true);
-    alignClipHues(clip, phase);
+    alignClipHues(clip, phase, /*mirror=*/clip.w % 2 == 0);
 }
 
 void flipClipV(PaintClip& clip) { mirrorClip(clip, false); }
@@ -872,7 +875,7 @@ void turnClipCW(PaintClip& clip)
         rotateClipCW(w, h, true, false, none, clip.pal);
     }
     rotateClipCW(clip.w, clip.h, clip.sixteen, clip.blockMode, clip.px, clip.idx);
-    alignClipHues(clip, phase);
+    alignClipHues(clip, phase, /*mirror=*/false);
 }
 
 } // namespace hgrpaint

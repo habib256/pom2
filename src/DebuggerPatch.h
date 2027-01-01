@@ -84,7 +84,7 @@ inline bool patchAssembler(Debugger& dbg, Memory& mem, uint16_t addr,
     for (size_t i = 0; i < count; ++i) {
         const auto bank = mem.debugBank(uint16_t(addr + i));
         if (expected && bank != expected[i]) return false;
-        if (bank.kind == DebugBank::Io ||
+        if (bank.kind == DebugBank::Io || bank.kind == DebugBank::Ignored ||
             (bank.kind == DebugBank::Aux && mem.ramWorksBankAbsent())) return false;
     }
     if (addr >= 0xD000) return mem.patchLanguageCard(addr, bytes, count);

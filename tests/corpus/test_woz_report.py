@@ -12,6 +12,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from woz_report import TIMES, checked_record, collect, compare, gallery, markdown, rate
 from woz_matrix import sample
+from woz_corpus import out_of_scope, compatible_hardware
 
 
 class TestReport(unittest.TestCase):
@@ -72,6 +73,79 @@ class TestReport(unittest.TestCase):
         self.assertGreater(compare(rows, prior)[0], 0)
         rows[0].pop("pom2_samples")
         self.assertGreater(compare(rows, prior, ("pom2",))[0], 0)
+
+    def disk(self, mask=0, meta=b""):
+        path = self.root / "probe.woz"
+        body = bytearray(80)
+        body[:4], body[12:16], body[16], body[20], body[21] = b"WOZ2", b"INFO", 60, 2, 1
+        body[60:62] = mask.to_bytes(2, "little")
+        if meta:
+            body.extend(b"META" + len(meta).to_bytes(4, "little") + meta)
+        path.write_bytes(body)
+        return path
+
+    def test_truncated_info(self):
+        path = self.disk()
+        path.write_bytes(path.read_bytes()[:21])
+        self.assertTrue(out_of_scope(path))
+
+    def test_gs_only_meta(self):
+        self.assertTrue(out_of_scope(self.disk(meta=b"requires_machine\t2gs\n")))
+
+    def test_reserved_bits(self):
+        self.assertEqual(compatible_hardware(self.disk(0x8000, b"requires_machine\t2+\n")), 2)
+
+    def test_cut_meta(self):
+        path = self.disk(meta=b"requires_machine\t2gs|2e")
+        path.write_bytes(path.read_bytes()[:-3])
+        self.assertEqual(compatible_hardware(path), 0)
+
+    def test_unique_display_titles(self):
+        manifest = []
+        for i, mask in enumerate((2, 8, 16, 16)):
+            path = self.disk(mask, f"title\t{i}".encode()).rename(self.root / f"{i}.woz")
+            title = ["Demo", "Demo (woz-a-day collection)", "Third", "Fourth"][i]
+            manifest.append(dict(title=title, file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+        (self.root/"manifest.json").write_text(json.dumps(manifest))
+        with self.assertRaises(ValueError):
+            sample(self.root, 1)
+
+    def test_missing_hash_is_skipped(self):
+        path = self.root / "manifest.json"
+        disk = self.disk(2)
+        entries = [dict(title="Ready", file=disk.name, sha256=hashlib.sha256(disk.read_bytes()).hexdigest())]
+        entries.append(dict(title="pending", file="pending.woz", sha256=None))
+        path.write_text(json.dumps(entries))
+        with self.assertRaisesRegex(ValueError, "insufficient IIc"):
+            sample(self.root, 1)
+
+    def test_empty_manifest(self):
+        (self.root/"sample.json").write_text("[]")
+        with self.assertRaises(ValueError):
+            collect(self.root)
+
+    def test_stale_manifest_results(self):
+        path = self.root / "sample.json"
+        path.write_text(json.dumps(collect(self.root)))
+        (self.root/"IIc"/("a"*64)/"pom2"/"result.json").unlink()
+        row = collect(self.root)[1]
+        self.assertNotIn("pom2_samples", row)
+        self.assertNotIn("pom2_build", row)
+
+    def test_duplicate_baseline(self):
+        rows = collect(self.root)
+        with self.assertRaises(ValueError):
+            compare(rows, rows + rows[:1])
+
+    def test_changed_capture_shape(self):
+        dest = self.root/"IIc"/("a"*64)/"pom2"
+        file = dest/"result.json"
+        record = json.loads(file.read_text())
+        for s in record["samples"]:
+            s["size"] = [4, 4]
+        file.write_text(json.dumps(record))
+        Image.new("RGB", (8, 2), (30, 30, 30)).save(dest/"30.png")
+        self.assertIsNone(checked_record(dest))
 
     def test_selection(self):
         manifest = []

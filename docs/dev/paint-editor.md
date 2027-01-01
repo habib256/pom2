@@ -56,7 +56,9 @@ Tools → *Paint Editor* / *HGR Sprite Editor*. Other pages: [canvas tools, clip
   recording).
 - **Undo history**: a machine restart (reset, profile switch, session or snapshot load, rewind, Step Back) empties it:
   its bytes belong to the machine that was. Undo and redo repeat until the history runs out or a conflicting change needs
-  a new keypress.
+  a new keypress. On that press, group repeated edits by the full address
+  in `ByteEdit`, including bit 16 for auxiliary memory. Compare each plane
+  independently with the final stroke value for undo or the initial value for redo.
 - A double mode left selected on a machine without one falls back to HGR, and its pick writes nothing.
 
 ## Canvas rendering
@@ -113,7 +115,13 @@ docs/dev/ui-text-editor.md § Text editor: page, tools, files, Typing.
 - `browseDir()` homes to `prodos_folder/`, and `buildVolumeFromFolder` parses `NAME#TTAAAA` tags (type and aux / load
   address, pinned in `prodos_volume_smoke`): the tagged default save names make pictures BLOAD-able by name in the
   synthesised ProDOS volume. The default name always takes the CURRENT page's tag (a name loaded in another mode loses
-  its own).
+  its own). Only a suffix recognized by `hostFileTagLength` counts as a
+  tag. Embedded hashes in the drawing name survive a page change.
+- `lastImageName` holds just the basename and changes only after success.
+  The file browser keeps a provisional choice in `browserSaveName`.
+  Both pickers use `resolvedSaveTarget` before overwrite confirmation.
+  A selected existing file keeps its name. The next raw suggestion
+  strips a PNG extension regardless of case. See `grouik_save`.
 - DLGR is a 2 KB aux + main pair, tagged typeless, `NAME#000400`: one 2 KB BLOAD at $0400 would spread aux and main over
   both text pages and their screen holes, and BLOAD refuses a typeless file.
 - **Screen holes**: GR / DLGR bulk operations mask $x78-$x7F per 128-byte group (peripheral scratch); text-page loads go

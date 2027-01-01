@@ -411,6 +411,7 @@ set(SOURCES
     src/DriveRackInventory.cpp
     src/DriveRackMount.cpp
     src/RebuiltDiskWatch.cpp
+    src/RebuiltDiskWatchPolicy.cpp
     src/cardshortcuts/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
     src/diskinspector/DiskInspector_ImGui.cpp
@@ -1102,6 +1103,7 @@ set(POM2_FRONTEND_HEADERS
     src/DebugCoordinator.h
     src/debugger/Debugger_ImGui.h
     src/debugger/DebuggerCommands.h
+    src/debugger/DebuggerStopInput.h
     src/debugger/SymbolStops.h
     src/debugger/DebuggerMemoryRow.h
     src/debugger/DebuggerWatchFrame.h
@@ -1112,6 +1114,7 @@ set(POM2_FRONTEND_HEADERS
     src/diskinspector/DiskInspectorPane.h
     src/DiskSurfaceMap.h
     src/DisasmListing.h
+    src/DisasmOperand.h
     src/BeamPosition.h
     src/screeninspector/ScreenInspector_ImGui.h
     src/CycleMonitor.h
@@ -1389,6 +1392,7 @@ set(POM2_FRONTEND_SOURCES
     src/DriveRackInventory.cpp
     src/DriveRackMount.cpp
     src/RebuiltDiskWatch.cpp
+    src/RebuiltDiskWatchPolicy.cpp
     src/cardshortcuts/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
     src/diskinspector/DiskInspector_ImGui.cpp
@@ -1905,6 +1909,7 @@ set(HEADERS
     src/InterruptLoad.h
     src/debugger/Debugger_ImGui.h
     src/debugger/DebuggerCommands.h
+    src/debugger/DebuggerStopInput.h
     src/debugger/SymbolStops.h
     src/debugger/DebuggerMemoryRow.h
     src/debugger/DebuggerWatchFrame.h
@@ -1923,6 +1928,7 @@ set(HEADERS
     src/DiskSurface35.h
     src/HeadTrail.h
     src/DisasmListing.h
+    src/DisasmOperand.h
     src/BeamPosition.h
     src/screeninspector/ScreenInspector_ImGui.h
     src/CycleMonitor.h

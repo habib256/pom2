@@ -21,6 +21,9 @@ std::string portableName(const std::string& utf8);
 /// The extension kept as it is when it is short and alphanumeric, else "".
 std::string portableExtension(const std::string& utf8Extension);
 
+/// Decode a member name as UTF-8 with a CP437 fallback.
+std::string archiveNameUtf8(const std::string& raw);
+
 /// A file name from somewhere else (a zip member, a gzip header) as a name
 /// to write on this host: UTF-8 when it is valid UTF-8, else read as CP437
 /// (a zip whose UTF-8 flag is clear), then portableName + portableExtension.

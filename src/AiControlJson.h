@@ -42,6 +42,29 @@ inline std::string toLowerAscii(std::string s)
     return s;
 }
 
+inline bool fromHex(char c, uint8_t& nib)
+{
+    if (c >= '0' && c <= '9') { nib = static_cast<uint8_t>(c - '0'); return true; }
+    if (c >= 'a' && c <= 'f') { nib = static_cast<uint8_t>(c - 'a' + 10); return true; }
+    if (c >= 'A' && c <= 'F') { nib = static_cast<uint8_t>(c - 'A' + 10); return true; }
+    return false;
+}
+
+inline std::string decodeQueryPart(std::string text)
+{
+    size_t written = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        uint8_t high, low;
+        if (text[i] == '%' && i + 2 < text.size() &&
+            fromHex(text[i+1], high) && fromHex(text[i+2], low)) {
+            text[written++] = static_cast<char>((high << 4) | low);
+            i += 2;
+        } else text[written++] = text[i];
+    }
+    text.resize(written);
+    return text;
+}
+
 inline std::vector<std::pair<std::string,std::string>> parseQuery(const std::string& q)
 {
     std::vector<std::pair<std::string,std::string>> out;
@@ -57,7 +80,7 @@ inline std::vector<std::pair<std::string,std::string>> parseQuery(const std::str
             key = q.substr(i, eq - i);
             val = q.substr(eq + 1, amp - eq - 1);
         }
-        out.emplace_back(std::move(key), std::move(val));
+        out.emplace_back(decodeQueryPart(std::move(key)), decodeQueryPart(std::move(val)));
         i = amp + 1;
     }
     return out;
@@ -74,7 +97,7 @@ inline std::string queryParam(const std::string& q, const std::string& key)
 /// Read the four hex digits of a `\uXXXX` escape starting at `at`.
 inline bool jsonHex4(const std::string& s, size_t at, uint32_t& cp)
 {
-    if (at + 4 > s.size()) return false;
+    if (at > s.size() || s.size() - at < 4) return false;
     uint32_t v = 0;
     for (int k = 0; k < 4; ++k) {
         const char c = s[at + k];
@@ -140,10 +163,7 @@ inline std::string jsonParseValueAt(const std::string& body, size_t pos)
                         // (ensure_ascii, its default) spells every non-ASCII
                         // character of a /disk path that way too.
                         uint32_t cp = 0;
-                        if (!jsonHex4(body, pos + 2, cp)) {
-                            out.push_back(body[pos + 1]);   // malformed: drop the backslash
-                            break;
-                        }
+                        if (!jsonHex4(body, pos + 2, cp)) return {};
                         size_t next = pos + 6;
                         // A code point above the BMP arrives as a surrogate
                         // PAIR; decoding the halves separately yields two
@@ -166,13 +186,15 @@ inline std::string jsonParseValueAt(const std::string& body, size_t pos)
                         pos = next;
                         continue;                      // pos already advanced
                     }
-                    default:   out.push_back(body[pos + 1]); break;
+                    default: return {};
                 }
                 pos += 2;
             } else {
+                if (static_cast<unsigned char>(body[pos]) < 0x20) return {};
                 out.push_back(body[pos]); ++pos;
             }
         }
+        if (pos == n) return {};
         return out;
     }
     std::string out;
@@ -190,14 +212,21 @@ inline size_t jsonSkipValueAt(const std::string& body, size_t pos)
 {
     const size_t n = body.size();
     while (pos < n && std::isspace(static_cast<unsigned char>(body[pos]))) ++pos;
-    if (pos < n && body[pos] == '"') {
-        ++pos;
-        while (pos < n && body[pos] != '"') {
-            if (body[pos] == '\\' && pos + 1 < n) pos += 2; else ++pos;
-        }
-        if (pos < n) ++pos;                 // past closing quote
+    if (pos < n && (body[pos] == '"' || body[pos] == '{' || body[pos] == '[')) {
+        size_t depth = 0;
+        bool quoted = false;
+        do {
+            const char c = body[pos++];
+            if (quoted) {
+                if (c == '\\' && pos < n) ++pos;
+                else if (c == '"') quoted = false;
+            } else if (c == '"') quoted = true;
+            else if (c == '{' || c == '[') ++depth;
+            else if ((c == '}' || c == ']') && depth) --depth;
+        } while (pos < n && (quoted || depth));
     } else {
-        while (pos < n && body[pos] != ',' && body[pos] != '}') ++pos;
+        while (pos < n && body[pos] != ',' && body[pos] != '}' &&
+               !std::isspace(static_cast<unsigned char>(body[pos]))) ++pos;
     }
     return pos;
 }
@@ -261,11 +290,21 @@ inline bool jsonOptionalIntOk(const std::string& body, const std::string& key, l
     return true;
 }
 
+inline bool jsonValueEnds(const std::string& body, size_t at)
+{
+    auto end = jsonSkipValueAt(body, at);
+    while (end < body.size() && std::isspace(static_cast<unsigned char>(body[end]))) ++end;
+    return end == body.size() || body[end] == ',' || body[end] == '}';
+}
+
 /// An optional boolean key: absent is fine (`out` untouched); present, it
 /// must be the JSON literal true or false — anything else is a 400.
 inline bool jsonOptionalBoolOk(const std::string& body, const std::string& key, bool& out)
 {
-    if (jsonFindValueAt(body, key) == std::string::npos) return true;
+    const auto at = jsonFindValueAt(body, key);
+    if (at == std::string::npos) return true;
+    const auto start = body.find_first_not_of(" \t\r\n", at);
+    if (start == std::string::npos || body[start] == '"' || !jsonValueEnds(body, at)) return false;
     const std::string v = jsonGetString(body, key);
     if (v == "true")  { out = true;  return true; }
     if (v == "false") { out = false; return true; }
@@ -289,7 +328,9 @@ inline long parseQueryNumber(const std::string& s)
 
 inline bool jsonGetInt(const std::string& body, const std::string& key, long& out)
 {
-    const std::string s = jsonGetString(body, key);
+    const auto at = jsonFindValueAt(body, key);
+    if (at == std::string::npos || !jsonValueEnds(body, at)) return false;
+    const std::string s = jsonParseValueAt(body, at);
     if (s.empty()) return false;
     try {
         size_t pos = 0;
@@ -312,24 +353,17 @@ inline bool jsonGetInt(const std::string& body, const std::string& key, long& ou
     }
 }
 
-inline bool fromHex(char c, uint8_t& nib)
-{
-    if (c >= '0' && c <= '9') { nib = static_cast<uint8_t>(c - '0'); return true; }
-    if (c >= 'a' && c <= 'f') { nib = static_cast<uint8_t>(c - 'a' + 10); return true; }
-    if (c >= 'A' && c <= 'F') { nib = static_cast<uint8_t>(c - 'A' + 10); return true; }
-    return false;
-}
-
 inline bool hexToBytes(const std::string& hex, std::vector<uint8_t>& out)
 {
     if (hex.size() % 2) return false;
-    out.clear();
-    out.reserve(hex.size() / 2);
+    std::vector<uint8_t> decoded;
+    decoded.reserve(hex.size() / 2);
     for (size_t i = 0; i < hex.size(); i += 2) {
         uint8_t hi, lo;
         if (!fromHex(hex[i], hi) || !fromHex(hex[i + 1], lo)) return false;
-        out.push_back(static_cast<uint8_t>((hi << 4) | lo));
+        decoded.push_back(static_cast<uint8_t>((hi << 4) | lo));
     }
+    out = std::move(decoded);
     return true;
 }
 

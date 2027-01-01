@@ -48,7 +48,18 @@ struct Reader {
 
 bool encodeInputRecording(const InputRecordingFile& file, std::vector<uint8_t>& out)
 {
+    // Check both the per-field limits and the reader's total budget before
+    // changing the destination or narrowing any lengths to 32 bits.
+    if (file.session.size() > kMaxSessionBytes || file.entries.size() > kMaxEntries) return false;
+    uint64_t size = 20 + file.session.size() + kRecordedEntryBytes * file.entries.size();
+    if (size > kMaxRecordingFileBytes) return false;
+    for (const auto& t : file.entries) {
+        if (t.event.text.size() > kMaxText) return false;
+        size += t.event.text.size();
+        if (size > kMaxRecordingFileBytes) return false;
+    }
     out.clear();
+    out.reserve(static_cast<size_t>(size));
     out.insert(out.end(), kMagic, kMagic + 8);
     putU32(out, kVersion);
     putU32(out, static_cast<uint32_t>(file.session.size()));
@@ -70,10 +81,15 @@ bool encodeInputRecording(const InputRecordingFile& file, std::vector<uint8_t>& 
     return true;
 }
 
-bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile& out,
+bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile& result,
                           std::string& error)
 {
-    out = {};
+    result = {};
+    error.clear();
+    InputRecordingFile out;
+    if (bytes.size() > kMaxRecordingFileBytes) {
+        error = "input recording exceeds 256 MiB"; return false;
+    }
     if (bytes.size() < 16 || std::memcmp(bytes.data(), kMagic, 8) != 0) {
         error = "not a POM2 input recording"; return false;
     }
@@ -93,7 +109,7 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
     // An entry is at least kMinEntryBytes on disk, so the file's own length
     // bounds the count: a corrupt one must not reserve gigabytes (length_error
     // on a 32-bit build, from a drop callback).
-    constexpr std::size_t kMinEntryBytes = 73;   // 8+1+3*4+4*8+8+8+4, text empty
+    constexpr std::size_t kMinEntryBytes = kRecordedEntryBytes;
     if (!r.ok || count > kMaxEntries || count > (bytes.size() - r.at) / kMinEntryBytes) {
         error = "truncated recording (entries)"; return false;
     }
@@ -114,11 +130,10 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
         if (!r.ok || len > kMaxText || !r.need(len)) { error = "truncated recording (entry)"; return false; }
         e.text.assign(reinterpret_cast<const char*>(bytes.data() + r.at), len);
         r.at += len;
-        if (kind < static_cast<uint8_t>(InputEvent::Kind::Key) ||
-            kind > static_cast<uint8_t>(InputEvent::Kind::Last)) {
-            error = "an input recording with an entry this POM2 does not know"; return false;
-        }
         e.kind = static_cast<InputEvent::Kind>(kind);
+        if (!inputDeviceFieldsAreSane(e)) {
+            error = "unknown recording entry or invalid input device value"; return false;
+        }
         if (e.kind == InputEvent::Kind::Start &&
             (e.b < 0 || e.b > 0xFFFF || e.c < 0 || e.c > 1 || e.text.empty() ||
              !startClockIsSane(e))) {
@@ -135,6 +150,8 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
         out.entries.push_back(std::move(t));
     }
     if (!r.ok) { error = "truncated recording"; return false; }
+    if (r.at != bytes.size()) { error = "unexpected data after recording entries"; return false; }
+    result = std::move(out);
     return true;
 }
 
@@ -185,7 +202,12 @@ bool saveRecording(EmulationController& controller, const std::string& path,
     file.entries = controller.takeInputRecording(why, &file.session);
     if (file.entries.empty()) { error = "there is no recording to save"; return false; }
     std::vector<uint8_t> bytes;
-    encodeInputRecording(file, bytes);
+    if (!encodeInputRecording(file, bytes)) {
+        error = "the recording exceeds the file format limits";
+        if (controller.putBackInputRecording(std::move(file.entries), why, std::move(file.session)))
+            error += " - the recording was kept in memory";
+        return false;
+    }
     std::error_code ec;
     const auto requested = pom2::fsPath(path);
     auto candidate = requested;

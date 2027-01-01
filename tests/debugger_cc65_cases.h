@@ -7,6 +7,7 @@
 #include "DebuggerSourceMap.h"
 #include <cassert>
 #include <cstdint>
+#include <climits>
 #include <string>
 
 namespace cc65case {
@@ -102,6 +103,39 @@ static void testCc65DebugInfoImport()
     assert(symbols.resolve("start", addr) && addr == 0x0800);
     assert(symbols.label(0x0800) == "start");
 
+    const std::string bom = "\xEF\xBB\xBF";
+    assert(dbg::toSymbols(bom + cc65case::kLd65Main, c, error) && c.entries == 4);
+    assert(dbg::toSourceMap(bom + cc65case::kLd65Main, c, error) && c.entries == 9);
+
+    // Keep a usable macro line when a higher-priority record is unusable.
+    const std::string fallback =
+        "version major=2\nfile id=0,name=\"ok.s\"\nseg id=0,start=1\n"
+        "span id=0,seg=0,start=0,size=1\nline file=0,line=3,type=2,span=0\n";
+    for (const char* bad : {"line file=1,line=5,type=1,span=0",
+                            "line file=0,line=6,type=bad,span=0"}) {
+        assert(dbg::toSourceMap(fallback + bad, c, error) && c.skipped == 1);
+        assert(map.load(c.text, error) && line(1) == 3);
+    }
+    assert(dbg::toSourceMap(fallback + "span id=1,seg=0,size=1,start=" +
+                            std::to_string(ULONG_MAX) + "\nline file=0,line=4,span=1", c, error));
+    assert(c.skipped == 1 && map.load(c.text, error) && line(0) == 0 && line(1) == 3);
+
+    assert(map.load("# test\r0800 a.s 1\r0900 b.s 2", error));
+    assert(map.size() == 2 && line(0x800) == 1 && line(0x900) == 2);
+    assert(symbols.load("height = 16\nptr = 16\n!addr ptr = 16", error));
+    assert(symbols.label(16) == "ptr" && symbols.aliases(16) == std::vector<std::string>{"height"});
+    assert(!dbg::toSourceMap("version major=2\nfile id=0,name=x\nseg id=0,start=0,size=1\n"
+                             "span id=0,seg=0,start=1,size=1\nline file=0,line=3,span=0", c, error));
+    assert(!dbg::toSymbols("version major=2\nsym id=0,name=local,parent=7,type=lab,val=1", c, error));
+    // A shared scope expands once for each name in the converted file.
+    {
+        auto src = "version major=2\nscope id=1,name=" + std::string(220, 'Z') + "\n";
+        for (int i = 0; i < 19000; ++i)
+            src += "sym id=" + std::to_string(i) + ",name=a" + std::to_string(i) +
+                   ",type=lab,val=7,scope=1\n";
+        assert(!dbg::toSymbols(src, c, error) && !error.empty() && c.text.empty() && !c.entries);
+    }
+
     // A POM2 bank qualifier, when the caller names one.
     assert(dbg::toSourceMap(cc65case::kLd65Main, c, error, "aux1"));
     assert(map.load(c.text, error));
@@ -178,7 +212,7 @@ static void testCc65DebugInfoImport()
     // A scope that is its own parent, named with a megabyte, and labels in
     // it: their whole names (64 copies of the megabyte each) must not be
     // built before the length check. They are skipped at once, and a label
-    // in a sane scope (or its own owner, oddly) still loads.
+    // in a sane scope still loads. Short cycles must also be skipped.
     {
         std::string self = "version\tmajor=2,minor=0\n"
                            "scope\tid=0,name=\"" + std::string(1 << 20, 'A') + "\",parent=0\n"
@@ -188,9 +222,9 @@ static void testCc65DebugInfoImport()
         self += "sym\tid=2000,name=\"b\",scope=1,type=lab,val=0x1001\n"
                 "sym\tid=2001,name=\"c\",parent=2001,scope=1,type=lab,val=0x1002\n";
         assert(dbg::toSymbols(self, c, error));
-        assert(c.entries == 2 && c.skipped == 2000);
+        assert(c.entries == 1 && c.skipped == 2001);
         assert(symbols.load(c.text, error) && symbols.resolve("ok::b", addr) && addr == 0x1001);
-        assert(symbols.resolve("ok::" + std::string(65, 'c'), addr) && addr == 0x1002);
+        assert(symbols.label(0x1002).empty());
     }
 
     // Two labels with one name: the second is skipped, so the import still
