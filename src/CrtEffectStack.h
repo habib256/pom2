@@ -159,7 +159,12 @@ private:
     bool        initialized = false;
     std::string errorMsg;
 
-    unsigned int program      = 0;
+    unsigned int program      = 0;       ///< the current one of glass_
+    unsigned int glass_[2]    = {0, 0};  ///< without, with the sharpness taps
+    bool sharpen_ = false, sharpenFailed_ = false, bwTried_ = false, bloomTried_ = false;
+    bool useGlass(bool sharpen);
+    void buildBandwidth();
+    void buildBloom();
     unsigned int outputTex[2] = {0, 0};   // ping-pong for persistence
     unsigned int fbo[2]       = {0, 0};
     unsigned int vao          = 0;

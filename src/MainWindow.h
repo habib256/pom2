@@ -175,6 +175,10 @@ public:
     void applyProfile(pom2::SystemProfile p);
     pom2::SystemProfile currentProfile() const { return activeProfile; }
     bool hasSystemRom() const { return romLoaded_; }
+    /// The machine is a session's: the command line's actions are not for it.
+    bool sessionMachineActive() const { return sessionMachineActive_; }
+    /// `path` is the disk that waits for a ROM (the user may have given it up).
+    bool launchDiskWaits(const std::string& path) const { return diskWaitingForRom_.source() == path; }
 
     /// Defined out-of-line in MainWindow.cpp — `controller` is a
     /// `unique_ptr<EmulationController>` here, so dereferencing it
