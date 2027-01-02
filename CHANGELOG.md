@@ -10,7 +10,7 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
-**v1.3.6 marker** — in preparation. [Desktop notes](docs/releases/v1.3.6.md) and [Libretro notes](docs/releases/libretro-v1.3.6.md).
+**v1.3.6 marker** — 2027-01-02. [Desktop notes](docs/releases/v1.3.6.md) and [Libretro notes](docs/releases/libretro-v1.3.6.md).
 
 ## 2027-01-01 — Paint, debugging and file handling
 

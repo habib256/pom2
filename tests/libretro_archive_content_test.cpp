@@ -224,7 +224,7 @@ int main()
         for (int i = 0; i < 256; ++i) repeated += "a.dsk\n";
         check(contents(unpack(repeated)).size() == 256 * 8, "256 mapped entries fit");
         check(unpack(repeated + "a.dsk\n").empty() && !error.empty(), "257 mapped entries refused");
-        const std::string accent = u8"Café.dsk";
+        const std::string accent = u8"Caf\u00e9.dsk";
         check(contents(unpack(u8"Cafe\u0301.dsk\nb.dsk", {{accent,disk},{"b.dsk",disk}})) ==
               "./" + accent + "\n./b.dsk\n", "NFC lookup");
         check(contents(unpack(std::string("a.dsk|x") + '\0' + "y\nb.dsk")) == "./b.dsk\n", "NUL in archived label");
