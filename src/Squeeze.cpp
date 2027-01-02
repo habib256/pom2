@@ -64,15 +64,15 @@ bool decode(const uint8_t* p, std::size_t n, std::size_t at, std::vector<uint8_t
     std::size_t bit = 0;
     int previous = -1;
     bool repeat = false;
-    const auto emit = [&](uint8_t value, std::size_t count) {
+    const auto emit = [&](uint8_t value, std::size_t copies) {
         const std::size_t limit = expected != SIZE_MAX && expected < maxBytes ? expected : maxBytes;
-        if (count > limit - result.size()) {
+        if (copies > limit - result.size()) {
             error = expected != SIZE_MAX && expected <= maxBytes
                 ? "squeezed data is longer than its thread says"
                 : "squeezed data expands past the size limit";
             return false;
         }
-        result.insert(result.end(), count, value);
+        result.insert(result.end(), copies, value);
         return true;
     };
     while (expected == SIZE_MAX || result.size() < expected) {

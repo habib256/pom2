@@ -10,7 +10,16 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
-**v1.3.5 marker** — 2026-12-30. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
+**v1.3.6 marker** — 2027-01-02. [Desktop notes](docs/releases/v1.3.6.md) and [Libretro notes](docs/releases/libretro-v1.3.6.md).
+
+## 2027-01-01 — Paint, debugging and file handling
+
+- Paint preserves a fitted character through video mode changes, keeps DHGR sprite placements
+  separate in history and remembers the last successful save name after cancellation or failure.
+- Debugger regression tests cover relocated listings, bank selection, breakpoint input and beam
+  markers at frame boundaries. A replaced disk image must settle again after a temporary removal.
+- Further fixes cover document previews, ProDOS folder updates, recordings, archive names and
+  Libretro playlists. The [audit index](docs/README.md) links the reproductions and test runs.
 
 ## 2027-01-01 — TransWarp and Zip Chip: the boards' own timing
 
@@ -142,6 +151,8 @@ The published v1.3.5 ZIP, driven on GitHub's Windows runners.
   the frame is drawn 1.2 % narrower, the mouse still right.
 - Pitfall: the SDK and the libretro core can now hand over a third width. Not shifted, [F]: a frame with a line split
   between the two, a VidHD.
+
+**v1.3.5 marker** — 2026-12-30. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
 
 ## 2026-12-30 — Eighth round: wide WOZ tracks, protected hard disks, F12 and the tape
 

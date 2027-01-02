@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <algorithm>
+#include <cstdio>
+#include <string>
 #include <array>
 
 inline int hgrpaint::HgrPaintEditorTestAccess::stampCases()

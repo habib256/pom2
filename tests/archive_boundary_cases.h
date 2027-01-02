@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Included by disk_archive_test.cpp to reuse its independent fixture writers.
 #pragma once
+#include <cstdio>
 #include "HostFileTag.h"
 #include "ProDOSHostNameMap.h"
 

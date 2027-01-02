@@ -49,7 +49,7 @@ No Apple PROM is embedded in `DiskIICard.cpp`.
 
 ## Version string locations
 
-Current release: **v1.3.5**. **Single source of truth = `CMakeLists.txt`
+Current release: **v1.3.6**. **Single source of truth = `CMakeLists.txt`
 `project(pom2_imgui VERSION x.y.z ...)`.** A `configure_file` expands it into
 `build/generated/Version.h` (from `src/Version.h.in`); all C++ pulls the
 version from there (`POM2_VERSION` / `POM2_VERSION_STRING` macros + `pom2::
