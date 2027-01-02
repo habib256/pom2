@@ -114,6 +114,34 @@ inline std::vector<FormatSlice> formatRows(const std::vector<RowFlux>& rows)
     return out;
 }
 
+// Only data transfers light a sector. RWTS searches by reading *other*
+// sectors' address fields. Keep repeated sector IDs at different angles
+// separate, and join both halves of a data field crossing the index.
+struct DataArc { int start = 0, length = 0; };
+inline DataArc dataArc(const std::vector<FormatSlice>& fields, int row, int bin)
+{
+    if (row < 0 || static_cast<std::size_t>(row) >= fields.size() / bins || bin < 0 || bin >= bins)
+        return {};
+    const auto* track = fields.data() + row * bins;
+    const auto sector = track[bin].sector;
+    const auto matches = [&](int i) {
+        const auto& f = track[i % bins];
+        return f.sector == sector && (f.kind == Format::Data || f.part == FieldPart::Data);
+    };
+    if (sector < 0 || !matches(bin)) return {};
+    DataArc arc{bin, 1};
+    while (arc.length < bins && matches(arc.start + bins - 1)) {
+        arc.start = (arc.start + bins - 1) % bins;
+        ++arc.length;
+    }
+    while (arc.length < bins && matches(arc.start + arc.length)) ++arc.length;
+    // A polled address or a sync byte can fall in the boundary bin.
+    // Require a sample inside the payload before lighting the full field.
+    const int offset = (bin + bins - arc.start) % bins;
+    const int margin = arc.length / 5;
+    return offset >= margin && offset < arc.length - margin ? arc : DataArc{};
+}
+
 // Image and probe share the same polar coordinates.
 inline int index(float x, float y, int rows)
 {

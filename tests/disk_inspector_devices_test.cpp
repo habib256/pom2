@@ -39,6 +39,7 @@
 #include "Block512Backing.h"
 #include "Disk35Image.h"
 #include "DiskIICard.h"
+#include "DiskSurfaceMap.h"
 #include "DiskInspectorDevices.h"
 #include "diskinspector/DiskInspectorView.h"
 #include "EmulationController.h"
@@ -267,6 +268,51 @@ void smartPortHle(bool viaCoordinator)
            "(was 3 frames: the turbo's machine time faded it)") + how);
 }
 
+void dosSectorOrder()
+{
+    TempCopies temps;
+    EmulationController controller;
+    const auto floppy = copyOf(temps, "disks_5.4/dsk/dos33_master.dsk", "pom2_inspector_dos33.dsk");
+    if (floppy.empty() || !configure(controller, SystemProfile::AppleIIe) ||
+        !plug(controller, "diskii", 6, SystemProfile::AppleIIe)) {
+        std::puts("SKIP sector order: need //e ROM and DOS 3.3 master");
+        return;
+    }
+    auto* card = dynamic_cast<DiskIICard*>(controller.memory().slotBus().peripheral(6));
+    if (!card || !card->insertDisk(0, floppy)) { expect(false, "mount DOS 3.3"); return; }
+    controller.coldBoot();
+    namespace surface = pom2::surface;
+    const auto fields = surface::formatRows(surface::copyRows(card->driveImage(0), 4));
+    pom2::DiskInspectorPane pane;
+    pane.drive = 12;
+    uint32_t latest = 0;
+    int previous = -1, firstCatalogTrack = -1;
+    bool boot = false, catalog = false;
+    for (int i = 0; i < 200 && !catalog; ++i) {
+        {
+            auto state = controller.lockState();
+            uint32_t now = 0;
+            const auto drives = pom2::inspector::gather(state, controller, true, &pane, 1, now);
+            for (const auto& d : drives) if (d.id == pane.drive) {
+                for (const auto& sample : d.trail.accesses) {
+                    if (sample.writing || sample.at <= latest) continue;
+                    latest = sample.at;
+                    const int track = DiskImage::wholeTrackOf(sample.pos);
+                    const int bin = (2 * sample.index + 1) * surface::bins / (2 * pom2::HeadTrail::angularBins);
+                    if (!surface::dataArc(fields, track, bin).length) continue;
+                    const int sector = fields[track * surface::bins + bin].sector;
+                    if (track == 0 && sector == 0) boot = true;
+                    if (boot && track == 17 && sector == 15 && previous == 17 * 16) catalog = true;
+                    if (track == 17 && firstCatalogTrack < 0) firstCatalogTrack = sector;
+                    previous = track * 16 + sector;
+                }
+            }
+        }
+        for (int done = 0; done < 100'000;) done += controller.cpu().run(100'000 - done);
+    }
+    expect(boot && firstCatalogTrack == 0 && catalog, "DOS 3.3 lights boot sector, then track 17 VTOC and first catalog sector");
+}
+
 void hardDisk()
 {
     // A 140 KB ProDOS volume as the hard disk: 280 blocks show a block map
@@ -411,6 +457,7 @@ int main()
 {
     smartPortHle(false);
     smartPortHle(true);
+    dosSectorOrder();
     hardDisk();
     followFloppyToHardDisk();
     iicPlusSony();

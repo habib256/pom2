@@ -844,8 +844,56 @@ void testFunctionKeyFocus()
     }
 }
 
+// US matrix rows (AY-5-3600), independent of the ROM contents. The
+// supplementary keypad rows do not belong to the 56-key main matrix.
+void testEncoder(const char* file, bool compact)
+{
+    using namespace pom2::keyrouting;
+    using namespace pom2::keychord;
+    std::ifstream input(std::string(POM2_STR(POM2_SOURCE_DIR)) + "/roms/" + file, std::ios::binary);
+    if (!input) { std::printf("Optional encoder absent: %s\n", file); return; }
+    const std::vector<unsigned char> rom(std::istreambuf_iterator<char>{input}, {});
+    check(rom.size() == 2048, file);
+    if (rom.size() != 2048) return;
+    constexpr int matrix[80] = {
+        Escape,'1','2','3','4','6','5','7','8','9',
+        Tab,'q','w','e','r','y','t','u','i','o',
+        'a','d','s','h','f','g','j','k',';','l',
+        'z','x','c','v','b','n','m',',','.','/',
+        0,0,0,0,0,0,'\\','=','0','-',
+        0,0,0,0,0,0,'`','p','[',']',
+        0,0,0,0,0,0,Enter,Up,Space,'\'',
+        0,0,0,0,0,0,Delete,Down,Left,Right
+    };
+    int checked = 0;
+    for (int row = 0; row < 80; ++row) {
+        const int key = matrix[row];
+        if (!key) continue;
+        const char name[] = {key < 128 ? static_cast<char>(key) : char{}, 0};
+        const char letter = key >= 'a' && key <= 'z' ? static_cast<char>(key - 32) : 0;
+        for (int mods = 0; mods < 4; ++mods) {
+            // A9 high = Caps off, A1/A0 active-low Control and Shift.
+            const int code = guestCode(letter ? letter : key, name, letter, mods, {}, true, true, 0);
+            const int value = rom[512 + row * 4 + (mods ^ 3)];
+            // KeyRouting.h follows the printed US table on these chords.
+            const bool exception =
+                (mods == kModControl && key == '-' && value == '-' && code == 31) ||
+                (mods == (kModControl | kModShift) && key == '\\' && value == 127 && code == 28) ||
+                (compact && mods == kModControl && key == '2' && value == '2' && code == 0);
+            if (code != value && !exception) {
+                std::printf("FAIL %s row %d mods %d ROM %02X guest %02X\n", file, row, mods, value, code);
+                ++failures;
+            }
+            ++checked;
+        }
+    }
+    check(checked == 56 * 4, "all US matrix combinations");
+}
+
 int main()
 {
+    testEncoder("341-0132-d.e12", false);
+    testEncoder("342-0132-c.e12", true);
     testRouting();
     testFunctionKeyFocus();
     check(routeHostKey(true, false, true), "release reaches the guest after UI focus changes");

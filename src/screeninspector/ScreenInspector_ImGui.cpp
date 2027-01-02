@@ -309,6 +309,7 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
     // show it, but there is nothing to probe. The height alone does not say
     // it: an UltraTerm programmed for 24 rows of 8 lines is 192 lines too.
     const bool applePicture = !cardPicture && h == 192;
+    const bool showBurst = applePicture && burst.computed();
 
     toolgraphics::uploadRgba(texture_, pixels_.data(), w, h, false, false, w == texW_ && h == texH_);
     texW_ = w;
@@ -385,13 +386,15 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
         ImGui::SetTooltip("List every video soft switch the program threw during the frame,\n"
                           "with the beam position (V, H) of each and the instruction that\n"
                           "did it. Click a row: the Debugger's listing goes to it.");
-    fits(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Burst").x);
-    ImGui::Checkbox("Burst", &burstStrip_);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("A strip beside the left edge: each line's colour burst and what the\n"
-                          "monitor does with it. Blank where the burst is full and the colour as\n"
-                          "usual. The readout always names the burst of the line under the mouse.\n\n%s",
-                          kStripLegend);
+    if (showBurst) {
+        fits(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Burst").x);
+        ImGui::Checkbox("Burst", &burstStrip_);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("A strip beside the left edge: each line's colour burst and what the\n"
+                              "monitor does with it. Blank where the burst is full and the colour as\n"
+                              "usual. The readout always names the burst of the line under the mouse.\n\n%s",
+                              kStripLegend);
+    }
     // The two saves, as icons at the end of the row.
     fits(2.0f * (ImGui::CalcTextSize(ICON_FA_FILE_EXPORT).x + ImGui::GetStyle().FramePadding.x * 2.0f) +
          ImGui::GetStyle().ItemSpacing.x);
@@ -476,14 +479,14 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
     }
     const ImVec2 readoutAt = ImGui::GetCursorPos();
     // Pixel + Memory, then the line's burst + the monitor, then the frame.
-    const float readoutLines = (oneProbeLine ? 2.0f : 3.0f) + (oneBurstLine ? 1.0f : 2.0f) + 1.0f;
+    const float readoutLines = (oneProbeLine ? 2.0f : 3.0f) + (showBurst ? (oneBurstLine ? 2.0f : 3.0f) : 0.0f);
     ImGui::Dummy(ImVec2(0.0f, readoutLineH * readoutLines - ImGui::GetStyle().ItemSpacing.y));
 
     // ── The picture, with the mode gutter on its left ────────────────────
     // 280 x 192 Apple pixels at zoom 1, whatever the framebuffer's width.
     // The mode gutter is 26 px; the burst strip, when on, 16 more after it.
     const float stripX = 28.0f, stripW = 16.0f;
-    const float gutterW = burstStrip_ ? stripX + stripW + 4.0f : 30.0f, bandH = 30.0f;
+    const float gutterW = showBurst && burstStrip_ ? stripX + stripW + 4.0f : 30.0f, bandH = 30.0f;
     ImGui::BeginChild("##picture", ImVec2(0, switchesH > 0.0f ? -switchesH : 0.0f), true,
                       ImGuiWindowFlags_HorizontalScrollbar);
     if (fit_) {
@@ -565,40 +568,35 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
                 draw->AddRectFilled(ImVec2(origin.x + 21.0f, y0), ImVec2(origin.x + 26.0f, y0 + lineH), kSplitColour);
         }
     }
-    if (applePicture && burstStrip_) {
+    if (showBurst && burstStrip_) {
         // The burst strip: blank for a full burst in colour; otherwise shapes
         // (kStripLegend), so a reader who cannot tell the colours apart
-        // still reads it. Not applicable (mono, RGB card): an X across it.
+        // still reads it.
         const float lineH = size.y / 192.0f;
         const float x0 = origin.x + stripX;
         draw->AddRectFilled(ImVec2(x0, origin.y), ImVec2(x0 + stripW, origin.y + size.y), kStripGround);
-        if (!burst.computed()) {
-            draw->AddLine(ImVec2(x0, origin.y), ImVec2(x0 + stripW, origin.y + size.y), kStripKilled, 1.0f);
-            draw->AddLine(ImVec2(x0 + stripW, origin.y), ImVec2(x0, origin.y + size.y), kStripKilled, 1.0f);
-        } else {
-            for (int y = 0; y < 192; ++y) {
-                const auto i = static_cast<std::size_t>(y);
-                const float y0 = origin.y + lineH * static_cast<float>(y), y1 = y0 + std::max(1.0f, lineH);
-                const int missing = kBurstStates - burst.line(y).states();
-                if (missing > 0)
-                    draw->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + 7.0f * static_cast<float>(missing) / kBurstStates, y1),
-                                        kStripMissing);
-                const float m = x0 + 8.0f;        // the monitor's 6 px
-                switch (burst.chroma[i]) {
-                    case LineChroma::Normal: break;
-                    case LineChroma::Killed:
-                        draw->AddRectFilled(ImVec2(m, y0), ImVec2(m + 6.0f, y1), kStripKilled); break;
-                    case LineChroma::Reduced:
-                        draw->AddRectFilled(ImVec2(m, y0), ImVec2(m + 3.0f, y1), kStripKilled); break;
-                    case LineChroma::VInverted:
-                        draw->AddRectFilled(ImVec2(m, y0), ImVec2(m + 2.0f, y1), kStripInverted);
-                        draw->AddRectFilled(ImVec2(m + 4.0f, y0), ImVec2(m + 6.0f, y1), kStripInverted); break;
-                    case LineChroma::VCancelled:
-                        draw->AddRectFilled(ImVec2(m + 2.0f, y0), ImVec2(m + 4.0f, y1), kStripInverted); break;
-                }
-                if (burst.palCircuit && burst.colour[i].relative < 0)
-                    draw->AddRectFilled(ImVec2(x0 + 14.5f, y0), ImVec2(x0 + stripW, y1), kStripOutStep);
+        for (int y = 0; y < 192; ++y) {
+            const auto i = static_cast<std::size_t>(y);
+            const float y0 = origin.y + lineH * static_cast<float>(y), y1 = y0 + std::max(1.0f, lineH);
+            const int missing = kBurstStates - burst.line(y).states();
+            if (missing > 0)
+                draw->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + 7.0f * static_cast<float>(missing) / kBurstStates, y1),
+                                    kStripMissing);
+            const float m = x0 + 8.0f;        // the monitor's 6 px
+            switch (burst.chroma[i]) {
+                case LineChroma::Normal: break;
+                case LineChroma::Killed:
+                    draw->AddRectFilled(ImVec2(m, y0), ImVec2(m + 6.0f, y1), kStripKilled); break;
+                case LineChroma::Reduced:
+                    draw->AddRectFilled(ImVec2(m, y0), ImVec2(m + 3.0f, y1), kStripKilled); break;
+                case LineChroma::VInverted:
+                    draw->AddRectFilled(ImVec2(m, y0), ImVec2(m + 2.0f, y1), kStripInverted);
+                    draw->AddRectFilled(ImVec2(m + 4.0f, y0), ImVec2(m + 6.0f, y1), kStripInverted); break;
+                case LineChroma::VCancelled:
+                    draw->AddRectFilled(ImVec2(m + 2.0f, y0), ImVec2(m + 4.0f, y1), kStripInverted); break;
             }
+            if (burst.palCircuit && burst.colour[i].relative < 0)
+                draw->AddRectFilled(ImVec2(x0 + 14.5f, y0), ImVec2(x0 + stripW, y1), kStripOutStep);
         }
         // The strip names itself under the pointer.
         const ImVec2 mp = ImGui::GetIO().MousePos;
@@ -707,36 +705,38 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
             ImGui::TextDisabled("Pixel   move the mouse over the picture");
             ImGui::TextDisabled("Memory  the byte the beam read there, and its address");
         }
-        // The line's colour burst and the monitor's answer (the renderer's
-        // own record: BurstMonitor.h), then the frame's summary.
-        const auto modelTip = [&] {
+        if (showBurst) {
+            // The line's colour burst and the monitor's answer (the renderer's
+            // own record: BurstMonitor.h), then the frame's summary.
+            const auto modelTip = [&] {
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s\n\n%s", kBurstNote, monitorModelNote(burst));
+            };
+            // The line: the one under the mouse, else the one the top edge reads
+            // (the line last under the mouse, or the frame's first split line).
+            char burstText[192] = {0}, monitorText[192] = {0}, frameText[320] = {0};
+            const int burstLine = bandLine_;
+            describeBurstLine(burst, burstLine, burstText, sizeof burstText);
+            describeMonitorLine(burst, burstLine, monitorText, sizeof monitorText);
+            {
+                // "Burst   ...": the line's number after the word.
+                const std::string b = std::string(burstText).insert(5, " " + std::to_string(burstLine));
+                std::snprintf(burstText, sizeof burstText, "%s", b.c_str());
+            }
+            if (oneBurstLine) {
+                ImGui::Text("%s   %s", burstText, monitorText);
+                modelTip();
+            } else {
+                ImGui::TextUnformatted(burstText);
+                modelTip();
+                ImGui::TextUnformatted(monitorText);
+                modelTip();
+            }
+            describeBurstFrame(burst, frameText, sizeof frameText);
+            ImGui::TextUnformatted(frameText);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s\n\n%s", kBurstNote, monitorModelNote(burst));
-        };
-        // The line: the one under the mouse, else the one the top edge reads
-        // (the line last under the mouse, or the frame's first split line).
-        char burstText[192] = {0}, monitorText[192] = {0}, frameText[320] = {0};
-        const int burstLine = applePicture ? bandLine_ : 0;
-        describeBurstLine(burst, burstLine, burstText, sizeof burstText);
-        describeMonitorLine(burst, burstLine, monitorText, sizeof monitorText);
-        if (applePicture) {
-            // "Burst   ...": the line's number after the word.
-            const std::string b = std::string(burstText).insert(5, " " + std::to_string(burstLine));
-            std::snprintf(burstText, sizeof burstText, "%s", b.c_str());
+                ImGui::SetTooltip("%s\n\n%s\n\n%s", frameText, kBurstNote, monitorModelNote(burst));
         }
-        if (oneBurstLine) {
-            ImGui::Text("%s   %s", burstText, monitorText);
-            modelTip();
-        } else {
-            ImGui::TextUnformatted(burstText);
-            modelTip();
-            ImGui::TextUnformatted(monitorText);
-            modelTip();
-        }
-        describeBurstFrame(burst, frameText, sizeof frameText);
-        ImGui::TextUnformatted(frameText);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s\n\n%s\n\n%s", frameText, kBurstNote, monitorModelNote(burst));
     }
     ImGui::SetCursorPos(afterPicture);
     ImGui::Dummy(ImVec2(0.0f, 0.0f));   // an item, so the cursor move is legal

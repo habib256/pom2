@@ -12285,7 +12285,8 @@ pom2_add_headless_test(test_disk_head_trail
 # "Drive in use" following the device read. Needs the test media.
 pom2_add_headless_test(test_disk_inspector_devices
     NAME disk_inspector_devices TIMEOUT 120
-    SOURCES disk_inspector_devices_test.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
+    SOURCES disk_inspector_devices_test.cpp ${CMAKE_SOURCE_DIR}/src/DiskFormatMap.cpp
+            ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
             ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspectorView.cpp ${CMAKE_SOURCE_DIR}/src/BlockVolumeMap.cpp
             ${CMAKE_SOURCE_DIR}/src/DiskSurface35.cpp
     LINK_LIBRARIES pom2_core_test)
@@ -14397,6 +14398,7 @@ pom2_add_headless_test(test_videx_videoterm_render
     NAME videx_videoterm_render TIMEOUT 20 PORTABLE
     SOURCES videx_videoterm_render_test.cpp
     LINK_LIBRARIES pom2_core_test)
+set_tests_properties(videx_videoterm_render PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 pom2_add_headless_test(test_videx_videoterm_snapshot
     NAME videx_videoterm_snapshot TIMEOUT 20 PORTABLE
     SOURCES videx_videoterm_snapshot_test.cpp

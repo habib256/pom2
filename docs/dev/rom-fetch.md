@@ -68,7 +68,7 @@ HTTPS is the system `curl`. MAME zips are unpacked in-process (`ZipMember.h`: st
 and deflated members, stb_image's inflater, CRC and size checked). No host `unzip` /
 `tar`: a member that reader cannot handle (another method, encrypted) is an error,
 because a fallback would let the downloaded archive choose to run a host tool whose
-output is not size-capped. Nineteen entries come from a RetroBIOS zip, pinned by name
+output is not size-capped. Thirty entries come from a RetroBIOS zip, pinned by name
 in `rom_fetch`; the rest are loose files. Disabled under Emscripten (no helper processes).
 
 ## Where dumps land: `writableRomsDir()`

@@ -104,13 +104,21 @@ allow-list (the outside-world exceptions are named in the test).
 |---|---|
 | [AUDIO-009](docs/backlog/audio.md#audio-009) | Passport MIDI is implemented: run Ultima V with the card in slot 2 and record a song; then run the WinMM and ALSA backends (both compile in CI). The WinMM SysEx fix of 2026-12-04 compiles under MinGW and has **never run**: a Windows machine, one SysEx longer than a buffer. |
 | [RELEASE-013](docs/backlog/release.md#release-013) | Personal Homebrew tap, AUR `pom2-bin`, Scoop and winget manifests. |
-| [RELEASE-018](docs/backlog/release.md#release-018) | The AppImage catalogue's tips (POM2 is listed since 2026-09-29): update information + `.zsync` for AppImageUpdate, an AppStream metainfo with a chosen screenshot; the glibc floor (2.27, bionic) and a donation link are decisions, not defaults. |
+| [RELEASE-018](docs/backlog/release.md#release-018) | The AppImage catalogue's tips (POM2 is listed since 2026-09-29): test AppImageUpdate between published versions and add AppStream metainfo with a chosen screenshot; the glibc floor (2.27, bionic) and a donation link are decisions, not defaults. |
 | [STORAGE-017](docs/backlog/storage.md#storage-017) | Left: A2R 3 checked on a real capture (A2R 2/3, ShrinkIt, DiskCopy and multi-disk archives shipped 2026-11-24). |
 | [UI-020](docs/backlog/ui-debugger.md#ui-020) | Speak what changes on screen, from the existing screen-text decoder. |
-| [UI-023](docs/backlog/ui-debugger.md#ui-023) | Partly built as Tools ▸ Disk Inspector (head, platter, read/write trail, 3.5" sectors, block maps, a 5.25" disk's fields by format); left: its sectors as they are read. |
 | [UI-024](docs/backlog/ui-debugger.md#ui-024) | Designed, not built: a click on the Apple II Screen places the Text editor's cursor. |
 | [UI-029](docs/backlog/ui-debugger.md#ui-029) | **Disk Commander** navigates, previews, opens archives and nested disks, plays music, edits CP/M and Pascal disks and saves previews as PNG / text / CSV; left: a ShrinkIt archive with a squeezed thread to check against. |
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Desktop cache and hover implemented. Verify the online path when Libretro publishes the Apple II pictures. |
+
+### Collection — requested 2027-01-02
+
+| Task | Next action |
+|---|---|
+| [COLLECTION-001](docs/backlog/collection.md#collection-001) | Design a library entry for a title, editions, disk sets, notes, manuals and a machine profile. |
+| [COLLECTION-002](docs/backlog/collection.md#collection-002) | Design repeated capture, verification and working copies for physical disk archives. |
+| [COLLECTION-003](docs/backlog/collection.md#collection-003) | After STORAGE-019, exchange individual files with a physical Apple II and Floppy Emu media. |
+| [COLLECTION-004](docs/backlog/collection.md#collection-004) | Link machine profiles with calibration results and diagnostic history. |
 
 ### Follow-up from the document hunt of 2026-12-24
 
@@ -156,13 +164,17 @@ raw A2R validation and distribution already has entries in this queue.
 See the [completed work record](docs/backlog/README.md#already-done--do-not-schedule-again)
 for the corpus additions, cc65 import, trace export, test port and web links.
 
+**Implemented locally, release checks pending** — [UI-023](docs/backlog/ui-debugger.md#ui-023)
+sector lighting, [INPUT-008](docs/backlog/input.md#input-008) encoder tests and
+[DISPLAY-013](docs/backlog/display.md#display-013) Videoterm sets. Publish the
+updated firmware archive separately. The pinned RetroBIOS fallback works
+when the current archive lacks the new members.
+
 **ROMs MAME has and POM2 lacks** ([audit](docs/audits/rom-gaps-vs-mame-2026-11-23.md)), each from
 RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.zip`:
 
 | Task | Concrete next action |
 |---|---|
-| [DISPLAY-013](docs/backlog/display.md#display-013) | The nine Videoterm character sets (French among them): catalogue + a setting per socket. |
-| [INPUT-008](docs/backlog/input.md#input-008) | The //e and //c encoder ROMs as the test oracle for the key map. |
 | [DISPLAY-014](docs/backlog/display.md#display-014) | Serve Apple's 342-0133-A instead of the clone file; settle the `$60-$7F` question. |
 | [CARDS-019](docs/backlog/cards.md#cards-019) | Explain why AppleWin's parallel printer PROM differs from MAME's, then run the real one. |
 
@@ -292,6 +304,7 @@ All **31** formal frozen entries. Each needs its domain's reopening condition
 | CPU and memory | [cpu-memory.md](docs/backlog/cpu-memory.md) |
 | Display | [display.md](docs/backlog/display.md) |
 | Audio | [audio.md](docs/backlog/audio.md) |
+| Collection and real Apple II ownership | [collection.md](docs/backlog/collection.md) |
 | Storage | [storage.md](docs/backlog/storage.md) |
 | Slot cards and peripherals | [cards.md](docs/backlog/cards.md) |
 | Cassette | [cassette.md](docs/backlog/cassette.md) |

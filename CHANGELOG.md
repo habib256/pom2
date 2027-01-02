@@ -10,6 +10,15 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2027-01-02 — Disk activity, controls and Linux updates
+
+- Disk Inspector lights sector transfers over the fading head trail.
+- The toolbar speaker opens master level, mute and Audio Mixer. Right-click toggles mute.
+- Beam Inspector omits colour burst controls and readouts when inapplicable.
+- Both Videoterm sockets offer nine additional sets. The ROM catalogue also
+  includes two US keyboard encoders for Shift/Ctrl regression tests.
+- Each Linux AppImage release variant has its own AppImageUpdate channel.
+
 **v1.3.6 marker** — 2027-01-02. [Desktop notes](docs/releases/v1.3.6.md) and [Libretro notes](docs/releases/libretro-v1.3.6.md).
 
 ## 2027-01-01 — Paint, debugging and file handling

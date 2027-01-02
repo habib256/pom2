@@ -273,6 +273,19 @@ void otherSectors(DiskImage& img)
 
 int main()
 {
+    {
+        std::vector<FormatSlice> fields(bins);
+        for (int i : {bins - 1, 0, 1, 17}) {
+            fields[i].sector = 4;
+            fields[i].kind = Format::Data;
+        }
+        fields[2].sector = 4;
+        fields[2].kind = Format::Address;
+        expect(dataArc(fields, 0, 0).start == bins - 1 && dataArc(fields, 0, 1).length == 3,
+               "sector data across index, separate duplicate ID");
+        expect(!dataArc(fields, 0, 2).length && !dataArc(fields, 1, 0).length,
+               "no sector light for address search or absent track");
+    }
     splices();
     rw18();
     // ── 16 sectors ───────────────────────────────────────────────────────

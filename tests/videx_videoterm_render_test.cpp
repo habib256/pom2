@@ -36,6 +36,8 @@
 #include "VidexVideotermCard.h"
 
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <vector>
 
@@ -113,6 +115,19 @@ int main()
     programCrtc(mem);
     for (int a = 0; a < 2048; ++a) vramPoke(mem, a, 0x20);   // spaces
     crtcWrite(mem, 10, 0x20);     // cursor off for the glyph checks
+
+    std::ifstream french("roms/videx_videoterm_char_french.bin", std::ios::binary);
+    if (french) {
+        const std::vector<uint8_t> bytes(std::istreambuf_iterator<char>{french}, {});
+        expect(card->loadCharRoms(font(), bytes), "French alternate socket");
+        vramPoke(mem, 0, 0xFB); // French é at ASCII '{', alternate socket
+        const auto pic = paint(*card);
+        constexpr unsigned glyph[] = {4, 8, 60, 66, 126, 64, 60, 0, 0};
+        for (int y = 0; y < 9; ++y)
+            for (int x = 0; x < 8; ++x)
+                expect(px(pic, x, y) == ((glyph[y] & (128u >> x)) ? kWhite : kBlack), "French é");
+        expect(card->loadCharRoms(font(), alt), "restore synthetic fonts");
+    } else std::puts("Optional French Videoterm ROM absent");
 
     // ── Glyph dots, the 9th dot, the alternate set ──────────────────────
     vramPoke(mem, 0, 0x41);       // row 0 col 0: 'A'

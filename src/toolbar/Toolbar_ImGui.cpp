@@ -411,20 +411,31 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     }
 
     ImGui::SameLine();
-    // Sound, right after the emulation speed (owner, 2026-11-29: the two
-    // controls one reaches for while the machine runs). The same switch as the
-    // mixer's Master mute, so the two always agree. Lit while muted, like the
-    // other toggles: the unusual state is the one that shows.
+    // Keep quick mute available without opening the volume popup.
     {
         ToggleStyle t;
         t.begin(snap.audioMuted);
         if (iconButton({ snap.audioMuted ? ICON_FA_VOLUME_XMARK : ICON_FA_VOLUME_HIGH, "Sound",
-                         snap.audioMuted ? "Sound is off - click to turn it on"
-                                         : "Sound is on - click to mute everything",
-                         snap.audioMuted ? pal.accent : 0 })) {
-            r.requestMuteToggle = true;
-        }
+                         "Master volume and Audio Mixer. Right-click to mute or unmute.",
+                         snap.audioMuted ? pal.accent : 0 }))
+            ImGui::OpenPopup("##sound");
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) r.requestMuteToggle = true;
         t.end();
+        if (ImGui::BeginPopup("##sound")) {
+            ImGui::TextUnformatted("Master volume");
+            float percent = snap.masterVolume * 100.f;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.f);
+            if (ImGui::SliderFloat("##level", &percent, 0.f, 200.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+                r.setMasterVolume = percent / 100.f;
+            bool muted = snap.audioMuted;
+            if (ImGui::Checkbox("Mute", &muted)) r.requestMuteToggle = true;
+            ImGui::SameLine();
+            if (ImGui::Button("Audio Mixer...")) {
+                r.requestMixer = true;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
     }
 
     verticalRule();

@@ -63,8 +63,8 @@ struct RomFetchEntry {
     /// Single zip member to extract. Null when `url` is already the dump
     /// (most entries). The others live only inside MAME romsets: the mouse slot
     /// eprom, the Super Serial Card EPROM, the 1981 Grappler EPROM, the
-    /// Apple Parallel Interface PROM, the unenhanced //e firmware, the four
-    /// Videx Videoterm dumps (a2mouse.zip, a2ssc.zip, a2grappler.zip,
+    /// Apple Parallel Interface PROM, the unenhanced //e firmware, the keyboard encoders and
+    /// thirteen Videx Videoterm dumps (a2mouse.zip, a2ssc.zip, a2grappler.zip,
     /// a2pic.zip, apple2e.zip, a2vidtrm.zip), and the later cards — Slinky,
     /// Applicard, UltraTerm, CCS 7710, the Votrax SC-01A and the SCSI Rev C
     /// (a2memexp, a2aplcrd, a2ulttrm, a2ultrme, ccs7710, votrax, a2scsi). `rom_fetch` names every one of them.

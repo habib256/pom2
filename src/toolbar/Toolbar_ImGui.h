@@ -52,6 +52,7 @@ public:
         bool          displayIsMono      = false;
         // The audio bus's master mute (AudioDevice::isMasterMuted — the
         // mixer's Master row, persisted as `master_muted`).
+        float         masterVolume       = 1.f;
         bool          audioMuted         = false;
         // Active character-generator ROM locale. The dropdown only
         // surfaces entries that fit the active profile (see
@@ -85,6 +86,8 @@ public:
         // (same action as the View menu item and F10). The toolbar is not
         // drawn in kiosk, so this button only ever means "enter".
         bool requestKioskToggle      = false;
+        float setMasterVolume        = -1.f; // negative leaves the mixer alone
+        bool requestMixer            = false;
         bool requestMuteToggle       = false;   // sound on ↔ off (master mute)
         bool requestAbout            = false;   // open the About dialog
         bool requestMonoColorToggle  = false;   // flip color ↔ monochrome

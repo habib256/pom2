@@ -113,6 +113,17 @@ void trailModel()
     CHECK(t.read[4] == 0);                       // no clock: nothing recorded
 
     t.clock = TrailClock::counter(&cycles);
+    t.noteAccess(8, 2, false);
+    CHECK(t.take(0).accesses.empty());
+    t.observe(true);
+    t.noteAccess(8, 2, false);
+    t.noteAccess(8, 2, false);
+    t.noteAccess(8, 2, true);
+    CHECK(t.take(0).accesses.size() == 2);
+    cycles = 50'000;
+    CHECK(t.take(0).accesses.empty());
+    cycles = 100'000;
+    t.observe(false);
     t.step(0, 8, false, false);
     CHECK(t.read[4] == 0);                       // the disk is not turning: no pass
     t.step(8, 2, true, false);                   // backwards, both ends included
@@ -777,6 +788,12 @@ void diskIICard()
 
     (void)mem.memRead(0xC0E9);                            // motor on
     card->advanceCycles(10'000);
+    card->headTrail(0).observe(true);
+    for (int i = 0; i < 2048; ++i) {
+        card->advanceCycles(8);
+        (void)mem.memRead(0xC0EC);
+    }
+    CHECK(!card->headTrail(0).take(0).accesses.empty());
     for (int p : {1, 2, 3, 0, 1}) {                       // out to quarter-track 10
         phase(p, true);
         phase(p, false);
@@ -792,6 +809,10 @@ void diskIICard()
     (void)mem.memRead(0xC0EF);
     v = card->headTrail(0).take(0);
     CHECK(v.write[10] != 0);
+    mem.memWrite(0xC0ED, 0xFF);
+    v = card->headTrail(0).take(0);
+    CHECK(!v.accesses.empty() && v.accesses.back().writing);
+    (void)mem.memRead(0xC0EC);
     (void)mem.memRead(0xC0EE);
 
     // A new disk in the drive: the trail was the old disk's.

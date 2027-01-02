@@ -14,7 +14,7 @@ States, the recheck before acting and the rule for frozen work: [README.md](READ
 | [DISPLAY-008](#display-008) | 🧊 | Frozen — triage 2026-10-28 | "Smooth" interpolated sub-pixel mode |
 | [DISPLAY-010](#display-010) | 🟢 | Partial: F6 only | CRT parity refinements vs OpenEmulator |
 | [DISPLAY-003](#display-003) | 🧊 | Frozen | Pure-analog signal-level composite pipeline |
-| [DISPLAY-013](#display-013) | 🟢 | Ready | Videx Videoterm: the nine other character sets |
+| [DISPLAY-013](#display-013) | 🟢 | Implemented locally | Videx Videoterm: the nine other character sets |
 | [DISPLAY-014](#display-014) | 🟡 | To verify | //e unenhanced character ROM: a clone's file under Apple's name |
 | [DISPLAY-015](#display-015) | 🟡 | Implemented; constants need an oracle | Colour burst per scanline: the F constants of the burst gate and the monitors |
 | [DISPLAY-016](#display-016) | 🟢 | Planned: needs the firmware's text protocol | VidHD text firmware and its extended text modes (80×45, 120×67, 240×135) |
@@ -185,7 +185,7 @@ phosphor decay included (`hgr_render_smoke`).
 
 ## DISPLAY-013 — Videx Videoterm: the nine other character sets
 
-**Priority:** 🟢 · **State:** Ready (2026-11-23).
+**Priority:** 🟢 · **State:** Implemented locally (2027-01-02). Slot Configuration offers eleven choices in each socket. `videx_videoterm_render` checks the French é when installed. The updated archive awaits publication.
 
 The card has a primary and an alternate character-set socket. MAME offers 11
 sets for each (`a2videoterm.cpp:279-305` @ mame0288): ASCII, ASCII uppercase,
@@ -194,8 +194,7 @@ super/subscript, symbol (MAME marks it `BAD_DUMP`), and inverse.
 `Slot Configuration` accepts a raw 2 KiB file for either socket. The
 optional Videx Hangul boot test exercises a custom alternate set through a
 real program. The nine other sets in RetroBIOS
-`bios/Arcade/MAME/a2vidtrm.zip` at the pinned commit still need catalogue
-entries and the French-set check.
+`bios/Arcade/MAME/a2vidtrm.zip` at the pinned commit now have catalogue entries and independent socket selections.
 [ROM gap audit](../audits/rom-gaps-vs-mame-2026-11-23.md).
 
 **Acceptance criterion:** catalogue entries (RomFetch + RomCatalog, and the

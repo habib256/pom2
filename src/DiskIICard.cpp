@@ -1661,6 +1661,18 @@ struct SubInstructionScope
     ~SubInstructionScope() { target = saved; }
 };
 
+void DiskIICard::inspectTransfer(bool writing, uint8_t nibble)
+{
+    auto& trail = headTrail_[activeDrive];
+    if (!trail.observing) return;
+    if (writing && (!spinning() || writingInhibited())) return;
+    const int pos = headQuarterTrack[activeDrive];
+    if (!writing && cpu_ && !trail.dataRead(pos, nibble, cpu_->getProgramCounter())) return;
+    const float turn = headTurn(activeDrive);
+    if (turn >= 0 && turn < 1)
+        trail.noteAccess(pos, static_cast<int>(turn * pom2::HeadTrail::angularBins), writing);
+}
+
 uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
 {
     if (useBitLss) {
@@ -1708,8 +1720,10 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         if (!(low4 & 1)) {
             lssSync(1);
             const uint8_t out = iwmHoldsNibble() ? iwmTakeNibble() : lssData;
-            if (low4 == 0xC && (out & 0x80) && !writeMode && motorOn && images[activeDrive].isLoaded())
+            if (low4 == 0xC && (out & 0x80) && !writeMode && motorOn && images[activeDrive].isLoaded()) {
                 lastReadCycle_[activeDrive] = cpuCycleTotal;
+                if (!loadMode) inspectTransfer(false, out);
+            }
             // Debug log: capture (cycle, byte, qt) for hero_probe to dump.
             static const bool kLogReads = std::getenv("POM2_DEBUG_DISK_READS") != nullptr;
             if (kLogReads && low4 == 0xC) {
@@ -1768,7 +1782,10 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         if (!turning) return 0xFF;
         const uint8_t out = byteReady ? dataLatch : legacyShiftRegister();
         if (!iwmHost_) lssData = out;
-        if (out & 0x80) lastReadCycle_[activeDrive] = cpuCycleTotal;
+        if (out & 0x80) {
+            lastReadCycle_[activeDrive] = cpuCycleTotal;
+            inspectTransfer(false, out);
+        }
         if (debugEnabled() && byteReady && !trace.sawFirstNibble) {
             trace.sawFirstNibble = true;
             char buf[96];
@@ -1834,6 +1851,7 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
             iwmMode = v;
         }
         writeLatch = v;
+        if (writeMode && loadMode) inspectTransfer(true);
         if ((low4 & 1) && loadMode && iwmAsyncWrite() && (iwmWhd & 0x40)) iwmWhd &= 0x7F;
         seqLoaded_ = loadMode && !lssTable_;   // read by POM2's own sequencer only
         return;
@@ -1851,6 +1869,7 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
         iwmMode = v;
     }
     writeLatch = v;
+    if (writeMode && loadMode) inspectTransfer(true);
     if ((low4 & 1) && loadMode && iwmAsyncWrite()) iwmWhd &= 0x7F;
     if (writeMode && low4 == 0xD && !iwmAsyncWriteMode()) {   // else the chip keeps the time
         cycleAccum = 0;

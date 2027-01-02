@@ -20,6 +20,7 @@
 #include "IconsFontAwesome6.h"
 #include "LeChatMauveCard.h"
 #include "Pom2Theme.h"
+#include "ResourcePaths.h"
 #include "Settings.h"
 #include "SlotCardCatalog.h"
 #include "SlotCardFactory.h"
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string_view>
 #include <utility>
 
 void MainWindow::renderSlotConfigPanel()
@@ -325,6 +327,36 @@ void MainWindow::renderSlotConfigPanel()
                         auto path = staged.value_or(saved);
                         ImGui::PushID(labels[socket]);
                         ImGui::TextUnformatted(labels[socket]);
+                        struct FontChoice { const char* label; const char* file; };
+                        static constexpr FontChoice fonts[] = {
+                            { "ASCII", "roms/videx_videoterm_char_normal.bin" },
+                            { "Inverse", "roms/videx_videoterm_char_inverse.bin" },
+                            { "ASCII uppercase", "roms/videx_videoterm_char_normal_uppercase.bin" },
+                            { "APL", "roms/videx_videoterm_char_apl.bin" },
+                            { "Epson block graphics", "roms/videx_videoterm_char_epson.bin" },
+                            { "French", "roms/videx_videoterm_char_french.bin" },
+                            { "German", "roms/videx_videoterm_char_german.bin" },
+                            { "Katakana", "roms/videx_videoterm_char_katakana.bin" },
+                            { "Spanish", "roms/videx_videoterm_char_spanish.bin" },
+                            { "Super/subscript", "roms/videx_videoterm_char_super_and_subscript.bin" },
+                            { "Symbol (suspect dump)", "roms/videx_videoterm_char_symbol.bin" },
+                        };
+                        const char* current = path.empty() ? "Default" : "Custom";
+                        const auto filename = std::string_view(path).substr(path.find_last_of("/\\") + 1);
+                        for (const auto& font : fonts)
+                            if (filename == std::string_view(font.file).substr(5)) current = font.label;
+                        if (ImGui::BeginCombo("##charset", current)) {
+                            if (ImGui::Selectable("Default", path.empty())) path.clear();
+                            for (const auto& font : fonts) {
+                                const auto file = pom2::findResource(font.file);
+                                ImGui::BeginDisabled(file.empty());
+                                if (ImGui::Selectable(font.label, !file.empty() && current == font.label)) path = file;
+                                ImGui::EndDisabled();
+                                if (file.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                                    ImGui::SetTooltip("Download or import this set in ROM Status.");
+                            }
+                            ImGui::EndCombo();
+                        }
                         const float browseWidth = pom2::nativeFileDialogAvailable()
                             ? ImGui::CalcTextSize("Browse...").x +
                               2 * ImGui::GetStyle().FramePadding.x +

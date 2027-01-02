@@ -899,7 +899,9 @@ When no main ROM of its list loads, a profile change is refused and keeps the
 current machine and its configuration.
 
 On an Apple ][ or ][+, select **Videx Videoterm** in slot 3. Set **Primary
-character ROM** or **Alternate character ROM** to a raw 2 KiB ROM file and
+character ROM** or **Alternate character ROM** to an installed character
+set or browse for a raw 2 KiB ROM file. Use **ROM Status** for missing
+sets. Choose **French** for accented letters such as é. Then
 select **Apply** to cold-boot with the new character sets. Clear a path to
 restore the stock set for that socket. Use `PR#3` to switch to the card's
 80-column display.
@@ -1463,9 +1465,8 @@ the mouse (else the line the top edge reads) in the readout, a summary of the
 frame under it (vertical-blanking lines included), and, with **Burst** ticked
 in its toolbar, a strip beside the mode column that is blank on a normal line
 and marked by shape everywhere else (the **Legend (?)** tooltip explains the
-marks). The monitor's answer is a model fitted to one monitor, not a
-measurement of yours; on a monochrome mode or an RGB card's picture the
-readout says there is nothing to decode.
+marks). The monitor model is fitted to one monitor. The burst control,
+strip and readouts appear only when composite colour decoding applies.
 
 ### Page Inspector
 
@@ -1526,9 +1527,11 @@ The vertical scale shows the count per bin. Hover a bar for its exact
 interval, count and share of all transitions. **Refresh** takes a new snapshot
 after writes. Use **View disk** to return to the head and density view.
 
-**Head trail** (on by default) leaves a ring on every track the head has
-passed over, in the Memory Heatmap's colours: blue where it read, red where
-it wrote. The **fade** slider sets how long they last (three seconds unless you move
+**Head trail** (on by default) shows head movement as dim rings. Bright
+arcs mark reads in blue and writes in red. On a 5.25-inch disk, POM2
+matches transfers to recognised data fields and filters DOS address
+searches. Custom loaders can give approximate results. On a 3.5-inch
+disk, arcs indicate block transfers. The **fade** slider sets how long they last (three seconds unless you move
 it, up to a minute; right-click it for three seconds again). They stop fading
 while the machine is paused, and last as long on screen while a disk loads at
 turbo speed. The same window shows 3.5-inch disks with both
@@ -1617,6 +1620,9 @@ newest first. Register 255 denotes reset.
 For SC-01A speech choose **Mockingboard Sound/Speech I** in Slot Configuration.
 Install `roms/sc01a.bin` (512 bytes) through ROM Status before plugging the
 card. Sound II uses the SSI-263 instead.
+
+Click the toolbar speaker for **Master volume** (0–200%), **Mute** and
+**Audio Mixer**. Right-click the speaker to toggle mute directly.
 
 **AY sound chip** in Audio Mixer or Mockingboard selects either the original
 AY-3-8910 sound (default) or the AY-3-8913 model based on die 90-32120 001.
