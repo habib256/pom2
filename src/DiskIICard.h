@@ -868,6 +868,7 @@ private:
     uint64_t lssCycle       = 0;
     uint64_t cpuCycleTotal  = 0;
     // Not state: in no snapshot, session or rewind frame (headTrail()).
+    void inspectTransfer(bool writing, uint8_t nibble = 0);
     pom2::HeadTrail headTrail_[kDriveCount]{pom2::HeadTrail{pom2::TrailClock::counter(&cpuCycleTotal)},
                                             pom2::HeadTrail{pom2::TrailClock::counter(&cpuCycleTotal)}};
     static constexpr uint64_t kNeverRead = UINT64_MAX;

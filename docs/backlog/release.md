@@ -445,12 +445,11 @@ GitHub repository, so new releases need no PR). The catalogue page lists
 what would make the entry better. Against `packaging/linux/build_appimage.sh`
 and `release.yml` on 2026-12-09:
 
-- [ ] **Update information + `.zsync`** (AppImageUpdate): `appimagetool` is
-      called with no `-u`, and no `.zsync` is published. One update string
-      per published AppImage (x86_64, aarch64, raspberry-aarch64,
-      pi400-aarch64), e.g. `gh-releases-zsync|habib256|pom2|latest|POM2-*-x86_64.AppImage.zsync`
-      — the file names must keep a stable pattern for it to match — and the
-      four `.zsync` files uploaded beside the AppImages.
+- [x] **Update information + `.zsync`** (AppImageUpdate). Each variant
+      identifies its own stable `POM2-<variant>.AppImage.zsync` release
+      asset. Its header names the versioned payload. The release job
+      verifies all four channels and includes them in SHA256SUMS.
+- [ ] Verify a differential update between two published versions on Linux.
 - [ ] **AppStream metainfo** in `usr/share/metainfo/` (none today): the
       catalogue then shows POM2's own description and a chosen screenshot
       instead of the one its automated test took. Validate it with

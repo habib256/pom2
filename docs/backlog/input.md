@@ -8,7 +8,7 @@ States, the recheck before acting and the rule for frozen work: [README.md](READ
 
 | Task | Priority | State | Subject |
 |---|---|---|---|
-| [INPUT-008](#input-008) | 🟢 | Ready | //e and //c keyboard encoder ROMs as the reference for the key map |
+| [INPUT-008](#input-008) | 🟢 | Implemented locally | //e and //c keyboard encoder ROMs as the reference for the key map |
 
 Every other entry below is implemented (the last on 2026-11-06) and kept only
 so incoming links still resolve.
@@ -47,7 +47,7 @@ so incoming links still resolve.
 
 ## INPUT-008 — //e and //c keyboard encoder ROMs as the reference for the key map
 
-**Priority:** 🟢 · **State:** Ready (2026-11-23).
+**Priority:** 🟢 · **State:** Implemented locally (2027-01-02). Both US dumps are catalogued. `key_chord_policy` compares 56 matrix keys × four Shift/Ctrl combinations per installed dump, with the printed-table exceptions below.
 
 `341-0132-D` (//e) and `342-0132-C` (//c) are the AY-5-3600 encoder ROMs:
 key matrix × Shift/Ctrl/Caps → ASCII. POM2 maps host characters to ASCII by
@@ -55,8 +55,7 @@ hand (`Keyboard.cpp`, `KeyChord.h`). Both ROMs are in RetroBIOS's
 `apple2ee.zip` / `apple2e.zip`, at the pinned commit. POM2 already holds the
 French one (`342-0326-a.f12`), but only its first half was read off that part.
 Decoded 2026-12-30 against Sather IIe Table 7.2: all rows agree but three, Ctrl+`-`,
-Ctrl+Shift+`\` and (342-0132-C only) Ctrl+`2` (`KeyRouting.h`). The test needs those
-as recorded exceptions.
+Ctrl+Shift+`\` and (342-0132-C only) Ctrl+`2` (`KeyRouting.h`). The test records those exceptions.
 
 **What the French file is worth** (2026-12-25).
 

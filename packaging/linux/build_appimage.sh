@@ -155,7 +155,18 @@ rm -f "$OUTFILE"
 # static-pie ET_DYN runtime, which AppImageLauncher rejects outright as
 # "type -1" — so the Pi job hands it the ET_EXEC `runtime-aarch64` from the
 # same release instead. x86_64 already ships ET_EXEC and needs nothing.
+# Use an exact, stable release asset per variant. A wildcard ending in
+# -aarch64 would also pick up both Pi builds on an ordinary ARM desktop.
 AT_ARGS=()
+UPDATE_FILE=""
+case "${VARIANT}${ARCH}" in
+    x86_64|aarch64|raspberry-aarch64|pi400-aarch64)
+        UPDATE_FILE="POM2-${VARIANT}${ARCH}.AppImage.zsync"
+        UPDATE_INFO="gh-releases-zsync|habib256|pom2|latest|${UPDATE_FILE}"
+        AT_ARGS+=(-u "$UPDATE_INFO")
+        rm -f "$OUTFILE.zsync" "$OUT_DIR/$UPDATE_FILE"
+        ;;
+esac
 if [ -n "${POM2_APPIMAGE_RUNTIME:-}" ]; then
     AT_ARGS+=(--runtime-file "$POM2_APPIMAGE_RUNTIME")
     # Compressor: the tool's own default unless overridden. The runtime and the
@@ -173,6 +184,19 @@ fi
 
 if ARCH="$ARCH" run_tool appimagetool "${AT_ARGS[@]}" "$APPDIR" "$OUTFILE"; then
     log "Wrote ${OUTFILE}"
+    if [ -n "$UPDATE_FILE" ]; then
+        # The zsync header still names the versioned payload. Only the
+        # control file itself has a stable name across releases.
+        if [ -s "$OUTFILE.zsync" ]; then
+            LC_ALL=C grep -aFxq "Filename: ${OUTFILE##*/}" "$OUTFILE.zsync"
+            LC_ALL=C grep -aFxq "URL: ${OUTFILE##*/}" "$OUTFILE.zsync"
+            mv "$OUTFILE.zsync" "$OUT_DIR/$UPDATE_FILE"
+            log "Wrote $OUT_DIR/$UPDATE_FILE"
+        else
+            # Some AppImageKit builds embed .upd_info but omit zsyncmake.
+            log "No bundled zsyncmake. The release job will generate $UPDATE_FILE."
+        fi
+    fi
 else
     echo "ERROR: appimagetool not available — AppDir left at ${APPDIR}" >&2
     exit 1

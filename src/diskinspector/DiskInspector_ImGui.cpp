@@ -84,6 +84,7 @@ void drawSide(const DiskInspectorPane& pane, const DriveView& d, int side, float
     if (look.showTrail) drawTrail(draw, center, radius, d, side, look.read, look.write, *look.time);
     const bool headHere = !is35 || d.pos % 2 == side;
     if (look.showHead && d.headKnown) drawHead(draw, center, radius, d, headHere);
+    if (look.showTrail) drawSectors(draw, center, radius, d, side, pane, look.read, look.write, *look.time);
     if (hovered && (is35 || !counts.empty())) {
         const auto m = ImGui::GetMousePos();
         const float x = 2 * (m.x - pos.x) / size - 1, y = 2 * (m.y - pos.y) / size - 1;
@@ -608,7 +609,7 @@ void DiskInspectorWindow::render(const inspector::Host& host, bool& open,
         if (ImGui::Checkbox("Head trail", &look.showTrail)) storage->SetBool(trailKey, look.showTrail);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Where the head has been, fading over the time below.\n"
-                              "Recorded by the drive at each step, motor stop and write;\n"
+                              "Bright arcs show sector data transfers, dim rings show head movement;\n"
                               "paused, the trail stands still.");
         ImGui::SameLine();
     }

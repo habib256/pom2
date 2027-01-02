@@ -201,8 +201,7 @@ register's mask forbids.
 
 The 6845's light pen and status register (interlace sync & video IS modelled: R9 + 2 rasters per
 row); a raster-accurate CRTC (a mid-frame R12/R13 write shows next frame); the blanking during a
-`$CC00-$CDFF` access (header); the optional soft-switch hardware beyond the TEXT + AN0 rule; the
-other character sets.
+`$CC00-$CDFF` access (header); the optional soft-switch hardware beyond the TEXT + AN0 rule.
 
 ## Tests
 

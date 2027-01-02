@@ -31,8 +31,7 @@
 // cost of a trail nobody looks at.
 //
 // Where it is recorded: at the EVENTS — a head step, a motor stop, a drive
-// deselected, a write starting, a block served — never per nibble or per bus
-// access. The track under a head that is turning NOW is not stamped at all;
+// deselected, a write starting, a block served — plus angular samples only while the inspector observes a drive. The track under a head that is turning NOW is not stamped at all;
 // the window derives it from the live head position and the current time.
 //
 // What it is not: machine state. No snapshot, session, rewind frame or
@@ -166,11 +165,80 @@ struct HeadTrail {
     int lastSector = -1;
     uint32_t lastAt = 0;
 
+    // A bounded history, allocated only for a displayed drive. A 5.25"
+    // sample records where the CPU transferred a nibble, not where the
+    // motor happened to be at repaint. 3.5" block accesses carry sector IDs.
+    struct Access {
+        uint32_t at;
+        int pos, index;
+        bool writing;
+    };
+    static constexpr int angularBins = 256;
+    static constexpr std::size_t historyLimit = 8192;
+    std::vector<Access> accesses;
+    std::size_t next = 0;
+    bool observing = false;
+
+    // A DOS address search polls the data bytes too. After D5 AA AD,
+    // returning to the same polling instruction that found D5 means
+    // "still searching". A decoder enters a different loop. Compare
+    // sites, never absolute ROM/RWTS addresses (relocated loaders).
+    struct Scanner {
+        int pos = -1;
+        uint16_t bytes = 0, first = 0, second = 0;
+        // A seek can land halfway through someone else's data. Wait for
+        // a mark before classifying it. Fall back to angular sampling on
+        // custom tracks with no DOS marks for longer than a 13-sector field.
+        int untilMark = 512;
+        bool afterMark = false, searching = true;
+    } scan;
+    bool dataRead(int pos, uint8_t byte, uint16_t pc)
+    {
+        if (scan.pos != pos) { scan = {}; scan.pos = pos; }
+        if (scan.untilMark && --scan.untilMark == 0) scan.searching = false;
+        if (scan.afterMark) scan.searching = pc == scan.first;
+        if (scan.bytes == 0xD5AA) scan.untilMark = 512;
+        scan.afterMark = scan.bytes == 0xD5AA && byte == 0xAD;
+        if (scan.bytes == 0xD5AA && (byte == 0x96 || byte == 0xB5)) scan.searching = true;
+        if (!scan.afterMark) scan.first = scan.second;
+        scan.second = pc;
+        scan.bytes = static_cast<uint16_t>((scan.bytes << 8) | byte);
+        return !scan.searching && !scan.afterMark && byte != 0xD5 && scan.bytes != 0xD5AA;
+    }
+
+    void observe(bool enabled)
+    {
+        if (enabled == observing) return;
+        observing = enabled;
+        scan = {};
+        if (enabled) accesses.reserve(historyLimit);
+        else { std::vector<Access>().swap(accesses); next = 0; }
+    }
+
+    void noteAccess(int pos, int index, bool writing)
+    {
+        if (!observing || !clock || pos < 0 || pos >= kPositions || index < 0) return;
+        const Access a{clock.stamp(), pos, index, writing};
+        if (!accesses.empty()) {
+            auto& prev = accesses[next ? next - 1 : accesses.size() - 1];
+            if (prev.pos == pos && prev.index == index && prev.writing == writing) {
+                prev.at = a.at;
+                return;
+            }
+        }
+        if (accesses.size() < historyLimit) accesses.push_back(a);
+        else accesses[next] = a;
+        next = (next + 1) % historyLimit;
+    }
+
     HeadTrail() = default;
     explicit HeadTrail(TrailClock c) : clock(c) {}
 
     void clear()
     {
+        scan = {};
+        accesses.clear();
+        next = 0;
         read.fill(0);
         write.fill(0);
         lastPos = lastSector = -1;
@@ -222,11 +290,13 @@ struct HeadTrail {
         (isWrite ? write : read)[pos] = now;
         lastPos = static_cast<int>(pos);
         lastSector = p.sector;
+        noteAccess(lastPos, lastSector, isWrite);
         lastAt = now;
     }
 
     /// What the window draws, copied under the machine lock.
     struct View {
+        std::vector<Access> accesses;
         std::array<uint32_t, kPositions> read{};
         std::array<uint32_t, kPositions> write{};
         uint32_t now = 0;        // 0: no clock yet, nothing is drawn
@@ -249,6 +319,10 @@ struct HeadTrail {
         if (lastAt > v.now) {
             lastPos = lastSector = -1;
             lastAt = 0;
+        }
+        for (auto& a : accesses) {
+            if (a.at > v.now) a.at = 0;
+            if (a.at) v.accesses.push_back(a);
         }
         v.read = read;
         v.write = write;

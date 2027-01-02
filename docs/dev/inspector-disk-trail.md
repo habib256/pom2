@@ -33,8 +33,13 @@ disk turbo.
 | Q7 rise, Sony write | a write | `notePreWriteTrack`, and `writeFlux` for a window with flux in it (not `writeStart`: the IWM enters write mode with nothing to write too) |
 | 3.5" block served | its track and side | `Disk35Image::readBlock` / `writeBlock` |
 
-Nothing per nibble or per bus access; the track under a turning head is not stamped, the window draws it as "now" from the
-live head.
+A turning head is drawn live. While observed, the drive also records
+up to 8192 changes of angular bin (1/256 turn) or 3.5-inch block accesses.
+The window maps the samples to data fields on the captured surface.
+After D5 AA AD, DOS address searches return to the instruction that
+polled D5. The inspector filters that pattern without assuming a fixed
+RWTS address. This is a heuristic for custom loaders. The mechanism-only
+Sony path has no block number and retains the head rings.
 
 ## Stamps are on the machine's clock
 

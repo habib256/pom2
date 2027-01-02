@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -70,8 +71,46 @@ void drawTrail(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, int
         const float w = live && d.writing ? 1.f : time.level(d.trail.write[at]);
         if (r <= 0 && w <= 0) continue;
         const float ring = radius * diskview::ringRadius(is35 ? p / 2 : p, slots);
-        if (r > 0) draw->AddCircle(c, ring, colour(read, r), 0, thick);
-        if (w > 0) draw->AddCircle(c, ring, colour(write, w), 0, thick);
+        if (r > 0) draw->AddCircle(c, ring, colour(read, .32f * r), 0, thick);
+        if (w > 0) draw->AddCircle(c, ring, colour(write, .32f * w), 0, thick);
+    }
+}
+
+// Resolve the angular samples against the same snapshot used for the
+// surface. One stroke per field, even when the CPU polled hundreds of times.
+void drawSectors(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, int side,
+                 const DiskInspectorPane& pane, diskview::Rgb read, diskview::Rgb write,
+                 const diskview::TrailTime& time)
+{
+    const bool sony = d.kind == Kind::Floppy35;
+    const int slots = sony ? diskview::kTracks35 : DiskImage::kQuarterTracks;
+    struct Mark { diskview::Arc arc; uint32_t at = 0; bool writing = false; };
+    std::map<std::pair<int, int>, Mark> marks;
+    for (const auto& a : d.trail.accesses) {
+        if (sony && a.pos % 2 != side) continue;
+        const int pos = sony ? a.pos / 2 : a.pos;
+        diskview::Arc arc;
+        int key = a.index;
+        if (sony) {
+            arc = diskview::sectorArc35(pos, a.index, d.blockCount, d.interleave);
+        } else {
+            const int row = pane.trackStep == 1 ? pos : DiskImage::wholeTrackOf(pos);
+            const int bin = (2 * a.index + 1) * surface::bins / (2 * HeadTrail::angularBins);
+            const auto field = surface::dataArc(pane.formats, row, bin);
+            key = field.start;
+            arc = {float(field.start) / surface::bins, float(field.length) / surface::bins};
+        }
+        if (arc.length <= 0) continue;
+        auto& m = marks[{pos, key}];
+        if (a.at > m.at || (a.at == m.at && a.writing)) m = {arc, a.at, a.writing};
+    }
+    for (const auto& [where, m] : marks) {
+        const float level = time.level(m.at);
+        if (level <= 0) continue;
+        const float r = radius * diskview::ringRadius(where.first, slots);
+        const float start = (m.arc.start - .25f) * surface::tau;
+        draw->PathArcTo(c, r, start, start + m.arc.length * surface::tau);
+        draw->PathStroke(colour(m.writing ? write : read, level), std::max(4.f, radius * .016f));
     }
 }
 

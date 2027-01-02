@@ -4,6 +4,7 @@
 #include "EmulationController.h"
 #include "HgrPaintEditor.h"
 #include "Logger.h"
+#include "imgui.h"
 #include "Settings.h"
 #include "toolbar/Toolbar_ImGui.h"
 #include "Utf8Path.h"
@@ -37,6 +38,7 @@ void MainWindow::renderToolbar()
                m == Apple2Display::HiResMode::MonoAmber;
     };
     tb.displayIsMono      = isMonoHiRes(display->getHiResMode());
+    tb.masterVolume       = controller->audio().getMasterVolume();
     tb.audioMuted         = controller->audio().isMasterMuted();
 #ifndef __EMSCRIPTEN__
     tb.restartShown       = settings->getBool("advanced_tools", false);
@@ -82,6 +84,11 @@ void MainWindow::renderToolbar()
     // Same entry point as F10 and the View menu item, so the three
     // routes into kiosk cannot drift apart.
     if (tr.requestKioskToggle)      toggleKioskMode();
+    if (tr.setMasterVolume >= 0.f) controller->audio().setMasterVolume(tr.setMasterVolume);
+    if (tr.requestMixer) {
+        show(pom2::PanelId::Mixer) = true;
+        ImGui::SetWindowFocus("Audio Mixer");
+    }
     if (tr.requestMuteToggle)
         controller->audio().setMasterMuted(!controller->audio().isMasterMuted());
     if (tr.requestAbout)            showAbout = true;

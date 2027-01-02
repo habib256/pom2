@@ -26,7 +26,7 @@ an explicit request before scheduling.
 | [UI-016](#ui-016) | ✅ | Implemented | Debugger: expression conditions, range watches, access counters, code/data log |
 | [UI-018](#ui-018) | ✅ | Tested in Cursor and headless DAP | Debug Adapter Protocol server (VS Code) |
 | [UI-020](#ui-020) | 🟢 | Ready | Speak the screen (accessibility) |
-| [UI-023](#ui-023) | 🟢 | Partly built | Disk view: where the head is, what it reads |
+| [UI-023](#ui-023) | 🟢 | Implemented locally | Disk view: where the head is, what it reads |
 | [UI-024](#ui-024) | 🟢 | Designed, not built | Text editor: a click on the Apple II Screen places its cursor |
 | [UI-025](#ui-025) | 🟢 | Owner decision after the release | About POM2 artwork |
 | [UI-026](#ui-026) | 🟢 | Verify after the release | Keyboard navigation and contrast |
@@ -291,7 +291,7 @@ identical, time within noise).
 
 ## UI-023 — Disk view: where the head is, what it reads
 
-**Priority:** 🟢 · **State:** Partly built since 2026-12-01: Tools ▸ Disk Inspector (DEV § Disk Inspector) draws the platter, the head and a fading read/write trail, a 3.5" disc's sectors and a block device's map. The 5.25" fields are drawn by format since (`DiskFormatMap`). Not built: the per-sector lighting below.
+**Priority:** 🟢 · **State:** Implemented locally (2027-01-02). The head trail now shows data arcs on recognised 5.25-inch fields and 3.5-inch block transfers. Verify the display with additional nonstandard loaders.
 
 A window that shows a mounted disk the way the drive sees it, live: the
 platter as a disk (tracks as rings, quarter-tracks for a 5.25"; the 80
@@ -311,7 +311,7 @@ position — STORAGE-018's drifting platter), `IWMDevice` + `Sony35Drive`
 (3.5" side, zone, head), the floppy-sound stamps for seeks. Same cost rule
 as the heatmap: nothing on the hot path while the window is closed.
 
-**Acceptance criterion:** to be written with the design — at least: booting
+**Acceptance criterion:** booting
 DOS 3.3 shows the head go to track 0 then 17 (the catalog), and the sectors
 of each read light in the order RWTS reads them.
 

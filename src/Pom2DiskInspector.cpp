@@ -93,8 +93,11 @@ inspector::Host diskInspectorHost(EmulationController& ctl)
     };
     host.stopObserving = [&ctl] {
         auto state = ctl.lockState();
-        for (auto& dev : inspector::devices(state, ctl))
+        for (auto& dev : inspector::devices(state, ctl)) {
+            if (dev.card) dev.card->headTrail(dev.drive).observe(false);
+            if (dev.image35) dev.image35->headTrail().observe(false);
             if (dev.blocks) dev.blocks->stopObservingBlocks();
+        }
     };
     host.readSurface = [&ctl](DiskInspectorPane& pane, const DriveView& d) { captureSurface(pane, d, ctl); };
     host.readTiming = [&ctl](DiskInspectorPane& pane, const DriveView& d) { captureTiming(pane, d, ctl); };

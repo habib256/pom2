@@ -135,6 +135,7 @@ void onBeamClock(HeadTrail::View& t, uint32_t beamNow)
         if (s) s = static_cast<uint32_t>(std::max<int64_t>(1, static_cast<int64_t>(s) + offset));
     };
     for (std::size_t p = 0; p < t.read.size(); ++p) { move(t.read[p]); move(t.write[p]); }
+    for (auto& a : t.accesses) move(a.at);
     move(t.lastAt);
     t.now = beamNow;
 }
@@ -161,7 +162,12 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
         d.loaded = dev.loaded();
         d.path = dev.path();
         d.label = dev.label + "  " + (d.loaded ? mediaDisplayName(d.path) : "Empty");
+        bool shown = observeAll && d.loaded;
+        for (int n = 0; n < paneCount; ++n)
+            if (panes[n].drive == dev.id && !panes[n].showTiming && d.loaded) shown = true;
+        observing |= shown;
         if (dev.card) {
+            dev.card->headTrail(dev.drive).observe(shown);
             d.pos = dev.card->getQuarterTrack(dev.drive);
             d.turn = angles ? dev.card->headTurn(dev.drive) : -1.f;
             d.estimated = !dev.card->usingBitLss();
@@ -184,6 +190,7 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
             d.sides = dev.image35->headCount();
             d.interleave = dev.image35->gcrFormat().interleave;
             auto& blocks = dev.image35->headTrail();
+            blocks.observe(shown);
             if (!blocks.clock) blocks.clock = beam;
             d.trail = blocks.take(dev.image35->mountId());
             d.lastAccess = d.trail.lastAt;
@@ -222,12 +229,8 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
             d.blockCount = static_cast<uint32_t>(dev.blocks->blockCount());
             dev.blocks->setActivityClock(beam);
             if (const uint32_t last = dev.blocks->lastAccessStamp(); last <= now) d.lastAccess = last;
-            bool shown = observeAll && d.loaded;
-            for (int n = 0; n < paneCount; ++n)
-                if (panes[n].drive == dev.id && !panes[n].showTiming) shown = true;
             if (shown) {
                 dev.blocks->observeBlocks(beam);
-                observing = true;
                 for (int n = 0; n < paneCount; ++n)
                     if (panes[n].drive == dev.id && !panes[n].showTiming) {
                         dev.blocks->takeBlockTrail(panes[n].blocks);

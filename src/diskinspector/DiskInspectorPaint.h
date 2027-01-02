@@ -46,6 +46,9 @@ std::string ages(const diskview::TrailTime& time, const HeadTrail::View& t, int 
 /// under a turning head is drawn as now. `side`: the 3.5" side shown.
 void drawTrail(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, int side,
                diskview::Rgb read, diskview::Rgb write, const diskview::TrailTime& time);
+void drawSectors(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, int side,
+                 const DiskInspectorPane& pane, diskview::Rgb read, diskview::Rgb write,
+                 const diskview::TrailTime& time);
 /// The head's track as a ring, and its angle as a dot when known. A 3.5"
 /// drive's two heads move together: the head not in use (`active` false) is
 /// its ring only, dimmed.

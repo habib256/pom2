@@ -546,6 +546,17 @@ int main()
             "roms/videx_videoterm_v24_50hz.bin",
             "roms/videx_videoterm_char_normal.bin",
             "roms/videx_videoterm_char_inverse.bin",
+            "roms/videx_videoterm_char_normal_uppercase.bin",
+            "roms/videx_videoterm_char_apl.bin",
+            "roms/videx_videoterm_char_epson.bin",
+            "roms/videx_videoterm_char_french.bin",
+            "roms/videx_videoterm_char_german.bin",
+            "roms/videx_videoterm_char_katakana.bin",
+            "roms/videx_videoterm_char_spanish.bin",
+            "roms/videx_videoterm_char_super_and_subscript.bin",
+            "roms/videx_videoterm_char_symbol.bin",
+            "roms/341-0132-d.e12",
+            "roms/342-0132-c.e12",
             "roms/342-0274-a.e9", "roms/342-0326-a.f12",
             "roms/apple2e_char_fr.rom", "roms/apple2e_char_frca.rom",
             "roms/apple2e_char_uk.rom", "roms/apple2e_char_uk_unenh.rom",
@@ -631,6 +642,17 @@ int main()
                    d == "roms/videx_videoterm_v24_50hz.bin" ||
                    d == "roms/videx_videoterm_char_normal.bin" ||
                    d == "roms/videx_videoterm_char_inverse.bin" ||
+                   d == "roms/videx_videoterm_char_normal_uppercase.bin" ||
+                   d == "roms/videx_videoterm_char_apl.bin" ||
+                   d == "roms/videx_videoterm_char_epson.bin" ||
+                   d == "roms/videx_videoterm_char_french.bin" ||
+                   d == "roms/videx_videoterm_char_german.bin" ||
+                   d == "roms/videx_videoterm_char_katakana.bin" ||
+                   d == "roms/videx_videoterm_char_spanish.bin" ||
+                   d == "roms/videx_videoterm_char_super_and_subscript.bin" ||
+                   d == "roms/videx_videoterm_char_symbol.bin" ||
+                   d == "roms/341-0132-d.e12" ||
+                   d == "roms/342-0132-c.e12" ||
                    d == "roms/slinky_341-0344a.bin" ||
                    d == "roms/applicard_v9.bin" ||
                    d == "roms/videx_ultraterm_frm_b537.bin" ||
@@ -641,12 +663,12 @@ int main()
                    d == "roms/ccs7710_03l.u6",
                    std::string("zip-sourced entries are the Votrax, mouse slot eprom, "
                                "the SSC, Grappler and PIC ROMs, the "
-                               "unenhanced //e pair, the four Videx "
+                               "unenhanced //e pair, the keyboard encoders and thirteen Videx "
                                "Videoterm dumps, the Slinky, the Applicard, "
                                "the four UltraTerm dumps and the two CCS "
                                "7710 PROMs, not ") + d);
         }
-        expect(zipped == 19, "exactly nineteen entries unpack a RetroBIOS zip");
+        expect(zipped == 30, "exactly thirty entries unpack a RetroBIOS zip");
         for (const auto& e : cat)
             expect(!e.zipConcat || e.zipMember,
                    std::string(e.destRel) +
